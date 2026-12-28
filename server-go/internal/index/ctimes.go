@@ -77,8 +77,8 @@ func (c Ctimes) Save(sc Scan, keep func(rel string) bool) error {
 
 // encode is what Save writes, the ctimes' file and the inodes'.
 func (c Ctimes) encode(sc Scan, keep func(rel string) bool) (ctime, ino []byte) {
-	ctime, _ = json.Marshal(merged(c.saved, sc.Ctime, keep, sc.Denied))
-	ino, _ = json.Marshal(merged(c.inos, sc.Ino, keep, sc.Denied))
+	ctime, _ = json.Marshal(merged(c.saved, sc.Ctime, keep, sc.Untouched()))
+	ino, _ = json.Marshal(merged(c.inos, sc.Ino, keep, sc.Untouched()))
 	return ctime, ino
 }
 

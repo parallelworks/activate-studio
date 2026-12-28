@@ -1002,6 +1002,8 @@ func (r *Registry) primaryLibrary(label string) Library {
 		l.NotMade = r.o.KBRoot
 	} else if empty, other := PrimaryEmpty(); empty {
 		l.Empty, l.EmptyOther = r.o.KBRoot, other
+	} else {
+		l.HeldFolders = heldPaths(r.o.KBRoot, PrimaryHeld())
 	}
 	if r.heldWhy(l) != "" {
 		l.Writable = false
@@ -1044,6 +1046,8 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 			l.Missing = l.SourceRoot
 		} else if d.Build.FolderEmpty && l.SourceRoot != "" {
 			l.Empty, l.EmptyOther = l.SourceRoot, d.Build.FolderOther
+		} else if l.SourceRoot != "" && d.CopyOf == nil && d.Bucket == nil {
+			l.HeldFolders = heldPaths(l.SourceRoot, d.Build.HeldFolders)
 		}
 	}
 	if l.WriteChoice = r.writeChoice(d, pinned); l.WriteChoice != nil && l.WriteChoice.On && l.WriteChoice.Why == "" {

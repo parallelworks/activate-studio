@@ -36,7 +36,7 @@ func Of(a *app.App) *Registry {
 	}
 	cfg := a.Cfg
 	ix := index.Of(a)
-	PrimaryBuilt, PrimaryIndexing, PrimaryEmpty = ix.PrimaryBuilt, ix.PrimaryIndexing, ix.FolderEmpty
+	PrimaryBuilt, PrimaryIndexing, PrimaryEmpty, PrimaryHeld = ix.PrimaryBuilt, ix.PrimaryIndexing, ix.FolderEmpty, ix.HeldFolders
 	settings := &FileIndexSettings{File: NewFileIndexSettings(cfg.IndexBase).File, Store: ix.Settings}
 	r := New(Options{
 		KBRoot: cfg.KBRoot, IndexBase: cfg.IndexBase, IndexDir: cfg.IndexDir, GufiIndex: cfg.GufiIndex, GufiBin: cfg.GufiBin,

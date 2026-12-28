@@ -49,6 +49,9 @@ type Scan struct {
 	// Denied are the folders that could not be listed for want of
 	// permission.
 	Denied []string
+	// Kept are the folders a sync keeps as the last pass indexed them
+	// (Keep), taken out of the rest.
+	Kept   []string
 	Locked []Locked
 }
 

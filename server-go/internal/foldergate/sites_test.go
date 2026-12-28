@@ -57,6 +57,8 @@ var noRequestSites = map[string]string{
 	"root libraries/localwrite.go:Registry.writeChoice":  whyRecord,
 	"folder libraries/localwrite.go:Registry.HeldWhy":    whyHeld,
 	"root libraries/localwrite.go:Registry.HeldWhy":      whyHeld,
+	"folder libraries/localwrite.go:Registry.HeldWhyAt":  whyHeld + "; names the folder in it that is held",
+	"root libraries/localwrite.go:Registry.HeldWhyAt":    whyHeld,
 	"root kb/localfiles.go:held":                         whyHeld + "; the hook kb asks with, for the library its own request looked up",
 	"folder libraries/localwrite.go:Registry.mainGone":   whyHeld + "; asks whether the main folder was indexed before (config.MainIndexedBefore)",
 	"folder index/emptynow.go:Indexer.IndexedBefore":     "the Studio's own sync looks whether the main folder was indexed before, by its index and the mark of the folder it is of; opens nothing in the folder",

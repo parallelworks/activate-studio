@@ -157,6 +157,9 @@ func (m *Module) ensureFolder(r *http.Request, dest string) error {
 			return &toolError{"not writable: " + part + " is excluded"}
 		}
 	}
+	if err := kb.HeldAt(kb.PrimaryID, dest); err != nil {
+		return &toolError{err.Error()}
+	}
 	abs, err := kb.ResolveShared(reqCtx(r), m.foldersOn(), dest, m.A.Cfg.KBRoot)
 	if err != nil {
 		return &toolError{err.Error()}

@@ -35,8 +35,25 @@ export const MAIN_FOLDER_OTHER = 'choose another with Change folder'
 /** What the card and Status say of a library whose folder the last sync
  *  found with nothing at all in it (PublicLibrary.empty); rebuild names the
  *  button that empties the index. */
-export const emptyFolderText = (folder: string, rebuild = 'Rebuild') =>
-  `Its folder, ${folder}, is empty now. If it is on a drive that is not connected, connect it. The index is kept as it was; ${rebuild} empties it.`
+export const emptyFolderText = (folder: string, rebuild = 'Rebuild', signIn = false) =>
+  signIn ? `Its folder, ${folder}, is empty now. If it is on a drive that is not connected, connect it, or ${ASK_ADMIN}. The index is kept as it was.`
+    : `Its folder, ${folder}, is empty now. If it is on a drive that is not connected, connect it. The index is kept as it was; ${rebuild} empties it.`
+
+/** The way out where people sign in, and only an administrator rebuilds an
+ *  index (libraries.NotTheFolderIndexed says the same). */
+export const ASK_ADMIN = 'ask an administrator to rebuild its index to use the folder as it is'
+
+/** What the card says of the folders in a library that the last sync kept
+ *  as the last pass indexed them (PublicLibrary.heldFolders): the first by
+ *  its path, and how many more. rebuild names the button that builds the
+ *  index of the folder as it is. */
+export const heldFoldersText = (folders: string[], rebuild = 'Rebuild', signIn = false) => {
+  const more = folders.length - 1
+  const way = signIn ? ASK_ADMIN : `press ${rebuild} to use the folder as it is`
+  return more > 0
+    ? `Folders in it, ${folders[0]} and ${more} more, are empty now. If they are on drives that are not connected, connect them, or ${way}. Their part of the index is kept as it was.`
+    : `A folder in it, ${folders[0]}, is empty now. If it is on a drive that is not connected, connect it, or ${way}. Its part of the index is kept as it was.`
+}
 
 /** Why a library of a folder on this computer is read only, where it could
  *  be written (PublicLibrary.writeChoice): that its folder is not there, the

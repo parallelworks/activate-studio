@@ -710,6 +710,31 @@ the old index aside, that tree can be the other folder's; its mark names
 the other folder, so it does not count. No mark at all is an index from
 before the mark, which `ReconcileFolder` takes as this folder's.
 
+*A folder in it empty:* the same rule holds for each folder below the top,
+such as a drive mounted inside a library (`index.HeldFolders`). A folder
+with nothing at all in it or below it, recorded by the last pass, whose
+inode changed or is not known, and whose part of the index holds files, is
+kept: the sync takes it out of its scan (`Scan.Keep`, outermost folders
+only) and treats it as it treats a folder it cannot list
+(`Scan.Untouched`). Nothing in it is indexed again or removed, nothing is
+merged over it, and its sync state and inodes stay as recorded, while the
+rest of the library syncs and records its state as always. Only a folder
+that is empty now with its inode changed has its index read, so a sync with
+none pays a walk over the scan. A folder new since the last pass, or one
+emptied in place, is followed. The folders kept are `build.heldFolders`
+(`Indexer.HeldFolders` for the main library), and the card stays Ready with
+one line naming the first and how many more. A write at a path in one kept
+as another folder refuses with the sentence above, naming that folder
+(`Registry.HeldWhyAt`), asked where a write's path is resolved: an upload's
+folder and each file in it, a move's or copy's folder, a text saved, every
+write in a library of a folder on this computer (`kb.localFiles.abs`), the
+assistant's writes in the main library, and what transfers land
+(`LibraryLoc.Lands`). Rebuild (Update index) uses the folder as it is.
+
+Where people sign in, only an administrator rebuilds an index, so the
+sentence and the card end "or ask an administrator to rebuild its index to
+use the folder as it is" (`NotTheFolderIndexed`, `emptyFolderText`).
+
 *Details:* on a Studio that signs no one in, `GET /api/kb/details` of any
 file or folder in such a library carries `folder`, the library's folder,
 which Details shows in place of its index, as for the main library.

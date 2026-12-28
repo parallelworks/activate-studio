@@ -2,9 +2,11 @@ package index
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -202,5 +204,154 @@ func TestHoldOf(t *testing.T) {
 	write(t, filepath.Join(f.kb, "a.md"), "a")
 	if h := HoldOf(ScanLatest(f.kb, f.ix.SkipDirs()), Ctimes{}, f.ix.P.GufiIndex); h != NoHold {
 		t.Fatalf("a folder with a file: %v", h)
+	}
+}
+
+// A folder in the main folder found with nothing at all in it and another
+// folder than the one indexed, as a drive mounted there and not connected
+// leaves it: that folder's part of the index is kept as it was, and the
+// rest syncs as always. Back, nothing in it is indexed again; emptied in
+// place by its owner, it is followed; Update index uses it as it is.
+func TestAFolderInTheMainFolderFoundEmptyIsKept(t *testing.T) {
+	f := newFixture(t)
+	f.build()
+	sync := func() []string { return f.ix.Sweep(context.Background(), func(string) {}) }
+	sync()
+	held := func() []HeldFolder { return f.ix.HeldFolders() }
+	beta := filepath.Join(f.kb, "beta")
+	betaIx := filepath.Join(f.ix.P.GufiIndex, "beta")
+	at := func(p string) time.Time { st, _ := os.Stat(p); return st.ModTime() }
+	innerAt := at(filepath.Join(betaIx, "inner", "db.db"))
+
+	away := f.kb + "-beta"
+	if err := os.Rename(beta, away); err != nil {
+		t.Fatal(err)
+	}
+	os.Mkdir(beta, 0o755)
+	time.Sleep(10 * time.Millisecond)
+	write(t, filepath.Join(f.kb, "alpha", "new.md"), "a new note about a numbat\n")
+	got := sync()
+	if h := held(); len(h) != 1 || h[0] != (HeldFolder{Rel: "beta", Other: true}) {
+		t.Fatalf("beta replaced by an empty folder: held %v", h)
+	}
+	if !slices.Contains(got, "alpha") || slices.ContainsFunc(got, func(r string) bool { return strings.HasPrefix(r, "beta") }) {
+		t.Fatalf("the rest syncs, beta is kept: %v", got)
+	}
+	if !IndexHolds(betaIx) || !at(filepath.Join(betaIx, "inner", "db.db")).Equal(innerAt) {
+		t.Fatal("beta's part of the index was not kept")
+	}
+	if got := sync(); len(got) != 0 || len(held()) != 1 {
+		t.Fatalf("a second sync: %v, held %v", got, held())
+	}
+
+	// Back: nothing in it indexed again, and no longer held. The rename
+	// back moves beta's own ctime, as a mount does not, so beta's own
+	// files are read again; the folder below it is not.
+	os.Remove(beta)
+	if err := os.Rename(away, beta); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	got = sync()
+	if len(held()) != 0 || slices.Contains(got, "beta/inner") {
+		t.Fatalf("beta back: held %v, indexed %v", held(), got)
+	}
+	if !at(filepath.Join(betaIx, "inner", "db.db")).Equal(innerAt) || !IndexHolds(betaIx) {
+		t.Fatal("beta back: a folder that did not change was indexed again")
+	}
+
+	// Its owner empties it in place: the same folder, followed.
+	os.Remove(filepath.Join(beta, "note.md"))
+	os.Remove(filepath.Join(beta, "inner", "note.md"))
+	time.Sleep(10 * time.Millisecond)
+	sync()
+	if len(held()) != 0 || IndexHolds(betaIx) {
+		t.Fatalf("emptied in place: held %v, its index holds files %v", held(), IndexHolds(betaIx))
+	}
+
+	// Made again empty after its files were indexed: held, till Update
+	// index uses the folder as it is.
+	write(t, filepath.Join(beta, "note.md"), "back again\n")
+	time.Sleep(10 * time.Millisecond)
+	sync()
+	// (Made before the old one is removed, which could hand its inode on.)
+	os.Rename(beta, away)
+	os.Mkdir(beta, 0o755)
+	os.RemoveAll(away)
+	time.Sleep(10 * time.Millisecond)
+	sync()
+	if len(held()) != 1 {
+		t.Fatalf("made again empty: held %v", held())
+	}
+	f.build()
+	sync()
+	if len(held()) != 0 || IndexHolds(betaIx) {
+		t.Fatalf("after Update index: held %v, holds %v", held(), IndexHolds(betaIx))
+	}
+}
+
+// HeldFolders reads no index on a sync where no folder is empty with its
+// inode changed: a folder new since the last pass, one empty at it, and one
+// whose inode is the same are passed over before their index is read.
+func TestHeldFoldersPassesOver(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"same", "new", "deep/inner"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+	}
+	write(t, filepath.Join(root, "kept.md"), "x")
+	sc := ScanLatest(root, skipfile.Default)
+	state := filepath.Join(t.TempDir(), "sweep-state.json")
+	ct := LoadCtimes(state)
+	inos := map[string]uint64{"": sc.Ino[""], "same": sc.Ino["same"], "deep": sc.Ino["deep"] + 1, "deep/inner": sc.Ino["deep/inner"] + 1}
+	ct.inos, ct.saved = inos, map[string]int64{}
+	// No index at all: nothing held, whatever the inodes say.
+	if h := HeldFolders(sc, ct, filepath.Join(t.TempDir(), "ix")); len(h) != 0 {
+		t.Fatalf("no index: %v", h)
+	}
+	// An index that holds a file under deep: deep is held, outermost only.
+	ix := t.TempDir()
+	makeEntriesDB(t, filepath.Join(ix, "deep", "inner", "db.db"), "a.md")
+	makeEntriesDB(t, filepath.Join(ix, "same", "db.db"), "b.md")
+	makeEntriesDB(t, filepath.Join(ix, "new", "db.db"), "c.md")
+	h := HeldFolders(sc, ct, ix)
+	if len(h) != 1 || h[0] != (HeldFolder{Rel: "deep", Other: true}) {
+		t.Fatalf("held: %v", h)
+	}
+	// Kept out of the scan, with all below it.
+	sc.Keep(h)
+	if _, in := sc.Latest["deep/inner"]; in || slices.Contains(sc.Order, "deep") || !slices.Equal(sc.Kept, []string{"deep"}) {
+		t.Fatalf("kept: order %v, kept %v", sc.Order, sc.Kept)
+	}
+	if !slices.Contains(sc.Untouched(), "deep") {
+		t.Fatal("a kept folder is not left untouched")
+	}
+	// Inodes not recorded (an index from before they were): held, not
+	// known to be another folder, so writes go on.
+	delete(ct.inos, "deep")
+	ct.inos["deep"] = 0
+	sc2 := ScanLatest(root, skipfile.Default)
+	if h := HeldFolders(sc2, ct, ix); len(h) != 1 || h[0].Other {
+		t.Fatalf("inode not known: %v", h)
+	}
+}
+
+// makeEntriesDB writes a db.db with an entries table naming the files.
+func makeEntriesDB(t *testing.T, file string, names ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE entries (name TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if _, err := db.Exec("INSERT INTO entries (name) VALUES (?)", n); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

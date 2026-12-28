@@ -250,6 +250,12 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 		if why := reg.HeldWhy(l.ID); why != "" && l.Site == "" {
 			x.Writable, x.AddOnly, x.ReadOnly = false, false, said(why)
 		}
+		// A folder in it kept the same way takes nothing either; the rest
+		// of the library does (libraries.Registry.HeldWhyAt).
+		if l.Site == "" && l.SourceRoot != "" {
+			id := l.ID
+			x.Lands = func(rel string) string { return reg.HeldWhyAt(id, rel) }
+		}
 		if l.CopyOf != nil {
 			// Studio's next look at its location would remove what lands here.
 			x.Writable, x.ReadOnly = false, copyReadOnly(l.CopyOf)

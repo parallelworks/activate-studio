@@ -263,6 +263,9 @@ func (f *Files) checkDest(destRaw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := heldAt(f.libID(), dest); err != nil {
+		return "", err
+	}
 	if st, err := os.Stat(abs); err != nil || !st.IsDir() {
 		name := dest
 		if name == "" {

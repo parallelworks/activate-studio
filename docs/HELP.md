@@ -753,6 +753,8 @@ If a sync finds the folder empty and it is not the folder that was indexed, its 
 
 A folder you emptied yourself is still the same folder, so the index follows it as usual. If the drive is not coming back, **Rebuild** uses the folder as it is. The main library does the same with **Update index**, and says **Folder not found** when its folder is not there at all.
 
+A drive mounted inside a library is treated the same way. If it is not connected, the card stays **Ready** and names the folder. Search keeps that folder's files as they were, nothing is written in it, and the rest of the library syncs as usual.
+
 ### An index that is already built
 
 **Connect an existing index**, under the place and folder, connects an index built elsewhere. The Studio searches it and changes neither it nor its files itself. On a remote computer, Transfers can still copy files there, where your account can write.

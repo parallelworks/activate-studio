@@ -66,6 +66,30 @@ type LocalHooks struct {
 	// this module hands out carry it as their ReadOnlyWhy, so every write
 	// through them refuses with it.
 	Held func(id string) string
+	// HeldAt is Held for a write at rel in library id's folder: also a
+	// folder in it that a sync keeps and found another than the one indexed
+	// (libraries.Registry.HeldWhyAt). The places that resolve the path a
+	// write lands at ask it (heldAt).
+	HeldAt func(id, rel string) string
+}
+
+// heldAt refuses a write at rel in library id's folder where HeldAt says
+// so. Asked where a write's path is resolved: an upload's folder and each
+// file in it, a move's or copy's folder, a text saved, and every write in
+// a library of a folder on this computer (localFiles.abs).
+func heldAt(id, rel string) error { return HeldAt(id, rel) }
+
+// HeldAt is heldAt, for writes that resolve their path outside this
+// package (the assistant's in the main library).
+func HeldAt(id, rel string) error {
+	h := hooks()
+	if h.HeldAt == nil {
+		return nil
+	}
+	if why := h.HeldAt(id, rel); why != "" {
+		return Error(403, "%s", why)
+	}
+	return nil
 }
 
 // held is LocalHooks.Held of lib, "" where unset or for a library not on
@@ -161,10 +185,13 @@ func (l localFiles) files(lib Library) (*Files, error) {
 }
 
 // abs is rel in lib's folder, refused where a write there would reach an
-// app's own store.
+// app's own store, or a folder held (heldAt).
 func (l localFiles) abs(f *Files, rel string) (string, error) {
 	abs, err := f.abs(rel)
 	if err != nil {
+		return "", err
+	}
+	if err := heldAt(f.libID(), rel); err != nil {
 		return "", err
 	}
 	if why := appstore.Store(abs); why != "" {

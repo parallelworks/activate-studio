@@ -204,6 +204,9 @@ func (p place) write(rel string, data []byte) error {
 		return err
 	}
 	if !p.space {
+		if err := kb.HeldAt(kb.PrimaryID, rel); err != nil {
+			return err
+		}
 		abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
 		if err != nil {
 			return err
@@ -232,6 +235,9 @@ func (p place) writeNew(rel string, data []byte) error {
 		return p.write(rel, data)
 	}
 	if err := p.onMain(); err != nil {
+		return err
+	}
+	if err := kb.HeldAt(kb.PrimaryID, rel); err != nil {
 		return err
 	}
 	abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)

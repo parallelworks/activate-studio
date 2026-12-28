@@ -132,6 +132,10 @@ export interface PublicLibrary {
    *  likely not connected: nothing is written in it until it is back, or
    *  Rebuild uses it as it is. */
   emptyOther?: boolean
+  /** Folders in it the last sync kept as the last pass indexed them, by
+   *  their full paths: empty now where the index holds files, most likely
+   *  drives not connected. */
+  heldFolders?: string[]
 }
 /** PublicLibrary.writeChoice. */
 export interface WriteChoice { on: boolean; why?: string }

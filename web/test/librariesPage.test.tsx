@@ -103,6 +103,8 @@ interface Server {
   /** Answered 409 with this text, as the server refuses a change to a
    *  library whose folder is not there. */
   refused?: Record<string, string>
+  /** People sign in to this Studio (config's signIn). */
+  signIn?: boolean
   calls: { method: string; url: string; body: unknown }[]
 }
 
@@ -124,7 +126,7 @@ function stubServer(s: Server) {
     const skip = path.match(/^\/api\/libraries\/([^/]+)\/skip$/)
     if (skip && method === 'GET') return reply({ dirs: ['.git', '.snapshot'], types: ['.iso'], ownDirs: false, ownTypes: true, all: { dirs: ['.git', '.snapshot'], types: [] } })
     if (path === '/api/config') {
-      return reply({ appName: 'Studio', platform: s.platform, user: { id: 'u', username: 'u' }, libraries: (s.cfgLibs ?? s.libs).map(l => ({ ...l, indexRoot: undefined, sourceRoot: undefined })) })
+      return reply({ appName: 'Studio', platform: s.platform, signIn: !!s.signIn, user: { id: 'u', username: 'u' }, libraries: (s.cfgLibs ?? s.libs).map(l => ({ ...l, indexRoot: undefined, sourceRoot: undefined })) })
     }
     const depth = /^\/api\/libraries\/([^/]+)\/depth$/.exec(path)
     if (depth && method === 'PUT') {
@@ -1379,6 +1381,27 @@ describe('a library whose folder or index is gone', () => {
     expect(badge.closest('[class*="error"]')).toBeNull()
     expect(within(main).getByTestId('library-empty')).toHaveTextContent(/^Its folder, \/home\/u\/Notes, is empty now\. If it is on a drive that is not connected, connect it\. The index is kept as it was; .+ empties it\.$/)
     expect(within(rowOf('Papers')).queryByTestId('library-empty')).toBeNull()
+  })
+
+  it('a drive inside a library found empty: Ready, with one line naming the folder', async () => {
+    await renderPage(server({ libs: [PRIMARY, { ...READY_HERE, heldFolders: ['/home/u/papers/nas'] }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByText('Ready')).toBeInTheDocument()
+    expect(within(row).getByTestId('library-held')).toHaveTextContent('A folder in it, /home/u/papers/nas, is empty now. If it is on a drive that is not connected, connect it, or press Rebuild to use the folder as it is. Its part of the index is kept as it was.')
+    expect(row.querySelector('.lib-access')).toHaveTextContent('Read and write')
+  })
+
+  it('more drives inside a library found empty: the first, and how many more', async () => {
+    await renderPage(server({ libs: [{ ...PRIMARY, heldFolders: ['/home/u/Notes/nas', '/home/u/Notes/usb', '/home/u/Notes/cam'] }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    expect(within(main).getByText('Ready')).toBeInTheDocument()
+    expect(within(main).getByTestId('library-held')).toHaveTextContent('Folders in it, /home/u/Notes/nas and 2 more, are empty now. If they are on drives that are not connected, connect them, or press Update index to use the folder as it is. Their part of the index is kept as it was.')
+  })
+
+  it('where people sign in, the main folder found empty says to ask an administrator', async () => {
+    await renderPage(server({ standalone: false, signIn: true, libs: [{ ...PRIMARY, empty: '/home/u/Notes' }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    expect(within(main).getByTestId('library-empty')).toHaveTextContent('Its folder, /home/u/Notes, is empty now. If it is on a drive that is not connected, connect it, or ask an administrator to rebuild its index to use the folder as it is. The index is kept as it was.')
   })
 
   it('a folder it could not read, as Search says it, and the libraries its folder is in', async () => {

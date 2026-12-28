@@ -189,7 +189,7 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
       state: st && !st.available ? 'unavailable' : indexed && l.empty ? 'folder empty' : indexed ? 'indexed' : 'not indexed',
       tone: st && !st.available ? 'warning' : indexed && l.empty ? 'warning' : indexed ? 'success' : 'muted', pulse: false,
       count: n != null ? plural(n, 'file') : null,
-      note: st && !st.available ? st.error ?? null : indexed && l.empty ? emptyFolderText(l.empty, !l.primary ? 'Rebuild' : signIn ? 'a new build of the index' : 'Update index') : null,
+      note: st && !st.available ? st.error ?? null : indexed && l.empty ? emptyFolderText(l.empty, !l.primary ? 'Rebuild' : signIn ? 'a new build of the index' : 'Update index', signIn) : null,
     })
   }
   for (const u of userLibs ?? []) {

@@ -9,7 +9,7 @@ import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './
 import { reloadAppConfig, useAppConfig } from '../config'
 import { LibraryMark } from '../libraryLabel'
 import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
-import { AccessText, emptyFolderText, libraryAccess, MAIN_FOLDER_OTHER, missingFolderText } from './LibraryScope'
+import { AccessText, emptyFolderText, heldFoldersText, libraryAccess, MAIN_FOLDER_OTHER, missingFolderText } from './LibraryScope'
 import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { LibraryWriteChoice } from './LibraryWrite'
 import { REMOTE_INDEX } from '../libraryWords'
@@ -508,11 +508,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       }
       else if (indexed && l.empty) {
         state = { tone: 'warning', text: 'Folder empty', facts, notes }
-        notes.push(<span data-testid="library-empty">{emptyFolderText(l.empty, standalone ? 'Update index' : 'a new build of the index')}</span>)
+        notes.push(<span data-testid="library-empty">{emptyFolderText(l.empty, standalone ? 'Update index' : 'a new build of the index', !!cfg.signIn)}</span>)
       } else if (indexed) {
         // Ready, as every other library that can be searched says.
         state = ix?.incomplete ? { tone: 'warning', text: 'Incomplete', facts, notes } : { tone: 'success', text: 'Ready', facts, notes }
         if (p?.files !== undefined) facts.push(plural(p.files, 'file'))
+        if (l.heldFolders?.length) notes.push(<span data-testid="library-held">{heldFoldersText(l.heldFolders, 'Update index', !!cfg.signIn)}</span>)
       } else {
         state = { tone: 'warning', text: 'Not indexed yet', facts, notes }
         if (p?.earlierIndex) notes.push(`An index of this folder from ${p.earlierIndex.builtAt ? new Date(p.earlierIndex.builtAt).toLocaleDateString() : 'before'} is kept; building updates it.`)
@@ -678,7 +679,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       // Its folder not there: said once, with what to do, in place of the
       // sync's own line for it.
       const notes: ReactNode[] = [l.missing ? <span data-testid="library-missing">{missingFolderText(l.missing)} Until then it is not synced, and search finds its files as they were.</span> : b.error,
-        l.empty && !l.missing && <span data-testid="library-empty">{emptyFolderText(l.empty)}</span>,
+        l.empty && !l.missing && <span data-testid="library-empty">{emptyFolderText(l.empty, 'Rebuild', !!cfg.signIn)}</span>,
+        !!l.heldFolders?.length && !l.empty && !l.missing && <span data-testid="library-held">{heldFoldersText(l.heldFolders, 'Rebuild', !!cfg.signIn)}</span>,
         l.unreadable && !l.missing && <span data-testid="library-unreadable">{searchedInPart(l.unreadable)}</span>,
         ...(l.overlap ?? []).map(o => <span key={o.library} data-testid="library-overlap">{o.text}</span>),
         ...buildNotes(l.id, b, loadLibs)].filter(Boolean)

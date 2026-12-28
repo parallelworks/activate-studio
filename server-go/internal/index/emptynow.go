@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -124,4 +125,113 @@ func IndexHolds(tree string) bool {
 // IndexedBefore is config.MainIndexedBefore of this indexer's main folder.
 func (ix *Indexer) IndexedBefore() bool {
 	return config.MainIndexedBefore(ix.P.KBRoot, ix.P.GufiIndex, filepath.Dir(ix.P.RootMark), filepath.Dir(ix.P.OldRootMark))
+}
+
+// HeldFolder is a folder below a library's top that a sync found with
+// nothing at all in it where its index holds files, and that it keeps as
+// the last pass indexed it (KeepHeld). Other is HoldOther: another folder
+// than the one indexed, so nothing is written in it; otherwise which
+// folder it is is not known, and writes go on.
+type HeldFolder struct {
+	Rel   string `json:"rel"`
+	Other bool   `json:"other,omitempty"`
+}
+
+// HeldFolders are the folders below the top of the scan sc that HoldOf's
+// rule keeps, outermost first: nothing at all in it or below it, a folder
+// the last pass recorded (ct), and an index under tree that holds files
+// there. The inode decides as for the top folder. A folder the last pass
+// did not record is new, and an index that holds no file there was
+// emptied by a sync, so neither is kept. Only a folder that is empty now
+// and whose inode changed, or is not known, has its index read, so a sync
+// with none pays only a walk over the scan.
+func HeldFolders(sc Scan, ct Ctimes, tree string) []HeldFolder {
+	if sc.Held == nil || len(sc.Order) == 0 || ct.inos == nil {
+		return nil
+	}
+	// What each folder holds, with all below it; a folder the scan could
+	// not list below one counts as holding files.
+	sub := make(map[string]int, len(sc.Order))
+	for i := len(sc.Order) - 1; i >= 0; i-- {
+		rel := sc.Order[i]
+		sub[rel] += sc.Held[rel]
+		if rel == "" {
+			continue
+		}
+		p := ""
+		if j := strings.LastIndexByte(rel, '/'); j >= 0 {
+			p = rel[:j]
+		}
+		sub[p] += sub[rel]
+	}
+	for _, d := range sc.Denied {
+		for p := d; ; {
+			sub[p]++
+			j := strings.LastIndexByte(p, '/')
+			if p == "" {
+				break
+			}
+			if j < 0 {
+				p = ""
+			} else {
+				p = p[:j]
+			}
+		}
+	}
+	var out []HeldFolder
+	for _, rel := range sc.Order {
+		if rel == "" || sub[rel] > 0 {
+			continue
+		}
+		if slices.ContainsFunc(out, func(h HeldFolder) bool { return strings.HasPrefix(rel, h.Rel+"/") }) {
+			continue
+		}
+		was, recorded := ct.inos[rel]
+		now := sc.Ino[rel]
+		if !recorded || (was != 0 && was == now) {
+			continue
+		}
+		if !IndexHolds(filepath.Join(tree, filepath.FromSlash(rel))) {
+			continue
+		}
+		out = append(out, HeldFolder{Rel: rel, Other: was != 0 && now != 0})
+	}
+	return out
+}
+
+// Keep takes the folders held out of the scan, each with all below it, and
+// names them in Kept: a sync takes them as the last pass left them, as it
+// takes a folder it could not list (Denied), and indexes nothing there.
+func (sc *Scan) Keep(held []HeldFolder) {
+	if len(held) == 0 {
+		return
+	}
+	under := func(rel string) bool {
+		return slices.ContainsFunc(held, func(h HeldFolder) bool { return rel == h.Rel || strings.HasPrefix(rel, h.Rel+"/") })
+	}
+	order := sc.Order[:0:0]
+	for _, rel := range sc.Order {
+		if !under(rel) {
+			order = append(order, rel)
+			continue
+		}
+		delete(sc.Latest, rel)
+		delete(sc.Ctime, rel)
+		delete(sc.Ino, rel)
+		delete(sc.Files, rel)
+		delete(sc.Held, rel)
+	}
+	sc.Order = order
+	for _, h := range held {
+		sc.Kept = append(sc.Kept, h.Rel)
+	}
+}
+
+// Untouched are the folders a sync takes as the last pass left them: those
+// it could not list, and those it keeps (Kept).
+func (sc Scan) Untouched() []string {
+	if len(sc.Kept) == 0 {
+		return sc.Denied
+	}
+	return append(slices.Clone(sc.Denied), sc.Kept...)
 }
