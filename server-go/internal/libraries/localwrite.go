@@ -4,10 +4,14 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 )
 
 // WriteChoice is, for a library the Studio builds of a folder on this
@@ -77,13 +81,18 @@ func (r *Registry) writeChoice(d Def, pinned bool) *WriteChoice {
 	return &WriteChoice{On: d.Write, Why: FolderWriteWhy(abs(*d.SourceRoot))}
 }
 
-// NotTheFolderIndexed is why nothing is written in a library's folder that
-// a sync found empty and another than the one indexed (index.HoldOther):
-// it would land beside the mount of a drive not connected, and the next
-// sync would take it for all there is. rebuild names the button that
-// builds the index of the folder as it is.
-func NotTheFolderIndexed(folder, rebuild string) string {
-	return folder + " is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press " + rebuild + " to use the folder as it is."
+// NotTheFolderIndexed is why nothing is written in a library's folder, or
+// a folder in it, that a sync found empty and another than the one indexed
+// (index.HoldOther): it would land beside the mount of a drive not
+// connected, and the next sync would take it for all there is. rebuild
+// names the button that builds the index of the folder as it is; where
+// people sign in, only an administrator has it, so signIn says to ask one.
+func NotTheFolderIndexed(folder, rebuild string, signIn bool) string {
+	then := "press " + rebuild + " to use the folder as it is."
+	if signIn {
+		then = "ask an administrator to rebuild its index to use the folder as it is."
+	}
+	return folder + " is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or " + then
 }
 
 // HeldWhy is why nothing may be written in library id's folder now, ""
@@ -125,10 +134,54 @@ func (r *Registry) heldWhy(l Library) string {
 	switch {
 	case l.Primary && l.Missing != "":
 		return FolderGone
-	case l.EmptyOther && l.Primary:
-		return NotTheFolderIndexed(l.Empty, "Update index")
 	case l.EmptyOther:
-		return NotTheFolderIndexed(l.Empty, "Rebuild")
+		return r.notIndexed(l.Empty, l.Primary)
 	}
 	return ""
+}
+
+func (r *Registry) notIndexed(folder string, primary bool) string {
+	if primary {
+		return NotTheFolderIndexed(folder, "Update index", r.o.AuthEnabled)
+	}
+	return NotTheFolderIndexed(folder, "Rebuild", r.o.AuthEnabled)
+}
+
+// HeldWhyAt is HeldWhy for a write at rel, a path in library id's folder:
+// also a folder in it that a sync keeps and found another than the one
+// indexed (LocalBuild.HeldFolders), such as a drive mounted inside the
+// library that is not connected. The refusal names that folder, and the
+// rest of the library takes writes as before. kb's writes ask it where
+// they resolve the path they write at.
+func (r *Registry) HeldWhyAt(id, rel string) string {
+	if why := r.HeldWhy(id); why != "" {
+		return why
+	}
+	var held []index.HeldFolder
+	var root string
+	if id == PrimaryID {
+		held, root = PrimaryHeld(), r.o.KBRoot
+	} else {
+		d := r.AddedDef(id)
+		if d == nil || d.Build == nil || d.SourceRoot == nil || d.CopyOf != nil || d.Bucket != nil {
+			return ""
+		}
+		held, root = d.Build.HeldFolders, abs(*d.SourceRoot)
+	}
+	rel = strings.Trim(path.Clean("/"+filepath.ToSlash(rel)), "/")
+	for _, h := range held {
+		if h.Other && (rel == h.Rel || strings.HasPrefix(rel, h.Rel+"/")) {
+			return r.notIndexed(filepath.Join(root, filepath.FromSlash(h.Rel)), id == PrimaryID)
+		}
+	}
+	return ""
+}
+
+// heldPaths are the full paths of the folders held, below root.
+func heldPaths(root string, held []index.HeldFolder) []string {
+	var out []string
+	for _, h := range held {
+		out = append(out, filepath.Join(root, filepath.FromSlash(h.Rel)))
+	}
+	return out
 }

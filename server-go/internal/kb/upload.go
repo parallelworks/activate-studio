@@ -114,6 +114,9 @@ func (f *Files) uploadDir(rel string) (abs, cleaned string, err error) {
 	if abs, err = f.abs(cleaned); err != nil {
 		return "", "", err
 	}
+	if err := heldAt(f.libID(), cleaned); err != nil {
+		return "", "", err
+	}
 	for _, part := range strings.Split(cleaned, "/") {
 		if ExcludeDirs[part] || strings.HasPrefix(part, ".") {
 			return "", "", Error(400, "cannot upload into %s", part)
@@ -179,6 +182,9 @@ func (f *Files) upload(r *http.Request, dir string, noReplace bool) (saved []str
 		n++
 		rel, err := SanitizeRelPath(name)
 		if err != nil {
+			return saved, cleaned, err
+		}
+		if err := heldAt(f.libID(), path.Join(cleaned, rel)); err != nil {
 			return saved, cleaned, err
 		}
 		dest := filepath.Join(abs, rel)

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, CopyButton, Loader, Meter, RelativeTime, TagList, formatBytes } from '@parallelworks/ui'
-import { api, currentLibrary, onLibraryChange, type EntryDetails } from '../api'
+import { api, currentLibrary, onLibraryChange, type EntryDetails, type PublicLibrary } from '../api'
 import { type MachineRef, shortMachine } from '../machines'
 import { MachineLabel } from './MachineLabel'
 import { useAppConfig } from '../config'
@@ -254,13 +254,23 @@ function ReadOnlyHint({ id }: { id: string }) {
   return hint ? <div className="details-muted" data-testid="details-read-only-hint">{hint}</div> : null
 }
 
+/** What Details says after a library's kind: its folder not found, as the
+ *  details say it now (the app's config may be older), or found empty and
+ *  held by a sync (the config's heldWhy), else what the viewer may do. */
+export function detailsAccess(library: { writable: boolean; missing?: string }, listed: Pick<PublicLibrary, 'heldWhy'> | undefined): string {
+  if (library.missing) return ', folder not found'
+  if (library.writable) return ', read and write'
+  return listed?.heldWhy ? ', folder empty' : ', read only'
+}
+
 /** The library's name, what it is and what the viewer may do in it; where
  *  its folder on this computer is not there any more, that, as the details
  *  say it now (the app's config may be older). */
 function AccessLine({ library }: { library: EntryDetails['library'] }) {
+  const listed = useAppConfig().libraries?.find(l => l.id === library.id)
   return (
     <>
-      <div><LibraryName library={library} /> <span className="details-muted">· <LibraryKind library={library} />{library.missing ? ', folder not found' : library.writable ? ', read and write' : ', read only'}</span></div>
+      <div><LibraryName library={library} /> <span className="details-muted">· <LibraryKind library={library} />{detailsAccess(library, listed)}</span></div>
       {library.missing
         ? <div className="details-muted" data-testid="details-missing">{missingFolderText(library.missing)}</div>
         : <ReadOnlyHint id={library.id} />}

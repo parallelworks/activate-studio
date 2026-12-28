@@ -1284,7 +1284,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) {
 			lb.State, lb.Error, lb.BuiltAt, lb.Files, lb.Dirs = "ready", nil, &c.builtAt, &c.files, &c.dirs
 			// Built of the folder as it is: an empty one makes an empty index.
-			lb.FolderEmpty, lb.FolderOther = false, false
+			lb.FolderEmpty, lb.FolderOther, lb.HeldFolders = false, false, nil
 		})
 		b.remapAfterMeaning(id, s, 5*time.Second)
 		b.extChanged(id)
@@ -1542,10 +1542,19 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 	// says so till a sync finds files again (with nothing indexed again
 	// that did not change) or Rebuild empties it. A folder its owner
 	// emptied is synced as any. A write the Studio made itself (rg) is
-	// followed as it is.
+	// followed as it is, unless a folder it reads is empty and not the
+	// folder recorded (index.HeldOnFollow): a drive that went between the
+	// write and its follow, held as here, with no inode of it recorded.
 	hold := index.NoHold
+	var followHeld []index.HeldFolder
 	if rg == nil {
 		hold = index.HoldOf(sc, ct, d.IndexRoot)
+	} else {
+		hold, followHeld = index.HeldOnFollow(sc, ct, *d.SourceRoot, d.IndexRoot, b.skipDirs(id))
+		if hold != index.NoHold && !d.Build.FolderEmpty {
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.FolderEmpty, lb.FolderOther = true, true })
+			b.logLib(id, fmt.Sprintf("library %s: its folder %s is empty now, after a write; its index is kept as it was until it has files again or is rebuilt", b.libName(id), *d.SourceRoot))
+		}
 	}
 	empty, other := hold != index.NoHold, hold == index.HoldOther
 	if rg == nil && (empty != d.Build.FolderEmpty || other != d.Build.FolderOther) {
@@ -1557,6 +1566,33 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 	if empty {
 		return []string{}, nil
 	}
+	// The same rule for a folder in it, such as a drive mounted inside the
+	// library's folder: that folder is kept as the last pass indexed it,
+	// and the rest syncs as always.
+	if rg == nil {
+		held := index.HeldFolders(sc, ct, d.IndexRoot)
+		sc.Keep(held)
+		if !slices.Equal(held, d.Build.HeldFolders) {
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.HeldFolders = held })
+			for _, h := range held {
+				if !slices.ContainsFunc(d.Build.HeldFolders, func(w index.HeldFolder) bool { return w.Rel == h.Rel }) {
+					b.logLib(id, fmt.Sprintf("library %s: %s is empty now; its part of the index is kept as it was until it has files again or is rebuilt", b.libName(id), filepath.Join(*d.SourceRoot, h.Rel)))
+				}
+			}
+		}
+	} else if len(followHeld) > 0 {
+		sc.Keep(followHeld)
+		var add []index.HeldFolder
+		for _, h := range followHeld {
+			if !slices.ContainsFunc(d.Build.HeldFolders, func(w index.HeldFolder) bool { return w.Rel == h.Rel }) {
+				add = append(add, h)
+				b.logLib(id, fmt.Sprintf("library %s: %s is empty now, after a write; its part of the index is kept as it was until it has files again or is rebuilt", b.libName(id), filepath.Join(*d.SourceRoot, h.Rel)))
+			}
+		}
+		if len(add) > 0 {
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.HeldFolders = append(slices.Clone(lb.HeldFolders), add...) })
+		}
+	}
 	index.OpenIndex(d.IndexRoot, sc.Locked)
 	scan := stateOf(sc)
 	moved := func(rel string) bool { return saved != nil && ct.Moved(sc, rel) }
@@ -1564,9 +1600,10 @@ func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 	if saved != nil {
 		before = *saved
 	}
-	// A folder the Studio may not read now is kept as it was last indexed:
-	// not taken for removed, and not indexed again.
-	for _, rel := range sc.Denied {
+	// A folder the Studio may not read now, or one kept (Scan.Kept), is
+	// kept as it was last indexed: not taken for removed, and not indexed
+	// again.
+	for _, rel := range sc.Untouched() {
 		for _, k := range before.order {
 			if k == rel || rel == "" || strings.HasPrefix(k, rel+"/") {
 				scan.set(k, before.latest[k])

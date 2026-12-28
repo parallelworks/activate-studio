@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"io/fs"
 	"os"
@@ -163,6 +164,9 @@ var (
 	PrimaryIndexing = func() bool { return false }
 	PrimaryBuilt    = func() bool { return false }
 	PrimaryEmpty    = func() (empty, other bool) { return false, false }
+	// PrimaryHeld are the folders in the main folder its last sync kept
+	// as the last pass indexed them (index.Indexer.HeldFolders).
+	PrimaryHeld = func() []index.HeldFolder { return nil }
 )
 
 func expectsWords(l Library) bool { return !l.Primary && l.Depth != "" && l.Depth != "names" }

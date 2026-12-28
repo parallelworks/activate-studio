@@ -38,6 +38,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -167,6 +168,9 @@ type Indexer struct {
 	// folderOther, that the folder was another than the one indexed, so
 	// nothing is written in it.
 	folderEmpty, folderOther bool
+	// heldFolders are the folders below the main folder the last sync kept
+	// as the last pass indexed them (HeldFolders).
+	heldFolders []HeldFolder
 	// prunedAll is when a sync last pruned the whole caches.
 	prunedAll time.Time
 
@@ -1387,6 +1391,16 @@ func (ix *Indexer) FolderEmpty() (empty, other bool) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	return ix.folderEmpty, ix.folderOther
+}
+
+// HeldFolders are the folders below the main folder that the last sync
+// found with nothing at all in them where the index holds files, and kept
+// as the last pass indexed them (index.HeldFolders), until a sync finds
+// files there again or Update index uses the folder as it is.
+func (ix *Indexer) HeldFolders() []HeldFolder {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	return slices.Clone(ix.heldFolders)
 }
 
 // ---- the status every view reads ----

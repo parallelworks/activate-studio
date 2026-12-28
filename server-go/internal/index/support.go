@@ -40,6 +40,8 @@ type Scan struct {
 	Ctime map[string]int64
 	// Ino is each folder's inode, 0 where the platform has none (Ctimes).
 	Ino map[string]uint64
+	// Mounts is each folder's Mount, its device against its parent's.
+	Mounts map[string]Mount
 	// Files is how many files each folder holds directly.
 	Files map[string]int
 	// Held is how many of those are not a file manager's own
@@ -49,6 +51,9 @@ type Scan struct {
 	// Denied are the folders that could not be listed for want of
 	// permission.
 	Denied []string
+	// Kept are the folders a sync keeps as the last pass indexed them
+	// (Keep), taken out of the rest.
+	Kept   []string
 	Locked []Locked
 }
 
@@ -105,6 +110,7 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 		latest float64
 		ctime  int64
 		ino    uint64
+		mount  Mount
 		files  int
 		held   int
 		locked *Locked
@@ -127,8 +133,8 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 			}
 		}()
 	}
-	var visit func(abs, rel string) *folder
-	visit = func(abs, rel string) *folder {
+	var visit func(abs, rel string, parent uint64, parentOK bool) *folder
+	visit = func(abs, rel string, parent uint64, parentOK bool) *folder {
 		if ctx.Err() != nil {
 			return &folder{rel: rel}
 		}
@@ -143,9 +149,17 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 			return f
 		}
 		f.listed = true
+		f.mount = MountNotKnown
+		var dev uint64
+		devOK := false
 		if st, err := os.Stat(abs); err == nil {
 			f.latest, f.ctime, f.ino = msOf(st), ctimeMs(st), inodeOf(abs, st)
 			f.locked = lockedEntry(abs, rel, st.Mode(), entries, passOver)
+			dev, devOK = deviceOf(abs, st)
+			f.mount = mountFrom(dev, devOK, parent, parentOK)
+			if testMount(abs, st) {
+				f.mount = AMount
+			}
 		}
 		var dirs, files []string
 		for _, e := range entries {
@@ -189,7 +203,7 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 			if rel != "" {
 				r = rel + "/" + d
 			}
-			slots.run(&wg, func() { f.kids[i] = visit(filepath.Join(abs, d), r) })
+			slots.run(&wg, func() { f.kids[i] = visit(filepath.Join(abs, d), r, dev, devOK) })
 		}
 		wg.Wait()
 		for p := range parts {
@@ -197,7 +211,7 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 		}
 		return f
 	}
-	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Files: map[string]int{}, Denied: []string{}}
+	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Mounts: map[string]Mount{}, Files: map[string]int{}, Denied: []string{}}
 	if !alone {
 		s.Held = map[string]int{}
 	}
@@ -215,6 +229,7 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 		s.Latest[f.rel] = int64(f.latest)
 		s.Ctime[f.rel] = f.ctime
 		s.Ino[f.rel] = f.ino
+		s.Mounts[f.rel] = f.mount
 		s.Files[f.rel] = f.files
 		if s.Held != nil {
 			s.Held[f.rel] = f.held
@@ -224,7 +239,8 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 			add(k)
 		}
 	}
-	add(visit(root, ""))
+	pdev, pok := parentDevice(root)
+	add(visit(root, "", pdev, pok))
 	close(stop)
 	if progress != nil {
 		progress(int(read.Load()))

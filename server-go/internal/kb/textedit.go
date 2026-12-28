@@ -190,6 +190,11 @@ func (m *Module) saveText(w http.ResponseWriter, r *http.Request) error {
 	if err := checkText(path.Base(rel), b); err != nil {
 		return err
 	}
+	if lib.Site == "" && lib.SourceRoot != "" {
+		if err := heldAt(lib.ID, rel); err != nil {
+			return err
+		}
+	}
 	switch {
 	case lib.WrittenThrough() && base == NoBase:
 		err = TextOf(lib).CreateText(r, lib, rel, b)

@@ -65,6 +65,10 @@ type Library struct {
 	// person chose to write in, on a Studio nobody signs in to: written
 	// through LocalFiles, never through the main library's Files.
 	Local bool
+	// Held: its folder is held by a sync (LocalHooks.Held), and ReadOnlyWhy
+	// is the hold's sentence, which a refusal gives alone: the library is
+	// not read only, its folder is empty or not there.
+	Held bool
 }
 
 // Elsewhere: the library's files are not on this host, so they are
