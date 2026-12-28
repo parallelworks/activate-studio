@@ -725,41 +725,81 @@ the old index aside, that tree can be the other folder's; its mark names
 the other folder, so it does not count. No mark at all is an index from
 before the mark, which `ReconcileFolder` takes as this folder's.
 
-*A folder in it empty:* the same rule holds for each folder below the top,
-such as a drive mounted inside a library (`index.HeldFolders`). A folder
-with nothing at all in it or below it, recorded by the last pass, whose
-inode changed or is not known, and whose part of the index holds files, is
-kept: the sync takes it out of its scan (`Scan.Keep`, outermost folders
-only) and treats it as it treats a folder it cannot list
-(`Scan.Untouched`). Nothing in it is indexed again or removed, nothing is
-merged over it, and its sync state and inodes stay as recorded, while the
-rest of the library syncs and records its state as always. Only a folder
-that is empty now with its inode changed has its index read, so a sync with
-none pays a walk over the scan. A folder new since the last pass, or one
-emptied in place, is followed. The folders kept are `build.heldFolders`
-(`Indexer.HeldFolders` for the main library), and the card stays Ready with
-one line naming the first and how many more. A write at a path in one kept
-as another folder refuses with the sentence above, naming that folder
-(`Registry.HeldWhyAt`), asked where a write's path is resolved: an upload's
-folder and each file in it, a move's or copy's folder, a text saved, every
-write in a library of a folder on this computer (`kb.localFiles.abs`), the
-assistant's writes in the main library, and what transfers land
-(`LibraryLoc.Lands`). Rebuild (Update index) uses the folder as it is.
+*A folder in it empty:* below the top, a folder is held only where it was
+a mount, such as a drive mounted inside a library (`index.HeldFolders`).
+A folder with nothing at all in it or below it, recorded by the last pass,
+and whose part of the index holds files, goes by one rule
+(`Ctimes.heldBelow`). With the inode the last pass recorded it is the
+folder its owner emptied, and a folder new since the last pass is new:
+both are followed. Otherwise the mount the last pass recorded decides. A
+folder that was no mount was moved aside or deleted and made again
+(`mv results results-old && mkdir results`, or `rm -rf results && mkdir
+results`), and is followed, so search has its files only under their new
+name and writes go on. A folder deleted and made again whose inode the
+file system hands on (ext4 and tmpfs can, APFS does not) counts as the
+same folder, and is followed too. A folder that was a
+mount is held as another folder where both inodes are known. One whose
+mount was not recorded, or whose inode is not known, is held, but writes
+go on.
+
+A mount is a folder whose device is another than its parent folder's in
+the same scan (`Scan.Mounts`): two devices of one scan, never one device
+over time, so the reason the top folder's rule gives for not using the
+device (a restart or a network file system can change it) does not apply.
+A bind of a folder on the same disk is therefore not seen as a mount below
+the top, and is followed when it goes. On Windows the scan reads no device
+and every folder is no mount, so folders there are followed. The top
+folder's rule (`HoldOf`) is unchanged and uses no mount.
+
+Each pass records the mounts beside the inodes, in the inodes' file
+(`sweep-state-ino.json`, or a library's), as keys no path has (a folder
+name has no NUL): `<folder>\u0000mount` for a mount, `<folder>\u0000unknown`
+for a folder whose mount is not known (a parent the scan could not read),
+and `\u0000mounts`, the mark that the record is there. An older Studio
+reads them as inodes of no folder, and drops them and the mark at its next
+write; with no mark every folder's mount is not known, as at the first
+sync after the record began, and such a folder is held with writes going
+on till a pass records it. A folder kept, or one the scan could not list,
+keeps the mount recorded, as its inode does (`Scan.Untouched`). The file
+is one of the sync state files already, so nothing else changes for
+`posixaccess.OwnNames`, the seal and the moves of the state.
+
+A folder held is taken out of the scan (`Scan.Keep`, outermost folders
+only) and treated as a folder the sync cannot list (`Scan.Untouched`).
+Nothing in it is indexed again or removed, nothing is merged over it, and
+its sync state, inodes and mount stay as recorded, while the rest of the
+library syncs and records its state as always. Only a folder that is
+empty now, with its inode changed and not recorded as no mount, has its
+index read, so a sync with none pays a walk over the scan. The folders
+kept are `build.heldFolders` (`Indexer.HeldFolders` for the main
+library), and the card stays Ready with one line naming the first and how
+many more. A write at a path in one kept as another folder refuses with
+the sentence above, naming that folder (`Registry.HeldWhyAt`), asked where
+a write's path is resolved: an upload's folder and each file in it, a
+move's or copy's folder, a text saved, every write in a library of a
+folder on this computer (`kb.localFiles.abs`), the assistant's writes in
+the main library, and what transfers land (`LibraryLoc.Lands`). Rebuild
+(Update index) uses the folder as it is.
 
 *A write's own sync:* a write is followed a few seconds after its answer
 (`syncIn` with a region, or for the main library an index job of the top
 folder the write is in, or of the files at its top, which can wait behind
-another job). A drive that goes in that time is held by the same rule
-(`index.HeldOnFollow`, `Indexer.holdOnFollow`): the library's own folder
-is read at each follow, and a folder the follow reads that is empty now,
-with an inode known and not the one recorded, and whose part of the index
-holds files, is held as the timed sync holds it. The follow then indexes
-nothing in it, removes nothing of it and records no inode for it, so the
-next sync holds it too; the main library's job does nothing then and the
-timed sync indexes the rest of that top folder. A folder whose inode is
-not known is followed. An inode the file system gives again to a folder
-deleted and made again counts as the same folder, for the follow as for
-the timed sync, so such a folder emptied is followed.
+another job). A drive that goes in that time is held by the same rules:
+the library's own folder is read at each follow and held by `HoldOf`'s
+rule, and a folder the follow reads that is empty now goes by
+`Ctimes.heldBelow` (`index.HeldOnFollow`, `Indexer.holdOnFollow`, which
+goes through `HeldFolders`). The follow then indexes nothing in it,
+removes nothing of it and records no inode for it, so the next sync holds
+it too; the main library's job does nothing then and the timed sync
+indexes the rest of that top folder. A Rename then New folder of the same
+name within the follow's wait is followed, as the folder was no mount.
+
+*After a restart:* a folder library's held folders are part of its build
+record and stay across a restart. The main library's are kept in memory
+and found again by its first sync, which runs at start but scans the
+whole folder first; until then a write into such a folder is taken, lands
+beside the mount, and its follow replaces that folder's part of the
+index.
 
 Where people sign in, only an administrator rebuilds an index, so the
 sentence and the card end "or ask an administrator to rebuild its index to

@@ -28,6 +28,7 @@ func TestAWriteFollowedAfterItsDriveWentIsHeld(t *testing.T) {
 	put(t, filepath.Join(src, "a.md"), "alpha notes\n")
 	put(t, filepath.Join(nas, "b.md"), "beta notes on the okapi\n")
 	put(t, filepath.Join(nas, "deep", "c.md"), "gamma notes on the tapir\n")
+	asMounts(t, nas)
 	id := f.addLocal(src, true)
 	if _, err := f.s.builds.sync(id); err != nil {
 		t.Fatal(err)
@@ -121,6 +122,7 @@ func TestAWriteFollowedAfterTheMainDriveWentIsHeld(t *testing.T) {
 	put(t, filepath.Join(f.kb, "projects", "gear.md"), "the gear ratio is odd\n")
 	put(t, filepath.Join(nas, "n.md"), "notes on the narwhal\n")
 	put(t, filepath.Join(nas, "deep", "d.md"), "notes on the dugong\n")
+	asMounts(t, nas)
 	if code, b := f.call("POST", "/api/index/build", map[string]any{}); code != 200 {
 		t.Fatalf("index main: %d %v", code, b)
 	}

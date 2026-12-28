@@ -137,14 +137,14 @@ type HeldFolder struct {
 	Other bool   `json:"other,omitempty"`
 }
 
-// HeldFolders are the folders below the top of the scan sc that HoldOf's
-// rule keeps, outermost first: nothing at all in it or below it, a folder
-// the last pass recorded (ct), and an index under tree that holds files
-// there. The inode decides as for the top folder. A folder the last pass
-// did not record is new, and an index that holds no file there was
-// emptied by a sync, so neither is kept. Only a folder that is empty now
-// and whose inode changed, or is not known, has its index read, so a sync
-// with none pays only a walk over the scan.
+// HeldFolders are the folders below the top of the scan sc that a sync
+// keeps, outermost first: nothing at all in it or below it, an index under
+// tree that holds files there, and heldBelow's rule, by which only a
+// folder the last pass (ct) recorded as a mount is another folder. A
+// folder the last pass did not record is new, and an index that holds no
+// file there was emptied by a sync, so neither is kept. Only a folder that
+// is empty now and that heldBelow keeps has its index read, so a sync with
+// none pays only a walk over the scan.
 func HeldFolders(sc Scan, ct Ctimes, tree string) []HeldFolder {
 	if sc.Held == nil || len(sc.Order) == 0 || ct.inos == nil {
 		return nil
@@ -186,15 +186,11 @@ func HeldFolders(sc Scan, ct Ctimes, tree string) []HeldFolder {
 		if slices.ContainsFunc(out, func(h HeldFolder) bool { return strings.HasPrefix(rel, h.Rel+"/") }) {
 			continue
 		}
-		was, recorded := ct.inos[rel]
-		now := sc.Ino[rel]
-		if !recorded || (was != 0 && was == now) {
+		held, other := ct.heldBelow(sc, rel)
+		if !held || !IndexHolds(filepath.Join(tree, filepath.FromSlash(rel))) {
 			continue
 		}
-		if !IndexHolds(filepath.Join(tree, filepath.FromSlash(rel))) {
-			continue
-		}
-		out = append(out, HeldFolder{Rel: rel, Other: was != 0 && now != 0})
+		out = append(out, HeldFolder{Rel: rel, Other: other})
 	}
 	return out
 }
@@ -218,6 +214,7 @@ func (sc *Scan) Keep(held []HeldFolder) {
 		delete(sc.Latest, rel)
 		delete(sc.Ctime, rel)
 		delete(sc.Ino, rel)
+		delete(sc.Mounts, rel)
 		delete(sc.Files, rel)
 		delete(sc.Held, rel)
 	}
@@ -240,17 +237,14 @@ func (sc Scan) Untouched() []string {
 // a write (a write's own sync). Such a sync reads again only the folders
 // the write touched (sc) and takes the rest from the last pass's record
 // (ct), so the top folder of the library at root is read here at each
-// follow. The top folder, or a folder in sc, whose inode is known and not
-// the one recorded, with nothing at all in it now, read whole, and whose
-// part of the index under tree holds files, is held: the top folder as
-// HoldOther, the others as HeldFolders, outermost first. That is a drive
-// that went between the write and its follow: the follow keeps its part of
-// the index as the timed sync does and records no inode for it, so the
-// next sync holds it too. A folder whose inode is not known is followed;
-// the timed sync keeps such a folder as HoldUnknown. An inode the file
-// system gives again to a folder deleted and made again (rm -rf, then
-// mkdir) counts as the same folder, here as for the timed sync: such a
-// folder emptied is followed and its part of the index emptied.
+// follow: with nothing at all in it now, read whole, an inode known and
+// not the one recorded, and an index under tree that holds files, it is
+// HoldOther. A folder in sc that heldBelow keeps, with nothing at all in
+// it now, read whole, and whose part of the index holds files, is held as
+// HeldFolders holds it, outermost first. That is a drive that went between
+// the write and its follow: the follow keeps its part of the index as the
+// timed sync does and records no inode for it, so the next sync holds it
+// too.
 func HeldOnFollow(sc Scan, ct Ctimes, root, tree string, skip []string) (Hold, []HeldFolder) {
 	if ct.inos == nil {
 		return NoHold, nil
@@ -268,14 +262,11 @@ func HeldOnFollow(sc Scan, ct Ctimes, root, tree string, skip []string) (Hold, [
 		if rel == "" || slices.ContainsFunc(held, func(h HeldFolder) bool { return strings.HasPrefix(rel, h.Rel+"/") }) {
 			continue
 		}
-		was, now := ct.inos[rel], sc.Ino[rel]
-		if was == 0 || now == 0 || was == now {
+		keep, other := ct.heldBelow(sc, rel)
+		if !keep || !EmptyNow(ScanLatest(filepath.Join(root, filepath.FromSlash(rel)), skip)) || !IndexHolds(filepath.Join(tree, filepath.FromSlash(rel))) {
 			continue
 		}
-		if !EmptyNow(ScanLatest(filepath.Join(root, filepath.FromSlash(rel)), skip)) || !IndexHolds(filepath.Join(tree, filepath.FromSlash(rel))) {
-			continue
-		}
-		held = append(held, HeldFolder{Rel: rel, Other: true})
+		held = append(held, HeldFolder{Rel: rel, Other: other})
 	}
 	return NoHold, held
 }
@@ -289,7 +280,7 @@ func (sc Scan) under(top string) Scan {
 		}
 		return top + "/" + k
 	}
-	out := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Files: map[string]int{}}
+	out := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Mounts: map[string]Mount{}, Files: map[string]int{}}
 	if sc.Held != nil {
 		out.Held = map[string]int{}
 	}
@@ -297,6 +288,7 @@ func (sc Scan) under(top string) Scan {
 		n := key(k)
 		out.Order = append(out.Order, n)
 		out.Latest[n], out.Ctime[n], out.Ino[n], out.Files[n] = sc.Latest[k], sc.Ctime[k], sc.Ino[k], sc.Files[k]
+		out.Mounts[n] = sc.MountOf(k)
 		if sc.Held != nil {
 			out.Held[n] = sc.Held[k]
 		}

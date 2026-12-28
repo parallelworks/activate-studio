@@ -124,12 +124,12 @@ func (b *builds) scanRegion(id, root string, before syncState, ct index.Ctimes, 
 	slices.Sort(shallow)
 	shallow = slices.Compact(shallow)
 
-	sc := index.Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Files: map[string]int{}, Denied: []string{}}
-	set := func(k string, latest, ctime int64, ino uint64, files int) {
+	sc := index.Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Mounts: map[string]index.Mount{}, Files: map[string]int{}, Denied: []string{}}
+	set := func(k string, latest, ctime int64, ino uint64, mount index.Mount, files int) {
 		if _, had := sc.Latest[k]; !had {
 			sc.Order = append(sc.Order, k)
 		}
-		sc.Latest[k], sc.Ctime[k], sc.Ino[k], sc.Files[k] = latest, ctime, ino, files
+		sc.Latest[k], sc.Ctime[k], sc.Ino[k], sc.Mounts[k], sc.Files[k] = latest, ctime, ino, mount, files
 	}
 	inDeep := func(k string) bool { return slices.ContainsFunc(deep, func(d string) bool { return under(k, d) }) }
 	for _, k := range before.order {
@@ -137,7 +137,7 @@ func (b *builds) scanRegion(id, root string, before syncState, ct index.Ctimes, 
 			continue
 		}
 		c, ino := ct.Of(k)
-		set(k, before.latest[k], c, ino, 0)
+		set(k, before.latest[k], c, ino, ct.MountOf(k), 0)
 	}
 	join := func(rel, k string) string {
 		switch {
@@ -150,7 +150,7 @@ func (b *builds) scanRegion(id, root string, before syncState, ct index.Ctimes, 
 	}
 	take := func(rel string, part index.Scan) {
 		for _, k := range part.Order {
-			set(join(rel, k), part.Latest[k], part.Ctime[k], part.Ino[k], part.Files[k])
+			set(join(rel, k), part.Latest[k], part.Ctime[k], part.Ino[k], part.MountOf(k), part.Files[k])
 		}
 		for _, k := range part.Denied {
 			sc.Denied = append(sc.Denied, join(rel, k))

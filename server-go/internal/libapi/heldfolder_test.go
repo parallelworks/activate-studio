@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 )
@@ -31,6 +32,17 @@ func emptiedOut(t *testing.T, src, away string) (back func()) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// asMounts has the scans of a test read each folder in dirs as a drive
+// mounted there (index.SetTestDevices); a folder made later in its place
+// is not one.
+func asMounts(t *testing.T, dirs ...string) {
+	t.Helper()
+	if err := index.SetTestDevices(dirs...); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { index.SetTestDevices() })
 }
 
 func heldOn(l map[string]any) []string {
@@ -57,6 +69,7 @@ func TestADriveInsideALibraryIsKept(t *testing.T) {
 	put(t, filepath.Join(src, "a.md"), "alpha notes\n")
 	put(t, filepath.Join(nas, "b.md"), "beta notes on the okapi\n")
 	put(t, filepath.Join(nas, "deep", "c.md"), "gamma notes on the tapir\n")
+	asMounts(t, nas)
 	id := f.addLocal(src, true)
 	tree := f.library(id)["indexRoot"].(string)
 	deepDB := filepath.Join(tree, "nas", "deep", "db.db")
@@ -135,6 +148,7 @@ func TestADriveInsideTheMainLibraryIsKept(t *testing.T) {
 	nas := filepath.Join(f.kb, "nas")
 	put(t, filepath.Join(f.kb, "projects", "gear.md"), "the gear ratio is odd\n")
 	put(t, filepath.Join(nas, "n.md"), "notes on the narwhal\n")
+	asMounts(t, nas)
 	if code, b := f.call("POST", "/api/index/build", map[string]any{}); code != 200 {
 		t.Fatalf("index main: %d %v", code, b)
 	}
