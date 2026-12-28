@@ -259,6 +259,56 @@ func (p place) mkdirs(dir string) error {
 	return mkdirsIn(p.r, p.lib, dir)
 }
 
+// mkdirsUndo is mkdirs, and answers how to take away again the folders it
+// made, deepest first, each only while it is empty: a move or a copy that
+// puts nothing there leaves no folder it made, nor any above it. A folder
+// that was there before stays, empty or not.
+func (p place) mkdirsUndo(dir string) (func(), error) {
+	none := func() {}
+	if err := p.onMain(); err != nil {
+		return none, err
+	}
+	if dir == "" || (p.space && p.lib.Bucket) {
+		return none, nil
+	}
+	parts := strings.Split(dir, "/")
+	first := len(parts)
+	for i := range parts {
+		if !p.folderAt(strings.Join(parts[:i+1], "/")) {
+			first = i
+			break
+		}
+	}
+	if err := p.mkdirs(dir); err != nil {
+		return none, err
+	}
+	return func() {
+		for i := len(parts) - 1; i >= first; i-- {
+			if !p.removeEmpty(strings.Join(parts[:i+1], "/")) {
+				return
+			}
+		}
+	}, nil
+}
+
+// removeEmpty takes away the folder rel while nothing is in it, and says
+// whether it did.
+func (p place) removeEmpty(rel string) bool {
+	if p.space {
+		fs := kb.FilesOf(p.lib)
+		if entries, err := fs.List(p.r, p.lib, rel); err != nil || len(entries) > 0 {
+			return false
+		}
+		_, skipped, err := fs.Delete(p.r, p.lib, []string{rel})
+		return err == nil && len(skipped) == 0
+	}
+	abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
+	if err != nil {
+		return false
+	}
+	return reach.Change(p.m.A.Cfg.KBRoot, abs, func(q string) error { return os.Remove(q) }) == nil
+}
+
 // mkdirsIn makes dir and the folders above it in lib, through the
 // library's own store (kb.FilesOf: a space, a folder library built here,
 // one on another system). A bucket's folders are the start of its objects'

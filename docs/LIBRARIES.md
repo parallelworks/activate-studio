@@ -599,14 +599,21 @@ in its question, since the files go from the disk. A read-only one says,
 in the switcher and in Details, why it is read only or that its card can
 make it Read and write.
 
-*In another tab or window:* a change made in one (Access, a library added
-or removed) shows in the others as each comes back to the front. On
-`visibilitychange` to visible, or `focus` after `blur`, the page reads
-`/api/config` once; where its `libraries` differ from what the page shows,
-it reads the configuration again and sends `studio:libraries-changed`, as
-after a change made there (`followLibrariesOnReturn` in
-`web/src/libraryWatch.ts`). Nothing is read while the page is away, and
-nothing is polled.
+*Changes made outside the page:* a folder that goes away or comes back,
+and a change made in another tab or window (Access, a library added or
+removed), show without a click (`followLibraries` in
+`web/src/libraryWatch.ts`). The page reads the listing
+(`GET /api/libraries`) every minute while it shows, the one reading the
+Status panel's own is part of while that panel is open (`live.ts`), and
+none while it is hidden; and it reads `/api/config` once as it comes back
+to the front (`visibilitychange` to visible, or `focus` after `blur`).
+Each list read is compared with the configuration's `libraries`, every
+field of every library but the listing's `build` (its counts and times),
+`indexRoot`, `sourceRoot` and `readThrough`, and the configuration's
+`fullDownload` and `fullExport`. Only where they differ does the page read
+its configuration again and send `studio:libraries-changed`, as after a
+change made there; a difference that stays is told once. A 409 that starts
+"Its folder is not there now" (Rebuild, Access) does the same.
 
 *Transfers:* a transfer copies into such a library, and moves out of it,
 only where `writable` holds. One left Read only, one that can only be

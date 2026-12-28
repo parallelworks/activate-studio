@@ -168,10 +168,14 @@ func (m *Module) moveInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 	} else if sk := noneThere(p, paths); sk != nil {
 		skipped = sk
 	} else {
-		if err := p.mkdirs(dest); err != nil {
+		undo, err := p.mkdirsUndo(dest)
+		if err != nil {
 			return nil, err
 		}
 		mv, sk, err := fs.Move(r, p.lib, paths, dest)
+		if err != nil || len(mv) == 0 {
+			undo()
+		}
 		if err != nil {
 			return &Outcome{Result: "Could not move: " + err.Error(), Summary: "error", Failed: true}, nil
 		}
@@ -239,8 +243,11 @@ func (m *Module) copyInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 		skipped := noneThere(p, in)
 		var err error
 		if skipped == nil {
-			if err = p.mkdirs(dest); err == nil {
-				copied, skipped, err = c.Copy(r, p.lib, in, dest)
+			var undo func()
+			if undo, err = p.mkdirsUndo(dest); err == nil {
+				if copied, skipped, err = c.Copy(r, p.lib, in, dest); len(copied) == 0 {
+					undo()
+				}
 			}
 		}
 		for _, cp := range copied {
