@@ -4425,6 +4425,9 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .terminal-body { position: relative; flex: 1; min-height: 0; }
 .terminal-host { position: absolute; inset: 0; padding: 6px; touch-action: pan-y; }
 .terminal-host .xterm { height: 100%; }
+/* xterm's own sheet makes the viewport black, and the rows rarely fill the
+   height: what the rows leave shows the host's background, the terminal's. */
+.terminal-host .xterm .xterm-viewport { background-color: transparent; }
 .terminal-cover {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 10px; text-align: center; padding: 20px; color: var(--pw-muted);

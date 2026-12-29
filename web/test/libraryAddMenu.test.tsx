@@ -1,6 +1,6 @@
 import userEvent from '@testing-library/user-event'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, configure, fireEvent, getConfig, render, screen, waitFor, within } from '@testing-library/react'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Uploads are queued through the transfers module; here they are only
 // recorded, so a test can say what was sent where.
@@ -91,6 +91,14 @@ async function openMenu() {
 
 beforeEach(() => { uploads.length = 0 })
 afterEach(() => vi.unstubAllGlobals())
+// The whole Library page renders here, and a dialog opens only once the
+// menu it was chosen from has closed. Under a full run's load the waits
+// outlasted the default second and a test its five: they wait for the same
+// things, with room.
+vi.setConfig({ testTimeout: 30_000 })
+const before = getConfig().asyncUtilTimeout
+beforeAll(() => { configure({ asyncUtilTimeout: 10_000 }) })
+afterAll(() => { configure({ asyncUtilTimeout: before }) })
 
 describe('who may add libraries', () => {
   it('anyone on a Studio with sign-in off; with sign-in on, a signed-in viewer with pw ssh or the workflow', () => {
@@ -157,12 +165,16 @@ describe('the Library\'s + Add menu', () => {
     fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: /Add a library/ }))
     let dialog = await screen.findByRole('dialog', { name: 'Add a library' })
     await within(dialog).findByTestId('add-library-computer')
+    // Escape goes where focus is: until the dialog has it, the menu it was
+    // chosen from may still hold it and take the key.
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
     await u.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add a library' })).toBeNull())
     fireEvent.click(within(await openMenu()).getByRole('menuitem', { name: /Add a library/ }))
     dialog = await screen.findByRole('dialog', { name: 'Add a library' })
     await within(dialog).findByTestId('add-library-computer')
     // A choice made in it: Escape no longer closes it; Close does.
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
     await u.click(within(dialog).getByRole('button', { name: 'Connect an existing index' }))
     await u.keyboard('{Escape}')
     await act(async () => { await new Promise(r => setTimeout(r, 50)) })

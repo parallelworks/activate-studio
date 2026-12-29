@@ -12,6 +12,9 @@ import type { TerminalConnection } from './connection'
  *   0x05 error   a sentence            server -> page (a shell that could
  *                                        not start after the socket opened,
  *                                        as on a workspace started first)
+ *   0x06 notice  bytes no key made     page -> server (mode 2031's report;
+ *                                        dropped where the shell itself is
+ *                                        in front on this computer)
  *
  * This adapter is what the Foundation's terminal view (#859) would call a
  * connection. A different host can swap it for an ssh channel without
@@ -44,6 +47,7 @@ const INPUT = 0x02
 const OUTPUT = 0x03
 const EXIT = 0x04
 const ERROR = 0x05
+const NOTICE = 0x06
 
 /** The target's query words, as the server reads them. */
 export function targetQuery(t: TerminalTarget): URLSearchParams {
@@ -197,6 +201,9 @@ export function openTerminal(target: TerminalTarget, cols: number, rows: number)
     get reason() { return reason },
     write(data) {
       send(frame(INPUT, typeof data === 'string' ? encoder.encode(data) : data))
+    },
+    notify(data) {
+      send(frame(NOTICE, encoder.encode(data)))
     },
     resize(c, r) {
       send(frame(RESIZE, encoder.encode(JSON.stringify({ cols: c, rows: r }))))

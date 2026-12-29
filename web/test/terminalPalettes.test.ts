@@ -67,3 +67,11 @@ describe('terminal palettes', () => {
     })
   }
 })
+
+// xterm's own sheet paints its viewport black, which shows where the rows do
+// not fill the height (up to a row at the foot of each pane); the host
+// behind it carries the terminal's background instead.
+it("lets the host's background show under the rows, not xterm's black", () => {
+  const css = readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8')
+  expect(css).toMatch(/\.terminal-host \.xterm \.xterm-viewport \{ background-color: transparent; \}/)
+})

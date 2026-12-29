@@ -5,6 +5,7 @@
 //
 //	0x01 resize  {"cols":N,"rows":N}
 //	0x02 input   the bytes typed
+//	0x06 notice  bytes no key made (mode 2031's light or dark report)
 //
 // and the server sends:
 //
@@ -64,6 +65,12 @@ const (
 	frameOutput byte = 0x03
 	frameExit   byte = 0x04
 	frameError  byte = 0x05
+	// frameNotice is a report a program asked for by setting a mode (2031,
+	// a switch between light and dark), not a key. A shell on this computer
+	// gets it only while another program is in front: one killed with the
+	// mode on leaves it on in the page, and its reports would be typed at
+	// the shell's prompt.
+	frameNotice byte = 0x06
 )
 
 const (
@@ -93,6 +100,14 @@ type ptyProc interface {
 	Wait() int
 	// Kill ends the program.
 	Kill()
+}
+
+// shellInFront is whether the program the PTY started is its foreground
+// process group, so no program it started is in front; false where the
+// PTY cannot say (Windows).
+func shellInFront(p ptyProc) bool {
+	f, ok := p.(interface{ ForegroundIsOwn() bool })
+	return ok && f.ForegroundIsOwn()
 }
 
 // Routes serves the terminal's routes.
@@ -557,6 +572,8 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	size := winsize{Cols: sizeOf(r, "cols", defaultCols, maxCols), Rows: sizeOf(r, "rows", defaultRows, maxRows)}
+	// A login shell on this computer, whose PTY says who is in front.
+	shellHere := t.local && t.piko == "" && !t.pikoThere
 	// open starts the shell, tied to the request: a page that goes away
 	// takes the shell with it.
 	open := func() (ptyProc, error) {
@@ -606,7 +623,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 				_, _ = ws.Write(append([]byte{frameError}, "The terminal could not start: "+err.Error()...))
 				return
 			}
-			s.serve(ws, in, ptmx)
+			s.serve(ws, in, ptmx, shellHere)
 		}
 	} else {
 		ptmx, err := open()
@@ -616,7 +633,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		handler = func(ws *websocket.Conn) {
 			in, _ := readFrames(ws)
-			s.serve(ws, in, ptmx)
+			s.serve(ws, in, ptmx, shellHere)
 		}
 	}
 	srv := websocket.Server{
@@ -676,7 +693,9 @@ func readFrames(ws *websocket.Conn) (in <-chan []byte, gone <-chan struct{}) {
 	return c, g
 }
 
-func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc) {
+// serve runs the socket over ptmx. shellHere is a login shell on this
+// computer, which a notice reaches only while another program is in front.
+func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shellHere bool) {
 	ws.PayloadType = websocket.BinaryFrame
 	var wmu sync.Mutex
 	sentExit := false
@@ -725,6 +744,10 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc) {
 			switch b[0] {
 			case frameInput:
 				if len(b) > 1 {
+					_, _ = ptmx.Write(b[1:])
+				}
+			case frameNotice:
+				if len(b) > 1 && !(shellHere && shellInFront(ptmx)) {
 					_, _ = ptmx.Write(b[1:])
 				}
 			case frameResize:
