@@ -54,6 +54,13 @@ export function SearchBox({ pages, files, contents, onPage, onFile, onContents }
   onContents: (q: string) => void
 }) {
   const id = useId()
+  // Closed with nothing picked, the focus goes back where it was. The dialog
+  // does that but for the terminal, whose input it takes for one out of sight.
+  const [from] = useState(() => document.activeElement as HTMLElement | null)
+  const dismissed = useRef(false)
+  useEffect(() => () => {
+    if (dismissed.current) setTimeout(() => { if (from?.isConnected && (!document.activeElement || document.activeElement === document.body)) from.focus({ preventScroll: true }) }, 0)
+  }, [from])
   const [text, setText] = useState('')
   const q = text.trim()
   const libs = useAppConfig().libraries ?? []
@@ -95,7 +102,7 @@ export function SearchBox({ pages, files, contents, onPage, onFile, onContents }
     else if (e.key === 'Enter') { e.preventDefault(); go(rows[at]) }
   }
   return (
-    <Modal open onClose={() => setSearchOpen(false)} size="lg" align="top" className="find-box" aria-label="Search">
+    <Modal open onClose={() => { dismissed.current = true; setSearchOpen(false) }} size="lg" align="top" className="find-box" aria-label="Search">
       <div className="find-box-field">
         <SearchIcon />
         <input autoFocus value={text} onChange={e => setText(e.target.value)} onKeyDown={onKey} type="text" enterKeyHint="go"

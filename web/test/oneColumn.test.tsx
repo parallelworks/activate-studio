@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -334,4 +336,40 @@ describe('Search over the page', () => {
     fireEvent.click(await screen.findByRole('option', { name: /lift.csv/ }))
     await waitFor(() => expect(location.hash).toBe('#open=file:reports/lift.csv'))
   })
+})
+
+describe('its styles', () => {
+  const css = readFileSync(resolve(__dirname, '../src/column.css'), 'utf8')
+  const styles = readFileSync(resolve(__dirname, '../src/styles.css'), 'utf8')
+
+  it('keep New chat and Search in view over the chats, but on a very low window', () => {
+    expect(css).toMatch(/^\.column-top \{ position: sticky; top: 0;[^}]*background: var\(--pw-nav-bg\)/m)
+    expect(css).toMatch(/@media \(max-height: 480px\) \{\s*\.column-top \{ position: static; \}/)
+  })
+
+  // The sidebar cuts Check for updates to Check where it is narrow.
+  it('have the whole words of an action in the menu at the foot', () => {
+    expect(styles).toMatch(/@container navfooter [^{]*\{ \.footer-long \{ display: none; \} \}/)
+    expect(css).toMatch(/^\.column-status \.footer-long \{ display: inline; \}/m)
+  })
+})
+
+it('gives the focus back to the terminal, whose input no dialog finds, when Search closes with nothing picked', async () => {
+  const input = document.createElement('textarea')
+  const terminal = document.createElement('div')
+  terminal.className = 'xterm'
+  terminal.append(input)
+  document.body.append(terminal)
+  try {
+    await show()
+    input.focus()
+    const search = within(column()).getByRole('button', { name: /^Search/ })
+    // A press takes the focus with it unless it is prevented.
+    if (fireEvent.mouseDown(search)) search.focus()
+    fireEvent.click(search)
+    const box = await screen.findByRole('combobox', { name: 'Search chats, files and pages' })
+    await waitFor(() => expect(document.activeElement).toBe(box))
+    fireEvent.keyDown(box, { key: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(input))
+  } finally { terminal.remove() }
 })

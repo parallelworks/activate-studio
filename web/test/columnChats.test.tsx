@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { useState } from 'react'
-import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
+import { type ComponentPropsWithRef, useState } from 'react'
+import { ChatProvider, type ChatAdapter, type ChatLinkProps } from '@parallelworks/ui/ai'
 import { UIProvider } from '@parallelworks/ui'
-import { StudioChatLayout } from '../src/components/ChatList'
+import { shortAge, StudioChatLayout } from '../src/components/ChatList'
 import { chatsSlot, setOneColumn, sharedChats } from '../src/oneColumn'
 import { refreshNotices, setFrontChat, useNoticesRead } from '../src/notices'
 
@@ -24,6 +24,9 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); setOneColumn(false); vi.unstubAllGlobals() })
 
+// As the chat page's own, which passes on what a tooltip gives its anchor.
+const Link = ({ target: _, onClick, ...rest }: ChatLinkProps & ComponentPropsWithRef<'a'>) => <a href="#" {...rest} onClick={e => { e.preventDefault(); onClick?.(e) }} />
+
 function Page({ onScreen }: { onScreen: boolean }) {
   useNoticesRead(true)
   const adapter = useState(() => ({
@@ -35,7 +38,7 @@ function Page({ onScreen }: { onScreen: boolean }) {
       <div data-testid="column" ref={chatsSlot.ref} />
       <div data-testid="page">
         <ChatProvider adapter={adapter} currentUser={{ id: 'u', username: 'alex' } as never} activeConversationId="a"
-          navigation={{ toConversation: picked, toNewChat: () => {} } as never} config={{ extraLinks: { manageProviders: '#view=settings:access' } }}>
+          navigation={{ toConversation: picked, toNewChat: () => {} } as never} config={{ LinkComponent: Link, extraLinks: { manageProviders: '#view=settings:access' } }}>
           <StudioChatLayout sidebarMode="inline" sidebarTop={() => <i>old top</i>} column={{ onScreen, onAttachments: () => {}, menu: [{ label: 'Select chats', onClick: () => {} }] }}><p>thread</p></StudioChatLayout>
         </ChatProvider>
       </div>
@@ -75,4 +78,23 @@ it('holds its order under the pointer there too', async () => {
   expect(order()).toEqual(['Chat A', 'Chat B'])
   await act(async () => { fireEvent.pointerOut(b); await new Promise(r => setTimeout(r, 30)) })
   await waitFor(() => expect(order()).toEqual(['Chat B', 'Chat A']))
+})
+
+// An older chat's date with its year left its title some ten letters.
+it('gives a chat its age in at most four letters, with the whole day read out and beside the row on focus', async () => {
+  const day = 86_400_000
+  const now = Date.parse('2026-06-30T12:00:00Z')
+  const at = (days: number) => new Date(now - days * day).toISOString()
+  expect([6, 7, 29, 30, 364, 365, 800].map(d => shortAge(at(d), now))).toEqual([null, '1w', '4w', '1mo', '12mo', '1y', '2y'])
+  rows[1].lastTurnAt = new Date(Date.now() - 400 * day).toISOString()
+  try {
+    render(<Page onScreen />)
+    const row = (await column().findByText('Chat B')).closest('[data-sidebar-row]') as HTMLElement
+    const end = within(row).getByTestId('chat-row-end')
+    const whole = new Date(rows[1].lastTurnAt).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })
+    expect(end.querySelector('[aria-hidden]')?.textContent).toBe('1y')
+    expect(end.querySelector('.sr-only')?.textContent).toBe(whole)
+    act(() => within(row).getByRole('link').focus())
+    await waitFor(() => expect(document.body.textContent).toContain(`Chat B${whole}`))
+  } finally { rows[1].lastTurnAt = ago(10) }
 })

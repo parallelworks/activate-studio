@@ -999,7 +999,7 @@ Subscriptions through ACTIVATE, models an organization shares, and the rest of e
 ### The sidebar
 
 - The pages are under **Knowledge** and **Run**. Click a group's name to fold it.
-- **Search**, or Ctrl+K (⌘K on a Mac), opens Search from anywhere.
+- **Search**, or Ctrl+K (⌘K on a Mac), opens Search from any page. While you type in the terminal those keys are the terminal's: Ctrl+K cuts to the end of the line, and ⌘K clears the screen. Search is then a click away in the sidebar.
 - The foot of the sidebar shows who you are signed in as, whether models can be reached, the library's file count and the last background sync. Click any of them for more.
 
 ### Notices
@@ -1077,7 +1077,8 @@ Puts the menu<!-- ai --> and your chats<!-- /ai --> in one sidebar, the same on 
 - The **⋯** button beside **Chats** has **Select chats**, **Attachments** and **Model access**, and **My chats** or **All chats** where chats are shared.<!-- /ai -->
 - The foot, with your name, or **Settings** where nobody signs in, opens **Settings**, **Notices**, **Help**, the theme, the index and the version. The line under it says the first thing that needs you.
 - In Settings and Help the sidebar shows their sections. **Back to Studio** returns to the page you came from.
-- **Search**, or Ctrl+K (⌘K on a Mac), finds<!-- ai --> chats by title, up to 30,<!-- /ai --> pages and files by name, and goes on to the Search page for what is inside files.
+- **Search**, or Ctrl+K (⌘K on a Mac), finds<!-- ai --> chats by title, up to 30,<!-- /ai --> pages and files by name, and goes on to the Search page for what is inside files. **New chat** and **Search** stay in view as the chats scroll.
+- A chat's row says how long ago it was used: 3h, 2w, 5mo, 1y. The day is beside the row while the pointer or the keyboard is on it. On a touch screen the title has that room.
 - The buttons at the top right of each page open the terminal's drawer and the status panel. On the Terminal page, the terminal's own bar is the header.
 - In a window under 900 pixels wide, as on a phone or a tablet held upright, the sidebar opens over the page from the button at the top left. The Library then shows the tree or a file, one at a time.
 <!-- ai -->
