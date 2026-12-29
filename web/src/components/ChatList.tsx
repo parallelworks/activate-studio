@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { isArchived, isMachineDown, isStarting, machinesById, type PwCodeMachine, type PwCodeSession, sessionRowState } from '@parallelworks/piko'
-import { type BadgeVariant, isPlainClick, RelativeTime, RunStatusIcon, SearchInput, StatusDot, statusTextClass, toast, Tooltip, type MenuEntry, type useContextMenu } from '@parallelworks/ui'
-import { CodeIcon, ImageIcon, NewChatIcon, SearchIcon, UsersIcon } from '@parallelworks/ui/icons'
+import { ActionMenu, type BadgeVariant, IconButton, isPlainClick, RelativeTime, RunStatusIcon, SearchInput, StatusDot, statusTextClass, toast, Tooltip, type MenuEntry, type useContextMenu } from '@parallelworks/ui'
+import { CodeIcon, ImageIcon, MoreIcon, NewChatIcon, SearchIcon, SettingsIcon, UsersIcon } from '@parallelworks/ui/icons'
 import {
   ConversationLayout, ConversationSidebar, FOCUS_SIDEBAR_SEARCH_EVENT, KeyboardShortcutsProvider, ManageProvidersLink,
   SidebarEmpty, SidebarRailItem, SidebarRow, SidebarRowBody, type SidebarMode, useChat, useChatConfig, useConversationActions,
 } from '@parallelworks/ui/ai'
+import { chatsSlot, setDrawer, setSearchOpen, shareChats, useOneColumn } from '../oneColumn'
 import { prefetchChat } from '../chatRecord'
 import { CHAT_TURN_EVENT } from '../chatTurn'
 import { chatFilename, chatMarkdown, downloadText } from '../chatDownload'
@@ -266,8 +267,13 @@ function ChatRail({ chats, states, current, untitled, onOpen }: {
   )
 }
 
-function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNode }) {
-  const { LinkComponent, strings } = useChatConfig()
+/** What the one-column layout's list has that the chat page's own does not:
+ *  whether the chat is the page on screen, and what else its menu offers. */
+export interface ChatColumn { onScreen: boolean; menu: MenuEntry[]; onAttachments: () => void }
+
+function ChatSidebar({ top, column }: { top: (state: { collapsed: boolean }) => ReactNode; column?: ChatColumn }) {
+  const { LinkComponent, strings, extraLinks } = useChatConfig()
+  const inColumn = useOneColumn() && !!column
   const words = strings.sidebar
   const {
     adapter, navigation, activeConversationId, conversations, sidebar, sidebarPresentation, drawerOpen, setSidebar, setDrawerOpen,
@@ -279,12 +285,14 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
     .then(c => downloadText(chatFilename(c.title), chatMarkdown(c as Parameters<typeof chatMarkdown>[0])))
     .catch((e: unknown) => { if (e instanceof Error && e.message === CHAT_GONE) chatGoneFromList(); else toast.error(strings.chrome.exportError) })
   const menuItems = (c: Conversation, row: HTMLLIElement) => readerItems(c, withOwnDownload(allItems(c, row), () => void download(c.id)))
-  const drawer = sidebarPresentation === 'drawer'
-  const collapsed = !drawer && sidebar !== 'expanded'
-  const closeDrawer = () => setDrawerOpen(false)
+  const drawer = !inColumn && sidebarPresentation === 'drawer'
+  const collapsed = !inColumn && !drawer && sidebar !== 'expanded'
+  const closeDrawer = () => { if (inColumn) setDrawer(false); else setDrawerOpen(false) }
   const [search, setSearch] = useState('')
   const searchBox = useRef<HTMLInputElement>(null)
   const reveal = useRef(() => {})
+  const boxOpens = useRef(inColumn)
+  boxOpens.current = inColumn
   reveal.current = () => {
     if (drawer) setDrawerOpen(true)
     else if (sidebar !== 'expanded') setSidebar('expanded')
@@ -292,6 +300,7 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   useEffect(() => { void loadConversations() }, [loadConversations])
   useEffect(() => {
     const focusSearch = () => {
+      if (boxOpens.current) { setSearchOpen(true); return }
       reveal.current()
       requestAnimationFrame(() => searchBox.current?.focus())
     }
@@ -360,6 +369,12 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
     if (opened) { menuOpen.current = true; holdNow() }
     return opened
   }
+  const hold = {
+    onPointerOver: (e: SyntheticEvent) => { over.current = !inTop(e.target); holdNow() },
+    onPointerOut: () => { over.current = false; holdNow() },
+    onFocus: (e: SyntheticEvent) => { focused.current = !inTop(e.target) && keyboardFocus(e.target); holdNow() },
+    onBlur: () => { focused.current = false; holdNow() },
+  }
   useEffect(() => () => clearTimeout(settle.current), [])
   const before = useRef<{ groups: Group[]; search: string; collapsed: boolean } | null>(null)
   const prev = before.current
@@ -387,14 +402,55 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
     return c.id === activeConversationId || (s && (s.active || s.live || s.unread))
   }), [shown, states, activeConversationId])
 
+  // The Search box has them by title, from what is listed here.
+  const toChat = useRef(navigation.toConversation)
+  toChat.current = navigation.toConversation
+  useEffect(() => {
+    if (!inColumn) return
+    const latest = [...conversations].sort((a, b) => lastTurnMs(b) - lastTurnMs(a))
+    shareChats({ chats: latest.map(c => ({ id: c.id, title: c.title || words.untitled })), open: id => toChat.current(id) })
+    return () => shareChats(null)
+  }, [inColumn, conversations, words.untitled])
+
+  if (inColumn) {
+    const menu: MenuEntry[] = [
+      ...column.menu,
+      ...(adapter.attachments ? [{ label: words.attachments, icon: <ImageIcon />, onClick: () => { closeDrawer(); column.onAttachments() } }] : []),
+      ...(extraLinks.manageProviders ? [{ label: words.manageProviders, icon: <SettingsIcon />, onClick: () => { closeDrawer(); location.hash = extraLinks.manageProviders! } }] : []),
+    ]
+    return (
+      <>
+        <chatsSlot.Fill>
+          <div className="contents" {...hold}>
+            <ConversationSidebar<Conversation>
+              label="Chats" fill collapsed={false} onToggle={toggleSidebar} toggleLabels={{ open: words.openSidebar, close: words.closeSidebar }}
+              groups={shown}
+              groupTestId="chat-list-group"
+              getKey={c => c.id}
+              renderRow={c => (
+                <ChatRow conv={c} state={states.get(c.id) ?? null} machine={places.get(c.id)} current={column.onScreen && activeConversationId === c.id}
+                  menuItems={row => [...toCode(c), ...menuItems(c, row)]} openMenu={openRowMenu} onOpen={closeDrawer} />
+              )}
+              loading={isLoading}
+              placeholder={<SidebarEmpty title={words.noConversations} />}
+              cycle={{ current: conversations.find(c => c.id === activeConversationId), onSelect: c => navigation.toConversation(c.id) }}
+              top={<div data-chat-list-top className="column-chats-head">
+                <h2>Chats</h2>
+                <ActionMenu label="Options for the chats" align="end" items={menu}
+                  trigger={<IconButton size="sm" icon={<MoreIcon />} label="Options for the chats" />} />
+              </div>}
+            />
+          </div>
+        </chatsSlot.Fill>
+        {overlays}
+      </>
+    )
+  }
+
   const link = 'flex items-center h-9 px-2 gap-3 rounded-lg transition-colors hover:chat-tint'
   const label = `text-sm transition-opacity duration-200 ${collapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'}`
   return (
-    <div className="contents"
-      onPointerOver={e => { over.current = !inTop(e.target); holdNow() }}
-      onPointerOut={() => { over.current = false; holdNow() }}
-      onFocus={e => { focused.current = !inTop(e.target) && keyboardFocus(e.target); holdNow() }}
-      onBlur={() => { focused.current = false; holdNow() }}>
+    <div className="contents" {...hold}>
       {(drawer || sidebar !== 'hidden') && (
         <ConversationSidebar<Conversation>
           collapsed={collapsed}
@@ -450,10 +506,16 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
 }
 
 /** The chat page's layout, with the Studio's list of chats. */
-export function StudioChatLayout({ sidebarMode, sidebarTop, children }: { sidebarMode: SidebarMode; sidebarTop: (state: { collapsed: boolean }) => ReactNode; children: ReactNode }) {
+export function StudioChatLayout({ sidebarMode, sidebarTop, column, children }: {
+  sidebarMode: SidebarMode
+  sidebarTop: (state: { collapsed: boolean }) => ReactNode
+  /** With it, the one-column layout has the list in its column. */
+  column?: ChatColumn
+  children: ReactNode
+}) {
   return (
     <KeyboardShortcutsProvider>
-      <ConversationLayout sidebar={<ChatSidebar top={sidebarTop} />} sidebarMode={sidebarMode}
+      <ConversationLayout sidebar={<ChatSidebar top={sidebarTop} column={column} />} sidebarMode={sidebarMode}
         // The page's own header opens it.
         drawerToggle={false}>{children}</ConversationLayout>
     </KeyboardShortcutsProvider>

@@ -1,9 +1,13 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsView } from '../src/views/SettingsView'
 import { WorkflowsSection } from '../src/components/WorkflowsSection'
 import { ownNavWidth, saveNavWidth } from '../src/config'
 import { holdUnsaved } from '../src/unsaved'
+import { setOneColumn } from '../src/oneColumn'
+
+// A switch presses its hidden input with a PointerEvent, which jsdom does not have.
+if (!('PointerEvent' in window)) Object.assign(window, { PointerEvent: class extends MouseEvent {} })
 
 const LOCKED = "On a Studio with sign-in, only its administrators change its settings."
 
@@ -107,11 +111,14 @@ describe('Settings on a Studio with sign-in, for someone who is not an administr
     expect(await screen.findByText(/Tool files do not run on this Studio/)).toBeInTheDocument()
   })
 
-  it('shows no feature preview switch, and reads nothing of the GUFI preview', async () => {
+  it('shows only the person\'s own feature preview switch, and reads nothing of the GUFI preview', async () => {
     stub(true)
     at('#view=settings:previews')
     render(<SettingsView />)
-    expect(await screen.findByTestId('previews-admins')).toHaveTextContent("Feature previews are set by this Studio's administrators.")
+    expect(await screen.findByTestId('previews-admins')).toHaveTextContent("The other feature previews are set by this Studio's administrators.")
+    fireEvent.click(screen.getByRole('switch', { name: 'One sidebar' }))
+    expect(localStorage.getItem('ade-one-column')).toBe('1')
+    act(() => setOneColumn(false))
     expect(screen.queryByRole('switch', { name: 'GUFI common external database schema' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull()
     const gets = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map(c => String(c[0]))

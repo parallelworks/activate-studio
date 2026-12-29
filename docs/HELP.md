@@ -1065,7 +1065,19 @@ To remove the macOS app, choose **Uninstall ACTIVATE Studio…** in its app menu
 
 ## Feature previews
 
-**Settings**, **Feature previews** lists parts that work but are still being shaped. Each is off until switched on there. On a Studio people sign in to, administrators set them.
+**Settings**, **Feature previews** lists parts that work but are still being shaped. Each is off until switched on there. On a Studio people sign in to, administrators set them, except **One sidebar**, which is each person's own.
+
+### One sidebar
+
+Puts the menu<!-- ai --> and your chats<!-- /ai --> in one sidebar, the same on every page. It is your choice for this browser and applies at once; nothing you typed is lost.
+
+- **Library** and **Terminal** have their own rows. **More** opens the other pages, and stays as you leave it. To keep a page out of it, use the page's **⋯** button, then **Keep in the sidebar**.<!-- ai -->
+- The **⋯** button beside **Chats** has **Select chats**, **Attachments** and **Model access**, and **My chats** or **All chats** where chats are shared.<!-- /ai -->
+- Your name at the foot opens **Settings**, **Notices**, **Help**, the theme, the index and the version. The line under it says the first thing that needs you.
+- In Settings and Help the sidebar shows their sections. **Back to Studio** returns to the page you came from.
+- **Search**, or Ctrl+K (⌘K on a Mac), finds<!-- ai --> chats by title,<!-- /ai --> pages and files by name, and goes on to the Search page for what is inside files.
+- The buttons at the top right of each page open the terminal's drawer and the status panel.
+- In a window under 900 pixels wide, as on a phone or a tablet held upright, the sidebar opens over the page from the button at the top left. The Library then shows the tree or a file, one at a time.
 <!-- ai -->
 ### URSA in chat
 

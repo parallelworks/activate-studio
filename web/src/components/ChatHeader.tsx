@@ -13,7 +13,7 @@ import { ChatScopeMenu, type ChatScopeState, scopeNarrowed, scopeOffers, scopeWo
 import { PersonaIcon } from './PersonaIcon'
 import { PWCodeEngine, useSession } from './PWCodeEngine'
 import { SaveChat } from './SaveChat'
-import { PanelToggle } from './StatusPanel'
+import { ColumnButton, HeadButtons } from './Column'
 
 export interface Persona { name: string; description: string; shared: boolean; icon: string }
 
@@ -94,7 +94,7 @@ export function ChatHeader({ conversationId, session, username, persona, persona
         </button>
       )}
       <span className="chat-head-end">
-        <PanelToggle className="chat-panel-toggle" />
+        <HeadButtons className="chat-panel-toggle" />
         <ActionMenu label="More for this chat" align="end" items={items} tooltip
           trigger={<IconButton ref={more} icon={<MoreIcon />} label="More for this chat" size="md" />} />
       </span>
@@ -115,10 +115,11 @@ export function ChatHeadRow({ children }: { children?: ReactNode }) {
   const { strings } = useChatConfig()
   return (
     <header className={children ? 'chat-head' : 'chat-head chat-head-bare'}>
+      <ColumnButton />
       {sidebarPresentation === 'drawer' && (
         <SidebarToggle collapsed={!drawerOpen} onToggle={toggleSidebar} openLabel={strings.sidebar.openSidebar} closeLabel={strings.sidebar.closeSidebar} />
       )}
-      {children ?? <span className="chat-head-end"><PanelToggle className="chat-panel-toggle" /></span>}
+      {children ?? <span className="chat-head-end"><HeadButtons className="chat-panel-toggle" /></span>}
     </header>
   )
 }

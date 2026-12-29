@@ -132,7 +132,8 @@ export const HELP_PAGE_LINK = /^#view=help:([a-z0-9-]+)$/
 
 const DefaultLink = defaultComponents.a!
 
-export function HelpView() {
+/** `shown`: whether Help is the page on screen; it stays mounted. */
+export function HelpView({ shown = true }: { shown?: boolean } = {}) {
   const cfg = useAppConfig()
   const [md, setMd] = useState<string>('')
   const [stats, setStats] = useState<{ files?: number; dirs?: number; totalBytes?: number } | null>(null)
@@ -230,7 +231,7 @@ export function HelpView() {
   return (
     <div className="help-view">
       <div className="help-docs card">
-        <SectionStrip active={active}>
+        <SectionStrip active={active} shown={shown} label="User guide">
           <div className="help-nav-head">
             {cfg.iconUrl ? <img className="help-nav-icon" src={cfg.iconUrl} alt="" /> : null}
             <span>User guide</span>
