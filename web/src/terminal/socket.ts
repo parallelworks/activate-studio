@@ -100,6 +100,17 @@ export async function pikoReady(session: string): Promise<PikoReady> {
   return { ok: false, why: body.error ?? `The terminal could not open (HTTP ${res.status}).`, standing: body.standing === true }
 }
 
+/** How many shells the terminal panel has running on this page, as it last
+ *  said: Settings asks before switching the terminal off over them. */
+let runningShells = 0
+export function setRunningShells(n: number): void { runningShells = n }
+export function shellsRunning(): number { return runningShells }
+
+/** The page's ask that the terminal panel end its shells, as Close and end
+ *  does: Settings sends it once the person said yes. */
+export const END_SHELLS_EVENT = 'ade:terminal-end-shells'
+export function endShells(): void { window.dispatchEvent(new Event(END_SHELLS_EVENT)) }
+
 /** The page's ask that the terminal panel open piko on a chat's session
  *  (none: piko's list of chats), in a tab named label. */
 export const OPEN_PIKO_EVENT = 'ade:open-piko-terminal'

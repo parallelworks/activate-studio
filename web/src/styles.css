@@ -4308,6 +4308,9 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 /* Maximized covers the page the terminal was pulled up over, as ACTIVATE's
    does, and the page behind comes back on restore. */
 .terminal-panel.maximized { position: absolute; inset: 0; z-index: 30; height: auto; max-height: none; border-top: 0; }
+/* Hidden, it takes no room and its views draw nothing; they stay, with
+   their output, until it is shown again. */
+.terminal-panel[hidden] { display: none; }
 .terminal-panel-grip { position: absolute; top: -4px; left: 0; right: 0; height: 9px; cursor: row-resize; z-index: 4; outline: none; }
 .terminal-panel-grip::after {
   content: ''; position: absolute; left: 50%; top: 4px; width: 44px; height: 3px; margin-left: -22px;

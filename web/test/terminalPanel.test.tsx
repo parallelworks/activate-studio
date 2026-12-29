@@ -9,19 +9,25 @@ const mocks = vi.hoisted(() => {
   const openTerminal = vi.fn()
   // Each shell's end, so a test can end one.
   const exits: ((code: number | null) => void)[] = []
-  return { checkTerminal, openTerminal, exits, answer: (why: string | null) => answer(why) }
+  // Each shell's link: what its view listens with, its sizes, and its end.
+  const links: { data: ((d: string) => void)[]; sizes: [number, number][]; closed: boolean }[] = []
+  return { checkTerminal, openTerminal, exits, links, answer: (why: string | null) => answer(why) }
 })
 
 vi.mock('../src/terminal/socket', async importOriginal => {
   const real = await importOriginal<typeof import('../src/terminal/socket')>()
-  const link = () => ({
-    onData: () => () => {},
+  const link = () => {
+    const rec = { data: [] as ((d: string) => void)[], sizes: [] as [number, number][], closed: false }
+    mocks.links.push(rec)
+    return {
+    onData: (h: (d: string) => void) => { rec.data.push(h); return () => { rec.data = rec.data.filter(x => x !== h) } },
     write() {},
-    resize() {},
-    close() {},
+    resize(cols: number, rows: number) { rec.sizes.push([cols, rows]) },
+    close() { rec.closed = true },
     onState: () => () => {},
     onExit: (h: (code: number | null) => void) => { mocks.exits.push(h); return () => {} },
-  })
+    }
+  }
   return {
     ...real,
     checkTerminal: mocks.checkTerminal,
@@ -33,7 +39,7 @@ vi.mock('../src/terminal/socket', async importOriginal => {
 })
 
 import { PIKO_ENDED, TerminalPanel } from '../src/terminal/TerminalPanel'
-import { openPikoInTerminal } from '../src/terminal/socket'
+import { endShells, openPikoInTerminal, shellsRunning } from '../src/terminal/socket'
 import { share } from '../src/statusShare'
 
 describe('TerminalPanel', () => {
@@ -41,6 +47,7 @@ describe('TerminalPanel', () => {
     mocks.checkTerminal.mockClear()
     mocks.openTerminal.mockClear()
     mocks.exits.length = 0
+    mocks.links.length = 0
     share({ authEnabled: false })
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -368,6 +375,58 @@ describe('TerminalPanel', () => {
 
   // The terminal theme setting: Match Studio by default, and the whole
   // panel (its toolbar, tabs, settings, menus and views) in the look it gives.
+  // Hide puts the terminal away: shown again, each view is the one it was,
+  // with its output, what came while it was hidden, and the keyboard.
+  it('keeps each view while hidden, with what came meanwhile', async () => {
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(document.querySelector('.terminal-tabpanes .xterm')).not.toBeNull())
+    const view = document.querySelector('.terminal-tabpanes .xterm')
+    const say = (text: string) => act(() => { mocks.links[0]!.data.forEach(h => h(text)) })
+    say('before-hiding\r\n')
+
+    fireEvent.click(screen.getByLabelText('Hide terminal'))
+    expect((document.querySelector('section.terminal-panel') as HTMLElement).hidden).toBe(true)
+    say('while-hidden\r\n')
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+
+    expect((document.querySelector('section.terminal-panel') as HTMLElement).hidden).toBe(false)
+    expect(document.querySelector('.terminal-tabpanes .xterm')).toBe(view)
+    await waitFor(() => expect(view!.querySelector('.xterm-rows')?.textContent).toContain('while-hidden'))
+    expect(view!.querySelector('.xterm-rows')?.textContent).toContain('before-hiding')
+    expect(view!.contains(document.activeElement)).toBe(true)
+    expect(mocks.openTerminal).toHaveBeenCalledTimes(1)
+    expect(mocks.links[0]!.closed).toBe(false)
+  })
+
+  // Gone from the page (the terminal switched off), the panel ends its
+  // shells: nothing would be left to reach them.
+  it('ends its shells when it leaves the page', async () => {
+    const page = render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(shellsRunning()).toBe(1))
+    page.unmount()
+    expect(mocks.links[0]!.closed).toBe(true)
+    expect(shellsRunning()).toBe(0)
+  })
+
+  // Settings, once the person said yes, asks for the shells to end.
+  it('ends its shells when Settings asks', async () => {
+    render(<TerminalPanel />)
+    act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+    await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+    await act(async () => { mocks.answer(null) })
+    await waitFor(() => expect(shellsRunning()).toBe(1))
+    act(() => { endShells() })
+    expect(mocks.links[0]!.closed).toBe(true)
+    await waitFor(() => expect(shellsRunning()).toBe(0))
+    expect(screen.queryByLabelText('Terminal')).toBeNull()
+  })
+
   describe('terminal theme', () => {
     const KEY = 'ade-terminal-settings'
     const panel = () => document.querySelector('section.terminal-panel')!
