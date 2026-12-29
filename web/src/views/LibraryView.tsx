@@ -39,6 +39,7 @@ import { RenameLibraryDialog } from '../components/RenameLibrary'
 import { ResultsTransferDialog, useTransfersShown, type ResultItem } from '../components/ResultsTransfer'
 import { destinationWhy, libraryLocation, transferApi } from '../transferApi'
 import { LockedButton } from '../components/LockedButton'
+import { useNarrowColumn } from '../oneColumn'
 import { MID_QUERY, useMediaQuery, usePhoneLayout } from '../phoneLayout'
 import { TreeResize, clampTree, treeMax } from '../components/TreeResize'
 
@@ -790,7 +791,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // phone's file app does: the tree until a file opens, then the file, with a
   // way back to the tree above it. Side by side, the file had no width left.
   // The tree cannot be collapsed there, since it is the page.
-  const phone = usePhoneLayout()
+  // The one-column layout does the same up to the width its column needs.
+  const small = usePhoneLayout()
+  const phone = useNarrowColumn() || small
   // Between the phone width and 1200px, where the tree at its width would
   // leave the open file narrower than FILE_MIN, the tree folds to its strip.
   // » brings it back beside that file; « or opening another file folds it

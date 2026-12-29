@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ActionMenu, NumberInput, SegmentedControl, SettingRow, Tooltip, type MenuEntry } from '@parallelworks/ui'
 import {
   AddIcon, ChevronDownIcon, CloseIcon, ClusterIcon, ExpandIcon, KeyboardIcon, MinimizeIcon, MoreIcon, NodeIcon,
@@ -82,11 +82,15 @@ interface Tab {
   name?: string
 }
 
-export function TerminalPanel({ page = false, onPlace }: {
+export function TerminalPanel({ page = false, onPlace, lead, tail }: {
   /** Shown as the Terminal page, in the page's place, not as the drawer. */
   page?: boolean
   /** Asks the app for the page (true) or the drawer (false). */
   onPlace?: (page: boolean) => void
+  /** The app's own buttons at the two ends of the bar, where the bar is the
+   *  page's header. */
+  lead?: ReactNode
+  tail?: ReactNode
 } = {}) {
   const [open, setOpen] = useState(false)
   const [tabs, setTabs] = useState<Tab[]>([])
@@ -589,6 +593,7 @@ export function TerminalPanel({ page = false, onPlace }: {
           if (page) toDrawer(); else toPage()
         }}
       >
+        {page && lead}
         <div className="terminal-panel-title">
           <TerminalIcon />
           <span>Terminal</span>
@@ -713,6 +718,7 @@ export function TerminalPanel({ page = false, onPlace }: {
               <MinimizeIcon />
             </button>
           </Tooltip>}
+          {page && tail}
         </div>
       </div>
       {confirmClose && (

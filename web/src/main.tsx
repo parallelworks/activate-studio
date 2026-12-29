@@ -29,6 +29,7 @@ import '@parallelworks/ui/styles.css'
 import '@parallelworks/ui/theme.css'
 import '@parallelworks/ui/logviewer.css'
 import './styles.css'
+import './column.css'
 
 // Before anything sends: a page at a plain http address has no
 // crypto.randomUUID, which the chat names each message with.

@@ -346,7 +346,21 @@ The sidebar's **Reload** (`ReloadItem` in `web/src/App.tsx`) is shown where the 
 
 ## Feature previews
 
-Settings, "Feature previews" turns on capabilities still in preview; each is off by default. The section is in the Studio group and shows whether AI features are on or off. Where people sign in, only administrators see its switches; others see a line saying so.
+Settings, "Feature previews" turns on capabilities still in preview; each is off by default. The section is in the Studio group and shows whether AI features are on or off. Where people sign in, only administrators see its switches; others see a line saying so. **One sidebar** is the exception: it is the browser's own, and everyone has it.
+
+### One sidebar
+
+`web/src/oneColumn.ts` holds the layout's state, all in the browser: `ade-one-column` (on, `1`), `ade-column-more` (More open), `ade-column-kept` (the pages kept out of More, a JSON list of their ids) and `ade-column-folded`. Nothing is sent to the server. The styles are in `web/src/column.css`, every rule under a class only this layout has.
+
+- `web/src/App.tsx` draws `Column` (`web/src/components/Column.tsx`) in place of the two-column sidebar. The pages beside it are the same elements in both, so switching keeps what is open and typed.
+- The list of chats is the chat page's own, put in the column through a portal (`chatsSlot`). The chat page is mounted on every page in both layouts, so the list adds no request on the others. A chat opened from another page brings the chat page to the front, and the page before it is one step back in the browser's history.
+- Settings and Help put their sections in the column the same way (`sectionsSlot`, `SectionStrip`). **Back to Studio** goes to the last address that was neither.
+- The foot (`ColumnFoot`) shows the person's avatar and name where `GET /api/whoami` names one, which is on a Studio people sign in to. Else, with sign-in off or nobody signed in, it shows a gear and "Settings". The ACTIVATE account of a Studio with sign-in off is not shown: no answer the page reads names it.
+- Every page has a header of its own but two. The chat page's is `ChatHeader`. The Terminal page's is the terminal's bar: `TerminalPanel` takes the column's button (`lead`) and the status panel's (`tail`) at its two ends, on the page only.
+- The line at the foot is `footLine` (`web/src/footLine.ts`), one sentence, the first that applies: signed out with text not saved, not signed in, an ACTIVATE sign-in needed, the index, the models, an update that failed, reopen or reload to finish one, an update under way, one that is ready, no model set up, the index at work, else that all is up to date.
+- Under 900 pixels wide (`NARROW_QUERY`) the same element lies over the page. The rest of the page is `inert` while it is open; a press outside, Escape or a pick closes it, and the focus goes back. There is no swipe from the edge to open it, since a browser on a phone or tablet takes that as Back.
+- The Search box (`web/src/components/SearchBox.tsx`) has the chats as the list has them, newest first: 6 while it is empty, and up to 30 of those whose title has what is typed, titles that start with it first. Where more match, the heading says how many. Once something is typed it asks `GET /api/search?name=` for files, and shows up to 6.
+- On a Studio without the assistant there are no chats, and every page has its own row, with no More.
 
 ### Embedding models from an endpoint
 

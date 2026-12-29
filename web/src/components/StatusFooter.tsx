@@ -24,6 +24,7 @@ import { embedded, signInClick, signInHref } from '../signIn'
 import { unsavedPath, whenSaved } from '../unsaved'
 import { forgetHash } from '../lastLocation'
 import { forgetWindowPlace } from '../windowPlace'
+import { footLine, type FootLine } from '../footLine'
 
 /** The sync row's words: when the background sync last finished, or that
  *  there is no index yet (indexed false), which no sync has made. */
@@ -405,7 +406,18 @@ export function countedIn(libs: { id: string; label: string; primary: boolean }[
   return l && !l.primary ? l.label : undefined
 }
 
-export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
+/** What the foot of the column makes of the footer (Column.tsx): the rows go
+ *  in the menu the person's name opens, and one line says how things are. */
+export interface FootParts {
+  rows: ReactNode
+  line: FootLine | null
+  /** The person signed in, where people sign in. */
+  user: { name: string; username: string } | null
+  /** The menu closed, and with it what a row had opened. */
+  onClosed: () => void
+}
+
+export function StatusFooter({ collapsed = false, frame }: { collapsed?: boolean; frame?: (parts: FootParts) => ReactElement }) {
   // With AI features off there is no model line.
   const cfg = useAppConfig()
   // The counts and the library they are of: a count is never shown beside
@@ -594,10 +606,9 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
     )
   }
   // Hold the space so the sidebar does not shift when the rows arrive.
-  if (!ready) return <div className="sidenav-footer footer-pending"><Skeleton count={3} width="70%" height={10} className="footer-skeleton" /></div>
-  return (
-    <div className="sidenav-footer">
-      <IndexLogHost />
+  if (!ready && !frame) return <div className="sidenav-footer footer-pending"><Skeleton count={3} width="70%" height={10} className="footer-skeleton" /></div>
+  const rows = (
+    <>
       {who?.authEnabled && !who.verified && who.signIn?.loginUrl && (
         <div className="status-line" title={embedded() ? 'Sign in, in a new tab' : 'Sign in'}>
           <SignInLink loginUrl={who.signIn.loginUrl} />
@@ -727,6 +738,31 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
           {idx?.job ? 'Indexing…' : busy ? 'Syncing…' : 'Sync now'}
         </Button>}
       </div>
-    </div>
+    </>
+  )
+  if (!frame) return <div className="sidenav-footer"><IndexLogHost />{rows}</div>
+  const shownAi = ai && cfg.aiEnabled !== false && ai.status !== 'off' ? ai : null
+  const u = who?.authEnabled && who.verified ? who.user : null
+  return (
+    <>
+      <IndexLogHost />
+      {frame({
+        rows,
+        user: u ? { name: u.name || u.username, username: u.username } : null,
+        onClosed: () => setBuildOpen(false),
+        line: footLine({
+          ready,
+          heldFor,
+          signedOut: !!who?.authEnabled && !who.verified,
+          index: row,
+          ai: shownAi && { status: shownAi.status, words: sentence(aiLabel(shownAi.status, cfg.signInStopped, shownAi.noKey)) },
+          updateFailed: failed ? (rollbackFailed(flow) ? 'rollback' : 'update') : null,
+          reopen: !!after.reopen,
+          reload: !!(updated || (shellNewer && build)),
+          updating: installing,
+          update,
+        }),
+      })}
+    </>
   )
 }

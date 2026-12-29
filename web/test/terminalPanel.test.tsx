@@ -543,6 +543,18 @@ describe('TerminalPanel', () => {
 
     // Opened with no shell that opens by itself, the page says what can be
     // opened, with the list + has beside it.
+    it("has the app's buttons at the two ends of its bar as the page, and none as the drawer", async () => {
+      const ends = { lead: <button>First</button>, tail: <button>Last</button> }
+      const { container, rerender } = render(<TerminalPanel page {...ends} />)
+      const bar = container.querySelector<HTMLElement>('.terminal-panel-head')!
+      const buttons = [...bar.querySelectorAll('button')]
+      expect(buttons[0].textContent).toBe('First')
+      expect(buttons.at(-1)!.textContent).toBe('Last')
+      rerender(<TerminalPanel {...ends} />)
+      expect(screen.queryByText('First')).toBeNull()
+      expect(screen.queryByText('Last')).toBeNull()
+    })
+
     it('lists what can be opened where no shell opens by itself', async () => {
       share({ authEnabled: false })
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {

@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom'
+import { sectionsSlot, setDrawer, useOneColumn } from '../oneColumn'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from 'react'
 
 /** Room left at each edge for the arrow, so a section brought into view is not under it. */
@@ -13,8 +15,13 @@ const ARROW = 44
  * say it went on. Each time `active` changes, the section marked `.active`
  * is brought into view the same way, so a page opened from a link or the
  * address shows in the strip.
+ *
+ * In the one-column layout it is in the column instead, under Back to
+ * Studio, while its page is the one shown: a list at every width.
  */
-export function SectionStrip({ navRef, active, children }: { navRef?: RefObject<HTMLElement | null>; active?: string; children: ReactNode }) {
+export function SectionStrip({ navRef, active, shown = true, label, children }: { navRef?: RefObject<HTMLElement | null>; active?: string; shown?: boolean; label?: string; children: ReactNode }) {
+  const oneColumn = useOneColumn()
+  const column = sectionsSlot.useHost()
   const own = useRef<HTMLElement>(null)
   const ref = navRef ?? own
   const [more, setMore] = useState({ before: false, after: false })
@@ -71,6 +78,15 @@ export function SectionStrip({ navRef, active, children }: { navRef?: RefObject<
     return () => { clearTimeout(stop); watch.disconnect() }
   }, [active, bring, ref])
 
+  if (oneColumn) {
+    if (!shown || !column) return null
+    return createPortal(
+      // A section picked in the drawer closes it; a group only opens.
+      <nav className="help-nav" aria-label={label} ref={ref as RefObject<HTMLElement>}
+        onClick={e => { const b = (e.target as Element).closest('button'); if (b && !b.hasAttribute('aria-expanded')) setDrawer(false) }}>{children}</nav>,
+      column,
+    )
+  }
   return (
     <div className="section-strip">
       <nav className="help-nav" ref={ref as RefObject<HTMLElement>} onScroll={measure} onFocus={reveal}>{children}</nav>

@@ -14,6 +14,7 @@ import { transfersPresent } from '../transferApi'
 import { SectionStrip } from '../components/SectionStrip'
 import { ExtdbPreview } from '../components/ExtdbPreview'
 import { UrsaPreview } from '../components/UrsaPreview'
+import { OneColumnPreview } from '../components/OneColumnPreview'
 import { VoicePreview } from '../components/VoicePreview'
 import { EmbedEndpointPreview } from '../components/EmbedEndpointPreview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -677,7 +678,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   return (
     <div className="settings-view">
       <div className="help-docs card">
-        <SectionStrip navRef={navRef}>
+        <SectionStrip navRef={navRef} shown={active} label="Settings">
           <div className="help-nav-head"><span>Settings</span></div>
           {/* Grouped like the user guide's rail: a group opens when it holds
               the section being edited, and a header click opens or closes it. */}
@@ -1443,8 +1444,9 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <p className="muted view-sub">
                 Capabilities that work end to end but are still being shaped. Each is off until switched on here.
               </p>
+              <OneColumnPreview />
               {locked
-                ? <p className="muted" data-testid="previews-admins">Feature previews are set by this Studio's administrators.</p>
+                ? <p className="muted" data-testid="previews-admins">The other feature previews are set by this Studio's administrators.</p>
                 : <>
                     <ExtdbPreview checked={!!form.extdbPreview} saved={!!savedExtdb} onChange={v => setForm({ ...form, extdbPreview: v })} />
                     <EmbedEndpointPreview checked={!!form.embedEndpointPreview} onChange={v => setForm({ ...form, embedEndpointPreview: v })} />

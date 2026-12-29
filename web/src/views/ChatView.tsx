@@ -37,7 +37,7 @@ import {
 } from '@parallelworks/ui/ai'
 import { StudioChatLayout } from '../components/ChatList'
 import { ChatsManager } from '../components/ChatsManager'
-import { ManageChatsRailItem } from '../components/ManageChatsRailItem'
+import { ManageChatsRailItem, SelectChatsIcon } from '../components/ManageChatsRailItem'
 import { createStudioAdapter, getChatListFilter, KEPT_IN_EVENT, type KeptIn, setChatListFilter, setViewerUsername } from '../adapter'
 import { KEPT_MORE_EVENT } from '../chatGone'
 import { carryTypedOnMove } from '../chat/carryKept'
@@ -74,6 +74,7 @@ import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { prefetchChat } from '../chatRecord'
 import { setFrontChat } from '../notices'
 import { PIKO_PERMISSION_WORDS } from '../pwcode/permissionWords'
+import { NEW_CHAT_EVENT, setDrawer, useOneColumn } from '../oneColumn'
 import { chatListPlacement, TOUCH_QUERY, useMediaQuery } from '../phoneLayout'
 import { PWCodeToolsNote } from '../pwcode/ToolsNote'
 import { leavePage } from '../unsaved'
@@ -374,7 +375,7 @@ const SIGN_IN_ELSEWHERE = 'Open this Studio from ACTIVATE to sign in.'
 /** active: the chat is the view on screen. Find in the transcript listens
  *  for ⌘F / Ctrl+F on the whole page, so a hidden chat leaves the key to
  *  the view that is showing. */
-export function ChatView({ active = true }: { active?: boolean } = {}) {
+export function ChatView({ active = true, onShow }: { active?: boolean; onShow?: () => void } = {}) {
   useState(unmarkKeptModel)
   // The open conversation lives in the URL, so a refresh (or a shared link)
   // returns to the same session instead of an empty chat.
@@ -396,6 +397,11 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     // hash, so the open conversation is remembered separately.
     rememberHash(next)
   }, [])
+  // The one-column layout opens chats from every page: the chat page comes
+  // to the front with them.
+  const oneColumn = useOneColumn()
+  const toFront = useRef(() => {})
+  toFront.current = () => { if (oneColumn && !active) onShow?.() }
   const [showAttachments, setShowAttachments] = useState(false)
   const [showManage, setShowManage] = useState(false)
   // In a narrow window (a phone, or a desktop window under the phone
@@ -637,6 +643,11 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     setNewChatEngine('')
     openNewChat()
   }, [openNewChat])
+  useEffect(() => {
+    const on = () => { toFront.current(); startNewChat() }
+    window.addEventListener(NEW_CHAT_EVENT, on)
+    return () => window.removeEventListener(NEW_CHAT_EVENT, on)
+  }, [startNewChat])
   // New pw code chat here, in the Library (pwcode/chatHere.ts).
   useEffect(() => {
     const on = (e: Event) => {
@@ -662,6 +673,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         onClick={e => {
           e.preventDefault()
           onClick?.(e)
+          if (target.kind !== 'external') toFront.current()
           if (target.kind === 'conversation') { setActiveId(target.id); setShowAttachments(false); setShowManage(false) }
           else if (target.kind === 'newChat') startNewChat()
           else if (target.kind === 'attachments') { setShowAttachments(true); setShowManage(false) }
@@ -788,7 +800,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       onDrawerOpenChange={setRailOpen}
       currentUser={cfg.user}
       navigation={{
-        toConversation: id => { setActiveId(id); setShowAttachments(false); setShowManage(false) },
+        toConversation: id => { toFront.current(); setActiveId(id); setShowAttachments(false); setShowManage(false) },
         toNewChat: startNewChat,
       }}
       activeConversationId={activeId}
@@ -862,7 +874,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           <VoiceChatAnswerer activeId={activeId} enabled={!pw.shown} />
           <ModelShare key={activeId ?? ''} conversationId={activeId} onScreen={active} known={pw.known} sessionShown={pw.shown} />
           <StudioChatLayout
-            sidebarMode={chatListPlacement(phone, touch)}
+            sidebarMode={oneColumn ? 'inline' : chatListPlacement(phone, touch)}
+            column={{
+              onScreen: active && !showManage && !showAttachments,
+              onAttachments: () => { toFront.current(); setShowAttachments(true); setShowManage(false) },
+              menu: [
+                ...(multiUser && sharedHistory ? ([['mine', 'My chats'], ['all', 'All chats']] as const).map(([of, label]) => ({ label, checked: chatFilter === of, onClick: () => changeChatFilter(of) })) : []),
+                { label: 'Select chats', icon: <SelectChatsIcon />, onClick: () => { toFront.current(); setDrawer(false); setShowManage(true); setShowAttachments(false) } },
+              ],
+            }}
             sidebarTop={({ collapsed }) => (
               <>
                 <ManageChatsRailItem
