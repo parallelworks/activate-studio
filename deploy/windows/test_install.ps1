@@ -1736,12 +1736,19 @@ try {
     Check 'the automatic configuration file is named in the log, as on a Mac' { $proxyLog -match [regex]::Escape("automatic configuration file ($pac)") }
     # An update check reaches out: through the proxy, as a CONNECT.
     [void](Page $px "fetch('/api/updates/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})")
-    if (Wait-Until 20 { $listener.Pending() }) {
+    # Windows' own programs (Windows Update) use the same proxy while it is
+    # set: a request that is not to GitHub is noted, and the next one read.
+    $first = ''
+    $until = (Get-Date).AddSeconds(20)
+    while ($first -notmatch 'github\.com' -and (Get-Date) -lt $until) {
+      if (-not (Wait-Until 1 { $listener.Pending() })) { continue }
       $c = $listener.AcceptTcpClient()
       $c.ReceiveTimeout = 5000
-      $first = ''
-      try { $first = (New-Object IO.StreamReader($c.GetStream())).ReadLine() } catch { $first = "(nothing read: $($_.Exception.Message))" }
+      try { $first = "$((New-Object IO.StreamReader($c.GetStream())).ReadLine())" } catch { $first = "(nothing read: $($_.Exception.Message))" }
       $c.Close()
+      if ($first -notmatch 'github\.com') { Note "something else asked the proxy ($first)" }
+    }
+    if ($first -match 'github\.com') {
       Check "the update check went to the proxy ($first)" { $first -match '^CONNECT ' }
     } else {
       Note "the update check made no request in 20 s, so only the log line shows the proxy ($(Ask $px "fetch('/api/updates').then(r=>r.json()).then(d=>JSON.stringify({mode:d.mode,reason:d.reason}))"))"
