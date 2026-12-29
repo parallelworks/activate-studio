@@ -190,6 +190,9 @@ jobs:
           WALK_OUT: ${{ runner.temp }}/shots
           RESULTS: ${{ runner.temp }}/results.json
           WALK_RESULTS: ${{ runner.temp }}/walk.json
+          # The scenarios end before the job's limit, and keep logs to see why.
+          BED_LIMIT: '1500'
+          BED_LOGS: ${{ runner.temp }}/bed-logs
         run: SERVER="$RUNNER_TEMP/studio-server" WEB=web/dist REMOTE="$RUNNER_TEMP/remote" testdata/multiuser-bed/run.sh "$RUNNER_TEMP/payload/activate-studio"
       # What ran, what failed, and what did not run: a scenario outside the
       # set, the walk, or the bed itself where it did not finish.
@@ -237,5 +240,6 @@ jobs:
             ${{ runner.temp }}/results.json
             ${{ runner.temp }}/walk.json
             ${{ runner.temp }}/shots
+            ${{ runner.temp }}/bed-logs
           if-no-files-found: ignore
           retention-days: 14

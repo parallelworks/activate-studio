@@ -18,10 +18,14 @@ removes the mark.
 
 Usage: python3 -I scenarios.py [SCENARIO ...]   (default: SET, fast or all)
 Environment (run.sh sets these): BED, STUDIO, RUN (the run's keys), STAND
-(the pw-stand binary), SET, RESULTS (a JSON file for the results).
+(the pw-stand binary), SET, RESULTS (a JSON file for the results),
+BED_STEP_LIMIT (seconds a command may take, default 600), BED_LIMIT (seconds
+the whole run may take, none by default) and BED_LOGS (a folder for the
+folder-permissions Studios' logs, with a goroutine dump of each, kept where
+that scenario fails or the run is stopped).
 """
 import base64
-import json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import json, os, re, shlex, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 
 BED = os.environ.get("BED", "mubed")
 BASE = os.environ.get("STUDIO", "http://127.0.0.1:7945")
@@ -69,8 +73,36 @@ def check(name, ok, detail="", pending=None):
     return ok
 
 
-def sh(*args, input=None):
-    p = subprocess.run(list(args), capture_output=True, text=True, input=input)
+# A command that does not finish in its time fails its scenario, named:
+# a step that hangs says which it is, and does not use up the job's time.
+STEP_LIMIT = int(os.environ.get("BED_STEP_LIMIT") or 600)
+
+
+class StepStuck(Exception):
+    """A command of the bed that did not finish in its time."""
+
+
+class BedStopped(BaseException):
+    """The run was stopped (its time limit, or a signal): no scenario after
+    it runs, and its results so far are written."""
+
+
+def shown(args):
+    """args as a step's name: keys and tokens left out, long ones cut."""
+    secret = set(_tok.values()) | set(KEYS.values())
+    out = []
+    for a in args:
+        a = "<key>" if a in secret else a
+        out.append(a if len(a) <= 80 else a[:40] + "...")
+    return " ".join(out)
+
+
+def sh(*args, input=None, limit=None):
+    limit = limit or STEP_LIMIT
+    try:
+        p = subprocess.run(list(args), capture_output=True, text=True, input=input, timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise StepStuck(f"{shown(args)} did not finish in {limit} s") from None
     return p.returncode, p.stdout, p.stderr
 
 
@@ -1343,7 +1375,7 @@ def fp_json(u, method, path, body=None, port=FP_PORT):
 
 
 def fp_start(server, extra="", port=FP_PORT, name="pid"):
-    env = f"KB_ROOT={FP}/lib INDEX_BASE={FPB} STUDIO_DATA_DIR={FP}/data PORT={port} HOST=127.0.0.1 HOME={FP}/home STUDIO_ORT_LIB=/opt/studio/app/lib/libonnxruntime.so.1 STUDIO_PERSON_LOGIN_SEC={FP_AGE} {extra}"
+    env = f"KB_ROOT={FP}/lib INDEX_BASE={FPB} STUDIO_DATA_DIR={FP}/data PORT={port} HOST=127.0.0.1 HOME={FP}/home STUDIO_ORT_LIB=/opt/studio/app/lib/libonnxruntime.so.1 STUDIO_PERSON_LOGIN_SEC={FP_AGE} GOTRACEBACK=all {extra}"
     root("teamcluster", f"cd {FP} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(grep -v -e ^HOME= -e ^PORT= -e ^HOST= /srv/studio/env) {env} "
                         f"{server} >> {FP}/server-{port}.log 2>&1 & echo $! > {FP}/{name})")
     for _ in range(120):
@@ -1360,6 +1392,32 @@ def fp_start(server, extra="", port=FP_PORT, name="pid"):
 def fp_stop(name="pid"):
     root("teamcluster", f"p=$(cat {FP}/{name} 2>/dev/null) && kill $p; for i in $(seq 120); do [ -z \"$p\" ] && break; "
                         f"s=$(awk '{{print $3}}' /proc/$p/stat 2>/dev/null); [ -z \"$s\" ] || [ \"$s\" = Z ] && break; sleep 0.25; done")
+
+
+def fp_keep(why):
+    """The folder-permissions Studios' logs, each with a goroutine dump
+    (SIGQUIT, which ends them), copied to BED_LOGS: where the scenario
+    failed or the run was stopped. It never fails, and nothing stops it."""
+    out = os.environ.get("BED_LOGS")
+    if not out:
+        return
+    term, intr, alarm = signal.signal(signal.SIGTERM, signal.SIG_IGN), signal.signal(signal.SIGINT, signal.SIG_IGN), signal.alarm(0)
+    try:
+        os.makedirs(out, exist_ok=True)
+        print(f"   keeping the Studios' logs and goroutines in {out}: {why}", flush=True)
+        root_ok = lambda cmd: sh("docker", "exec", HOSTS["teamcluster"], "sh", "-c", cmd, limit=30)
+        root_ok(f"for f in {FP}/pid {FP}/pid-b; do p=$(cat $f 2>/dev/null) && kill -QUIT $p 2>/dev/null; done; sleep 3")
+        for port in (FP_PORT, FP_PORT + 1):
+            sh("docker", "cp", f"{HOSTS['teamcluster']}:{FP}/server-{port}.log", os.path.join(out, f"folder-permissions-{port}.log"), limit=30)
+        with open(os.path.join(out, "why.txt"), "w") as f:
+            f.write(why + "\n")
+    except (StepStuck, OSError) as e:
+        print(f"   the logs were not all kept: {e}", flush=True)
+    finally:
+        signal.signal(signal.SIGTERM, term)
+        signal.signal(signal.SIGINT, intr)
+        if alarm:
+            signal.alarm(alarm)
 
 
 def fp_job(j):
@@ -1677,8 +1735,15 @@ def folder_permissions():
                 j.get("state") == "on" and not j.get("looking") and "fp-one.md" not in raw and "opens by itself" not in raw and "Only administrators" not in raw
                 and (st == 502 and "could not be read as you just now" in raw or st == 200), f"{str(j)[:200]} | search {st} {raw[:300]}")
         root("teamcluster", f"rm -f {FP}/hold")
-        for _ in range(60):
-            if fp_sees("ada", "fpwordone"):
+        # A search that takes long is said as it ends, and the wait is
+        # bounded: a run that passes takes a second or so here.
+        t0 = time.time()
+        while time.time() - t0 < 120:
+            t1 = time.time()
+            st, _, raw = fp_json("ada", "GET", "/api/search?text=fpwordone")
+            if time.time() - t1 > 10:
+                print(f"      ada's search on the first took {time.time() - t1:.0f} s: {st} {raw[:200]}", flush=True)
+            if "fpwordone" in raw:
                 break
             time.sleep(1)
         fp_line("the first's look over", "on, and ada reads on both Studios again", fp_sees("ada", "fpwordone") and "fp-one.md" in fp_json("ada", "GET", "/api/search?text=fpwordone", port=B)[2], top())
@@ -1759,6 +1824,13 @@ def folder_permissions():
             fp_line(f"off, {u}", "every read answers as before it was on", not diff,
                     "; ".join(f"{p} {fp_where(answers.get('this', {}).get(u, {}).get(p, ''), now[u][p])}" for p in diff[:4]))
         fp_line("off", "the place no longer holds the index", root("teamcluster", f"ls -A {FPP}")[1].strip() == "", root("teamcluster", f"ls -A {FPP}")[1][:200])
+    except BaseException as e:
+        fp_keep(f"{type(e).__name__}: {e}")
+        raise
+    else:
+        failed = [r["check"] for r in RESULTS if r["scenario"] == CURRENT[0] and r["state"] == "FAIL"]
+        if failed:
+            fp_keep(f"{len(failed)} check(s) failed, the first: {failed[0]}")
     finally:
         fp_stop()
         sh("docker", "exec", HOSTS["teamcluster"], "sh", "-c", "mountpoint -q /srv/ip-disk-keep && (umount -l /srv/ip-disk 2>/dev/null; mount --bind /srv/ip-disk-keep /srv/ip-disk; umount -l /srv/ip-disk-keep) || true")
@@ -2745,7 +2817,17 @@ def main():
     # What does not run is named, so a run that passes says what it left out.
     not_run = [{"scenario": s[0], "why": "not named" if names else "not in the fast set"} for s in SCENARIOS if s not in run]
     started = time.time()
-    for sid, title, _, fn, checks in run:
+
+    def stop(why):
+        def raise_it(*_):
+            raise BedStopped(why)
+        return raise_it
+    signal.signal(signal.SIGTERM, stop("the run was stopped (SIGTERM)"))
+    limit = int(os.environ.get("BED_LIMIT") or 0)
+    if limit:
+        signal.signal(signal.SIGALRM, stop(f"the run's time limit ({limit} s) was reached"))
+        signal.alarm(limit)
+    for i, (sid, title, _, fn, checks) in enumerate(run):
         CURRENT[0] = sid
         t0 = time.time()
         print(f"== {sid}: {title}", flush=True)
@@ -2753,10 +2835,16 @@ def main():
             fn()
         except Exception as e:  # a scenario that crashed is a failure
             check("ran to the end", False, f"{type(e).__name__}: {e}")
+        except (BedStopped, KeyboardInterrupt) as e:
+            # No scenario after it runs; what ran is written below.
+            check("ran to the end", False, f"{type(e).__name__}: {e}")
+            not_run += [{"scenario": s[0], "why": "the run was stopped"} for s in run[i + 1:]]
+            break
         ran = sum(1 for r in RESULTS if r["scenario"] == sid and r["check"] != "ran to the end")
         if ran < checks or not checks:
             check(f"made all its checks ({checks})", False, f"{ran} made: it stopped early" if checks else f"{ran} made; the scenario does not say how many it has")
         print(f"   ({time.time() - t0:.1f}s)", flush=True)
+    signal.alarm(0)
     counts = {k: sum(1 for r in RESULTS if r["state"] == k) for k in ("PASS", "FAIL", "XFAIL", "XPASS")}
     print(f"== {counts['PASS']} passed, {counts['FAIL']} failed, {counts['XFAIL']} expected to fail (pending), "
           f"{counts['XPASS']} pass now and need their mark removed, in {time.time() - started:.0f}s", flush=True)
