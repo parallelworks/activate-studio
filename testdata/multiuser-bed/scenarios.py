@@ -87,23 +87,41 @@ class BedStopped(BaseException):
     it runs, and its results so far are written."""
 
 
-def shown(args):
-    """args as a step's name: keys and tokens left out, long ones cut."""
-    secret = set(_tok.values()) | set(KEYS.values())
+def shown(args, hide=()):
+    """args as a step's name: keys, tokens, cookies and the hide ones left
+    out, long ones cut."""
+    secret = [(v, "<key>") for v in set(_tok.values()) | set(KEYS.values()) if v]
+    secret += [(c, "<cookie>") for v in FP_COOKIES.values() for c in [v] + v.split("; ") if c]
     out = []
     for a in args:
-        a = "<key>" if a in secret else a
+        if a in hide:
+            a = "<hidden>"
+        for v, name in secret:
+            a = a.replace(v, name)
         out.append(a if len(a) <= 80 else a[:40] + "...")
     return " ".join(out)
 
 
-def sh(*args, input=None, limit=None):
+def sh(*args, input=None, limit=None, hide=()):
+    """args, with input (if any) as their stdin, and no stdin otherwise."""
     limit = limit or STEP_LIMIT
     try:
-        p = subprocess.run(list(args), capture_output=True, text=True, input=input, timeout=limit)
+        p = subprocess.run(list(args), capture_output=True, text=True, timeout=limit,
+                           **({"input": input} if input is not None else {"stdin": subprocess.DEVNULL}))
     except subprocess.TimeoutExpired:
-        raise StepStuck(f"{shown(args)} did not finish in {limit} s") from None
+        raise StepStuck(f"{shown(args, hide)} did not finish in {limit} s") from None
     return p.returncode, p.stdout, p.stderr
+
+
+def dexec(c, *argv, input=None, opts=(), limit=None):
+    """argv in container c, by docker exec without -i: docker is given no
+    stdin to pass on, so it has none whose end it could lose. input, where
+    there is one, goes in the environment and is piped to argv inside c."""
+    if input is None:
+        return sh("docker", "exec", *opts, c, *argv, limit=limit)
+    env = "BED_IN=" + base64.b64encode(input.encode()).decode()
+    return sh("docker", "exec", *opts, "-e", env, c, "sh", "-c", 'printf %s "$BED_IN" | base64 -d | { unset BED_IN; exec "$@"; }', "sh", *argv,
+              limit=limit, hide={env})
 
 
 def on(host, user, cmd, input=None, shell=None):
@@ -111,8 +129,7 @@ def on(host, user, cmd, input=None, shell=None):
     c = HOSTS[host]
     if shell is None:
         shell = sh("docker", "exec", c, "getent", "passwd", user)[1].strip().split(":")[-1] or "/bin/sh"
-    args = ["docker", "exec", "-i", "-u", user, "-w", f"/home/{user}", "-e", f"HOME=/home/{user}", "-e", f"USER={user}", c, shell, "-c", cmd]
-    return sh(*args, input=input)
+    return dexec(c, shell, "-c", cmd, input=input, opts=("-u", user, "-w", f"/home/{user}", "-e", f"HOME=/home/{user}", "-e", f"USER={user}"))
 
 
 def root(host, cmd):
@@ -155,7 +172,7 @@ def platform(u, method, path, body=None):
     cmd = f"curl -sS -X {method} -H 'Authorization: Bearer {KEYS[u]}' -H 'Content-Type: application/json' http://127.0.0.1:7760{path}"
     if body is not None:
         cmd += " --data-binary @-"
-    _, out, _ = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
+    _, out, _ = dexec(HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
     try:
         return json.loads(out)
     except ValueError:
@@ -1124,7 +1141,7 @@ def ip_call(u, method, path, body=None):
     cmd = f"curl -sS -b {jar} -c {jar} -X {method} -H 'x-pw-user-token: {token(u)}' -H 'Origin: http://127.0.0.1:7790' -H 'Content-Type: application/json' -w '\\n%{{http_code}}' 'http://127.0.0.1:7790{path}'"
     if body is not None:
         cmd += " --data-binary @-"
-    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
+    _, out, err = dexec(HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
     b, _, st = out.rpartition("\n")
     try:
         return int(st or 0), json.loads(b), b
@@ -1160,7 +1177,7 @@ def ip_text(u, tree, word):
             "        for r in sqlite3.connect('file:' + d + '?mode=ro&immutable=1', uri=True).execute('SELECT fname, wordf FROM words'):\n"
             "            if sys.argv[2] in str(r[1]): print(r[0])\n"
             "    except sqlite3.OperationalError as e: print(d, e, file=sys.stderr)\n")
-    _, out, err = sh("docker", "exec", "-i", "-u", u, HOSTS["teamcluster"], "python3", "-I", "-", tree, word, input=code)
+    _, out, err = dexec(HOSTS["teamcluster"], "python3", "-I", "-c", code, tree, word, opts=("-u", u))
     return out.split()
 
 
@@ -1323,10 +1340,25 @@ FP_KINDS = {
 }
 FP_LINES = []
 FP_COOKIES = {}
+# The client reads no stdin: a body comes in FP_BODY. It gives up after
+# FP_LIMIT seconds and says so ("late"); the docker exec it runs in has
+# FP_EXEC_LIMIT. A GET whose exec does not return is asked once more and
+# counted in EXEC_HUNG, and a client that had no answer in its time fails
+# the scenario at once: that one is the Studio's.
+FP_LIMIT = 60
+FP_EXEC_LIMIT = 150
+EXEC_HUNG = []
+
+
+class NoAnswer(Exception):
+    """A request the Studio under test did not answer in FP_LIMIT."""
+
+
 FP_CLIENT = r'''
-import base64, json, sys, urllib.error, urllib.request
-method, url, token, cookie = sys.argv[1:5]
-body = sys.stdin.buffer.read() or None
+import base64, json, os, sys, urllib.error, urllib.request
+method, url, token, cookie, limit = sys.argv[1:6]
+body = base64.b64decode(os.environ["FP_BODY"]) if os.environ.get("FP_BODY") else None
+late = False
 h = {"Origin": url.split("/api")[0].split("/healthz")[0], "x-pw-user-token": token}
 if cookie:
     h["Cookie"] = cookie
@@ -1334,14 +1366,15 @@ if body is not None:
     h["Content-Type"] = "application/json"
 req = urllib.request.Request(url, data=body, method=method, headers=h)
 try:
-    with urllib.request.urlopen(req, timeout=300) as r:
+    with urllib.request.urlopen(req, timeout=float(limit)) as r:
         st, b, hd = r.status, r.read(), r.headers
 except urllib.error.HTTPError as e:
     st, b, hd = e.code, e.read(), e.headers
 except Exception as e:
+    late = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
     st, b, hd = 0, str(e).encode(), {}
 cookies = "; ".join(c.split(";", 1)[0] for c in (hd.get_all("Set-Cookie") or [])) if hd else ""
-print(json.dumps({"status": st, "body": base64.b64encode(b).decode(), "cookie": cookies, "type": hd.get("Content-Type", "") if hd else ""}))
+print(json.dumps({"status": st, "body": base64.b64encode(b).decode(), "cookie": cookies, "type": hd.get("Content-Type", "") if hd else "", "late": late}))
 '''
 
 
@@ -1354,13 +1387,24 @@ def fp_line(line, expects, ok, detail=""):
 
 def fp_call(u, method, path, body=None, port=FP_PORT):
     """u's request to the Studio under test, from inside teamcluster: (status, bytes, content type)."""
-    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "python3", "-I", "-c", FP_CLIENT, method,
-                     f"http://127.0.0.1:{port}{path}", token(u), FP_COOKIES.get((u, port), ""),
-                     input=json.dumps(body) if body is not None else "")
+    env = "FP_BODY=" + (base64.b64encode(json.dumps(body).encode()).decode() if body is not None else "")
+    args = ("docker", "exec", "-e", env, HOSTS["teamcluster"], "python3", "-I", "-c", FP_CLIENT, method,
+            f"http://127.0.0.1:{port}{path}", token(u), FP_COOKIES.get((u, port), ""), str(FP_LIMIT))
+    for again in (False, True):
+        try:
+            _, out, err = sh(*args, limit=FP_EXEC_LIMIT, hide={env})
+            break
+        except StepStuck as e:
+            if method != "GET" or again:
+                raise
+            EXEC_HUNG.append(f"{CURRENT[0]}: {method} {path} as {u}")
+            print(f"   HUNG  {e}; asked once more", flush=True)
     try:
         r = json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
         return 0, (out + err).encode(), ""
+    if r.get("late"):
+        raise NoAnswer(f"{method} {path} as {u} on {port}: the Studio gave no answer in {FP_LIMIT} s")
     if r["cookie"]:
         FP_COOKIES[(u, port)] = r["cookie"]
     return r["status"], base64.b64decode(r["body"]), r["type"]
@@ -2651,7 +2695,7 @@ def new_studio(env=""):
 def new_call(u, method, path, body=None):
     cmd = (f"curl -sS -X {method} -H 'x-pw-user-token: {token(u)}' -H 'Origin: http://127.0.0.1:7791' -H 'Content-Type: application/json' -w '\\n%{{http_code}}' "
            f"--data-binary @- 'http://127.0.0.1:7791{path}'")
-    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body or {}))
+    _, out, err = dexec(HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body or {}))
     b, _, st = out.rpartition("\n")
     return int(st or 0), b + err
 
@@ -2850,8 +2894,10 @@ def main():
           f"{counts['XPASS']} pass now and need their mark removed, in {time.time() - started:.0f}s", flush=True)
     if not_run:
         print("== not run: " + ", ".join(f"{n['scenario']} ({n['why']})" for n in not_run), flush=True)
+    if EXEC_HUNG:
+        print(f"== {len(EXEC_HUNG)} docker exec(s) did not return and were asked once more: " + ", ".join(EXEC_HUNG), flush=True)
     if os.environ.get("RESULTS"):
-        json.dump({"counts": counts, "results": RESULTS, "notRun": not_run, "seconds": round(time.time() - started)}, open(os.environ["RESULTS"], "w"), indent=1)
+        json.dump({"counts": counts, "results": RESULTS, "notRun": not_run, "hung": EXEC_HUNG, "seconds": round(time.time() - started)}, open(os.environ["RESULTS"], "w"), indent=1)
     sys.exit(1 if counts["FAIL"] or counts["XPASS"] else 0)
 
 

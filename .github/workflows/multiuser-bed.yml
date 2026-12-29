@@ -224,6 +224,8 @@ jobs:
               not_run.append("the walk (it did not finish)" if d else "the walk")
           if not_run:
               print("Not run: " + ", ".join(not_run) + "\n")
+          if (d or {}).get("hung"):
+              print(f"{len(d['hung'])} docker exec(s) did not return and were asked once more: " + ", ".join(d["hung"]) + "\n")
           rows = [r for r in (d or {}).get("results", []) if r["state"] != "PASS"]
           rows += [{"scenario": "walk " + r["where"], "check": r["name"], "state": r["state"]} for r in (w or {}).get("results", []) if r["state"] != "PASS"]
           if rows:
