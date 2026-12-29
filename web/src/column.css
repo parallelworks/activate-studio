@@ -13,7 +13,7 @@
 .column.away { display: none; }
 .column-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 8px 0 16px; }
 .column-brand { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.column-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui, 0.875rem); font-weight: 600; }
+.column-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-weight: 600; }
 
 /* The menu and the chats scroll as one, so More opened never leaves the
    chats a strip of their own. */
@@ -24,17 +24,17 @@
 .column-item {
   all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
   min-height: 32px; padding: 4px 8px; border-radius: 6px; cursor: pointer;
-  font-size: var(--t-ui, 0.875rem); line-height: 1.4; color: var(--pw-nav-text);
+  font-size: var(--t-ui); line-height: 1.4; color: var(--pw-nav-text);
 }
 /* Not on a touch screen, where the row last tapped would stay shaded. */
-@media (hover: hover) { .column-item:hover { background: var(--pw-nav-hover); color: var(--pw-text); } }
+:where(:root:not([data-touch])) .column-item:hover { background: var(--pw-nav-hover); color: var(--pw-text); }
 .column-item.active { background: var(--pw-nav-active); color: var(--pw-text); font-weight: 500; }
 .column-item:focus-visible, .column-person:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: -2px; }
 .column-item > svg { flex: none; width: 16px; height: 16px; }
 .column-item > svg:not(.column-chevron) { stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .column-item > .column-chevron { width: 14px; height: 14px; color: var(--pw-muted); }
 .column-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.column-key { font: inherit; font-size: var(--t-meta, 0.8125rem); color: var(--pw-muted); }
+.column-key { font: inherit; font-size: var(--t-meta); color: var(--pw-muted); }
 .column-sub > .column-item { padding-left: 34px; }
 .column-sub > .column-item > svg { display: none; }
 .column-marks { display: inline-flex; align-items: center; gap: 6px; }
@@ -53,7 +53,7 @@
 .column-chats aside > [data-chat-list-top] + div + div { display: none; }
 .column-chats aside > [data-chat-list-top] + div > :first-child h4 { margin-top: 2px; }
 .column-chats-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 8px; }
-.column-chats-head h2 { margin: 0; font-size: var(--t-ui, 0.875rem); font-weight: 600; color: var(--pw-text); }
+.column-chats-head h2 { margin: 0; font-size: var(--t-ui); font-weight: 600; color: var(--pw-text); }
 
 /* Settings and Help have it with their sections. */
 .column-takeover { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 8px; }
@@ -69,12 +69,14 @@
 .column-foot { flex: none; padding: 6px 8px; border-top: 1px solid var(--pw-border); }
 .column-person { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
 .column-person[aria-expanded='true'] { background: var(--pw-nav-hover); }
-@media (hover: hover) { .column-person:hover { background: var(--pw-nav-hover); } }
+:where(:root:not([data-touch])) .column-person:hover { background: var(--pw-nav-hover); }
 .column-person > * { flex: none; }
 .column-person > .column-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.column-who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui, 0.875rem); font-weight: 500; line-height: 1.35; }
-.column-line { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--t-meta, 0.8125rem); line-height: 1.35; color: var(--pw-muted); }
+.column-who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-weight: 500; line-height: 1.35; }
+.column-line { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--t-meta); line-height: 1.35; color: var(--pw-muted); }
 .column-line > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.column-gear { width: 28px; display: grid; place-items: center; color: var(--pw-nav-text); }
+.column-gear > svg { width: 18px; height: 18px; }
 .column-updown { color: var(--pw-muted); }
 .column-menu.column-menu { width: var(--anchor-width); min-width: 15rem; max-width: calc(100vw - 16px); }
 .column-menu:focus-visible { outline: none; }
@@ -91,11 +93,19 @@
 .column-button-dot { position: absolute; top: 3px; right: 3px; display: flex; pointer-events: none; }
 .chat-head > .column-button-wrap + .chat-head-title { margin-left: 0; }
 
+/* The Terminal page's bar is its header, in the terminal's own colors. */
+.one-column .terminal-panel.as-page .terminal-panel-head :is(.column-button, .panel-toggle) { color: inherit; }
+/* More than one shell are listed beside the panes, and the bar has no tabs
+   to hold its buttons to the right. */
+.one-column .terminal-panel.as-page .terminal-panel-actions { margin-left: auto; }
+
 /* The shell's inset title bar: the column's head is its row, past the
    window's controls, and with the column away the page's header is. */
 html.shell-inset .app.one-column:not(:has(> .cls-banner)) .column-head { min-height: max(52px, var(--shell-top)); padding-left: var(--shell-controls, 16px); }
 html.shell-inset .app.one-column:not(:has(> .cls-banner)) .column-brand > .brand-icon { display: none; }
 html.shell-inset .app.one-column.column-away:not(:has(> .cls-banner)) .content :is(.page-head, .chat-head) { padding-left: var(--shell-controls, 16px); }
+
+html.shell-inset .app.one-column.column-away:not(:has(> .cls-banner)) .terminal-panel.as-page .terminal-panel-head { min-height: var(--shell-top); padding-left: var(--shell-controls, 16px); }
 
 /* Under 900px: over the page, which it dims. */
 .column-narrow .column {
@@ -119,25 +129,25 @@ html.shell-inset .app.one-column.column-away:not(:has(> .cls-banner)) .content :
 .column-narrow .library-back { display: flex; align-items: center; flex-shrink: 0; padding: 6px 8px; border-bottom: 1px solid var(--pw-border); background: var(--pw-rail-bg); }
 
 /* The Search box over the page. */
-.search-box { overflow: hidden; }
-.search-box-field { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--pw-border); }
-.search-box-field > svg { flex: none; width: 16px; height: 16px; color: var(--pw-muted); }
-.search-box-field > input { all: unset; flex: 1; min-width: 0; font-size: var(--t-read, 1rem); line-height: 1.5; color: var(--pw-text); }
-.search-box-field > input::placeholder { color: var(--pw-muted); }
-.search-box-list { max-height: min(60vh, 30rem); overflow-y: auto; padding: 4px 8px 8px; }
-.search-box-head { padding: 10px 8px 4px; font-size: var(--t-meta, 0.8125rem); font-weight: 500; color: var(--pw-muted); }
-.search-box-row { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 8px; border-radius: 6px; font-size: var(--t-ui, 0.875rem); cursor: pointer; }
-.search-box-row[aria-selected='true'] { background: var(--theme-hover); }
-.search-box-row > svg { flex: none; width: 16px; height: 16px; color: var(--pw-muted); }
-.search-box-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.search-box-note { flex: 1 1 0; min-width: 4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta, 0.8125rem); color: var(--pw-muted); }
-.search-box-none { margin: 0; padding: 12px 8px; font-size: var(--t-ui, 0.875rem); }
+.find-box { overflow: hidden; }
+.find-box-field { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--pw-border); }
+.find-box-field > svg { flex: none; width: 16px; height: 16px; color: var(--pw-muted); }
+.find-box-field > input { all: unset; flex: 1; min-width: 0; font-size: var(--t-read); line-height: 1.5; color: var(--pw-text); }
+.find-box-field > input::placeholder { color: var(--pw-muted); }
+.find-box-list { max-height: min(60vh, 30rem); overflow-y: auto; padding: 4px 8px 8px; }
+.find-box-head { padding: 10px 8px 4px; font-size: var(--t-meta); font-weight: 500; color: var(--pw-muted); }
+.find-box-row { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 8px; border-radius: 6px; font-size: var(--t-ui); cursor: pointer; }
+.find-box-row[aria-selected='true'] { background: var(--theme-hover); }
+.find-box-row > svg { flex: none; width: 16px; height: 16px; color: var(--pw-muted); }
+.find-box-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-box-note { flex: 1 1 0; min-width: 4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta); color: var(--pw-muted); }
+.find-box-none { margin: 0; padding: 12px 8px; font-size: var(--t-ui); }
 
 /* The page's header says Library. */
 .one-column .rail-title { visibility: hidden; }
 
 /* A finger's rows, and no key to press. */
 :root[data-touch] .column-key { display: none; }
-:root[data-touch] :is(.column-item, .search-box-row, .column-sections .help-nav button) { min-height: 44px; }
+:root[data-touch] :is(.column-item, .find-box-row, .column-sections .help-nav button) { min-height: 44px; }
 :root[data-touch] .column-row-menu { opacity: 1; background: none; }
 :root[data-touch] .column-row:has(> .column-row-menu) > .column-item { padding-right: 48px; }

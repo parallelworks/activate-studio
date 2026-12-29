@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UIProvider } from '@parallelworks/ui'
 import App from '../src/App'
@@ -42,7 +43,7 @@ vi.mock('../src/views/SettingsView', () => ({
 vi.mock('../src/views/HelpView', () => ({ HelpView: ({ shown }: { shown: boolean }) => <SectionStrip shown={shown} label="User guide"><button>Overview</button></SectionStrip> }))
 vi.mock('../src/terminal/TerminalPanel', async () => {
   const { useEffect } = await import('react')
-  return { TerminalPanel: ({ page: asPage }: { page?: boolean }) => { useEffect(() => { chat.panels++ }, []); return <section aria-label="Terminal panel" data-page={String(!!asPage)} /> } }
+  return { TerminalPanel: ({ page: asPage, lead, tail }: { page?: boolean; lead?: ReactNode; tail?: ReactNode }) => { useEffect(() => { chat.panels++ }, []); return <section aria-label="Terminal panel" data-page={String(!!asPage)}>{asPage && lead}{asPage && tail}</section> } }
 })
 vi.mock('../src/components/RunPane', () => ({ ...page('RunPane'), ...page('FullViewHost') }))
 vi.mock('../src/components/GettingStarted', () => page('GettingStarted'))
@@ -157,10 +158,12 @@ describe('the one-column layout', () => {
     expect(m.textContent).toContain('Sync now')
   })
 
-  it('shows the Studio\'s own name where nobody signs in', async () => {
+  it('says Settings at the foot where nobody signs in, not the name at the top again', async () => {
     who = { authEnabled: false, verified: false, user: null }
     await show()
-    expect(screen.getByTestId('column-person').textContent).toContain('Wing Studio')
+    expect(screen.getByTestId('column-person').textContent).toContain('Settings')
+    expect(screen.getByTestId('column-person').textContent).not.toContain('Wing Studio')
+    expect(screen.getByTestId('column-person').querySelector('img')).toBeNull()
   })
 
   it('gives Settings and Help the column, and Back to Studio goes where the person was', async () => {
@@ -177,19 +180,25 @@ describe('the one-column layout', () => {
     await waitFor(() => expect(within(column()).getByText('Wing chat').closest('[hidden]')).toBeNull())
   })
 
-  it('has Terminal after Library, a page of the one terminal under a header of its own', async () => {
+  it('has Terminal after Library, a page of the one terminal, whose bar is its header', async () => {
     const { container } = await show('#view=library')
     const drawer = () => container.querySelector('.terminal-button')
     expect(drawer()).not.toBeNull()
     fireEvent.click(within(column()).getByRole('button', { name: 'Terminal' }))
     await waitFor(() => expect(location.hash).toBe('#view=terminal'))
-    expect(container.querySelector('.page-head h1')?.textContent).toBe('Terminal')
-    expect(screen.getByLabelText('Terminal panel')).toHaveAttribute('data-page', 'true')
-    // The pages' place is hidden there, so the header cannot be in it.
-    expect(container.querySelector('.content-views .page-head')).toBeNull()
+    const panel = screen.getByLabelText('Terminal panel')
+    expect(panel).toHaveAttribute('data-page', 'true')
+    // One row says Terminal; a screen reader has the page's heading.
+    expect(container.querySelector('.page-head')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: 'Terminal' }).className).toBe('sr-only')
+    expect(within(panel).getByRole('button', { name: 'Show the status panel' })).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: /^Show the sidebar/ })).toBeNull()
+    fireEvent.click(within(column()).getByRole('button', { name: 'Hide the sidebar' }))
+    fireEvent.click(within(panel).getByRole('button', { name: /^Show the sidebar/ }))
     expect(drawer()).toBeNull()
     act(() => setOneColumn(false))
-    expect(container.querySelector('.page-head')).toBeNull()
+    expect(within(panel).queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('heading', { level: 1, name: 'Terminal' })).toBeNull()
     expect(chat.panels).toBe(1)
   })
 
@@ -285,6 +294,25 @@ describe('Search over the page', () => {
     expect(searched).toHaveBeenCalledWith('lif')
     expect(location.hash).toBe('#view=search')
   })
+  it('shows up to 30 chats by title, newest first within the two ranks, and how many there are', async () => {
+    // The list gives them newest first; every third title starts with the word.
+    const chats = Array.from({ length: 90 }, (_, n) => ({ id: `c${n}`, title: n % 3 ? `Run ${n} of the mesh` : `Mesh ${n}` }))
+    shareChats({ chats: [...chats, { id: 'x', title: 'Coupons' }], open: () => {} })
+    await show('#view=query')
+    keys()
+    const box = await screen.findByRole('combobox', { name: 'Search chats, files and pages' })
+    expect(within(screen.getByRole('group', { name: 'Latest chats' })).getAllByRole('option')).toHaveLength(6)
+    fireEvent.change(box, { target: { value: 'mesh' } })
+    const titles = within(await screen.findByRole('group', { name: 'Chats, 30 of 90' })).getAllByRole('option').map(o => o.textContent)
+    expect(titles).toEqual(chats.filter((_, n) => n % 3 === 0).map(c => c.title))
+    fireEvent.change(box, { target: { value: 'mesh 8' } })
+    expect(within(await screen.findByRole('group', { name: 'Chats' })).getAllByRole('option').map(o => o.textContent)).toEqual(['Mesh 81', 'Mesh 84', 'Mesh 87'])
+    fireEvent.change(box, { target: { value: 'run' } })
+    const runs = within(await screen.findByRole('group', { name: 'Chats, 30 of 60' })).getAllByRole('option').map(o => o.textContent)
+    expect(runs[0]).toBe('Run 1 of the mesh')
+    expect(runs[29]).toBe('Run 44 of the mesh')
+  })
+
   it('opens a page by name, and a file in the Library', async () => {
     await show()
     keys()

@@ -6,16 +6,19 @@ import { setSearchOpen, sharedChats } from '../oneColumn'
 
 interface Hit { path: string; name?: string; library?: { id: string } }
 interface Row { key: string; label: string; note?: string; icon?: ReactNode; go: () => void }
-interface Group { label: string; rows: Row[] }
+interface Group { label: string; rows: Row[]; /** How many there are, where not all are shown. */ of?: number }
 
 const SHOWN = 6
+/** Chats a typed name finds: the list has no filter of its own here. */
+const CHATS_SHOWN = 30
 
-/** Names that start with what was typed first, then those that have it. */
-export function named<T>(items: readonly T[], name: (t: T) => string, q: string, max = SHOWN): T[] {
+/** Names that start with what was typed first, then those that have it, each
+ *  in the order given. */
+export function named<T>(items: readonly T[], name: (t: T) => string, q: string): T[] {
   const want = q.trim().toLowerCase()
-  if (!want) return items.slice(0, max)
+  if (!want) return [...items]
   const at = (t: T) => name(t).toLowerCase().indexOf(want)
-  return items.filter(t => at(t) >= 0).sort((a, b) => Number(at(a) > 0) - Number(at(b) > 0)).slice(0, max)
+  return items.filter(t => at(t) >= 0).sort((a, b) => Number(at(a) > 0) - Number(at(b) > 0))
 }
 
 /** Files by name, as the index has them; nothing while the box is empty. */
@@ -58,8 +61,10 @@ export function SearchBox({ pages, files, contents, onPage, onFile, onContents }
   const hits = useFiles(q, files, libs.length > 1 ? 'all' : 'kb')
   const list = useRef<HTMLDivElement>(null)
   const groups = useMemo((): Group[] => {
-    const chatRows = named(chats?.chats ?? [], c => c.title, q).map(c => ({ key: `chat-${c.id}`, label: c.title, go: () => chats?.open(c.id) }))
-    const pageRows = q ? named(pages, p => p.label, q).map(p => ({ key: `page-${p.id}`, label: p.label, icon: p.icon, go: () => onPage(p.id) })) : []
+    // The chats come newest first, and stay so within the two ranks.
+    const found = named(chats?.chats ?? [], c => c.title, q)
+    const chatRows = found.slice(0, q ? CHATS_SHOWN : SHOWN).map(c => ({ key: `chat-${c.id}`, label: c.title, go: () => chats?.open(c.id) }))
+    const pageRows = q ? named(pages, p => p.label, q).slice(0, SHOWN).map(p => ({ key: `page-${p.id}`, label: p.label, icon: p.icon, go: () => onPage(p.id) })) : []
     const fileRows = hits.map(h => {
       const lib = h.library?.id
       return {
@@ -69,7 +74,7 @@ export function SearchBox({ pages, files, contents, onPage, onFile, onContents }
       }
     })
     return [
-      { label: q ? 'Chats' : 'Latest chats', rows: chatRows },
+      { label: q ? 'Chats' : 'Latest chats', rows: chatRows, ...(q && found.length > chatRows.length ? { of: found.length } : {}) },
       { label: 'Pages', rows: pageRows },
       { label: 'Files', rows: fileRows },
       { label: 'In your files', rows: q && contents ? [{ key: 'contents', label: `Search the contents of your files for “${q}”`, icon: <SearchIcon />, go: () => onContents(q) }] : [] },
@@ -90,30 +95,31 @@ export function SearchBox({ pages, files, contents, onPage, onFile, onContents }
     else if (e.key === 'Enter') { e.preventDefault(); go(rows[at]) }
   }
   return (
-    <Modal open onClose={() => setSearchOpen(false)} size="lg" align="top" className="search-box" aria-label="Search">
-      <div className="search-box-field">
+    <Modal open onClose={() => setSearchOpen(false)} size="lg" align="top" className="find-box" aria-label="Search">
+      <div className="find-box-field">
         <SearchIcon />
         <input autoFocus value={text} onChange={e => setText(e.target.value)} onKeyDown={onKey} type="text" enterKeyHint="go"
           role="combobox" aria-expanded={rows.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list" aria-label="Search chats, files and pages"
           aria-activedescendant={rows.length ? `${id}-${at}` : undefined}
           placeholder={files ? 'Search chats, files and pages' : 'Search chats and pages'} autoComplete="off" spellCheck={false} />
       </div>
-      <div className="search-box-list" id={`${id}-list`} role="listbox" aria-label="Results" ref={list}>
-        {groups.map(g => (
-          <div key={g.label} role="group" aria-label={g.label}>
-            <div className="search-box-head" aria-hidden="true">{g.label}</div>
+      <div className="find-box-list" id={`${id}-list`} role="listbox" aria-label="Results" ref={list}>
+        {groups.map(g => {
+          const head = g.of ? `${g.label}, ${g.rows.length} of ${g.of}` : g.label
+          return <div key={g.label} role="group" aria-label={head}>
+            <div className="find-box-head" aria-hidden="true">{head}</div>
             {g.rows.map(r => {
               const n = rows.indexOf(r)
               return (
-                <div key={r.key} id={`${id}-${n}`} role="option" aria-selected={n === at} className="search-box-row"
+                <div key={r.key} id={`${id}-${n}`} role="option" aria-selected={n === at} className="find-box-row"
                   onPointerMove={() => { if (n !== at) setChosen(r.key) }} onClick={() => go(r)}>
-                  {r.icon}<span className="search-box-label">{r.label}</span>{r.note && <span className="search-box-note" title={r.note}>{r.note}</span>}
+                  {r.icon}<span className="find-box-label">{r.label}</span>{r.note && <span className="find-box-note" title={r.note}>{r.note}</span>}
                 </div>
               )
             })}
           </div>
-        ))}
-        {!rows.length && <p className="muted search-box-none">{q ? 'Nothing by that name' : 'Type a name'}</p>}
+        })}
+        {!rows.length && <p className="muted find-box-none">{q ? 'Nothing by that name' : 'Type a name'}</p>}
       </div>
     </Modal>
   )

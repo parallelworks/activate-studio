@@ -35,6 +35,7 @@ vi.mock('../src/terminal/socket', async importOriginal => {
 
 import App from '../src/App'
 import { forgetAppConfigForTests } from '../src/config'
+import { reloadOneColumn, setOneColumn } from '../src/oneColumn'
 import { share } from '../src/statusShare'
 
 let aiEnabled = false
@@ -55,12 +56,15 @@ beforeEach(() => {
     return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
   }))
 })
-afterEach(() => { cleanup(); share({ authEnabled: null }); vi.unstubAllGlobals(); history.replaceState(null, '', location.pathname) })
+afterEach(() => { cleanup(); localStorage.clear(); reloadOneColumn(); share({ authEnabled: null }); vi.unstubAllGlobals(); history.replaceState(null, '', location.pathname) })
 
 const terminal = () => document.querySelector('section.terminal-panel') as HTMLElement | null
+// The same with the One sidebar preview, whose menu has an order of its own.
+const LAYOUTS = [['off', false], ['on', true]] as const
 const settle = () => act(async () => { await new Promise(r => setTimeout(r, 300)) })
 
-it('opens on Library, not Terminal, with the assistant off, and starts no shell', async () => {
+it.each(LAYOUTS)('opens on Library, not Terminal, with the assistant off, and starts no shell (One sidebar %s)', async (_, on) => {
+  setOneColumn(on)
   render(<App />)
   await waitFor(() => expect(location.hash).toBe('#view=library'))
   await settle()
@@ -69,7 +73,8 @@ it('opens on Library, not Terminal, with the assistant off, and starts no shell'
   expect(opened.count).toBe(0)
 })
 
-it('opens Terminal by its address with the assistant off, and Show as a drawer lands on Library', async () => {
+it.each(LAYOUTS)('opens Terminal by its address with the assistant off, and Show as a drawer lands on Library (One sidebar %s)', async (_, on) => {
+  setOneColumn(on)
   history.replaceState(null, '', location.pathname + '#view=terminal')
   render(<App />)
   await waitFor(() => expect(terminal()?.classList.contains('as-page')).toBe(true))

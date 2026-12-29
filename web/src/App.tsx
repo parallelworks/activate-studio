@@ -753,14 +753,15 @@ export default function App() {
   const installIcon = <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M8 2v8M4.8 7 8 10.2 11.2 7"/><path d="M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11"/></svg>
   const brand = { icon: brandIcon ?? studioMark(cfg.accent), name: cfg.loaded || cfg.brandRemembered ? cfg.appName : '' }
 
-  // In one column every page has it, the chat page its own (ChatHeader).
-  const pageHead = (view in PAGE_NOTES || (oneColumn && view !== 'chat')) && (
+  // In one column every page has it, but the chat page, with its own
+  // (ChatHeader), and the Terminal page, whose bar it is (TerminalPanel).
+  const pageHead = (view in PAGE_NOTES || (oneColumn && view !== 'chat' && view !== 'terminal')) && (
     <header className="page-head">
       <ColumnButton />
       <h1>{NAV.find(n => n.id === view)?.label}</h1>
       {pageNote && <span className="page-note" title={pageNote}>{pageNote}</span>}
       <PageHeadSlot />
-      <HeadButtons className="page-head-toggle" terminal={view !== 'terminal'} />
+      <HeadButtons className="page-head-toggle" />
     </header>
   )
 
@@ -780,7 +781,7 @@ export default function App() {
           takeover={TAKES_COLUMN.has(view) ? view : null}
           onBack={() => { if (leftAt.current) location.hash = leftAt.current; else setView('chat') }}
           foot={parts => (
-            <ColumnFoot parts={parts} brand={brand} view={view} notices={notices.items.length} waiting={notices.items.some(i => i.what === 'waiting')}>
+            <ColumnFoot parts={parts} view={view} notices={notices.items.length} waiting={notices.items.some(i => i.what === 'waiting')}>
               {close => (
                 <>
                   {(['settings', 'notices', 'help'] as const).map(id => (
@@ -960,13 +961,12 @@ export default function App() {
       )}
       {(oneColumn ? !narrowColumn && !column.folded : !navCollapsed) && <NavResize width={cfg.navWidth} />}
       <main className={`content${view === 'terminal' ? ' terminal-page' : ''}`}>
-        {/* The Terminal page has the pages' own place out of the way, so its header is over the panel. */}
-        {view === 'terminal' && pageHead}
+        {oneColumn && view === 'terminal' && <h1 className="sr-only">Terminal</h1>}
         <div className="content-views">
         {/* A part of the page that cannot load until a reload says so here,
             and in its own place (PartBoundary); the rest of the page stays. */}
         <PartTroubleStrip />
-        {view !== 'terminal' && pageHead}
+        {pageHead}
         {/* Assistant puts the status panel's toggle beside its own controls; the
             library, settings, and help have no header, so it floats at
             their top right. */}
@@ -1001,7 +1001,7 @@ export default function App() {
         </div>
         {/* One terminal: the drawer under every page, and on the Terminal
             page the same panel in the page's place. */}
-        {terminalOn && <PartBoundary><TerminalPanel page={view === 'terminal'} onPlace={placeTerminal} /></PartBoundary>}
+        {terminalOn && <PartBoundary><TerminalPanel page={view === 'terminal'} onPlace={placeTerminal} lead={oneColumn && <ColumnButton />} tail={oneColumn && <PanelToggle />} /></PartBoundary>}
       </main>
       <PartBoundary><StatusPanel view={view} cfg={cfg} /></PartBoundary>
       <PartBoundary><FullViewHost /></PartBoundary>

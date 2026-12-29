@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react'
 import { Avatar, CountBadge, IconButton, Popover, StatusDot, useMenuOpenedBy, useOpenMenu, type MenuEntry } from '@parallelworks/ui'
-import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, GridIcon, MoreIcon, NewChatIcon, PinIcon, SearchIcon, SidebarIcon } from '@parallelworks/ui/icons'
+import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, GridIcon, MoreIcon, NewChatIcon, PinIcon, SearchIcon, SettingsIcon, SidebarIcon } from '@parallelworks/ui/icons'
 import { chatsSlot, sectionsSlot, setDrawer, setFolded, setKept, setMoreOpen, setSearchOpen, useColumn, useNarrowColumn } from '../oneColumn'
 import { sectionAllowed, useAppConfig } from '../config'
 import { useNotices } from '../notices'
@@ -205,10 +205,10 @@ const DRAWER_ICON = <svg viewBox="0 0 16 16" width="16" height="16" fill="none" 
 
 /** The buttons at the right end of a page's header: the terminal's drawer
  *  and the Status panel. Without the preview, the panel's alone. */
-export function HeadButtons({ className, terminal = true }: { className?: string; terminal?: boolean }) {
+export function HeadButtons({ className }: { className?: string }) {
   const on = useColumn().on
   if (!on) return <PanelToggle className={className} />
-  return <span className="head-buttons">{terminal && <TerminalButton />}<PanelToggle /></span>
+  return <span className="head-buttons"><TerminalButton /><PanelToggle /></span>
 }
 
 function TerminalButton() {
@@ -219,9 +219,8 @@ function TerminalButton() {
 
 /** The foot: who is here and how the Studio is, and behind it the Studio's
  *  own matters. */
-export function ColumnFoot({ parts, brand, view, notices, waiting, children }: {
+export function ColumnFoot({ parts, view, notices, waiting, children }: {
   parts: FootParts
-  brand: { name: string; icon: string }
   view: string
   /** How many things need the person, and whether one waits on them. */
   notices: number
@@ -235,7 +234,9 @@ export function ColumnFoot({ parts, brand, view, notices, waiting, children }: {
   const closed = useRef(parts.onClosed)
   closed.current = parts.onClosed
   useEffect(() => { setOpen(false); closed.current() }, [view])
-  const name = parts.user?.name ?? brand.name
+  // With no one signed in the head says whose Studio it is already, and
+  // nothing the page has read names the ACTIVATE account.
+  const name = parts.user?.name ?? 'Settings'
   const need = notices ? `${notices} ${notices === 1 ? 'needs' : 'need'} you` : ''
   const rows = useRef<HTMLDivElement>(null)
   // Up and Down move through it, from the panel itself too, which has the
@@ -254,7 +255,7 @@ export function ColumnFoot({ parts, brand, view, notices, waiting, children }: {
       <Popover open={open} onOpenChange={change} side="top" align="start" initialFocus="popup" className="column-menu" aria-label="Studio menu" onKeyDown={arrows}
         trigger={
           <button type="button" className="column-person" data-testid="column-person">
-            {parts.user ? <Avatar name={parts.user.name} colorKey={parts.user.username} size="md" decorative /> : <img className="brand-icon" src={brand.icon} alt="" />}
+            {parts.user ? <Avatar name={parts.user.name} colorKey={parts.user.username} size="md" decorative /> : <span className="column-gear"><SettingsIcon /></span>}
             <span className="column-who">
               <span className="column-who-name">{name}</span>
               {parts.line && <span className="column-line" data-testid="column-line">
