@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The panel's target check is held open by the test, so it can be answered
@@ -364,5 +364,62 @@ describe('TerminalPanel', () => {
     await waitFor(() => expect(screen.getByLabelText('Start SSH session')).toBeTruthy())
     act(() => { screen.getByLabelText('Split terminal').click() })
     await waitFor(() => expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'pw', site: 'workspace' }))
+  })
+
+  // The terminal theme setting: Match Studio by default, and the whole
+  // panel (its toolbar, tabs, settings, menus and views) in the look it gives.
+  describe('terminal theme', () => {
+    const KEY = 'ade-terminal-settings'
+    const panel = () => document.querySelector('section.terminal-panel')!
+    beforeEach(() => { localStorage.removeItem(KEY); delete document.documentElement.dataset.theme })
+    afterEach(() => { localStorage.removeItem(KEY); delete document.documentElement.dataset.theme })
+    async function openSettings() {
+      fireEvent.click(await screen.findByLabelText('Terminal actions'))
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Terminal settings' }))
+      return screen.findByRole('dialog', { name: 'Terminal settings' })
+    }
+
+    it('follows the Studio by default, and a switch of the page in place', async () => {
+      render(<TerminalPanel />)
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      await waitFor(() => expect(panel().className).toContain('theme-light'))
+      act(() => { document.documentElement.dataset.theme = 'dark' })
+      await waitFor(() => expect(panel().className).toContain('theme-dark'))
+      const dialog = await openSettings()
+      expect(within(dialog).getByRole('button', { name: 'Match Studio' }).getAttribute('aria-pressed')).toBe('true')
+    })
+
+    // Settings are written whole, so someone who only changed the font size
+    // has the old default, Dark, stored without having chosen it.
+    it('reads a Dark stored before Match Studio as Match Studio, keeping the rest', async () => {
+      localStorage.setItem(KEY, JSON.stringify({ theme: 'dark', fontSize: 17 }))
+      render(<TerminalPanel />)
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      await waitFor(() => expect(panel().className).toContain('theme-light'))
+      const dialog = await openSettings()
+      expect(within(dialog).getByRole('button', { name: 'Match Studio' }).getAttribute('aria-pressed')).toBe('true')
+      expect((within(dialog).getByLabelText('Terminal font size') as HTMLInputElement).value).toBe('17')
+    })
+
+    it('keeps a stored Light under a dark Studio', async () => {
+      document.documentElement.dataset.theme = 'dark'
+      localStorage.setItem(KEY, JSON.stringify({ theme: 'light', fontSize: 14 }))
+      render(<TerminalPanel />)
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      await waitFor(() => expect(panel().className).toContain('theme-light'))
+    })
+
+    it('keeps a Dark chosen now, under a light Studio and after a reload', async () => {
+      const view = render(<TerminalPanel />)
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      const dialog = await openSettings()
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Dark' }))
+      await waitFor(() => expect(panel().className).toContain('theme-dark'))
+      expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ theme: 'dark', v: 2 })
+      view.unmount()
+      render(<TerminalPanel />)
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      await waitFor(() => expect(panel().className).toContain('theme-dark'))
+    })
   })
 })

@@ -496,25 +496,34 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 // xterm-256color.
 const termValue = "xterm-256color"
 
-// withTerm tells the shell what terminal draws it, replacing any TERM it
-// would inherit. The app starts from the desktop, which has none, and zsh's
-// line editor then stops moving the cursor: Backspace writes a bare space
-// and a shorter history line is appended after the longer one. ssh and pw
-// ssh forward TERM from their own environment, so the remote login gets it
-// too.
+// colorValue is the color the page draws: xterm.js draws 24-bit color, and
+// a program not told so (by COLORTERM, since TERM cannot say it) falls back
+// to the 256-color palette. piko's band behind a message is then a fixed
+// grey instead of a step off the terminal's own background.
+const colorValue = "truecolor"
+
+// withTerm tells the shell what terminal draws it, replacing any TERM and
+// COLORTERM it would inherit. The app starts from the desktop, which has
+// no TERM, and zsh's line editor then stops moving the cursor: Backspace
+// writes a bare space and a shorter history line is appended after the
+// longer one. A Studio started from a terminal of its own would pass on
+// that terminal's COLORTERM. ssh and pw ssh forward TERM from their own
+// environment, so the remote login gets it too; COLORTERM reaches a remote
+// shell only where the ssh client sends it (SendEnv) and the server takes
+// it (AcceptEnv), and the usual defaults do neither.
 func withTerm(cmd *exec.Cmd) *exec.Cmd {
 	env := cmd.Env
 	if env == nil {
 		env = os.Environ()
 	}
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env)+2)
 	for _, kv := range env {
-		if k, _, _ := strings.Cut(kv, "="); k == "TERM" {
+		if k, _, _ := strings.Cut(kv, "="); k == "TERM" || k == "COLORTERM" {
 			continue
 		}
 		out = append(out, kv)
 	}
-	cmd.Env = append(out, "TERM="+termValue)
+	cmd.Env = append(out, "TERM="+termValue, "COLORTERM="+colorValue)
 	return cmd
 }
 

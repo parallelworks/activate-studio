@@ -69,8 +69,10 @@ func mustQuery(raw string) map[string][]string {
 // connecting anywhere.
 func TestCommandBuildsLoginShell(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	// The app starts from the desktop, where no TERM names a terminal.
+	// The app starts from the desktop, where no TERM names a terminal, or
+	// from a terminal of its own whose COLORTERM is not the page's.
 	t.Setenv("TERM", "dumb")
+	t.Setenv("COLORTERM", "rxvt-xpm")
 	pool := remote.New(remote.Options{
 		Getenv:      os.Getenv,
 		PwCLI:       func() string { return "/bin/echo" },
@@ -126,6 +128,13 @@ func TestCommandBuildsLoginShell(t *testing.T) {
 	}{{"local", local}, {"ssh", ssh}, {"pw", pw}} {
 		if got := envValue(c.cmd, "TERM"); got != "xterm-256color" {
 			t.Errorf("%s shell: TERM is %q, want %q", c.name, got, "xterm-256color")
+		}
+		// xterm.js draws 24-bit color, and a program that is not told so
+		// falls back to the 256-color palette: piko's band behind a message
+		// is then a fixed grey instead of a step off the terminal's own
+		// background.
+		if got := envValue(c.cmd, "COLORTERM"); got != "truecolor" {
+			t.Errorf("%s shell: COLORTERM is %q, want %q", c.name, got, "truecolor")
 		}
 	}
 }

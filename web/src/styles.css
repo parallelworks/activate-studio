@@ -4220,19 +4220,87 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 .part-notice { padding: 16px; max-width: 640px; }
 .part-notice-page { margin: 48px auto; }
 .part-notice-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
-/* The panel is the terminal's own dark surface in both page themes, as
-   ACTIVATE's is; the tokens below are the ones the panel and xterm read. */
-.terminal-panel {
-  --theme-app: #e8e8e6;
+/* The panel is the terminal's own surface, dark or light as the terminal
+   theme setting says (Match Studio, the default, follows the page). The
+   whole panel reads these: toolbar, tabs, settings, its menus (portaled to
+   the page, so they carry the class themselves) and the views. Each
+   background is the matching xterm palette's (web/src/terminal/palettes.ts,
+   web/test/terminalPalettes.test.ts). */
+.terminal-panel.theme-dark, .terminal-menu-popup.theme-dark {
+  color-scheme: dark;
+  --theme-app-bg: #16181d;
   --theme-panel-bg: #16181d;
   --theme-panel-hover: #24262c;
+  --theme-muted-panel-bg: #1c1f26;
   --theme-hover: #262930;
+  --theme-input-bg: #1c1f26;
+  --theme-input-disabled-bg: #1a1c21;
+  --theme-app: #e8e8e6;
   --theme-muted-text-color: #a6a6a2;
+  --theme-placeholder: #8a8b88;
+  --theme-link: #8fb3d9;
   --theme-border: #2b2e35;
-  --pw-border: #2b2e35;
-  --pw-panel: #16181d;
-  --pw-muted: #a6a6a2;
-  --pw-hover-row: #24262c;
+  --theme-border-field: #3a3e47;
+  --theme-border-strong: #5c616b;
+  --theme-element-hover: #2b2e35;
+  --theme-danger: #e0828a;
+  --term-popup-bg: #1c1f26;
+  --term-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.terminal-panel.theme-light, .terminal-menu-popup.theme-light {
+  color-scheme: light;
+  --theme-app-bg: #fbfbfa;
+  --theme-panel-bg: #fbfbfa;
+  --theme-panel-hover: #ebebe8;
+  --theme-muted-panel-bg: #f1f1ef;
+  --theme-hover: #efefec;
+  --theme-input-bg: #ffffff;
+  --theme-input-disabled-bg: #f1f1ef;
+  --theme-app: #24262b;
+  --theme-muted-text-color: #5b5f66;
+  --theme-placeholder: #7d8088;
+  --theme-link: #2b5fa8;
+  --theme-border: #dcddd9;
+  --theme-border-field: #c4c5c1;
+  --theme-border-strong: #8a8c88;
+  --theme-element-hover: #e4e4e1;
+  --theme-danger: #a3353c;
+  --term-popup-bg: #ffffff;
+  --term-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+}
+/* The Studio's own names, read against the panel's tokens rather than the
+   page's (each is set where it is declared). */
+.terminal-panel, .terminal-menu-popup {
+  --pw-bg: var(--theme-app-bg);
+  --pw-panel: var(--theme-panel-bg);
+  --pw-border: var(--theme-border);
+  --pw-text: var(--theme-app);
+  --pw-muted: var(--theme-muted-text-color);
+  --pw-link: var(--theme-link);
+  --pw-input-bg: var(--theme-input-bg);
+  --pw-hover-row: var(--theme-hover);
+  --pw-active-pill: color-mix(in srgb, var(--theme-accent) 12%, var(--theme-panel-bg));
+}
+/* The accent is the page's where the terminal matches it. A terminal of the
+   other look takes the default ink of its own, since the page's accent
+   would not read on it (a near-black focus ring on the dark terminal). */
+:root:not([data-theme='dark']) .terminal-panel.theme-dark, :root:not([data-theme='dark']) .terminal-menu-popup.theme-dark {
+  --theme-accent: #ececeb;
+  --theme-accent-text: #000000;
+  --theme-accent-hover: #fdfdfc;
+  --theme-accent-subtle: #30302f;
+  --theme-focus: #ececeb;
+  --theme-focus-ring: rgba(236, 236, 235, 0.35);
+}
+[data-theme='dark'] .terminal-panel.theme-light, [data-theme='dark'] .terminal-menu-popup.theme-light {
+  --theme-accent: #171717;
+  --theme-accent-text: #ffffff;
+  --theme-accent-hover: #0c0c0c;
+  --theme-accent-subtle: #ebebeb;
+  --theme-focus: #171717;
+  --theme-focus-ring: rgba(23, 23, 23, 0.25);
+}
+.terminal-panel {
   flex: 0 0 auto; position: relative; display: flex; flex-direction: column;
   min-height: 120px; max-height: 80vh; border-top: 1px solid var(--pw-border); background: var(--theme-panel-bg);
   color: var(--theme-app);
@@ -4343,20 +4411,10 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .terminal-chooser { position: absolute; inset: 0; overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
 .terminal-note { margin: 0; color: var(--pw-muted); font-size: 13px; max-width: 70ch; }
 .terminal-note code { font-family: var(--font-mono); font-size: 12px; }
-/* Menus opened from the terminal carry the terminal's dark surface; they are
-   portaled to the page, so the tokens are set on the popup itself. */
+/* Menus opened from the terminal carry the terminal's surface (the tokens
+   above), a step off the panel's own background. */
 .terminal-menu-popup {
-  --theme-app-bg: #1c1f26;
-  --theme-panel-bg: #1c1f26;
-  --theme-panel-hover: #24262c;
-  --theme-hover: #2b2e35;
-  --theme-app: #e8e8e6;
-  --theme-muted-text-color: #a6a6a2;
-  --theme-border: #2b2e35;
-  --pw-panel: #1c1f26;
-  --pw-border: #2b2e35;
-  --pw-muted: #a6a6a2;
-  background: var(--theme-panel-bg);
+  background: var(--term-popup-bg);
   color: var(--theme-app);
   min-width: 240px;
 }
@@ -4380,17 +4438,12 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 @keyframes terminal-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
 .terminal-reconnect { font: inherit; cursor: pointer; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--pw-border); background: var(--pw-panel); color: inherit; }
 .terminal-reconnect:hover { background: var(--pw-hover-row); }
-/* The Light terminal theme: a paper-white view inside the panel's dark frame. */
-.terminal-view.theme-light { background: #fbfbfa; }
-.terminal-view.theme-light .terminal-cover { background: rgba(251, 251, 250, 0.86); color: #4b4f56; }
-.terminal-view.theme-light .terminal-reconnect { background: #ffffff; border-color: #d3d4d0; color: #24262b; }
-.terminal-view.theme-light .terminal-reconnect:hover { background: #f0f0ee; }
 /* The terminal settings, opened from the actions menu, over the panes. */
 .terminal-settings {
-  position: absolute; top: 44px; right: 8px; z-index: 8; width: 340px; max-width: calc(100% - 16px);
+  position: absolute; top: 44px; right: 8px; z-index: 8; width: 400px; max-width: calc(100% - 16px);
   display: flex; flex-direction: column; gap: 4px; padding: 8px 12px 12px;
   border: 1px solid var(--pw-border); border-radius: 8px; background: var(--theme-panel-bg);
-  color: var(--theme-app); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  color: var(--theme-app); box-shadow: var(--term-shadow);
 }
 .terminal-settings-head {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
