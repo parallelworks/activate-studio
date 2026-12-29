@@ -15,3 +15,11 @@
 .pwcode-handoff-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .pwcode-handoff-details summary { cursor: pointer; color: var(--pw-muted); font-size: 12px; }
 .pwcode-handoff-details[open] { display: flex; flex-direction: column; gap: 6px; }
+/* The terminal button and the arrow to the commands read as one control.
+   It does not shrink, so a long model name gives way first. */
+.pwcode-handoff-split { display: inline-flex; align-items: stretch; flex-shrink: 0; }
+.pwcode-handoff-split > .pwcode-handoff-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.pwcode-handoff-split > .pwcode-handoff-more {
+  width: 18px; padding-inline: 0; margin-left: -1px;
+  border-top-left-radius: 0; border-bottom-left-radius: 0;
+}

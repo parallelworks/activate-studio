@@ -363,10 +363,11 @@ Its rows read as in **Assistant**. A search says how many files it found; opened
 ### Elsewhere
 
 - **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
-- **Continue in a terminal**, the terminal button under the message box, gives the command that opens the session in piko in a terminal. In the Linux app it is `activate-studio piko -r ID`; on a Mac, the app's own command. Under **Details** is pw's own command, for a terminal that does not find it. Copy it whole.
-- **Open in the Studio's terminal**, first in that dialog, opens the chat in piko in the [Terminal](#view=help:terminal) panel, in a tab named after the chat, in the app or a browser tab. Pressed again, it goes back to that tab.
+- **Open in the Studio's terminal**, the terminal button under the message box, opens the chat in piko in one press, in a tab of the [Terminal](#view=help:terminal) panel named after it, in the app or a browser tab. Pressed again, it goes back to that tab.
+- **Continue in a terminal**, the arrow beside it, gives the command for piko in any terminal. In the Linux app it is `activate-studio piko -r ID`; on a Mac, the app's own command. Under **Details** is pw's own command, for a terminal that does not find it. Copy it whole.
 - The page and that terminal follow the same session: a message or an approval in one shows in the other. Closing the tab leaves the chat going.
-- A chat on a cluster opens there, over your own ACTIVATE sign-in, also where people sign in. Where it cannot open, the dialog says why: piko not installed here, no answer from piko in the chat yet, or a chat it does not reach, such as one through ACTIVATE's relay. On Windows it is not offered.
+- A chat on a cluster opens there, over your own ACTIVATE sign-in, also where people sign in. Where it cannot yet, the button opens **Continue in a terminal**, which says why: piko not installed here, no answer from piko yet, or a chat it does not reach, such as one through ACTIVATE's relay.
+- Where it never can (the terminal off, a chat on this computer where people sign in, or Windows), the terminal button is **Continue in a terminal** alone.
 - In the app's own window, **Open in a terminal** opens that command in this computer's terminal, and **Copy command** copies it. A browser tab shows the command only. Where piko cannot open the chat, the terminal says why and waits for Enter. Settings, piko names where chats on your endpoint are kept.
 - Where no terminal program on this computer opens, the dialog says what each one said. **Copy command** gives the command to run in a terminal of your own.
 - **/accounts** opens the AI accounts piko can use on that machine.
@@ -455,7 +456,7 @@ piko in a terminal starts in the mode last picked in any chat, here or there, bu
 
 `activate-studio piko` opens piko in a terminal on this Studio's chats, starting with their list. `activate-studio piko -r ID` opens one chat, and the rest of the line goes to piko. ID is the chat's, the end of the page's address after `#chat=`, or piko's own session ID; the whole address pasted works too.
 
-The Studio need not be open, though its tools need it; where it is, both show every reply, and **Open in the Studio's terminal**, in a chat, opens it in the Studio's [Terminal](#view=help:terminal). On a Mac, see [Running on a Mac](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
+The Studio need not be open, though its tools need it; where it is, both show every reply, and a chat's terminal button, **Open in the Studio's terminal**, opens it in the Studio's [Terminal](#view=help:terminal). On a Mac, see [Running on a Mac](https://github.com/parallelworks/activate-studio/blob/main/docs/MACOS.md).
 
 ### On Windows
 
@@ -912,7 +913,7 @@ Without ACTIVATE, run workflow files of your own with [Meridian](https://github.
 The terminal is a panel that opens over the foot of any page. Open it with the terminal button at the top of the sidebar, or Ctrl+` from anywhere. It stays open as you move between pages; drag its top edge to resize it.
 
 - **+** opens a shell. The arrow beside it picks where: **This computer**, **Your workspace** on ACTIVATE, a library's folder, a host the Studio reaches over ssh, or a cluster that is up.
-- **piko**, on the same list, opens piko on this computer with its list of chats. A chat's **Open in the Studio's terminal** opens that chat in a tab named after it. When piko ends, the tab says so, with **Open piko again**; the chat goes on in the Studio.
+- **piko**, on the same list, opens piko on this computer with its list of chats. A chat's terminal button, **Open in the Studio's terminal** under its message box, opens that chat in a tab named after it. When piko ends, the tab says so, with **Open piko again**; the chat goes on in the Studio.
 - piko's header names the ACTIVATE platform a chat on ACTIVATE runs on. Where piko runs on a saved key alone, it names the one the pw CLI is set to.
 - **Split** puts a second shell beside the first, **Maximize** fills the window, and **Hide terminal** puts it away. Each tab's **×** ends its shells.
 - **…**, **Terminal settings** picks the theme. **Match Studio**, the default, follows the Studio's light or dark; **Dark** and **Light** keep one. A switch recolors open terminals in place, shells and output kept, and piko redraws in the new colors. A **Dark** picked before **Match Studio** came reads as **Match Studio**: pick **Dark** again to keep it.

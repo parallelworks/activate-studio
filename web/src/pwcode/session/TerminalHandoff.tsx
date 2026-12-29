@@ -1,7 +1,7 @@
 import { handoffCommandParts, terminalHandoffPanel, usePwCodeTranslations } from '@parallelworks/piko'
-import { Button, CopyCodeBlock, IconButton, Popover, useClosePopover } from '@parallelworks/ui'
-import { TerminalIcon } from '@parallelworks/ui/icons'
-import { useEffect, useState } from 'react'
+import { Button, CopyCodeBlock, IconButton, Popover } from '@parallelworks/ui'
+import { ChevronDownIcon, TerminalIcon } from '@parallelworks/ui/icons'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { openPikoTerminal, terminalProgram } from '../../nativeShell'
 import { openPikoInTerminal, pikoReady, type PikoReady } from '../../terminal/socket'
 import { pwCode } from '../api'
@@ -17,31 +17,100 @@ export interface TerminalHandoffProps {
   chatLabel?: string
 }
 
-/** Picks the open session up in pw code: the Studio's own terminal opens it
- *  in one press where it can, and the command copies for any terminal. */
+/** Whether the last answer said piko never opens in the Studio's terminal
+ *  here (the terminal off, sign-in on, Windows). That is mostly so for
+ *  every chat, so the next chat's button starts in the shape the last
+ *  answer gave, until its own answer comes. */
+let neverHere = false
+
+/** A press's answer when the Studio itself did not answer. */
+const NO_ANSWER: PikoReady = { ok: false, why: 'The Studio did not answer. Try again.', standing: false }
+
+/** Picks the open session up in pw code. Where the Studio's terminal can
+ *  open the chat, the terminal button opens it there in one press, and the
+ *  arrow beside it gives the commands for any terminal. Where it never can
+ *  here, one button gives the commands. */
 export function TerminalHandoff(props: TerminalHandoffProps) {
+  const { sessionId, chatLabel } = props
   const t = usePwCodeTranslations('agents')
-  const label = t('terminal.title')
-  return (
+  const title = t('terminal.title')
+  const [answer, setAnswer] = useState<PikoReady | null>(null)
+  const [open, setOpen] = useState(false)
+  // Escape gives focus back to the arrow, also after a press opened it.
+  const arrow = useRef<HTMLButtonElement>(null)
+  const current = useRef<string | null>(sessionId)
+  const asked = useRef(0)
+  const pressing = useRef<string | null>(null)
+  const ask = useCallback(async (session: string): Promise<PikoReady> => {
+    const n = ++asked.current
+    const r = await pikoReady(session).catch(() => NO_ANSWER)
+    // Only the latest ask on the chat now open is shown.
+    if (n === asked.current && current.current === session) {
+      if (r !== NO_ANSWER) neverHere = !r.ok && r.standing
+      setAnswer(r)
+    }
+    return r
+  }, [])
+  // The answer, asked as the chat opens, decides the button's shape only. A
+  // press asks again and acts on that answer alone, so an answer that has
+  // changed since (piko's first reply, piko installed) is never missed.
+  useEffect(() => {
+    current.current = sessionId
+    setAnswer(null)
+    void ask(sessionId)
+    // Gone, or on another chat: an answer still out acts on nothing.
+    return () => { current.current = null }
+  }, [sessionId, ask])
+  const never = answer ? !answer.ok && answer.standing : neverHere
+  const press = async () => {
+    const session = sessionId
+    if (pressing.current === session) return
+    pressing.current = session
+    const label = chatLabel?.trim() || 'piko'
+    const r = await ask(session).finally(() => { if (pressing.current === session) pressing.current = null })
+    // Another chat opened meanwhile, or this one closed: the press was for
+    // the one left.
+    if (current.current !== session) return
+    if (r.ok) openPikoInTerminal({ session, label })
+    else setOpen(true)
+  }
+  const onOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (next) void ask(sessionId)
+  }
+  const popover = (
     <Popover
-      trigger={<IconButton icon={<TerminalIcon />} label={label} variant="outline" size="sm" />}
-      title={label}
+      trigger={never
+        ? <IconButton ref={arrow} icon={<TerminalIcon />} label={title} variant="outline" size="sm" />
+        : <IconButton ref={arrow} icon={<ChevronDownIcon />} label={title} variant="outline" size="sm" className="pwcode-handoff-more" />}
+      open={open}
+      onOpenChange={onOpenChange}
+      finalFocus={arrow}
+      title={title}
       className="pwcode-handoff-popover"
     >
-      <HandoffPanel {...props} />
+      <HandoffPanel {...props} studio={answer} />
     </Popover>
+  )
+  return (
+    <span className="pwcode-handoff-split">
+      {!never && (
+        <IconButton icon={<TerminalIcon />} label="Open in the Studio's terminal" variant="outline" size="sm"
+          className="pwcode-handoff-main" onClick={() => { void press() }} />
+      )}
+      {popover}
+    </span>
   )
 }
 
-function HandoffPanel({ machine, sessionId, username, chatLabel }: TerminalHandoffProps) {
+function HandoffPanel({ machine, sessionId, username, studio }: TerminalHandoffProps & { studio: PikoReady | null }) {
   const t = usePwCodeTranslations('agents')
   const { data } = pwCode.useSessions()
-  const studio = usePikoReady(sessionId)
   const panel = terminalHandoffPanel(data, machine, sessionId, username, t)
   if (panel.status !== 'ready') {
     return (
       <div className="pwcode-handoff">
-        <StudioTerminal ready={studio} sessionId={sessionId} label={chatLabel} />
+        <StudioRefusal ready={studio} />
         <p className="pwcode-handoff-muted">{panel.note}</p>
       </div>
     )
@@ -54,7 +123,7 @@ function HandoffPanel({ machine, sessionId, username, chatLabel }: TerminalHando
   const command = open ?? resume
   return (
     <div className="pwcode-handoff">
-      <StudioTerminal ready={studio} sessionId={sessionId} label={chatLabel} />
+      <StudioRefusal ready={studio} />
       <p className="pwcode-handoff-muted">{panel.body}</p>
       <div className="pwcode-handoff-command">
         <CopyCodeBlock text={command} label={panel.commandLabel} wrap>
@@ -62,7 +131,7 @@ function HandoffPanel({ machine, sessionId, username, chatLabel }: TerminalHando
         </CopyCodeBlock>
         {panel.anyTerminal && <p className="pwcode-handoff-note">{panel.anyTerminal}</p>}
       </div>
-      {open && <OpenHere sessionId={sessionId} command={open} first={studio?.ok !== true} />}
+      {open && <OpenHere sessionId={sessionId} command={open} />}
       {open && (
         <details className="pwcode-handoff-details">
           <summary>Details</summary>
@@ -77,43 +146,12 @@ function HandoffPanel({ machine, sessionId, username, chatLabel }: TerminalHando
   )
 }
 
-/** The server's answer on whether piko opens in the Studio's terminal on
- *  this chat, asked as the panel opens; null until it comes. */
-function usePikoReady(sessionId: string): PikoReady | null {
-  const [ready, setReady] = useState<PikoReady | null>(null)
-  useEffect(() => {
-    let live = true
-    setReady(null)
-    pikoReady(sessionId).then(r => { if (live) setReady(r) }, () => { if (live) setReady(null) })
-    return () => { live = false }
-  }, [sessionId])
-  return ready
-}
-
-/** Open in the Studio's terminal: the panel below the page opens piko on
- *  this chat, given its session ID only. Where it would be refused for now
- *  (no piko here, piko has not answered yet, the chat on another computer)
- *  the server's sentence shows in its place; where it never would here
- *  (the terminal off, sign-in on, Windows), nothing does. */
-function StudioTerminal({ ready, sessionId, label }: { ready: PikoReady | null; sessionId: string; label?: string }) {
-  const close = useClosePopover()
-  // While the answer is out, the button's place is kept, so what is under
-  // it does not move down under the pointer when it comes.
-  if (!ready) {
-    return (
-      <Button variant="primary" icon={<TerminalIcon />} className="pwcode-handoff-open pwcode-handoff-held"
-        aria-hidden="true" tabIndex={-1} disabled>
-        Open in the Studio's terminal
-      </Button>
-    )
-  }
-  if (!ready.ok) return ready.standing ? null : <p className="pwcode-handoff-note pwcode-handoff-studio">{ready.why}</p>
-  return (
-    <Button variant="primary" icon={<TerminalIcon />} className="pwcode-handoff-open"
-      onClick={() => { openPikoInTerminal({ session: sessionId, label: label?.trim() || 'piko' }); close() }}>
-      Open in the Studio's terminal
-    </Button>
-  )
+/** Why the Studio's terminal does not open this chat for now (no piko here,
+ *  piko has not answered yet, the chat on another computer): the server's
+ *  sentence. Where it never would here, or it would, nothing shows. */
+function StudioRefusal({ ready }: { ready: PikoReady | null }) {
+  if (!ready || ready.ok || ready.standing) return null
+  return <p className="pwcode-handoff-note pwcode-handoff-studio">{ready.why}</p>
 }
 
 /** A command the server gives a session on this computer. resumeCommand
@@ -136,7 +174,7 @@ function sessionCommand(sessions: readonly unknown[] | null | undefined, machine
  *  finds a terminal program: the window opens the launcher's command in
  *  this computer's terminal, given only the chat's id. A browser tab shows
  *  the command only. */
-function OpenHere({ sessionId, command, first }: { sessionId: string; command: string; first: boolean }) {
+function OpenHere({ sessionId, command }: { sessionId: string; command: string }) {
   const [program, setProgram] = useState('')
   const [said, setSaid] = useState('')
   useEffect(() => {
@@ -148,7 +186,7 @@ function OpenHere({ sessionId, command, first }: { sessionId: string; command: s
   return (
     <div className="pwcode-handoff-here">
       <div className="pwcode-handoff-buttons">
-        <Button variant={first ? 'primary' : 'outline'} icon={<TerminalIcon />}
+        <Button variant="primary" icon={<TerminalIcon />}
           onClick={() => { setSaid(''); openPikoTerminal(sessionId).catch((e: unknown) => setSaid(e instanceof Error ? e.message : String(e))) }}>
           Open in a terminal
         </Button>

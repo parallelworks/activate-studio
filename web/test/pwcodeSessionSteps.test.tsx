@@ -63,7 +63,7 @@ describe("a session's steps", () => {
     studio()
     render(view)
     const run = await screen.findByRole('button', { name: /read 2 files/i }, { timeout: 5000 })
-    expect(screen.getByRole('button', { name: /terminal/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continue in a terminal' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /(open|fold) steps|every step/i })).toBeNull()
 
     expect(screen.queryByText(/alpha line/)).toBeNull()
