@@ -105,7 +105,7 @@ func TestGuideSectionsFitOneAnswer(t *testing.T) {
 	// pages of their own after Assistant, and are still read by the names
 	// they had under it.
 	for name, want := range map[string]string{
-		"A piko chat": "shows over the message box: the machine and the folder", "Assistant, A piko chat": "shows over the message box: the machine and the folder",
+		"A piko chat": "shows under the message box: the machine and the folder", "Assistant, A piko chat": "shows under the message box: the machine and the folder",
 		"Sign piko in on a machine": "Press **Sign piko in on**",
 		"Assistant":                 "how to switch between them is under",
 		"Choose what answers":       "How a piko chat works", "Assistant, Choose what answers": "How a piko chat works",

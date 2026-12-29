@@ -345,7 +345,7 @@ A piko chat runs a session of yours on a machine, in a folder, as your account t
 
 ### Before the first message
 
-Where the session runs shows over the message box: the machine and the folder. Choose them before you send; after the first message they stay.
+Where the session runs shows under the message box: the machine and the folder. Choose them before you send; after the first message they stay.
 
 - **The machine** starts at the one you chose last, else the Studio's own, marked **(this Studio)**. A mark beside each says whether piko there has the Studio's tools.
 - **The folder** starts at your library's folder, or `~/studio-chat`. **Your libraries**, at the top of the list, has the folders of your libraries on that machine. Any folder your account can read will do.

@@ -54,12 +54,14 @@ export function useTouchScreen(): boolean {
   return touch
 }
 
-export function TouchKeys({ pane, handle, onPutAway }: {
+export function TouchKeys({ pane, handleOf, onPutAway }: {
   /** The pane in front, whose view the keys go to. */
   pane: number
-  handle: () => TermHandle | undefined
+  /** A pane's view, while it is there. */
+  handleOf: (pane: number) => TermHandle | undefined
   onPutAway: () => void
 }) {
+  const handle = () => handleOf(pane)
   const [ctrl, setCtrl] = useState<CtrlMode>('off')
   const ctrlRef = useRef<CtrlMode>('off')
   const repeat = useRef<{ wait: number; every: number } | null>(null)
@@ -68,9 +70,12 @@ export function TouchKeys({ pane, handle, onPutAway }: {
     setCtrl(mode)
     handle()?.setCtrl(mode, () => { ctrlRef.current = 'off'; setCtrl('off') })
   }
-  // Another pane in front: ctrl goes with the row, not with the view left.
+  // Another pane in front: ctrl goes with the row, and the view left lets
+  // go of it. The row leaving (put away, a mouse or trackpad taking over,
+  // no pane) lets go too, or keys typed later would still take ctrl.
   useEffect(() => {
-    handle()?.setCtrl(ctrlRef.current, () => { ctrlRef.current = 'off'; setCtrl('off') })
+    handleOf(pane)?.setCtrl(ctrlRef.current, () => { ctrlRef.current = 'off'; setCtrl('off') })
+    return () => { handleOf(pane)?.setCtrl('off') }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pane])
   const stop = () => {

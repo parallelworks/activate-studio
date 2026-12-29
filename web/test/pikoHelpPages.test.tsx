@@ -42,7 +42,7 @@ describe('piko in Help', () => {
     expect(location.hash).toBe('#view=help:choose-what-answers-piko-or-the-studio')
     window.dispatchEvent(new CustomEvent('ade-view-section', { detail: { view: 'help', section: 'a-piko-chat' } }))
     expect(await screen.findByRole('heading', { name: 'A piko chat' })).toBeInTheDocument()
-    expect(screen.getByText(/shows over the message box: the machine and the folder/)).toBeInTheDocument()
+    expect(screen.getByText(/shows under the message box: the machine and the folder/)).toBeInTheDocument()
   })
 
   it('leaves them out with AI features off, as Assistant', async () => {

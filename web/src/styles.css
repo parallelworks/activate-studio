@@ -4422,7 +4422,12 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 }
 .terminal-key.down { background: var(--theme-accent, var(--theme-focus)); border-color: transparent; color: var(--theme-panel-bg); }
 .terminal-key.locked { text-decoration: underline; text-underline-offset: 3px; }
-.terminal-keys-away { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; background: none; border-color: transparent; }
+/* Put away stays in sight at the right end, on the row's own background,
+   with the keys scrolling under it; at the end of the row it covers none. */
+.terminal-keys-away {
+  position: sticky; right: 0; z-index: 1; margin-left: auto; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--theme-panel-bg); border-color: transparent; border-radius: 0; box-shadow: -6px 0 0 var(--theme-panel-bg), 8px 0 0 var(--theme-panel-bg);
+}
 .terminal-keys-away svg { width: 16px; height: 16px; }
 .terminal-note code { font-family: var(--font-mono); font-size: 12px; }
 /* Menus opened from the terminal carry the terminal's surface (the tokens

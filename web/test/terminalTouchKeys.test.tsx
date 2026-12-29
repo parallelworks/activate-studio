@@ -1,4 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TerminalConnection } from '../src/terminal/connection'
 
@@ -162,6 +164,65 @@ describe('the row of keys', () => {
     expect(mocks.writes.slice(before).every(w => w === '\x1b[B')).toBe(true)
   })
 
+  // ctrl is the row's: when the row goes, or another pane comes to the
+  // front, the view it leaves lets go, or every letter typed there after
+  // would be a control character with nothing on screen to say so.
+  const typeIn = (textarea: Element, ch: string) => { fireEvent.keyDown(textarea, { key: ch, keyCode: ch.toUpperCase().charCodeAt(0) }) }
+  const pressCtrl = () => { fireEvent.pointerDown(screen.getByRole('button', { name: /^Control/ })) }
+
+  it('lets go of ctrl when the keys are put away, locked or for the next key', async () => {
+    await openPanel()
+    const textarea = document.querySelector('.terminal-tabpanes.active .xterm-helper-textarea')!
+    pressCtrl(); pressCtrl()
+    typeIn(textarea, 'a')
+    expect(mocks.writes.at(-1)).toBe('\x01')
+    fireEvent.click(screen.getByRole('button', { name: 'Put the keys away' }))
+    typeIn(textarea, 'c')
+    expect(mocks.writes.at(-1)).toBe('c')
+
+    fireEvent.click(screen.getByLabelText('Terminal actions'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Show the row of keys' }))
+    pressCtrl()
+    fireEvent.click(screen.getByRole('button', { name: 'Put the keys away' }))
+    typeIn(textarea, 'c')
+    expect(mocks.writes.at(-1)).toBe('c')
+  })
+
+  it('lets go of ctrl when a mouse or trackpad takes over and the row leaves', async () => {
+    const listeners = new Set<() => void>()
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      get matches() { return q.includes('coarse') ? coarse : false }, media: q,
+      addEventListener: (_: string, f: () => void) => { if (q.includes('coarse')) listeners.add(f) },
+      removeEventListener: (_: string, f: () => void) => { listeners.delete(f) }, addListener() {}, removeListener() {},
+    }))
+    await openPanel()
+    const textarea = document.querySelector('.terminal-tabpanes.active .xterm-helper-textarea')!
+    pressCtrl(); pressCtrl()
+    coarse = false
+    act(() => { listeners.forEach(f => f()) })
+    expect(screen.queryByRole('toolbar', { name: 'Keys' })).toBeNull()
+    typeIn(textarea, 'c')
+    expect(mocks.writes.at(-1)).toBe('c')
+  })
+
+  it('lets go of ctrl on the pane left when another comes to the front, and takes it there', async () => {
+    await openPanel()
+    act(() => { screen.getByLabelText('Split terminal').click() })
+    await waitFor(() => expect(document.querySelectorAll('.terminal-tabpanes.active .xterm')).toHaveLength(2))
+    const [first, second] = [...document.querySelectorAll('.terminal-tabpanes.active .terminal-pane')]
+    const textareaOf = (pane: Element) => pane.querySelector('.xterm-helper-textarea')!
+    fireEvent.mouseDown(first)
+    await waitFor(() => expect(first.classList.contains('active')).toBe(true))
+    pressCtrl(); pressCtrl()
+    fireEvent.mouseDown(second)
+    await waitFor(() => expect(second.classList.contains('active')).toBe(true))
+    typeIn(textareaOf(first), 'c')
+    expect(mocks.writes.at(-1)).toBe('c')
+    typeIn(textareaOf(second), 'c')
+    expect(mocks.writes.at(-1)).toBe('\x03')
+    expect(screen.getByRole('button', { name: /^Control/ }).getAttribute('aria-label')).toBe('Control, locked down')
+  })
+
   // With a keyboard attached the row is put away, and stays away; the
   // actions menu brings it back.
   it('is put away, stays away, and comes back from the actions menu', async () => {
@@ -175,4 +236,14 @@ describe('the row of keys', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Show the row of keys' }))
     expect(within(document.body).getByRole('toolbar', { name: 'Keys' })).toBeInTheDocument()
   })
+})
+
+// On an upright iPad and a phone the row scrolls sideways; Put away stays
+// at its right end on the row's background, with the keys going under it.
+it('keeps Put away in sight at the right end of the row', () => {
+  const css = readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8')
+  const rule = css.match(/^\.terminal-keys-away \{([^}]*)\}/m)?.[1] ?? ''
+  expect(rule).toMatch(/position: sticky; right: 0;/)
+  expect(rule).toMatch(/background: var\(--theme-panel-bg\)/)
+  expect(rule).toMatch(/z-index: 1/)
 })

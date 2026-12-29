@@ -934,7 +934,7 @@ export function TerminalPanel({ page = false, onPlace }: {
       {/* On a touch screen, the keys its keyboard lacks, for the pane in
           front. Put away (a keyboard attached), it stays away. */}
       {touch && keysShown && activePane && (
-        <TouchKeys pane={activePane.id} handle={() => handles.current.get(activePane.id)} onPutAway={() => setKeysShown(false)} />
+        <TouchKeys pane={activePane.id} handleOf={id => handles.current.get(id)} onPutAway={() => setKeysShown(false)} />
       )}
     </section>
   )
