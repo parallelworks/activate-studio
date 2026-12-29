@@ -6,7 +6,7 @@ import { CHOOSE_HELP_PAGE, HelpView } from '../src/views/HelpView'
 import { openEveryGroup } from './helpRail'
 
 const HELP = readFileSync(path.resolve(process.cwd(), '../docs/HELP.md'), 'utf8')
-const PAGES = ['A piko chat', 'Sign piko in on a machine']
+const PAGES = ['A piko chat', 'What piko may do', 'Sign piko in on a machine']
 
 function serve(aiEnabled: boolean) {
   vi.stubGlobal('fetch', vi.fn(async (input: string) => {
@@ -29,7 +29,7 @@ describe('piko in Help', () => {
     await screen.findByRole('button', { name: 'Assistant' })
     await waitFor(() => {
       const rail = [...document.querySelectorAll('button')].map(b => b.textContent?.trim())
-      expect(rail.slice(rail.indexOf('Assistant'), rail.indexOf('Assistant') + 4)).toEqual(['Assistant', CHOOSE_HELP_PAGE, ...PAGES])
+      expect(rail.slice(rail.indexOf('Assistant'), rail.indexOf('Assistant') + 5)).toEqual(['Assistant', CHOOSE_HELP_PAGE, ...PAGES])
     })
     fireEvent.click(screen.getByRole('button', { name: 'Sign piko in on a machine' }))
     expect(await screen.findByRole('heading', { name: 'Sign piko in on a machine' })).toBeInTheDocument()

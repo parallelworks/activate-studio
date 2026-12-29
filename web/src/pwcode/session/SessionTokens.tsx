@@ -1,3 +1,4 @@
+import { type PwCodeContextUsage, useContextGauge } from '@parallelworks/piko'
 import { Meter, Popover } from '@parallelworks/ui'
 import { contextShare, tokenCount, type SessionTokens } from './tokenCounts'
 import './SessionTokens.css'
@@ -10,7 +11,7 @@ export function tokensSummary(t: SessionTokens): string {
 
 /** The session's tokens: the context in use against the model's window, and
  *  input and output for the session, its main conversation and each
- *  subagent. Drawn in the status panel and in the phone's chip. */
+ *  subagent. Drawn in the status panel, and on a phone from the chat's menu. */
 export function SessionTokensBody({ tokens: t }: { tokens: SessionTokens }) {
   const c = t.context
   const share = contextShare(c)
@@ -53,26 +54,23 @@ export function SessionTokensBody({ tokens: t }: { tokens: SessionTokens }) {
   )
 }
 
-/** On a phone, where there is no status panel: a chip over the message box
- *  with the context in use, or the session's tokens, that opens the same
- *  counts. */
-export function SessionTokensChip({ tokens }: { tokens: SessionTokens }) {
+/** Under the message box, how full the conversation is, once it matters:
+ *  from piko's own warning level, which counts from where it compacts the
+ *  conversation, else, where piko does not report that, from 70% of the
+ *  model's window. Nothing before. It opens the counts. */
+export function ContextFull({ usage, tokens }: { usage: PwCodeContextUsage | undefined; tokens: SessionTokens }) {
+  const gauge = useContextGauge(usage)
   const share = contextShare(tokens.context)
-  const label = share !== null ? `${share}% ctx` : `${compact(tokens.total.input + tokens.total.output)} tokens`
+  const full = gauge ? gauge.percent : share !== null && share >= 70 ? `${share}%` : null
+  if (!full) return null
   return (
     <Popover align="end" title="Tokens" className="pwcode-tokens-popover" trigger={
-      <button type="button" className="pwcode-ctx-chip pwcode-tokens-chip" data-testid="pwcode-tokens-chip" aria-label={`Tokens: ${tokensSummary(tokens)}`}>
-        <span className="pwcode-ctx-text">{label}</span>
+      <button type="button" className="chat-line-item chat-line-full" data-testid="pwcode-context-full"
+        title={gauge?.compacts ?? 'How much of what the model can hold this conversation uses.'}>
+        {full} full
       </button>
     }>
       <SessionTokensBody tokens={tokens} />
     </Popover>
   )
-}
-
-/** As the terminal writes a count: 1.2K, 3.4M. */
-function compact(v: number): string {
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`
-  if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`
-  return String(v)
 }

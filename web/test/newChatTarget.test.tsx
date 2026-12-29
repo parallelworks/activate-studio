@@ -71,6 +71,9 @@ const menuRows = () => waitFor(() => {
 })
 const machineChip = () => screen.findByTestId('agents-machine-chip', {}, { timeout: 5000 })
 const folderChip = () => screen.findByTestId('agents-directory-chip', {}, { timeout: 5000 })
+/** The folder picker's own field; the mode's picker is a combobox too. */
+const folderFieldNow = () => screen.getAllByRole('combobox').find(e => e.tagName === 'INPUT')!
+const folderField = () => waitFor(() => { const f = folderFieldNow(); expect(f).toBeTruthy(); return f })
 async function chooseMachine(name: RegExp) {
   fireEvent.click(await machineChip())
   fireEvent.click(await screen.findByRole('menuitemcheckbox', { name }).catch(() => screen.findByRole('menuitemradio', { name })).catch(() => screen.findByRole('menuitem', { name })))
@@ -83,10 +86,11 @@ describe('where a new piko chat starts', () => {
   it('shows the machine and folder the Studio starts it in, and sends nothing for them but auto', async () => {
     const asked = studio()
     render(<Chat kept />)
-    expect(await machineChip()).toHaveTextContent('box')
+    expect(await machineChip()).toHaveTextContent('this computer')
     expect(await folderChip()).toHaveTextContent('kb')
-    // In the row the package keeps over an empty chat's composer.
-    expect(screen.getByTestId('kept')).toContainElement(screen.getByTestId('pwcode-start'))
+    // On the line under the composer, which reads as a sentence.
+    expect(document.querySelector('.chat-composer')!.compareDocumentPosition(screen.getByTestId('pwcode-start')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(document.querySelector('.chat-line-where')).toHaveTextContent('kbonthis computer')
     expect(screen.queryByTestId('machine-tools-choice')).toBeNull()
     expect(screen.queryByRole('button', { name: /permission/i })).toBeNull()
     // Auto, though the machine takes bypass-permissions: only a pick
@@ -105,7 +109,7 @@ describe('where a new piko chat starts', () => {
     studio({ machines: [{ ...own, owner: 'alex', runsAs: 'alex' }, workspace, gpu] })
     render(<Chat />)
     const chip = await machineChip()
-    expect(chip).toHaveTextContent('box (this Studio)')
+    expect(chip).toHaveTextContent('this computer')
     expect(chip.getAttribute('title')).toMatch(/runs as you \(alex\)/)
     fireEvent.click(chip)
     const rows = await menuRows()
@@ -145,15 +149,14 @@ describe('where a new piko chat starts', () => {
     expect(screen.queryByTestId('machine-tools-command')).toBeNull()
   })
 
-  it('is there only while piko answers a chat with no session, right over the composer', async () => {
+  it('is there only while piko answers a chat with no session, on the line under the composer', async () => {
     studio()
     const { rerender, container } = render(<Chat id="c1" />)
     await machineChip()
-    const row = container.querySelector('.pwcode-start-host')!
-    expect(row.nextElementSibling).toHaveClass('relative')
+    expect(container.querySelector('.chat-line-host')!.previousElementSibling).toHaveClass('relative')
     rerender(<Chat id="c1" hasSession />)
     await waitFor(() => expect(screen.queryByTestId('pwcode-start')).toBeNull())
-    expect(container.querySelector('.pwcode-start-host')).toBeNull()
+    expect(container.querySelector('.chat-line-host')).toBeNull()
     rerender(<Chat id="c1" engine="studio" />)
     await act(async () => { await new Promise(r => setTimeout(r, 50)) })
     expect(screen.queryByTestId('pwcode-start')).toBeNull()
@@ -170,7 +173,7 @@ describe('where a new piko chat starts', () => {
     const asked = studio()
     render(<Chat />)
     fireEvent.click(await folderChip())
-    const field = await screen.findByRole('combobox')
+    const field = await folderField()
     await waitFor(() => expect(asked.some(a => a.startsWith('GET /api/chat/pwcode/start/machines/studio/directories'))).toBe(true))
     fireEvent.change(field, { target: { value: '/home/me/solver' } })
     fireEvent.keyDown(field, { key: 'Enter' })
@@ -205,7 +208,7 @@ describe('where a new piko chat starts', () => {
     // chooses the mode.
     localStorage.clear()
     forgetStarts()
-    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('this computer'))
     expect(modeOf(null)).toBe('auto')
     expect(firstMessageStart(null)).toEqual({})
   })
@@ -266,7 +269,7 @@ describe('where a new piko chat starts', () => {
     studio({ machines: [own, { ...gpu, status: 'unreachable' }] })
     act(() => { window.dispatchEvent(new Event('ade:viewer-caches-cleared')) })
     await waitFor(() => expect(startOf('c2')).toEqual({}))
-    expect(await machineChip()).toHaveTextContent('box')
+    expect(await machineChip()).toHaveTextContent('this computer')
   })
 
   it('holds while a message is on its way', async () => {
@@ -306,7 +309,7 @@ describe('the Studio\'s own machine before piko answers', () => {
         return new Response(JSON.stringify({ ...d, machines: d.machines.map(m => (m.id === 'studio' && answered ? own : m)) }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }))
       render(<Chat />)
-      expect(await machineChip()).toHaveTextContent('box')
+      expect(await machineChip()).toHaveTextContent('this computer')
       await act(async () => { await vi.advanceTimersByTimeAsync(100) })
       // No limits: none is guessed, and the server starts it by its own rule.
       expect(firstMessageStart(null)).toEqual({})
@@ -333,7 +336,7 @@ describe('the Studio\'s own machine before piko answers', () => {
     try {
       const asked = studio({ machines: [{ ...own, permissionModes: undefined, remoteMaxPermissionMode: undefined }, gpu] })
       render(<Chat />)
-      expect(await machineChip()).toHaveTextContent('box')
+      expect(await machineChip()).toHaveTextContent('this computer')
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
       // The first read, and six more; then only the fresh ask of whether
       // piko still answers, every 10 s.
@@ -385,7 +388,7 @@ describe('the Studio\'s own machine before piko answers', () => {
   it('says nothing of it while piko answers, or on another machine', async () => {
     studio({ machines: [own, { ...gpu, notAnswering: true }] })
     render(<Chat />)
-    expect(await machineChip()).toHaveTextContent('box')
+    expect(await machineChip()).toHaveTextContent('this computer')
     expect(screen.queryByTestId('pwcode-start-quiet')).toBeNull()
   })
 })
@@ -428,7 +431,7 @@ describe('the machine chosen last', () => {
     await chooseMachine(/box/)
     reloaded()
     render(<Chat />)
-    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('this computer'))
     expect(startOf(null)).toEqual({})
   })
   it.each([['is gone', { machines: [own] }], ['takes no sessions now', { machines: [own, { ...gpu, status: 'disconnected' }] }]])('gives way to the default where it %s', async (_, over) => {
@@ -438,7 +441,7 @@ describe('the machine chosen last', () => {
     reloaded()
     studio(over)
     render(<Chat />)
-    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('this computer'))
     await waitFor(() => expect(startOf(null)).toEqual({}))
   })
   it('gives way to it where the platform could not list the machines, as the chip shows', async () => {
@@ -454,7 +457,7 @@ describe('the machine chosen last', () => {
       return new Response(JSON.stringify({ available: true, machine: 'studio', machines: [own], sessions: [], folder: '/home/me/kb', ...(s.includes('machines=own') ? { partial: true } : { remoteError: 'The platform did not answer.' }) }), { status: 200 })
     }))
     render(<Chat />)
-    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('this computer'))
     await waitFor(() => expect(startOf(null)).toEqual({}))
   })
   it('is not taken with a persona, which only the Studio\'s own machine has', async () => {
@@ -463,7 +466,7 @@ describe('the machine chosen last', () => {
     await chooseMachine(/gpu/)
     reloaded()
     render(<Chat persona="reviewer" />)
-    await waitFor(async () => expect(await machineChip()).toHaveTextContent('box'))
+    await waitFor(async () => expect(await machineChip()).toHaveTextContent('this computer'))
     expect(startOf(null)).toEqual({})
   })
   it('keeps a model picked that it runs too', async () => {
@@ -492,7 +495,7 @@ describe('where a chat started from the Library starts', () => {
     act(() => setStart(null, { folder: '/home/me/kb/plans', library: { id: 'kb', path: 'plans', machineName: 'box' } }))
     await waitFor(async () => expect(await folderChip()).toHaveTextContent('plans'))
     fireEvent.click(await folderChip())
-    const field = await screen.findByRole('combobox')
+    const field = await folderField()
     fireEvent.change(field, { target: { value: '/home/me/other' } })
     fireEvent.keyDown(field, { key: 'Enter' })
     await waitFor(() => expect(startOf(null)).toEqual({ folder: '/home/me/other' }))
@@ -505,7 +508,7 @@ describe('where a chat started from the Library starts', () => {
     expect(await screen.findByTestId('pwcode-start-lost', {}, { timeout: 5000 })).toHaveTextContent('/data/runs is on gpu, which takes no new sessions now.')
     await act(async () => { await new Promise(r => setTimeout(r, 100)) })
     expect(startOf(null)).toEqual(start)
-    expect(await machineChip()).not.toHaveTextContent('box')
+    expect(await machineChip()).not.toHaveTextContent('this computer')
     expect(screen.queryByTestId('agents-directory-chip')).toBeNull()
     expect(firstMessageStart(null)).toMatchObject({ pwcodeMachine: 'm2', pwcodeFolder: '/data/runs', pwcodeLibrary: 'u-work', pwcodePath: 'runs' })
   })
@@ -550,7 +553,7 @@ describe('the machines while the platform lists them', () => {
   it('offers the Studio\'s own machine at once, and says the clusters are loading', async () => {
     const s = slowStudio()
     render(<Chat />)
-    expect(await machineChip()).toHaveTextContent('box')
+    expect(await machineChip()).toHaveTextContent('this computer')
     expect(await folderChip()).toHaveTextContent('kb')
     fireEvent.click(await machineChip())
     const rows = await rowNames()
@@ -566,7 +569,7 @@ describe('the machines while the platform lists them', () => {
   it('says why they could not be listed, with Retry, which asks again', async () => {
     const s = slowStudio()
     render(<Chat />)
-    expect(await machineChip()).toHaveTextContent('box')
+    expect(await machineChip()).toHaveTextContent('this computer')
     await s.answer({ remoteError: 'ACTIVATE did not list your clusters just now.' })
     fireEvent.click(await machineChip())
     const rows = await rowNames()
@@ -576,13 +579,13 @@ describe('the machines while the platform lists them', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: /Retry/ }))
     await waitFor(() => expect(whole()).toBe(2))
     // The Studio's own machine stays chosen and usable meanwhile.
-    expect(await machineChip()).toHaveTextContent('box')
+    expect(await machineChip()).toHaveTextContent('this computer')
   })
 
   it('says so when the Studio cannot answer at all', async () => {
     const s = slowStudio()
     render(<Chat />)
-    expect(await machineChip()).toHaveTextContent('box')
+    expect(await machineChip()).toHaveTextContent('this computer')
     await s.answer({}, 502)
     fireEvent.click(await machineChip())
     expect((await rowNames()).some(r => r.includes('Could not list your clusters') && r.includes('502'))).toBe(true)
@@ -667,7 +670,7 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
     expect(screen.getByTestId('directory-shortcuts-finding')).toHaveTextContent('Finding your libraries')
     expect(screen.queryByTestId('directory-shortcuts')).toBeNull()
     // The folder field works before the shortcuts come: a path typed is used.
-    const field = screen.getByRole('combobox')
+    const field = folderFieldNow()
     fireEvent.change(field, { target: { value: '/home/me/kb/reports' } })
     fireEvent.keyDown(field, { key: 'Enter' })
     await waitFor(() => expect(firstMessageStart(null).pwcodeFolder).toBe('/home/me/kb/reports'))
@@ -691,7 +694,7 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
     await openPicker()
     await s.release('studio')
     await screen.findByTestId('directory-shortcuts')
-    const field = screen.getByRole('combobox')
+    const field = folderFieldNow()
     const active = () => document.getElementById(field.getAttribute('aria-activedescendant') ?? '')?.textContent ?? ''
     await waitFor(() => expect(active()).toContain('/home/me/kb'))
     expect(active()).not.toContain('Scratch')
@@ -720,9 +723,9 @@ describe('shortcuts to the person\'s libraries in the folder picker', () => {
     await openPicker()
     await s.release('studio')
     await screen.findByTestId('directory-shortcuts')
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'scr' } })
+    fireEvent.change(folderFieldNow(), { target: { value: 'scr' } })
     await waitFor(() => expect(within(screen.getByTestId('directory-shortcuts')).getAllByTestId('directory-shortcut').map(e => e.textContent)).toEqual(['Scratch/home/me/space']))
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: '~/k' } })
+    fireEvent.change(folderFieldNow(), { target: { value: '~/k' } })
     await waitFor(() => expect(within(screen.getByTestId('directory-shortcuts')).getAllByTestId('directory-shortcut').map(e => e.textContent)).toEqual(['Team notes (shared)/home/me/kb']))
   })
 
@@ -990,7 +993,7 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     await waitFor(() => expect(sent).toEqual(['first words']))
     expect(checks(asked)).toBe(before + 3)
     await waitFor(() => expect(screen.queryByTestId('pwcode-start-stalled')).toBeNull())
-    expect(await machineChip()).toHaveTextContent('box')
+    expect(await machineChip()).toHaveTextContent(/computer$/)
   })
 
   /** A Send pressed while piko is not answering, whose fresh ask waits until `answer`, when piko answers. */
@@ -1098,7 +1101,7 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     try {
       stalledStudio({ stalled: false })
       render(<ChatSends />)
-      expect(await machineChip()).toHaveTextContent('box')
+      expect(await machineChip()).toHaveTextContent(/computer$/)
       // piko stops answering; the Studio still says it answers to all but a fresh ask.
       stalled = true; freshOnly = true
       await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_AGAIN_MS + 100) })
@@ -1120,7 +1123,7 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     try {
       stalledStudio({ stalled: false })
       render(<ChatSends />)
-      expect(await machineChip()).toHaveTextContent('box')
+      expect(await machineChip()).toHaveTextContent(/computer$/)
       await heardLongAgo()
       stalled = true; freshOnly = true
       const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
@@ -1141,7 +1144,7 @@ describe('a new chat while piko on this computer is not answering yet (both its 
   it('sends at once, asking nothing, where piko was said to answer a moment ago, and what is typed next is text of its own', async () => {
     stalledStudio({ stalled: false })
     render(<ChatSends />)
-    expect(await machineChip()).toHaveTextContent('box')
+    expect(await machineChip()).toHaveTextContent(/computer$/)
     const freshAsks = () => vi.mocked(fetch).mock.calls.filter(([u]) => String(u instanceof Request ? u.url : u).includes('check=1')).length
     const before = freshAsks()
     const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
@@ -1160,7 +1163,7 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     try {
       const asked = stalledStudio({ stalled: false })
       render(<ChatSends />)
-      expect(await machineChip()).toHaveTextContent('box')
+      expect(await machineChip()).toHaveTextContent(/computer$/)
       await heardLongAgo()
       const fetchNow = globalThis.fetch as unknown as (i: RequestInfo | URL, init?: RequestInit) => Promise<Response>
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1185,7 +1188,7 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     try {
       stalledStudio({ stalled: false })
       render(<ChatSends />)
-      expect(await machineChip()).toHaveTextContent('box')
+      expect(await machineChip()).toHaveTextContent(/computer$/)
       await heardLongAgo()
       askGate = new Promise<void>(r => { open = r })
       const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
@@ -1232,7 +1235,7 @@ describe('a new chat while piko on this computer is not answering yet (both its 
       stalled = false
       await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_AGAIN_MS + 100) })
       await waitFor(() => expect(screen.queryByTestId('pwcode-start-stalled')).toBeNull())
-      expect(await machineChip()).toHaveTextContent('box')
+      expect(await machineChip()).toHaveTextContent(/computer$/)
       expect(sent).toEqual([])
     } finally { vi.useRealTimers() }
   })

@@ -9,10 +9,6 @@
 .pwcode-ctx-chip:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 1px; }
 .pwcode-ctx-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pwcode-ctx-icon { width: 12px; height: 12px; flex-shrink: 0; }
-.pwcode-ctx-path { display: inline-flex; min-width: 0; max-width: 14rem; }
-.pwcode-ctx-path-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pwcode-ctx-path-tail { flex-shrink: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.pwcode-ctx-more { flex-shrink: 0; padding-left: 4px; border-left: 1px solid var(--pw-border); font-variant-numeric: tabular-nums; }
 
 .pwcode-ctx-popover { max-width: min(24rem, calc(100vw - 32px)); }
 .pwcode-ctx-panel { display: flex; flex-direction: column; gap: 12px; font-size: 12px; }
@@ -45,5 +41,4 @@
 .pwcode-ctx-pr-row:hover .pwcode-ctx-pr-out, .pwcode-ctx-pr-row:focus-visible .pwcode-ctx-pr-out { opacity: 1; }
 
 @media (max-width: 480px) {
-  .pwcode-ctx-path { max-width: 9rem; }
-}
+  }

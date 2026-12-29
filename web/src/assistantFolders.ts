@@ -2,14 +2,11 @@ import type { ClosedWhy, PublicLibrary } from './api'
 import type { Scope } from './scope'
 
 /** Said after the line where the chat reads other libraries too. */
-export const LEAVE_IT_OUT = 'Leave it out under Scope, and the assistant reads your other libraries.'
+export const LEAVE_IT_OUT = 'Leave it out of the libraries this chat searches, and the assistant reads your others.'
 
 /** Said where the chat reads every library, or the shared one among others,
  *  while the shared one is left out of it. */
 export const LEFT_OUT = "The shared library is left out of this chat while it follows its folders' permissions (Preview). The assistant reads your other libraries."
-
-/** What the Scope button says of a chat that reads no library. */
-export const NO_LIBRARY = 'No library'
 
 /** The library the assistant does not read now, with why: the shared
  *  library while it follows its folders' permissions (server-go

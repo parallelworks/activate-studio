@@ -32,7 +32,7 @@ Several people use this Studio, each signed in as themselves. These steps take y
 5. **Keep the folder it suggests.** The Studio suggests a folder named `studio` in your folder in `/shared` where the cluster has one, else `~/studio`. A folder that is not there yet reads **New, made when you confirm**. Leave **Who sees it** at **Only me**.
 6. **Build it.** Click **Make the folder and index**, then **Make it and build**. When the build finishes, the picker above the tree lists **My library** beside the Shared library.
 7. **Add files.** With My library chosen, click **+ Add** and drop files on the box, or click it to choose them. See [Library](#view=help:library) for the rest of what you can do with files.
-8. <!-- ai -->**Start a chat.** Open **Assistant** and click **New chat**. The button at the top right names what answers. **piko** works in a folder of yours and runs the commands you approve. **Studio** answers from the libraries with the model under the message box.<!-- /ai -->
+8. <!-- ai -->**Start a chat.** Open **Assistant** and click **New chat**. The button at the top, beside the chat's name, names what answers. **piko** works in a folder of yours and runs the commands you approve. **Studio** answers from the libraries with the model under the message box.<!-- /ai -->
 9. **Share a folder.** In My library, right-click a folder and choose **Share…**. Choose **A person**, **A group** or **Every account**, name the person or group, choose **Read** or **Read and write**, and click **Share**.
 10. **Send a link.** Right-click a file or folder and choose **Copy link**. The link opens the item for someone who can already open it. Share the folder first.
 
@@ -234,7 +234,7 @@ Labels group files without moving them. Label a folder and everything in it carr
 
 - To label several items, tick them in the tree or in search results, then click **Labels…**.
 - **Show applied labels in the tree**, above the tree, shows each item's labels.
-- Search, Query<!-- ai --> and the chat's **Scope**<!-- /ai --> can keep only files with a label. In Search, click its chip under the box.
+- Search, Query<!-- ai --> and the chat's libraries<!-- /ai --> can keep only files with a label. In Search, click its chip under the box.
 - In the main library, labels are saved on the files. In every other library, a folder on this computer that is **Read and write** included, the Studio keeps them and the panel says **Saved in the Studio, not on the files.** They go when the library is removed.
 <!-- ai -->- **Suggest labels…**, on a folder's right-click menu, asks the model for labels for the files in it that have none. Nothing is saved until you accept.<!-- /ai -->
 
@@ -277,14 +277,22 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 - **+**, then **Tools**, turns kinds of tools on or off, such as workflows, transfers or an MCP server. A dot on **+** means something is off.
 - **@** points at a library file. The assistant gets its text with your question.
 - **/** lists the commands, skills, agents and personas the chat can run. `/help` lists them all.
-- The model is chosen under the box. **Effort**, beside it, sets how long the model reasons before it answers; **Default** leaves it to the model.
+- The button at the right of the box names the model and its effort, such as **Coder, high**, and one menu sets both. **Effort** is how long the model reasons before it answers; **Default** leaves it to the model.
 
-### At the top right
+### The line under the box
 
-- **Scope** chooses which libraries the chat searches, and can limit answers to labels. Every tool in the chat keeps to the libraries ticked.
-- **Persona** gives the chat a standing way of working; see [Agents](#view=help:agents).
-- The next button names what answers, **Studio** or **piko**. What answers a chat, piko or the Studio, and how to switch between them is under [Choose what answers: piko or the Studio](#view=help:choose-what-answers-piko-or-the-studio).
-- **Save** writes a copy of the chat to a library.
+- In a piko chat: the folder and the computer it works in, then what piko may do without asking. See [A piko chat](#view=help:a-piko-chat) and [What piko may do](#view=help:what-piko-may-do).
+- In a chat the Studio answers: which libraries it searches, such as **Searches all libraries**. Click it to choose libraries, or limit answers to labels. In a piko chat that is **Scope** in the **…** menu, and a narrower choice shows at the top.
+- When a piko conversation nears what its model can hold, the line says how full it is. Click it for the counts.
+
+Every tool in the chat keeps to the libraries ticked.
+
+### At the top
+
+- The chat's name is at the left. Click it to rename the chat.
+- The button beside it names what answers, **piko** or **Studio**. What each does, and how to switch between them is under [Choose what answers: piko or the Studio](#view=help:choose-what-answers-piko-or-the-studio).
+- **…**, at the right, has the rest: **Persona**, a standing way of working (see [Agents](#view=help:agents)); **Save chat**, which writes a copy to a library; and for a piko chat **Continue in a terminal** and **Open on the Code page**. A persona you choose shows beside the chat's name.
+- The panel button beside **…** opens the status panel; see [Getting around](#view=help:getting-around).
 
 ### While a reply is written
 
@@ -296,6 +304,7 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 
 ### In an answer
 
+- **Copy** and the other actions show under a reply as you point at it. How long it took and when it ended are in its details, after the actions.
 - Equations are typeset. A picture, page or 3D model of a library file shows in place.
 - When a reply ends, chips above the box, and above any card over it, suggest what to do next.
 
@@ -308,7 +317,7 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 
 ## Choose what answers: piko or the Studio
 
-A chat is answered by the Studio or by piko. The button at the top right of the chat, **piko** or **Studio**, names which. Press it to open **What answers this conversation** and choose. The difference:
+A chat is answered by the Studio or by piko. The button at the top of the chat, **piko** or **Studio**, names which. Press it to open **What answers this conversation** and choose. The difference:
 
 - **Studio** answers the chat from the libraries with the Studio's own tools and the model under the message box. Unlike piko, it needs a model, not an ACTIVATE account; see [Accounts](#view=help:accounts).
 - **piko** is ACTIVATE's AI agent, and open source. In a chat it works in files and runs the commands you approve, in a piko session of yours that also searches your libraries with the Studio's tools. On a Studio several people share, it runs as you once you sign in with ACTIVATE.
@@ -341,9 +350,9 @@ Where the session runs shows over the message box: the machine and the folder. C
 - **The machine** starts at the one you chose last, else the Studio's own, marked **(this Studio)**. A mark beside each says whether piko there has the Studio's tools.
 - **The folder** starts at your library's folder, or `~/studio-chat`. **Your libraries**, at the top of the list, has the folders of your libraries on that machine. Any folder your account can read will do.
 - **The model** is under the box, starting with the one you chose last. The list is piko's own, so an endpoint you set up in piko before the Studio is in it; where piko lists just one model, it is chosen for you.
-- **The permission mode**, beside the effort, says what piko may do: **Read only**, **Plan**, **Accept edits**, **Auto** or **Bypass permissions**. A chat starts at **Auto**, or at the widest mode the machine allows below it. The list offers only that, once piko has said it. Where **Plan** is greyed out, type `/plan`.
-- **Plan**, picked before the first message, or in an open chat on this computer, sets the session planning: piko changes nothing until you approve its plan.
-- **A mode you pick** stays, even if piko is slow to answer for a moment. Only **Bypass permissions** waits for piko to allow it; without that, the chat starts as if nothing was picked.
+- **The permission mode**, in the line under the box, says [what piko may do](#view=help:what-piko-may-do). A chat starts at **Rarely asks**, or at the widest mode the machine allows below it. The list offers only what the machine allows, once piko has said it.
+- **Plans only**, picked before the first message, or in an open chat on this computer, sets the session planning: piko changes nothing until you approve its plan.
+- **A mode you pick** stays, even if piko is slow to answer for a moment. Only **Works without asking** waits for piko to allow it; without that, the chat starts as if nothing was picked.
 
 To start in a folder of the Library, right-click it and choose **New piko chat here**. **Add to chat**, on the same menu, puts a file or folder in the chat you have open.
 
@@ -362,16 +371,28 @@ Its rows read as in **Assistant**. A search says how many files it found; opened
 
 ### Elsewhere
 
-- **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE. **Open in Code** opens it on the Code page.
-- **Open in the Studio's terminal**, the terminal button under the message box, opens the chat in piko in one press, in a tab of the [Terminal](#view=help:terminal) panel named after it, in the app or a browser tab. Pressed again, it goes back to that tab.
-- **Continue in a terminal**, the arrow beside it, gives the command for piko in any terminal. In the Linux app it is `activate-studio piko -r ID`; on a Mac, the app's own command. Under **Details** is pw's own command, for a terminal that does not find it. Copy it whole.
+- **Open in piko on the web**, in the **…** menu at the top right, opens the session in ACTIVATE. **Open on the Code page** opens it there.
+- **Open in the Studio's terminal**, the terminal button beside **Send**, opens the chat in piko in one press, in a tab of the [Terminal](#view=help:terminal) panel named after it, in the app or a browser tab. Pressed again, it goes back to that tab.
+- **Continue in a terminal**, in the **…** menu, gives the command for piko in any terminal. In the Linux app it is `activate-studio piko -r ID`; on a Mac, the app's own command. Under **Details** is pw's own command, for a terminal that does not find it. Copy it whole.
 - The page and that terminal follow the same session: a message or an approval in one shows in the other. Closing the tab leaves the chat going.
 - A chat on a cluster opens there, over your own ACTIVATE sign-in, also where people sign in. Where it cannot yet, the button opens **Continue in a terminal**, which says why: piko not installed here, no answer from piko yet, or a chat it does not reach, such as one through ACTIVATE's relay.
-- Where it never can (the terminal off, a chat on this computer where people sign in, or Windows), the terminal button is **Continue in a terminal** alone.
+- Where it never can (the terminal off, a chat on this computer where people sign in, or Windows), there is no terminal button, and **Continue in a terminal** in the **…** menu has the command.
 - In the app's own window, **Open in a terminal** opens that command in this computer's terminal, and **Copy command** copies it. A browser tab shows the command only. Where piko cannot open the chat, the terminal says why and waits for Enter. Settings, piko names where chats on your endpoint are kept.
 - Where no terminal program on this computer opens, the dialog says what each one said. **Copy command** gives the command to run in a terminal of your own.
 - **/accounts** opens the AI accounts piko can use on that machine.
 - **Not sent** over the message box lists a message that did not reach piko, with **Retry** and **Dismiss**. See [When piko does not answer](#view=help:when-piko-does-not-answer).
+
+## What piko may do
+
+The line under a piko chat's message box says what piko may do without asking you. Click it to change it. Settings and piko in a terminal use piko's own names:
+
+- **Reads only** (Read only): piko reads files and changes nothing.
+- **Plans only** (Plan): piko writes a plan and changes nothing until you approve it. Where it is greyed out, type `/plan`.
+- **Edits files without asking** (Accept edits): commands ask first.
+- **Rarely asks** (Auto): files are changed without asking, and an automatic reviewer answers most of what would ask you.
+- **Works without asking** (Bypass permissions): nothing asks first, commands that change the system included.
+
+The widest mode offered on this computer is set under [Permissions](#view=help:piko-on-your-computer).
 
 ## Sign piko in on a machine
 
@@ -450,7 +471,7 @@ piko in a terminal starts in the mode last picked in any chat, here or there, bu
 
 - **Settings**, **piko** names a newer pw when there is one. **Update** never cuts a reply short.
 - **Remove piko**, in the same place, takes away what the Studio installed and the line it added. Your sessions stay saved.
-- After piko is gone, a piko chat says so in one line, with **Install piko**. To go on without it, choose **Studio** at the top right.
+- After piko is gone, a piko chat says so in one line, with **Install piko**. To go on without it, choose **Studio** at the top.
 
 ### In a terminal
 
@@ -485,7 +506,7 @@ Chats that are working or waiting for you are at the top, under **Active**, and 
 
 ### Save a chat to a library
 
-**Save**, at the top right of an open chat, writes a copy to `chat-sessions/` in a library you choose.
+**Save chat**, in the **…** menu at the top right of an open chat, writes a copy to `chat-sessions/` in a library you choose.
 
 The dialog says who can read it there: in My library only you; in the shared library everyone who uses the Studio.
 
@@ -889,7 +910,7 @@ You can also ask for a piko agent on one of your clusters, such as "start an age
 
 ### The Agents page
 
-- **Instructions and skills**: write once how agents should work. **Apply to a folder** puts it in that folder's `AGENTS.md`, or `.agents/skills` for a skill. The list shows where each is applied, with **take off**. The **Persona** button in a chat uses the same instructions.
+- **Instructions and skills**: write once how agents should work. **Apply to a folder** puts it in that folder's `AGENTS.md`, or `.agents/skills` for a skill. The list shows where each is applied, with **take off**. **Persona**, in a chat's **…** menu, uses the same instructions.
 - **Fleet**: standing agents that wake on a schedule or when something changes. What one asks shows above the list, with **Approve** and **Deny**. Each has **Wake now**, **Pause** and **Retire**. They need a Studio of one signed in to ACTIVATE; where people sign in, none run.
 - **Earlier tasks**: the tasks of the earlier engine, kept to read.
 
@@ -913,7 +934,7 @@ Without ACTIVATE, run workflow files of your own with [Meridian](https://github.
 The terminal is a panel that opens over the foot of any page. Open it with the terminal button at the top of the sidebar, or Ctrl+` from anywhere. It stays open as you move between pages; drag its top edge to resize it.
 
 - **+** opens a shell. The arrow beside it picks where: **This computer**, **Your workspace** on ACTIVATE, a library's folder, a host the Studio reaches over ssh, or a cluster that is up.
-- **piko**, on the same list, opens piko on this computer with its list of chats. A chat's terminal button, **Open in the Studio's terminal** under its message box, opens that chat in a tab named after it. When piko ends, the tab says so, with **Open piko again**; the chat goes on in the Studio.
+- **piko**, on the same list, opens piko on this computer with its list of chats. A chat's terminal button, **Open in the Studio's terminal** beside **Send**, opens that chat in a tab named after it. When piko ends, the tab says so, with **Open piko again**; the chat goes on in the Studio.
 - piko's header names the ACTIVATE platform a chat on ACTIVATE runs on. Where piko runs on a saved key alone, it names the one the pw CLI is set to.
 - **Split** puts a second shell beside the first, **Maximize** fills the window, and **Hide terminal** puts it away. Shown again, each shell has its output, scrollback and size as before, with what it printed meanwhile. Each tab's **×** ends its shells.
 - Switching **Terminal** off under **Settings**, **General**, **Sidebar** while shells run asks first. **Switch off and end** ends them; **Keep it on** leaves the terminal on.
@@ -988,7 +1009,9 @@ Each opens where it is dealt with. **Dismiss** takes one off until something els
 
 ### The status panel
 
-The panel button at the top right of each page opens the status panel: **Details** of what you last clicked, **Activity** (what is running), **Libraries**<!-- ai -->, **Model** (the model the open chat runs on)<!-- /ai --> and **Connections** (each machine reached over ssh).
+The panel button at the top right of each page opens the status panel: **Details** of what you last clicked, **Activity** (what is running), **Libraries**<!-- ai -->, **Model** (the model the open chat runs on)<!-- /ai --> and **Connections** (each machine reached over ssh). It starts closed, and stays as you leave it.
+
+What needs you shows without it: the foot of the sidebar says when models cannot be reached or a sync failed, and **Notices** lists libraries that could not be built<!-- ai --> and chats that wait on you<!-- /ai -->.
 
 ### Lamps
 
@@ -1044,10 +1067,10 @@ URSA plans scientific work, writes and runs code, and proposes and tests explana
 
 1. Run the two install commands shown under **URSA in chat**. It needs Python 3.11 or newer, and `bubblewrap` on Linux.
 2. Switch on **URSA in chat**, click **Save settings**, then **Check**.
-3. In a chat, click the button at the top right and choose **URSA**.
+3. In a chat, click the button at the top that names what answers, and choose **URSA**.
 4. Under the message box, choose the model and the agent, such as **Execute**, **Plan and execute** or **Research**, then ask.
 
-It reads the libraries **Scope** chooses. Its answer comes at the end, with links to the files it made, in the `ursa` folder of My library. **Stop** ends a run.
+It reads the libraries named in the line under the message box. Its answer comes at the end, with links to the files it made, in the `ursa` folder of My library. **Stop** ends a run.
 
 ### Voice conversations
 
@@ -1106,7 +1129,7 @@ My library, buckets and shared folders are as before. It needs Linux.
 
 For everyone, administrators included, each saying why: the shared library to the assistant, its tools, attachments and personas; label suggestions; piko on the library; the meaning map; Query's runs and saved queries; transfers, AGENTS.md and agents. Only administrators change files. Search, the Library, My library and other libraries stay open.
 
-The assistant and piko go on with the shared library left out: with **All libraries** they read your other libraries; with no other library they answer without one, **Scope** says **No library**, and piko works in your own folder. Each tool call on the shared library is refused by itself. A message about the shared library alone is refused.
+The assistant and piko go on with the shared library left out: with **All libraries** they read your other libraries; with no other library they answer without one, the chat **Searches no library**, and piko works in your own folder. Each tool call on the shared library is refused by itself. A message about the shared library alone is refused.
 
 ### What each person sees
 
@@ -1206,7 +1229,7 @@ Each line below is what a piko chat says, and what to do. piko's sign-in on a cl
 
 ### piko is not there or cannot start
 
-- **piko is not installed**, or piko is not on this computer any more: press **Install piko** in the notice. Once piko is back, the first **Send** from the chat's box sends what is in it. To go on without piko, choose **Studio** at the top right.
+- **piko is not installed**, or piko is not on this computer any more: press **Install piko** in the notice. Once piko is back, the first **Send** from the chat's box sends what is in it. To go on without piko, choose **Studio** at the top.
 - **pw** named with its path and what is wrong with it, such as too old: where the Studio installed it, **Settings**, **piko** mends it with **Update**, or **Remove piko** and install it again.
 - piko cannot use your endpoint here: the line says why, such as an administrator turned it off, or the Studio runs as a system account or in a container. Use the Studio instead.
 - **piko is starting**: a message on a Studio of your own waits up to 45 seconds for piko to start, then goes once. **Do not send** ends the wait and puts the message back in the box. Its notice goes once a message from that box goes.

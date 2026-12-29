@@ -50,10 +50,10 @@ vi.mock('../src/terminal/socket', async (importOriginal) => ({
   openPikoInTerminal: (detail: unknown) => term.open(detail),
 }))
 
-import { SessionContextRow } from '../src/pwcode/session/ContextRow'
+import { SessionPlace, SessionPullRequests } from '../src/pwcode/session/ContextRow'
 import { SessionTasks } from '../src/pwcode/session/SessionTasks'
 import { UsageLimitWait } from '../src/pwcode/session/UsageLimitWait'
-import { TerminalHandoff } from '../src/pwcode/session/TerminalHandoff'
+import { TerminalCommands, TerminalHandoff } from '../src/pwcode/session/TerminalHandoff'
 
 let messages: PwCodeMessages
 beforeAll(async () => { messages = await loadPwCodeMessages('en') })
@@ -77,35 +77,37 @@ function withIntl(node: ReactNode) {
 
 const pr = (n: number) => `https://github.com/example/repo/pull/${n}`
 
-describe('The session context row', () => {
-  it("names the session's machine and folder, and lists and removes an added directory", async () => {
+describe('the line under the box of a session', () => {
+  it('says in words the folder and the machine, and lists and removes an added directory', async () => {
     withIntl(
-      <SessionContextRow machine="m1" sessionId="s1" machineName="gpu-box" workspace="/home/user/project"
-        added={[{ path: '/data/shared' }]} allowed={[]} pullRequests={null} />,
+      <SessionPlace machine="m1" sessionId="s1" machineName="gpu-box" workspace="/home/user/project"
+        added={[{ path: '/data/shared' }]} allowed={[]} />,
     )
-    const chip = screen.getByTestId('pwcode-workspace')
-    expect(chip).toHaveTextContent('gpu-box:project')
-    expect(chip).toHaveAttribute('title', 'gpu-box:/home/user/project')
-    // Its machine is not one the Studio knows: its own name, and a glyph.
-    expect(chip.querySelector('svg.code-machine-icon')).not.toBeNull()
-    expect(chip.querySelector('img')).toBeNull()
-    expect(screen.getByTestId('pwcode-added-directory')).toHaveTextContent('/data/shared')
+    const place = screen.getByTestId('pwcode-workspace')
+    expect(place).toHaveTextContent('project on gpu-box')
+    expect(place).toHaveAttribute('title', 'gpu-box:/home/user/project')
+    expect(screen.getByTestId('pwcode-added-directory')).toHaveTextContent('+1 folder')
 
-    fireEvent.click(screen.getByTestId('pwcode-added-directory'))
+    fireEvent.click(place)
     const row = await screen.findByTestId('pwcode-directory-row')
     expect(screen.getByText('Original working directory')).toBeInTheDocument()
     fireEvent.click(within(row).getByRole('button'))
     await waitFor(() => expect(api.removeSessionDirectory).toHaveBeenCalledWith('m1', 's1', '/data/shared'))
   })
 
-  it('folds directories past the first two into a count', () => {
+  it('says this computer for the one the Studio runs on, and how many folders were added', () => {
     withIntl(
-      <SessionContextRow machine="m1" sessionId="s1" machineName="gpu-box" workspace="/w"
-        added={[{ path: '/a' }, { path: '/b' }, { path: '/c' }, { path: '/d' }]} allowed={null} pullRequests={null} />,
+      <SessionPlace machine="studio" sessionId="s1" machineName="box" workspace="/home/user/Wing study"
+        added={[{ path: '/a' }, { path: '/b' }, { path: '/c' }]} allowed={null} />,
     )
-    const chips = screen.getAllByTestId('pwcode-added-directory')
-    expect(chips).toHaveLength(2)
-    expect(chips[1]).toHaveTextContent('+2')
+    expect(screen.getByTestId('pwcode-workspace')).toHaveTextContent('Wing study on this computer+3 folders')
+  })
+})
+
+describe("a session's pull requests, over the box", () => {
+  it('are no row where there are none', () => {
+    const { container } = withIntl(<SessionPullRequests machine="m1" sessionId="s1" pullRequests={null} />)
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('shows open pull requests with their state and folds the done ones into a count', async () => {
@@ -115,8 +117,7 @@ describe('The session context row', () => {
       { url: pr(3), state: 'closed' },
     ]
     withIntl(
-      <SessionContextRow machine="m1" sessionId="s1" machineName="gpu-box" workspace="/w"
-        added={null} allowed={null} pullRequests={[pr(1), pr(2), pr(3)]} />,
+      <SessionPullRequests machine="m1" sessionId="s1" pullRequests={[pr(1), pr(2), pr(3)]} />,
     )
     const pills = screen.getAllByTestId('pwcode-pull-request')
     expect(pills).toHaveLength(1)
@@ -172,8 +173,7 @@ describe('The terminal handoff', () => {
 
   it('offers the attach command for a session on another computer', async () => {
     api.listing = listing
-    withIntl(<TerminalHandoff machine="m1" sessionId="s1" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    withIntl(<TerminalCommands machine="m1" sessionId="s1" username="user" />)
     expect(await screen.findByText('gpu-box/s1')).toBeInTheDocument()
   })
 
@@ -183,47 +183,35 @@ describe('The terminal handoff', () => {
       machines: [{ id: 'studio', name: 'box', hostname: 'box', kind: 'local', status: 'connected' }],
       sessions: [{ id: 's9', machineId: 'studio', resumeCommand: resume }],
     }
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    withIntl(<TerminalCommands machine="studio" sessionId="s9" username="user" />)
     expect(await screen.findByText(/XDG_STATE_HOME=/)).toHaveTextContent('/home/me/.local/bin/pw code --resume s9')
     expect(screen.queryByText(/pw code -r/)).toBeNull()
   })
 
   const STUDIO = "Open in the Studio's terminal"
-  const ARROW = 'Continue in a terminal'
   const notYet = { ok: false as const, why: 'piko has not answered in this chat yet, so a terminal has nothing to open.', standing: false }
 
-  // Where the Studio's terminal can open the chat, the terminal button opens
-  // it in one press, by the id alone; the arrow beside it has the commands.
-  it("opens the chat in the Studio's terminal in one press, and keeps the commands behind the arrow", async () => {
+  // One press, by the id alone, and nothing else beside Send: the commands
+  // are in the chat's menu.
+  it("opens the chat in the Studio's terminal in one press, with one button", async () => {
     listed('activate-studio piko -r s9')
-    shell.program = 'xterm'
     term.ready = { ok: true }
     withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" chatLabel="  Fix the build  " />)
     await act(async () => {})
-    const studio = screen.getByRole('button', { name: STUDIO })
-    const arrow = screen.getByRole('button', { name: ARROW })
-    expect(studio.compareDocumentPosition(arrow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    await act(async () => { fireEvent.click(studio) })
+    expect(screen.getAllByRole('button')).toEqual([screen.getByRole('button', { name: STUDIO })])
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: STUDIO })) })
     expect(term.open.mock.calls).toEqual([[{ session: 's9', label: 'Fix the build' }]])
     expect(screen.queryByRole('dialog')).toBeNull()
-
-    fireEvent.click(arrow)
-    const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByRole('button', { name: 'Open in a terminal' })).toBeInTheDocument()
-    expect(within(dialog).queryByRole('button', { name: STUDIO })).toBeNull()
-    expect(within(dialog).getByText(/activate-studio piko -r/)).toHaveTextContent('activate-studio piko -r s9')
   })
 
-  // Where it never can here, one button gives the commands, as before.
-  it('offers one button, with no arrow, where the Studio\'s terminal never opens a chat here', async () => {
+  it("has no button where the Studio's terminal never opens a chat here, and the menu's commands do not mention it", async () => {
     listed('activate-studio piko -r s9')
     term.ready = { ok: false, why: 'The terminal is switched off in Settings.', standing: true }
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    const { unmount } = withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
     await act(async () => {})
-    expect(screen.queryByRole('button', { name: STUDIO })).toBeNull()
-    expect(screen.getAllByRole('button')).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: ARROW }))
+    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    unmount()
+    withIntl(<TerminalCommands machine="studio" sessionId="s9" username="user" />)
     expect(await screen.findByText(/activate-studio piko -r/)).toBeInTheDocument()
     expect(screen.queryByText(/switched off/)).toBeNull()
   })
@@ -240,7 +228,6 @@ describe('The terminal handoff', () => {
     term.ready = { ok: true }
     await act(async () => { window.dispatchEvent(new Event('ade:config-changed')) })
     expect(screen.getByRole('button', { name: STUDIO })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: ARROW })).toBeInTheDocument()
 
     term.ready = { ok: false, why: 'The terminal is switched off in Settings.', standing: true }
     await act(async () => { window.dispatchEvent(new Event('ade:config-changed')) })
@@ -264,7 +251,7 @@ describe('The terminal handoff', () => {
     expect(term.open).not.toHaveBeenCalled()
     fireEvent.keyDown(dialog, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: ARROW })))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: STUDIO })))
   })
 
   // The answer changes while the chat is open (piko's first reply): a press
@@ -328,30 +315,11 @@ describe('The terminal handoff', () => {
     expect(term.open).not.toHaveBeenCalled()
   })
 
-  it('reaches both by Tab, and Escape gives focus back to the arrow', async () => {
-    listed('activate-studio piko -r s9')
-    term.ready = { ok: true }
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    await act(async () => {})
-    const studio = screen.getByRole('button', { name: STUDIO })
-    const arrow = screen.getByRole('button', { name: ARROW })
-    expect(studio.tabIndex).toBe(0)
-    expect(arrow.tabIndex).toBe(0)
-    arrow.focus()
-    fireEvent.click(arrow)
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.keyDown(dialog, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await waitFor(() => expect(document.activeElement).toBe(arrow))
-  })
-
-  it("says why the Studio's terminal does not open it yet, behind the arrow too", async () => {
+  it("say why the Studio's terminal does not open it yet", async () => {
     listed('activate-studio piko -r s9')
     term.ready = notYet
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: ARROW }))
+    withIntl(<TerminalCommands machine="studio" sessionId="s9" username="user" />)
     expect(await screen.findByText(/piko has not answered in this chat yet/)).toBeInTheDocument()
-    expect(screen.queryAllByRole('button', { name: STUDIO })).toHaveLength(1)
   })
 
   const resume = 'XDG_STATE_HOME=/home/me/.pw-studio/e1 PW_CREDENTIALS_DIR=/home/me/.pw-studio/e1/none /home/me/.local/bin/pw code --resume s9'
@@ -367,8 +335,7 @@ describe('The terminal handoff', () => {
     shell.program = 'xterm'
     const writeText = vi.fn(async () => {})
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    withIntl(<TerminalCommands machine="studio" sessionId="s9" username="user" />)
     expect(await screen.findByText(/activate-studio piko -r/)).toHaveTextContent('activate-studio piko -r s9')
     const details = screen.getByText('Details').closest('details')!
     expect(details).not.toHaveAttribute('open')
@@ -385,16 +352,14 @@ describe('The terminal handoff', () => {
     listed('activate-studio piko -r s9')
     shell.program = 'xterm'
     shell.open.mockRejectedValue(new Error('this computer has no terminal program the Studio knows'))
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    withIntl(<TerminalCommands machine="studio" sessionId="s9" username="user" />)
     fireEvent.click(await screen.findByRole('button', { name: 'Open in a terminal' }))
     expect(await screen.findByRole('status')).toHaveTextContent('no terminal program')
   })
 
   it('shows a browser tab the command only', async () => {
     listed('activate-studio piko -r s9')
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    withIntl(<TerminalCommands machine="studio" sessionId="s9" username="user" />)
     expect(await screen.findByText(/activate-studio piko -r/)).toBeInTheDocument()
     await act(async () => {})
     expect(screen.queryByRole('button', { name: 'Open in a terminal' })).toBeNull()
@@ -404,8 +369,7 @@ describe('The terminal handoff', () => {
   it("gives pw's command alone, with no button, where the Studio has no launcher", async () => {
     listed()
     shell.program = 'xterm'
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
+    withIntl(<TerminalCommands machine="studio" sessionId="s9" username="user" />)
     expect(await screen.findByText(/XDG_STATE_HOME=/)).toBeInTheDocument()
     await act(async () => {})
     expect(screen.queryByText('Details')).toBeNull()
@@ -413,8 +377,7 @@ describe('The terminal handoff', () => {
   })
 
   it('says so while the machine is not listed', async () => {
-    withIntl(<TerminalHandoff machine="m1" sessionId="s1" username="user" />)
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' })) })
+    withIntl(<TerminalCommands machine="m1" sessionId="s1" username="user" />)
     expect(await screen.findByText(/Looking up this session/)).toBeInTheDocument()
   })
 })

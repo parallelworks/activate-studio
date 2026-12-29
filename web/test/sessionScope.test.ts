@@ -49,7 +49,8 @@ const ALLOWED = new Set([
   "[data-streamdown='code-block']",
   "[data-streamdown='inline-code']",
   ".chat-canvas[data-engine='pwcode'] .chat-composer:not(.pwcode-session *) [class*='justify-end'] > :is(button[aria-haspopup='dialog'], span.cursor-default)",
-  ".chat-composer:not(.pwcode-session *) [class*='shrink-[10]']:has(> .pwcode-new-model)",
+  ".chat-composer:not(.pwcode-session *) [class*='justify-end']:has(.studio-model-control) > button[aria-haspopup='dialog']",
+  ".chat-composer:not(.pwcode-session *) [class*='shrink-[10]']:has(> .pwcode-new-model, > .studio-model-control)",
   '.xfer-list > [class*="callout"]',
   // A long address breaks in a session's card that asks for an answer too.
   "[data-testid='approval-part']",

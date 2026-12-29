@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startEffortPreference } from '@parallelworks/piko'
 import { type BoundSetting, EffortPicker } from '@parallelworks/ui/ai'
@@ -16,15 +17,21 @@ vi.mock('../src/code/AgentModelControls', () => ({
     </>
   ),
 }))
+vi.mock('@parallelworks/ui/ai', async original => ({
+  ...(await original<typeof import('@parallelworks/ui/ai')>()),
+  useChat: () => ({ models: [{ id: 'm', name: 'Studio model', provider: 'Local' }], providerIssues: [], unreachableSessions: [], selectedProvider: 'm', setSelectedProvider: () => {} }),
+}))
 vi.mock('../src/pwcode/PWCodeSession', () => ({ PwCodeWords: ({ children }: { children: React.ReactNode }) => <>{children}</> }))
 vi.mock('../src/pwcode/session/usePlatformModels', () => ({ useOnlyHeldModel: () => '', usePlatformModels: () => undefined }))
 
-import { setEffort } from '../src/labelScope'
-import { ComposerEngineSlot } from '../src/pwcode/NewChatModel'
+import { getEffort, setEffort } from '../src/labelScope'
+import { ComposerEngineSlot, NewChatMode } from '../src/pwcode/NewChatModel'
 import { clearModelPick, firstMessagePick, pickModel, pickedModel } from '../src/pwcode/newChatPick'
-import { firstMessageStart, forgetStarts, modeOf, setMachineLimits, setMode, setStart } from '../src/pwcode/newChatStart'
+import { firstMessageStart, forgetStarts, modeOf, onStart, setMachineLimits, setMode, setStart, startOf } from '../src/pwcode/newChatStart'
 import { createStudioAdapter } from '../src/adapter'
 import { forgetEngines, readEngine } from '../src/chatEngine'
+
+import { layOut } from './layOut'
 
 let canvas: HTMLElement
 beforeEach(() => {
@@ -71,7 +78,7 @@ describe('a new piko chat, before its first message', () => {
     expect(screen.queryByRole('button')).toBeNull()
     act(() => canvas.setAttribute('data-engine', 'studio'))
     rerender(<ComposerEngineSlot conversationId="c2" hasSession={false} />)
-    await waitFor(() => expect(screen.queryByRole('button')).toBeNull())
+    expect(await screen.findByTestId('agents-model-chip')).toHaveTextContent(/^Studio model$/)
     act(() => canvas.setAttribute('data-engine', 'pwcode'))
     expect(await screen.findByRole('button', { name: 'claude-code/haiku' })).toBeInTheDocument()
   })
@@ -142,13 +149,12 @@ describe('a new piko chat, before its first message', () => {
       expect(kept.at(-1)).toEqual({ model: 'org:openai/gpt-5', allocation: 'alloc-2', machine: 'studio' })
     })
   })
-  it('offers piko\'s own effort slider until there is a session, and the Studio\'s menu only to the Studio assistant', async () => {
+  it('has piko\'s own effort until there is a session, and the Studio assistant\'s with its model', async () => {
     const { rerender } = render(<ComposerEngineSlot conversationId="c9" hasSession={false} />, { container: canvas.appendChild(document.createElement('div')) })
     // Nothing chosen: pw code's own default, high. The chat's own choice for
     // the Studio assistant is not pw code's.
     setEffort('low', 'c9')
     fireEvent.click(await screen.findByRole('button', { name: /^Effort: high$/i }))
-    expect(screen.queryByTestId('composer-effort')).toBeNull()
     expect(firstMessagePick('c9')).toEqual({})
     const slider = await screen.findByRole('slider')
     expect(slider).toHaveAttribute('max', '4')
@@ -157,23 +163,30 @@ describe('a new piko chat, before its first message', () => {
     await waitFor(() => expect(firstMessagePick('c9')).toEqual({ pwcodeEffort: 'xhigh' }))
     rerender(<ComposerEngineSlot conversationId="c9" hasSession />)
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Effort/ })).toBeNull())
-    expect(screen.queryByTestId('composer-effort')).toBeNull()
     act(() => canvas.setAttribute('data-engine', 'studio'))
-    const menu = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Reasoning effort' })
-    expect([...menu.options].map(o => o.text)).toEqual(['Default', 'Low', 'Medium', 'High', 'Extra high', 'Max'])
-    expect(menu.value).toBe('low')
+    const chip = await screen.findByTestId('agents-model-chip')
+    expect(chip).toHaveTextContent('Studio model, low')
+    // The menu draws only the rows in view, and jsdom has no heights.
+    layOut()
+    fireEvent.click(chip)
+    const levels = () => screen.getAllByRole('option').map(o => o.textContent)
+    await waitFor(() => expect(levels()).toEqual(['Default', 'Low', 'Medium', 'High', 'Extra high', 'Max', 'Studio model']))
+    await userEvent.click(screen.getByRole('option', { name: 'Default' }))
+    await waitFor(() => expect(screen.getByTestId('agents-model-chip')).toHaveTextContent(/^Studio model$/))
+    expect(getEffort('c9')).toBe('')
   })
   describe('the permission mode', () => {
     afterEach(() => { forgetStarts() })
-    const show = (id: string) => render(<ComposerEngineSlot conversationId={id} hasSession={false} />, { container: canvas.appendChild(document.createElement('div')) })
+    // On the line under the box, where NewChatTarget draws it.
+    const Mode = ({ id }: { id: string }) => <NewChatMode conversationId={id} machine={useSyncExternalStore(onStart, () => startOf(id)).machine?.id ?? 'studio'} />
+    const show = (id: string) => render(<Mode id={id} />, { container: canvas.appendChild(document.createElement('div')) })
     const chip = () => screen.findByLabelText(/what the agent may do/i)
 
-    it('is picked beside the effort, on the Studio\'s own machine too, and starts at auto', async () => {
+    it('is picked on the Studio\'s own machine too, and starts at auto', async () => {
       act(() => setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'auto', permissionModes: ['read-only', 'accept-edits', 'auto', 'bypass-permissions', 'plan'] }]))
       show('c20')
       const picker = await chip()
-      expect(screen.getByTestId('pwcode-new-model')).toContainElement(picker)
-      expect(picker).toHaveTextContent(/auto/i)
+      expect(picker).toHaveTextContent('Auto')
       expect(firstMessageStart('c20')).toEqual({ pwcodeMode: 'auto' })
       // Up to the machine's remote permission ceiling, and no further.
       const u = userEvent.setup()
@@ -192,7 +205,7 @@ describe('a new piko chat, before its first message', () => {
       await u.click(await chip())
       await u.click(await screen.findByRole('option', { name: /plan/i }))
       await waitFor(() => expect(modeOf('c22')).toBe('plan'))
-      expect(await chip()).toHaveTextContent(/plan/i)
+      expect(await chip()).toHaveTextContent('Plan')
       // It was left out of the message, and the session started in auto.
       expect(firstMessageStart('c22')).toEqual({ pwcodeMode: 'plan' })
     })
@@ -205,7 +218,7 @@ describe('a new piko chat, before its first message', () => {
       await waitFor(() => expect(modeOf('c23')).toBe('read-only'))
       act(() => setMachineLimits([{ id: 'studio' }]))
       // The picker went away, and the chat started in auto.
-      expect(await chip()).toHaveTextContent(/read only/i)
+      expect(await chip()).toHaveTextContent('Read only')
       expect(modeOf('c23')).toBe('read-only')
       expect(firstMessageStart('c23')).toEqual({ pwcodeMode: 'read-only' })
     })
@@ -217,7 +230,7 @@ describe('a new piko chat, before its first message', () => {
       expect(modeOf('c21')).toBe('bypass-permissions')
       act(() => setStart('c21', { machine: { id: 'm2' } }))
       expect(modeOf('c21')).toBe('read-only')
-      await waitFor(async () => expect(await chip()).toHaveTextContent(/read only/i))
+      await waitFor(async () => expect(await chip()).toHaveTextContent('Read only'))
       // A machine the start's listing has not described: no picker, and no
       // mode is sent, so the server holds the session to what it takes.
       act(() => setStart('c21', { machine: { id: 'm9' } }))

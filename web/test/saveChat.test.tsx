@@ -1,6 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { Popover } from '@parallelworks/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SaveChatButton, readersNote, type ChatDest } from '../src/components/SaveChatButton'
+import { SaveChat, readersNote, type ChatDest } from '../src/components/SaveChat'
 
 const MAIN: ChatDest = { library: 'kb', label: 'Notes', path: 'chat-sessions/2026-11-20-abcd1234.md', space: false, shared: false }
 
@@ -14,13 +16,15 @@ function serve(dest: ChatDest | { status: number; error: string }) {
   return calls
 }
 
+/** In a panel, as the chat's menu opens it. */
+const open = (body: ReactNode) => render(<Popover open title="Save this chat to a library" at={document.body}>{body}</Popover>)
+
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('Save to library', () => {
   it('says where the chat goes before writing it, then saves it there', async () => {
     const calls = serve(MAIN)
-    render(<SaveChatButton conversationId="c 1" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    open(<SaveChat conversationId="c 1" />)
     expect(await screen.findByText(/Saves a copy of this chat to Notes as/)).toBeInTheDocument()
     expect(screen.getByText('chat-sessions/2026-11-20-abcd1234.md')).toBeInTheDocument()
     expect(screen.getByText(/Chats are not added to a library unless you save them/)).toBeInTheDocument()
@@ -28,7 +32,7 @@ describe('Save to library', () => {
     // the whole app; the save route is asked once before anything is written.
     const saves = () => calls.filter(c => c.includes('/save'))
     expect(saves()).toEqual(['GET /api/chat/conversations/c%201/save'])
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText(/Saved to Notes as/)).toBeInTheDocument()
     expect(saves()).toEqual(['GET /api/chat/conversations/c%201/save', 'POST /api/chat/conversations/c%201/save'])
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument()
@@ -42,9 +46,8 @@ describe('Save to library', () => {
 
   it('says why when the chat cannot be saved, and offers no Save', async () => {
     serve({ status: 409, error: 'the main library is read only' })
-    render(<SaveChatButton conversationId="c1" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    open(<SaveChat conversationId="c1" />)
     expect(await screen.findByRole('alert')).toHaveTextContent('Cannot save this chat: the main library is read only.')
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1))
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
   })
 })

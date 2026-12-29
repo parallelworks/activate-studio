@@ -500,8 +500,8 @@ describe('a chat in the list', () => {
     expect(titles.map(x => ['Waiting one', 'Working one', 'Newest', 'Unread one', 'Old one'].find(n => x!.includes(n)))).toEqual(['Waiting one', 'Working one', 'Newest', 'Unread one', 'Old one'])
     expect(titles[0]).toContain('Waiting on you')
     expect(titles[3]).toContain('New reply')
-    // A pw code chat says its machine, on one second line with its state; a
-    // Studio assistant chat's row is as it was.
+    // A pw code chat says its machine, at the end of its line with its state; a
+    // Studio assistant chat has none.
     expect(titles[1]).toContain('example-box')
     expect(titles[3]).toContain('gpu-07')
     expect(titles[0]).not.toContain('example-box')
@@ -509,7 +509,7 @@ describe('a chat in the list', () => {
     // Another person's chat, shared, keeps its icon.
     expect(screen.getAllByTitle(/shared/i)).toHaveLength(1)
     expect(within(container.querySelectorAll<HTMLElement>('[data-sidebar-row]')[4]).getByTitle(/shared/i)).toBeInTheDocument()
-    expect(screen.getAllByTestId('chat-row-mark').map(m => m.dataset.state)).toEqual(['waiting', 'working', 'reply'])
+    expect(screen.getAllByTestId('chat-row-end').map(m => m.dataset.state).filter(Boolean)).toEqual(['waiting', 'working', 'reply'])
     expect(screen.getByText('Waiting one').tagName).toBe('B')
 
     // A chat whose session the notices list opens it in Code from its menu;
@@ -520,11 +520,11 @@ describe('a chat in the list', () => {
       return { items: items.map(m => m.textContent), pick: (name: string) => fireEvent.click(items.find(m => m.textContent === name)!) }
     }
     const waiting = await menuOf('Waiting one')
-    expect(waiting.items).not.toContain('Open in Code')
+    expect(waiting.items).not.toContain('Open on the Code page')
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     const working = await menuOf('Working one')
-    expect(working.items[0]).toBe('Open in Code')
-    working.pick('Open in Code')
+    expect(working.items[0]).toBe('Open on the Code page')
+    working.pick('Open on the Code page')
     expect(location.hash).toBe('#view=code?machine=m1&session=s2')
   })
 

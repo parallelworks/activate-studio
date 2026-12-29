@@ -44,7 +44,7 @@ function PikoMissingLine({ refused }: { refused: boolean }) {
   return (
     <div className="cred-banner pwcode-notice" data-testid="piko-missing-notice">
       <Callout variant="bar" tone="warning" title="piko is not installed on this computer" action={<PikoNextStep offer={offer} />}>
-        <p>{refused ? 'Once it is installed, Retry sends your message.' : 'Once it is installed, piko is in the menu at the top right.'}</p>
+        <p>{refused ? 'Once it is installed, Retry sends your message.' : 'Once it is installed, piko is in the menu at the top of the chat.'}</p>
       </Callout>
     </div>
   )

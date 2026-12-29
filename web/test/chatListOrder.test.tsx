@@ -99,11 +99,11 @@ describe('the chat list', () => {
     const sent = new Date().toISOString()
     rows[1] = { ...rows[1], lastTurnAt: sent }
     await notices({ 'c-b': { working: true } })
-    // The list is read again as the turn starts; the row's time and mark
-    // change in place, and nothing moves.
+    // The list is read again as the turn starts; the row's mark comes in
+    // the time's place, and nothing moves.
     await waitFor(() => expect(lists).toBeGreaterThan(before))
-    await waitFor(() => expect(timeOf(container, 'Chat B')).toBe(Date.parse(sent)))
-    expect(rowOf(container, 'Chat B').querySelector('[data-testid="chat-row-mark"]')!.getAttribute('data-state')).toBe('working')
+    await waitFor(() => expect(rowOf(container, 'Chat B').querySelector('[data-testid="chat-row-end"]')!.getAttribute('data-state')).toBe('working'))
+    expect(rowOf(container, 'Chat B').querySelector('time')).toBeNull()
     expect(shown(container)).toEqual(['Today: Chat A, Chat B'])
 
     // Over the top of the list is not over its rows: what was held is applied.

@@ -29,7 +29,7 @@
 
 ### Scope
 
-- **Scope** sets the libraries the conversation searches (any of them, or all) and limits its retrieval to the chosen labels; both are enforced on the server. It starts at **All libraries**, and at least one stays ticked.
+- **Scope** is the libraries the conversation searches (any of them, or all) and the labels its retrieval is limited to; both are enforced on the server. It starts at all libraries, and at least one stays ticked. In a chat the Studio answers, the line under the message box names it (**Searches all libraries**) and opens its menu. In a piko chat, whose line has the folder and the mode, the menu is **Scope** under **…**, and a chip in the header names a choice of less than everything (`components/ChatScope.tsx`).
 - The libraries ticked are a limit for every tool in the chat, also in a piko chat: the assistant searches, reads and lists only those, and a step that asks for another library says it was not searched. Each search step says how many libraries it searched.
 
 ### Attachments
@@ -168,7 +168,9 @@ A transfer asked for in a chat ("copy the reports/2026 folder from the library t
 ### In the browser
 
 - Ctrl+F (⌘F on a Mac) finds text in the open conversation; Enter and Shift+Enter step through matches, Escape closes the bar.
-- Where the chat is narrow, the buttons at the top right show only icons, with their names on hover.
+- The chat's header (`components/ChatHeader.tsx`) is a row of its own over the thread: the title, which renames the chat; what answers it; a persona that is not the default; the status panel's button; and **…** with what is wanted now and then. A long title is cut, with the whole of it in the tooltip.
+- What answers is chosen in the header rather than under the message box, since it decides what the line there says.
+- A reply's time and length are in its details, after its actions, and on a touch screen, which has no pointer to show them with, beside **Copy** (`pwcode/turnEnd.ts`).
 - Copy buttons fall back to copying from a hidden text box (`document.execCommand('copy')`, `web/src/clipboard.ts`) when the browser refuses the clipboard API, as it does in a frame not granted clipboard access, such as the Studio opened inside the ACTIVATE page, and on plain http.
 - On a touch screen of any width the page itself never scrolls (`@media (hover: none) and (pointer: coarse)` in `styles.css`), and when the on-screen keyboard closes the page returns to the top, so the composer stays on the bottom edge on an iPad as on a phone.
 
@@ -201,7 +203,7 @@ On a Studio people sign in to, chats are their owner's alone unless an administr
 
 ### Saving a chat to a library
 
-- Chats are not written into a library on their own. **Save** (`components/SaveChatButton.tsx`) asks `GET /api/chat/conversations/<id>/save` where the copy would go (`{library, label, path, space, shared, readers, replaces, choices}`; `choices` is every library the person may save to, their own space first where they have one, then the main library, then the rest). Each choice says who can read the copy there.
+- Chats are not written into a library on their own. **Save chat**, in the header's **…** menu (`components/SaveChat.tsx`), asks `GET /api/chat/conversations/<id>/save` where the copy would go (`{library, label, path, space, shared, readers, replaces, choices}`; `choices` is every library the person may save to, their own space first where they have one, then the main library, then the rest). Each choice says who can read the copy there.
 - `POST` to the same path saves it, to the library named by `?library=` or `{"library": "..."}` (an id or a name) or the default: the Markdown transcript, named for the day the chat started and the start of its id, in `chat-sessions/` of that library, written as the person outside the main library, and in the main library labeled `chat-session` and with the owner's `user-<name>` label.
 - `shared` is true for the main library of a Studio with sign-in on; `readers` says who can read the copy there. Saving again replaces the copy, and deleting the chat leaves it. `replaces` is false where the person may only add to the main library (`mainLibraryEditors`), and a save over a copy already there is a 409.
 - A `POST` that names no library when the default is the shared main library (a person with no library of their own) is a 409, so nothing lands where everyone reads it unless it was chosen. A library the person may not write in is a 403 or a 404.
@@ -211,7 +213,7 @@ On a Studio people sign in to, chats are their owner's alone unless an administr
 
 ## piko chats
 
-The button at the top right of a chat, **piko** or **Studio**, names what answers it.
+The button at the top of a chat, beside its title, **piko** or **Studio**, names what answers it.
 
 - **Studio** answers from the libraries with the Studio's own tools and the model under the message box. It needs no ACTIVATE account, only a model.
 - **piko** answers in a piko session of the person's. It is the default where the Studio runs under ACTIVATE and piko can be reached. On a Studio several people share, it runs as the person once they sign in with ACTIVATE, and works in their own space.
@@ -235,7 +237,7 @@ piko was called pw code before. Its commands in a terminal still start with `pw 
 
 - **Install and use my endpoint** gives piko the person's endpoint. Without an ACTIVATE sign-in, once it is done, piko has the open chat, on the model the Studio uses where the endpoint has it, and a chat with messages says so in a line that names the model. **Studio** in the menu takes it back.
 - A chat on the endpoint the Studio gave piko (**Install and use my endpoint**, or **Settings**, **piko**) goes to that endpoint and nowhere else, with or without a sign-in. It has no voice button and no link to piko on the web.
-- A chat on an endpoint the person added to piko themselves is answered by their own piko where they are signed in, with **Open in Code** and its web link. Without a sign-in, the Studio's piko for endpoints answers it. That piko is not given the person's environment, so an endpoint added with its key in a variable says so and sends nothing: give the key in **Settings**, **piko**, or keep it in a file.
+- A chat on an endpoint the person added to piko themselves is answered by their own piko where they are signed in, with **Open on the Code page** and its web link. Without a sign-in, the Studio's piko for endpoints answers it. That piko is not given the person's environment, so an endpoint added with its key in a variable says so and sends nothing: give the key in **Settings**, **piko**, or keep it in a file.
 - A chat stays with the piko it began with, whether the person signs in or out later.
 - A model the endpoint no longer lists is marked **not offered now** in the message box, where piko reads the endpoint's list. A reply that fails because the endpoint does not serve its model (as vLLM, Ollama, OpenAI, llama.cpp's server and LiteLLM say it) says so, with what the endpoint answered under **Details**, **Pick another model** above the message box and **Retry** once one is picked; where the model list is fixed, the line says where to change it.
 - With an ACTIVATE sign-in, piko answers with ACTIVATE's models, except in a chat on the endpoint the Studio gave it.
@@ -332,7 +334,17 @@ A folder chosen that is gone is named, and nothing is made in its place. The Cod
 
 ### A piko chat's permission mode
 
-The mode is chosen beside the effort, before the first message: **Read only**, **Plan**, **Accept edits**, **Auto** or **Bypass permissions**. A new chat starts at **Auto**, or at the widest mode below it the machine takes, such as **Accept edits** where its ceiling is accept-edits. Where an administrator chose a mode under **Settings**, **External access**, **piko permissions**, a new chat starts there instead, still within the machine's ceiling. It never starts at **Bypass permissions**, which the person picks where the machine allows it.
+The mode is chosen in the line under the message box, before the first message or after it. The line says what each does (`web/src/pwcode/permissionWords.ts`), and its hint begins with piko's own name, which Settings, piko's limit and piko in a terminal use:
+
+| In the chat | piko's name |
+| --- | --- |
+| Reads only | Read only |
+| Plans only | Plan |
+| Edits files without asking | Accept edits |
+| Rarely asks | Auto |
+| Works without asking | Bypass permissions |
+
+ A new chat starts at **Auto**, or at the widest mode below it the machine takes, such as **Accept edits** where its ceiling is accept-edits. Where an administrator chose a mode under **Settings**, **External access**, **piko permissions**, a new chat starts there instead, still within the machine's ceiling. It never starts at **Bypass permissions**, which the person picks where the machine allows it.
 
 The list offers only the modes the chosen machine's piko takes, up to its remote permission ceiling, which `pw code daemon status` names; **Plan** shows unavailable, with why, where the machine rules it out. Once the chat has a session, the picker in its message box changes the mode of the running session, as piko allows.
 
@@ -340,7 +352,8 @@ The list offers only the modes the chosen machine's piko takes, up to its remote
 
 - A picture pasted, dropped on the chat or added with **+** goes to piko's model; a large picture is scaled down to fit. A message with a picture shows in the chat as it is sent, and the line over the message box says **Uploading the image** until the picture is there and the message has gone to piko. Where the picture does not upload, the message is not sent: its words and picture are back in the box, with a line that says why. A picture in the chat opens larger on a click.
 - The status panel's **Tokens** card shows what the session has used, as piko in a terminal counts it: the context in use against the model's window, and the input and output tokens of the session, its main conversation and each subagent. It updates as each reply is written. A session that ran before the Studio opened shows its totals at once, and its context at once where piko on its machine reports it, else after its next reply.
-- piko does not report cache reads and writes, so the card has none. On a phone, the chip after the folder over the message box opens the same counts. A session on the Code page shows them too.
+- piko does not report cache reads and writes, so the card has none. On a phone, **Tokens** in the **…** menu opens the same counts. A session on the Code page shows them too.
+- The line under the message box says how full the conversation is only once it matters: from piko's own warning level where piko reports one, else from 70 percent of the model's window. It opens the counts.
 
 ### Approvals and steering in a piko chat
 
@@ -360,7 +373,7 @@ The list offers only the modes the chosen machine's piko takes, up to its remote
 
 ### Opening the session elsewhere, tools and instructions
 
-- **Open this chat in piko on the web**, in the menu at the top right, opens the session in ACTIVATE to follow or continue it there. **Open in Code**, in that menu, in the chat's own menu and beside the button where there is room, opens it on the Code page, where the Studio knows the session's machine.
+- **Open in piko on the web**, in the **…** menu at the top right, opens the session in ACTIVATE to follow or continue it there. **Open on the Code page**, in that menu, opens it on the Code page, where the Studio knows the session's machine.
 - piko searches with the index, reads files, writes reports and other files into the library, applies labels, runs workflows, and starts delegated work with the Studio's tools. Tools that only read, and delegating, run without asking; those that write ask first, and kinds switched off under **+**, **Tools** stay off. The menu says whether the session has them. Deletes, cluster changes and transfers stay with the Studio.
 - In a folder of the Studio's, such as My library, the Studio keeps a section in that folder's `AGENTS.md` that tells piko to search with the index first. The person's own text in the file stays.
 
@@ -382,7 +395,7 @@ A reply that fails for want of a sign-in shows the same steps in its place, with
 
 On a Studio of one person's own, run as their own account, the Studio can install piko. It is not offered on a Studio people sign in to, nor where an administrator turned it off.
 
-- **Install** is offered from **piko** at the top right of a chat, or **Use piko** in **Getting started**. The Studio downloads pw, which carries piko, from the ACTIVATE platform, and checks it against the platform's signed list before it runs anything. It goes in `~/.local/bin`, with piko beside it. **Also use piko in a terminal** adds one line to the shell's start file; without the tick, nothing of the shell is changed. Nothing is installed until **Install** is pressed.
+- **Install** is offered from **piko** at the top of a chat, or **Use piko** in **Getting started**. The Studio downloads pw, which carries piko, from the ACTIVATE platform, and checks it against the platform's signed list before it runs anything. It goes in `~/.local/bin`, with piko beside it. **Also use piko in a terminal** adds one line to the shell's start file; without the tick, nothing of the shell is changed. Nothing is installed until **Install** is pressed.
 - If the platform cannot be reached, the dialog says so with the name it tried, such as "activate.parallel.works could not be reached. Check the connection.", with what the network said under **Details**, and **Try again** looks again.
 - **Update**, in **Settings**, **piko**, never cuts a reply short: while one runs, it offers to wait for it.
 - **Remove piko**, in the same place, takes away the pw the Studio installed, the piko beside it and the line it added to the shell's start file, if it added one. On Linux that line stays where the Studio's own command in `~/.local/bin` also needs it. Sessions stay saved, and the page says what it took until piko is installed again. Before removing, the dialog says that reaching clusters and signing in to ACTIVATE stop working here only where this Studio is signed in to ACTIVATE or has a cluster through that pw.
@@ -418,7 +431,7 @@ The `aiEnabled` setting (`PUT /api/settings {aiEnabled}`; the client config carr
 ### The shared library while its folders' permissions close it
 
 - While a message about the shared library would be refused for its folders' permissions, the shared library in `GET /api/config`'s `libraries` carries `assistantWhy` (`foldergate.AssistantWhy`): the refusal's subject for that viewer, which the empty chat shows in place of its subtitle where its scope, or a new piko chat's library, takes the shared library in, with no starters.
-- Where the shared library is the viewer's only library, the line says the assistant answers without a library and that a library of their own has it read their files; the chat shows no starters and its **Scope** says **No library**. It follows the gate: none with the setting off, and none once the assistant reads the library as the person. A refused `POST /api/chat/stream` shows its reason alone. piko's notice that it could not reach the Studio's tools names the Studio's own sentence where the Studio refused it, once where every address it tried gave the same.
+- Where the shared library is the viewer's only library, the line says the assistant answers without a library and that a library of their own has it read their files; the chat shows no starters and the line under its message box says **Searches no library**. It follows the gate: none with the setting off, and none once the assistant reads the library as the person. A refused `POST /api/chat/stream` shows its reason alone. piko's notice that it could not reach the Studio's tools names the Studio's own sentence where the Studio refused it, once where every address it tried gave the same.
 - While the gate is on, the shared library in `GET /api/config`'s `libraries` also carries `closedWhy` (`foldergate.PagesWhy`), keyed by part: `query` and `map`, the sentences `POST /api/query` and `GET /api/kb/semantic-map` would be refused with for that viewer; `stats`, one sentence for both, which the Stats banner shows; and `attachments`, only where the viewer's attachments would go into the shared library (an administrator with no My library of their own), what `POST /api/chat/attachments` would answer.
 - Query shows its sentence below the editor, where a run's error shows, where its scope takes the shared library in, and the chat's Attachments panel its own. Where the setting is not known, each part carries the not-known sentence for someone who is not an administrator. None with the setting off.
 

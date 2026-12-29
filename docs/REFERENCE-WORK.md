@@ -9,7 +9,7 @@ The Code page shows the person's piko sessions as piko on the web does. It is in
 The Code page itself (`web/src/code/`) is built from the packages piko on the web uses:
 
 - `@parallelworks/piko` for what is listed, started and changed (`createPwCodeApi`, `useSessionList`, `useSessionActions`, `useStartLocation`, `useStartSession`, `useStartPermissionMode`, `useModelPicker`, `usePathCompletion`, `useWorktreeChoice`);
-- `@parallelworks/ui/ai` for how it is drawn (`ConversationSidebar`, `ChatStage`, `ChatInput`, `PermissionPicker`, `EffortPicker`, `ApprovalBlock`, `RenameDialog`).
+- `@parallelworks/ui/ai` for how it is drawn (`ConversationSidebar`, `ChatStage`, `ChatInput`, `PermissionPicker`, `ApprovalBlock`, `RenameDialog`).
 
 Its client calls the platform's paths, which the page's fetch moves under `/api/code-page` (`server-go/internal/codesessions/page.go`). That prefix keeps the chat-limited `/api/code/*` routes as they are.
 
@@ -312,7 +312,7 @@ With `confirmed: true` it attaches the session to the daemon (`POST /v1/sessions
 - piko takes MCP servers only when a session is made or from its config files, so the Studio's tools are there only in a session that already has the `studio` server, which is checked and reconnected as in a chat's own session; any other session keeps its own tools.
 - Before each later message the Studio checks the session is still there, not archived and not open on another host, and otherwise says so in the chat; it never archives or replaces a continued session.
 - A continued chat is answered by piko unless the person chose the Studio for it.
-- A chat's session opens on the Code page from **Open in Code** (`web/src/code/chatSession.ts`: the listing's machine for it, else the one the chat's record names), and a session's chat from **in a chat** on its row and **Open in Assistant**.
+- A chat's session opens on the Code page from **Open on the Code page** (`web/src/code/chatSession.ts`: the listing's machine for it, else the one the chat's record names), and a session's chat from **in a chat** on its row and **Open in Assistant**.
 
 ### Continuing through the platform's relay
 

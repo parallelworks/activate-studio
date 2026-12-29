@@ -15,7 +15,7 @@ vi.hoisted(() => {
 
 import { ChatView } from '../src/views/ChatView'
 import { forgetModels } from '../src/api'
-import { assistantClosed, LEAVE_IT_OUT, LEFT_OUT, NO_LIBRARY, noLibrary, sharedLeftOut } from '../src/assistantFolders'
+import { assistantClosed, LEAVE_IT_OUT, LEFT_OUT, noLibrary, sharedLeftOut } from '../src/assistantFolders'
 import { forgetEngines } from '../src/chatEngine'
 import { clearChatRecords } from '../src/chatRecord'
 import { reloadAppConfig } from '../src/config'
@@ -103,7 +103,7 @@ const send = async (text: string) => {
   fireEvent.change(box, { target: { value: text } })
   fireEvent.keyDown(box, { key: 'Enter' })
 }
-const scopeButton = () => document.querySelector('.scope-btn[title^="What the assistant searches"]')
+const scopeButton = () => document.querySelector('[data-testid="chat-scope"]')
 
 describe('the line before anything is typed', () => {
   it('says to someone with no other library that the assistant answers without one, and how to have it read their files, and the Scope says No library', async () => {
@@ -111,7 +111,7 @@ describe('the line before anything is typed', () => {
     expect(screen.getByText(ONLY)).toBeTruthy()
     expect(screen.queryByText(SUBTITLE)).toBeNull()
     expect(starters()).toEqual([])
-    expect(scopeButton()?.textContent).toContain(NO_LIBRARY)
+    expect(scopeButton()?.textContent).toBe('Searches no library')
   })
 
   it('says the shared library is left out of all libraries, with the starters', async () => {
@@ -151,7 +151,7 @@ describe('the line before anything is typed', () => {
     expect(screen.queryByText(LEFT_OUT)).toBeNull()
     expect(screen.getByText(SUBTITLE)).toBeTruthy()
     expect(starters().length).toBeGreaterThan(0)
-    expect(scopeButton()?.textContent).not.toContain(NO_LIBRARY)
+    expect(scopeButton()?.textContent).not.toContain('no library')
   })
 })
 
@@ -194,7 +194,7 @@ describe('a message', () => {
     fireEvent.change(box, { target: { value: 'What files are here?' } })
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(screen.getByText(REFUSAL)).toBeTruthy())
-    const now = () => ({ why: screen.getAllByText(REFUSAL).length, words: screen.getAllByText('What files are here?').length, retry: !!screen.queryByRole('button', { name: /Retry/ }) })
+    const now = () => ({ why: screen.getAllByText(REFUSAL).length, words: screen.getAllByText('What files are here?', { ignore: '.chat-head *' }).length, retry: !!screen.queryByRole('button', { name: /Retry/ }) })
     const before = now()
     expect(before).toEqual({ why: 1, words: 1, retry: true })
     // The page reloaded on the chat.
@@ -239,7 +239,7 @@ describe('HELP', () => {
     const md = readFileSync('../docs/HELP.md', 'utf8')
     const closes = md.slice(md.indexOf('### What closes while it is on'), md.indexOf('### What each person sees'))
     expect(closes).toContain('The assistant and piko go on with the shared library left out')
-    expect(closes).toContain('with no other library they answer without one, **Scope** says **No library**, and piko works in your own folder')
+    expect(closes).toContain('with no other library they answer without one, the chat **Searches no library**, and piko works in your own folder')
     expect(closes).toContain('Each tool call on the shared library is refused by itself')
     expect(closes).not.toContain('cannot use the assistant')
   })

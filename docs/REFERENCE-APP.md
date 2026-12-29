@@ -33,7 +33,15 @@ An installed app has no address bar, so its sidebar has **Reload**, under **Dark
 
 ## Status panel
 
-The status panel at the right has what is running, your libraries, the model in use and **Connections**; the panel button at the top right of each page opens it, and a card's header opens its detail.
+The status panel at the right has what is running, your libraries, the model in use and **Connections**; the panel button at the top right of each page opens it, and a card's header opens its detail. It starts closed for a person who never chose; their choice is kept in this browser (`web/src/panelState.ts`).
+
+With the panel closed, what needs a person shows elsewhere:
+
+- models that cannot be reached, a sign-in that ended and a failed sync: the foot of the sidebar;
+- a library whose index could not be built: **Notices**;
+- a chat, session or agent that waits: **Notices**, the count beside its page in the sidebar, and the chat's row in the list;
+- a machine whose piko is not signed in: the machine list of a new chat;
+- an MCP server that does not answer: **Settings**, where it was added.
 
 - The Model card shows only while AI features are on. It names the model the open chat runs on: the one chosen in the message box, or, where piko answers, its session's, marked **piko**. With no chat on screen it is the one chosen in the message box.
 - The Connections card shows only when there is something to list, grouped as the ACTIVATE platform, attached MCP servers, and the machines that hold remote libraries, each machine once by its `machine` name and each library counted once. A machine is named by the account and host ssh reaches, whether its libraries were added as `host`, `user@host` or a Host alias.
@@ -448,7 +456,7 @@ The run's slug is kept in `voice-run.json` in the index folder. Where the Studio
 
 - Dashboard: the Studio starts one, at the first message or Check, on a free loopback port with a bearer made at each start, its state in `<index>/harness/ursa` (mode 700, log `dashboard.log`), and ends it when the preview is switched off or the Studio stops. Its environment is the Studio's without any variable whose name holds KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL or BEARER. A command it runs may take `URSA_COMMAND_TIMEOUT_SECONDS` (600).
 - Model: `POST /api/harness/{conversation}/v1/chat/completions` on the Studio, OpenAI-compatible, which sends each call on with the chat's model, the person's sign-in, the allocation and the effort, so URSA holds no key of theirs. It answers only while a reply is being written in that chat, to a key sealed for the harness. The tool cards in the chat come from these calls. A dashboard named by its address keeps its own model.
-- Tools: the Studio's MCP server with a token for that chat, its read-only tools only, in the chat's scope (the libraries **Scope** chooses). URSA asks for no approval, so it gets no tool that changes anything.
+- Tools: the Studio's MCP server with a token for that chat, its read-only tools only, in the chat's scope (the libraries chosen under the message box). URSA asks for no approval, so it gets no tool that changes anything.
 - Files: it works in `ursa/<date>-<first words>` of the main library (My library on a Studio of one), or, where that is read only, `<index>/harness/ursa/work/<conversation>`. The main library is shared where people sign in, so everyone reads what it makes. The reply links up to 20 of the files the turn made or changed, and the folder is indexed after it. A chat that made none leaves no folder, and the next message goes on in the same folder.
 - Events: the dashboard gives an agent's printed lines, shown as the reply's reasoning, and its answer whole at the end.
 - `POST /api/harness/ursa/check` starts it and answers `{ok, detail}`.
