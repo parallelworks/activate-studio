@@ -24,6 +24,7 @@ import {
 } from '../config'
 import { type ThemeChoice, currentThemeChoice, setThemeChoice } from '../theme'
 import { plural } from '../plural'
+import { endShells, shellsRunning } from '../terminal/socket'
 import type { AiHealth } from '../statusShare'
 
 /**
@@ -57,12 +58,23 @@ export function SidebarSwitches({ value, platform, aiEnabled = true, onChange, d
   const key = (value ?? []).join(',')
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setShown(fromValue()), [key])
-  const toggle = (id: string, on: boolean) => {
-    const next = on ? [...shown, id] : shown.filter(x => x !== id)
+  // Off with shells running in the terminal asks first, as closing the
+  // terminal does: they would go on with no tab to reach them.
+  const [askEnd, setAskEnd] = useState(0)
+  const save = (next: string[]) => {
     setShown(next)
     onChange(sectionsSetting(next))
   }
+  const toggle = (id: string, on: boolean) => {
+    if (id === 'terminal' && !on && shellsRunning() > 0) {
+      setAskEnd(shellsRunning())
+      return
+    }
+    setAskEnd(0)
+    save(on ? [...shown, id] : shown.filter(x => x !== id))
+  }
   return (
+    <>
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '10px 16px' }}>
       {SECTION_SWITCHES.filter(s => aiEnabled || !AI_SECTIONS.includes(s.id)).map(s => (
         <label key={s.id} className="key-persist" style={{ margin: 0, color: 'var(--pw-text)' }}>
@@ -74,6 +86,22 @@ export function SidebarSwitches({ value, platform, aiEnabled = true, onChange, d
         </label>
       ))}
     </div>
+    {askEnd > 0 && (
+      <div role="alertdialog" aria-label="Switch the terminal off" className="sidebar-terminal-ask">
+        <Callout tone="warning">
+          {plural(askEnd, 'shell')} still running in the terminal. Switch it off and end {askEnd === 1 ? 'it' : 'them'}?
+        </Callout>
+        <div className="query-actions">
+          <Button variant="danger" onClick={() => {
+            setAskEnd(0)
+            endShells()
+            save(shown.filter(x => x !== 'terminal'))
+          }}>Switch off and end</Button>
+          <Button variant="outline" onClick={() => setAskEnd(0)}>Keep it on</Button>
+        </div>
+      </div>
+    )}
+    </>
   )
 }
 

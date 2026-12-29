@@ -27,7 +27,7 @@ import type { TerminalProps } from './connection'
  * 2031, which xterm.js does not have) is told, so it can ask for the new
  * colors (OSC 10 and 11, which xterm.js answers from the palette).
  */
-export function Terminal({ connection, title, connecting, closedText, onReconnect, reconnectLabel, namedKeys, clearTick, className, autoFocus, fontSize = 14, termTheme = 'dark', onTitle }: TerminalProps & { autoFocus?: boolean; fontSize?: number; termTheme?: TermLook; onTitle?: (title: string) => void }) {
+export function Terminal({ connection, title, connecting, closedText, onReconnect, reconnectLabel, namedKeys, clearTick, className, autoFocus, shown = true, fontSize = 14, termTheme = 'dark', onTitle }: TerminalProps & { autoFocus?: boolean; shown?: boolean; fontSize?: number; termTheme?: TermLook; onTitle?: (title: string) => void }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -89,7 +89,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
       }
     }
     term.open(host)
-    fit.fit()
+    fitTo(term, fit, host)
 
     const kitty = trackKittyKeyboard(term)
     // Mode 2031 (contour-terminal/vt-extensions, color-palette-update-
@@ -150,8 +150,8 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
       frame = requestAnimationFrame(() => {
         if (!termRef.current) return
         try {
-          fit.fit()
-          connection.resize(termRef.current.cols, termRef.current.rows)
+          // Hidden, the view has no size: the shell keeps the one it had.
+          if (fitTo(termRef.current, fit, host)) connection.resize(termRef.current.cols, termRef.current.rows)
         } catch { /* the view is not measurable yet */ }
       })
     }
@@ -198,16 +198,17 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     if (!term) return
     term.options.fontSize = fontSize
     const frame = requestAnimationFrame(() => {
-      try { fitRef.current?.fit() } catch { /* not measurable yet */ }
+      try { if (fitRef.current && hostRef.current) fitTo(term, fitRef.current, hostRef.current) } catch { /* not measurable yet */ }
     })
     return () => cancelAnimationFrame(frame)
   }, [fontSize])
 
   // The panel shows one shell at a time; the one it shows takes the keyboard
-  // without a click, as a terminal pulled up should.
+  // without a click, as a terminal pulled up should, also when the panel is
+  // shown again.
   useEffect(() => {
-    if (autoFocus) termRef.current?.focus()
-  }, [autoFocus])
+    if (autoFocus && shown) termRef.current?.focus()
+  }, [autoFocus, shown])
 
   // The header's terminal actions menu clears this pane by moving the tick.
   useEffect(() => {
@@ -241,6 +242,19 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
       </div>
     </div>
   )
+}
+
+/** Fits the view to its host, and says whether it could: a hidden host has
+ *  no size, and the view keeps its rows and columns. xterm measures its cell
+ *  again after a resize, and a cell measured before the font had loaded
+ *  (the first view after a start) then grows: the rows fitted to the old
+ *  cell no longer fit, so they are fitted again to the new one. */
+function fitTo(term: XTerm, fit: FitAddon, host: HTMLElement): boolean {
+  if (!host.clientWidth || !host.clientHeight) return false
+  fit.fit()
+  const d = fit.proposeDimensions()
+  if (d && (d.cols !== term.cols || d.rows !== term.rows)) fit.fit()
+  return true
 }
 
 /** Whether this browser can give xterm a WebGL2 context. */

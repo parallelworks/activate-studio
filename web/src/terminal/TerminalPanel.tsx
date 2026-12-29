@@ -10,7 +10,7 @@ import { useShared } from '../statusShare'
 import { useEffectiveTheme } from '../theme'
 import { Terminal } from './Terminal'
 import { termLook, type TermThemeChoice } from './palettes'
-import { checkTerminal, OPEN_PIKO_EVENT, openTerminal, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
+import { checkTerminal, END_SHELLS_EVENT, OPEN_PIKO_EVENT, openTerminal, setRunningShells, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
 import { libraryPicks, LOCAL_PICK, PIKO_LIST_PICK, pikoPick, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
 
 /**
@@ -27,6 +27,10 @@ import { libraryPicks, LOCAL_PICK, PIKO_LIST_PICK, pikoPick, terminalLibraries, 
  * sidebar's terminal icon or Ctrl+`. The panel is the only owner of its
  * state; the sidebar asks it to toggle with an `ade:toggle-terminal` event
  * and reads `ade:terminal-open` to light the icon.
+ *
+ * Hide only hides it: each view stays, with its output, scrollback and
+ * size, and goes on taking the shell's output, drawing nothing until it is
+ * shown. Gone from the page (the terminal switched off), it ends its shells.
  */
 
 const HEIGHT_KEY = 'ade-terminal-height'
@@ -286,6 +290,21 @@ export function TerminalPanel() {
     setPanelOpen(false)
   }, [tabs, setPanelOpen])
 
+  // Settings asks before it switches the terminal off with shells running,
+  // and reads how many there are from here; on yes it asks for them ended.
+  const running = tabs.reduce((n, t) => n + t.panes.filter(p => !p.exited).length, 0)
+  useEffect(() => { setRunningShells(running) }, [running])
+  useEffect(() => {
+    window.addEventListener(END_SHELLS_EVENT, closeAll)
+    return () => window.removeEventListener(END_SHELLS_EVENT, closeAll)
+  }, [closeAll])
+  // Gone from the page, the panel leaves no shell running that nothing
+  // could reach.
+  useEffect(() => () => {
+    tabsRef.current.forEach(t => t.panes.forEach(p => p.link.close()))
+    setRunningShells(0)
+  }, [])
+
   const requestClose = useCallback(() => {
     if (tabs.some(t => t.panes.some(p => !p.exited))) {
       setConfirmClose(true)
@@ -454,9 +473,10 @@ export function TerminalPanel() {
     })
   }
 
-  if (!open) return null
+  // Hidden with shells, the panel stays, out of sight, so their views keep
+  // what they show.
+  if (!open && tabs.length === 0) return null
 
-  const running = tabs.reduce((n, t) => n + t.panes.filter(p => !p.exited).length, 0)
   const activePane = activeTab?.panes.find(p => p.id === activeTab.activePane) ?? null
   const showList = tabs.length > 1 || tabs.some(t => t.panes.length > 1)
 
@@ -514,7 +534,7 @@ export function TerminalPanel() {
   ]
 
   return (
-    <section className={`terminal-panel theme-${look}${maximized ? ' maximized' : ''}`} style={maximized ? undefined : { height }} aria-label="Terminal">
+    <section className={`terminal-panel theme-${look}${maximized ? ' maximized' : ''}`} hidden={!open} style={maximized ? undefined : { height }} aria-label="Terminal">
       <div
         className="terminal-panel-grip"
         role="separator"
@@ -750,6 +770,7 @@ export function TerminalPanel() {
                     })))}
                     onReconnect={() => reopen(p)}
                     autoFocus={t.id === active && p.id === t.activePane}
+                    shown={open}
                   />
                 </div>
               ))}

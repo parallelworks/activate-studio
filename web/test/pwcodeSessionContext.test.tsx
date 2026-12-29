@@ -228,6 +228,26 @@ describe('The terminal handoff', () => {
     expect(screen.queryByText(/switched off/)).toBeNull()
   })
 
+  // The terminal switched on or off in Settings: the chat open now takes
+  // the shape at once, with no press and no other chat.
+  it('takes its shape again when the Studio\'s settings change', async () => {
+    listed('activate-studio piko -r s9')
+    term.ready = { ok: false, why: 'The terminal is switched off in Settings.', standing: true }
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    await act(async () => {})
+    expect(screen.queryByRole('button', { name: STUDIO })).toBeNull()
+
+    term.ready = { ok: true }
+    await act(async () => { window.dispatchEvent(new Event('ade:config-changed')) })
+    expect(screen.getByRole('button', { name: STUDIO })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: ARROW })).toBeInTheDocument()
+
+    term.ready = { ok: false, why: 'The terminal is switched off in Settings.', standing: true }
+    await act(async () => { window.dispatchEvent(new Event('ade:config-changed')) })
+    expect(screen.queryByRole('button', { name: STUDIO })).toBeNull()
+    expect(term.open).not.toHaveBeenCalled()
+  })
+
   // Where it cannot for now, a press is not lost: it opens the commands
   // with the server's sentence.
   it("opens the commands with the server's sentence where the Studio's terminal cannot open the chat yet", async () => {

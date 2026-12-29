@@ -61,6 +61,13 @@ export function TerminalHandoff(props: TerminalHandoffProps) {
     // Gone, or on another chat: an answer still out acts on nothing.
     return () => { current.current = null }
   }, [sessionId, ask])
+  // The terminal switched on or off in Settings (or any change of the
+  // Studio's settings) gives the button the shape it has now, at once.
+  useEffect(() => {
+    const again = () => { if (current.current) void ask(current.current) }
+    window.addEventListener('ade:config-changed', again)
+    return () => window.removeEventListener('ade:config-changed', again)
+  }, [ask])
   const never = answer ? !answer.ok && answer.standing : neverHere
   const press = async () => {
     const session = sessionId
