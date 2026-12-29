@@ -155,6 +155,9 @@ const NAV: { id: ViewId; label: string; icon: ReactElement }[] = [
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="6.5"/><path d="M6 6.2a2 2 0 0 1 3.9.6c0 1.2-1.9 1.5-1.9 2.7"/><circle cx="8" cy="11.8" r="0.3" fill="currentColor"/></svg>,
   },
 ]
+// The page a hidden one falls back to: the first the menu shows, with
+// Terminal last, as it starts a shell and opens only when asked for.
+const FALLBACK_ORDER: ViewId[] = [...NAV.map(n => n.id).filter(id => id !== 'terminal'), 'terminal']
 
 // The menu's groups, after the platform's own navigation: a few direct
 // destinations, then categories that open to their pages. A group the
@@ -326,7 +329,7 @@ export default function App() {
   // for one shows the first page that is shown, in place of the request.
   useEffect(() => {
     if (!cfg.loaded || view === 'transfers') return
-    const next = shownView(view, NAV.map(n => n.id), cfg)
+    const next = shownView(view, FALLBACK_ORDER, cfg)
     if (next === view) return
     history.replaceState(null, '', location.pathname + location.search + (next === 'chat' ? '' : `#view=${next}`))
     setView(next)
@@ -625,8 +628,9 @@ export default function App() {
   const cameFrom = useRef<ViewId>('chat')
   useEffect(() => { if (view !== 'terminal') cameFrom.current = view }, [view])
   const placeTerminal = useCallback((page: boolean) => {
-    setView(page ? 'terminal' : cameFrom.current)
-  }, [])
+    // Back to the page come from while it is shown, else the fallback.
+    setView(page ? 'terminal' : shownView(cameFrom.current, FALLBACK_ORDER, cfg))
+  }, [cfg])
 
   // A search result opens with the query it matched, so the viewer can
   // land on the match instead of the top of the file.

@@ -173,3 +173,20 @@ it('leaves the Terminal page when the terminal is switched off meanwhile', async
   expect(location.hash).toBe('')
   expect(within(nav(container)).queryByTitle('Terminal')).toBeNull()
 })
+
+// Show as a drawer goes back to the page come from only while it is shown;
+// switched off meanwhile, it goes to the first page shown, never Terminal.
+it('goes to the first page shown when the page come from was switched off meanwhile', async () => {
+  const { container } = render(<App />)
+  await waitFor(() => expect(within(nav(container)).getByTitle('Library')).toBeInTheDocument())
+  fireEvent.click(within(nav(container)).getByTitle('Library'))
+  fireEvent.click(within(nav(container)).getByTitle('Terminal'))
+  await waitFor(() => expect(shownAsPage(container)).toBe(true))
+  sections = ['terminal', 'search', 'settings', 'help']
+  act(() => { window.dispatchEvent(new Event('ade:config-changed')) })
+  await waitFor(() => expect(within(nav(container)).queryByTitle('Library')).toBeNull())
+  expect(shownAsPage(container)).toBe(true)
+  act(() => { panel.place?.(false) })
+  await waitFor(() => expect(location.hash).toBe('#view=search'))
+  expect(shownAsPage(container)).toBe(false)
+})
