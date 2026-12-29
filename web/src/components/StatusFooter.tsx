@@ -173,6 +173,11 @@ export const AI_LABEL: Record<AiHealth['status'], string> = {
 export const aiLabel = (status: AiHealth['status'], stopped?: boolean, noKey?: boolean) =>
   status === 'key-required' && stopped ? 'sign in again' : status === 'auth' && noKey ? 'model asks for a key' : AI_LABEL[status]
 
+/** The same for the foot of the one sidebar, which has room for few letters:
+ *  what is wrong comes first (footLine.ts). */
+export const aiBrief = (status: AiHealth['status'], stopped?: boolean, noKey?: boolean) =>
+  status === 'unconfigured' ? 'No models' : status === 'auth' && noKey ? 'No model key' : sentence(aiLabel(status, stopped, noKey))
+
 function AiPanel({ trigger, ai, stopped, onRecheck }: { trigger: ReactElement; ai: AiHealth; stopped?: boolean; onRecheck: () => void }) {
   const rows: [string, string][] = [
     ['Status', aiLabel(ai.status, stopped, ai.noKey) + (ai.status === 'ok' ? ` (${ai.models} ${ai.models === 1 ? 'model' : 'models'})` : '')],
@@ -755,7 +760,8 @@ export function StatusFooter({ collapsed = false, frame }: { collapsed?: boolean
           heldFor,
           signedOut: !!who?.authEnabled && !who.verified,
           index: row,
-          ai: shownAi && { status: shownAi.status, words: sentence(aiLabel(shownAi.status, cfg.signInStopped, shownAi.noKey)) },
+          syncPending: !!idx && !idx.lastSweepAt,
+          ai: shownAi && { status: shownAi.status, words: aiBrief(shownAi.status, cfg.signInStopped, shownAi.noKey) },
           updateFailed: failed ? (rollbackFailed(flow) ? 'rollback' : 'update') : null,
           reopen: !!after.reopen,
           reload: !!(updated || (shellNewer && build)),

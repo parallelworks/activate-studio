@@ -95,6 +95,8 @@ export interface IndexSummary {
   pulse: boolean
   /** The short line: the footer, the status panel, a tile. */
   text: string
+  /** The same in a few letters, for the line at the foot of the one sidebar (footLine.ts). */
+  brief: string
   /** The job or condition behind it, in a sentence. */
   detail: string | null
   /** How far the job has come, 0 to 100, or null when not known. */
@@ -182,7 +184,7 @@ export function phaseLine(job: IndexJob | null | undefined): string | null {
  *  as another's. */
 export function indexSummary(s: IndexStatus | null, files?: number, of?: string): IndexSummary {
   const base = { pulse: false, detail: null, percent: null, running: false }
-  if (!s) return { ...base, tone: 'muted', text: 'Index loading' }
+  if (!s) return { ...base, tone: 'muted', text: 'Index loading', brief: 'Index loading' }
   const job = s.job ?? null
   if (job) {
     const ph = currentPhase(job)
@@ -194,20 +196,21 @@ export function indexSummary(s: IndexStatus | null, files?: number, of?: string)
     const text = ph
       ? `${what}${pct != null ? ` ${pct}%` : ''}: ${STAGE[ph.id]}`
       : `${what}${pct != null ? ` ${pct}%` : '…'}`
-    return { tone: 'info', pulse: true, text, detail: job.label ?? null, percent: pct, running: true }
+    const doing = job.kind === 'delete' ? 'Deleting index' : job.kind === 'move' ? 'Moving index' : job.kind === 'extdb' ? 'Converting index' : 'Indexing'
+    return { tone: 'info', pulse: true, text, brief: `${doing}${pct != null ? ` ${pct}%` : ''}`, detail: job.label ?? null, percent: pct, running: true }
   }
   if (s.scan) {
     const text = typeof s.scan.folders === 'number' ? `Looking for changes: ${s.scan.folders.toLocaleString()} folders checked` : 'Looking for changes'
-    return { ...base, tone: 'info', pulse: true, text, detail: 'Looking for what changed since the last sync.', running: true }
+    return { ...base, tone: 'info', pulse: true, text, brief: 'Syncing', detail: 'Looking for what changed since the last sync.', running: true }
   }
-  if (s.running || (s.queued?.length ?? 0) > 0) return { ...base, tone: 'info', pulse: true, text: 'Indexing…', running: true }
-  if (s.lastError) return { ...base, tone: 'warning', text: 'Index needs attention', detail: s.lastError }
+  if (s.running || (s.queued?.length ?? 0) > 0) return { ...base, tone: 'info', pulse: true, text: 'Indexing…', brief: 'Indexing', running: true }
+  if (s.lastError) return { ...base, tone: 'warning', text: 'Index needs attention', brief: 'Index error', detail: s.lastError }
   if (s.incomplete) {
-    return { ...base, tone: 'warning', text: 'Index incomplete',
+    return { ...base, tone: 'warning', text: 'Index incomplete', brief: 'Index incomplete',
       detail: s.lastBuild?.state === 'cancelled' ? 'The last build was stopped before it finished. Update the index to finish it.' : 'The last build did not finish. Update the index to finish it.' }
   }
-  if (s.indexed === false) return { ...base, tone: 'muted', text: 'Not indexed', detail: 'Build the index under Settings, Indexing, Libraries.' }
-  return { ...base, tone: 'success', text: files != null ? `${plural(files, 'file')} indexed${of ? ` in ${of}` : ''}` : 'Indexed' }
+  if (s.indexed === false) return { ...base, tone: 'muted', text: 'Not indexed', brief: 'Not indexed', detail: 'Build the index under Settings, Indexing, Libraries.' }
+  return { ...base, tone: 'success', text: files != null ? `${plural(files, 'file')} indexed${of ? ` in ${of}` : ''}` : 'Indexed', brief: 'Indexed' }
 }
 
 /** A duration as people read it: 850 ms, 12 s, 4 min 12 s, 1 h 3 min. */

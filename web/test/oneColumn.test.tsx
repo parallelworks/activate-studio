@@ -51,6 +51,7 @@ vi.mock('../src/components/GettingStarted', () => page('GettingStarted'))
 let config: Record<string, unknown>
 let who: Record<string, unknown>
 let narrow: boolean
+let synced: string | null
 let asked: string[]
 const later: ((e: { matches: boolean }) => void)[] = []
 const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -61,6 +62,7 @@ beforeEach(() => {
   reloadOneColumn()
   resetTransfersProbe()
   Object.assign(chat, { newChats: 0, mounts: 0, panels: 0 })
+  synced = '2026-01-01T00:00:00Z'
   narrow = false; asked = []; later.length = 0
   config = { appName: 'Wing Studio', aiEnabled: true, platform: false }
   who = { authEnabled: true, verified: true, user: { id: 'u', username: 'arivera', name: 'Alex Rivera' } }
@@ -76,7 +78,7 @@ beforeEach(() => {
     if (url === '/api/config') return json(config)
     if (url === '/api/whoami') return json(who)
     if (url === '/api/ai/health') return json({ ok: true, status: 'ok', models: 1, gatewayHost: 'x', message: null, lastCallFailure: null, checkedAt: '2026-01-01T00:00:00Z' })
-    if (url === '/api/index/status') return json({ indexed: true, running: false, lastChanges: [], sweepIntervalSec: 300 })
+    if (url === '/api/index/status') return json({ indexed: true, running: false, lastChanges: [], lastSweepAt: synced, sweepIntervalSec: 300 })
     if (url.startsWith('/api/search?name=')) return json({ hits: [{ path: 'reports/lift.csv', name: 'lift.csv', library: { id: 'kb' } }] })
     return json({})
   }))
@@ -150,12 +152,20 @@ describe('the one-column layout', () => {
 
   it('puts the person and the state at the foot, over Settings, Notices, Help, the theme and the rows', async () => {
     await show()
-    await waitFor(() => expect(screen.getByTestId('column-line').textContent).toBe('Everything is up to date'))
+    await waitFor(() => expect(screen.getByTestId('column-line').textContent).toBe('Up to date'))
     expect(screen.getByTestId('column-person').textContent).toContain('Alex Rivera')
     const m = await menu()
     expect([...m.querySelectorAll('.column-item')].map(e => e.textContent)).toEqual(['Settings', 'Notices', 'Help', expect.stringMatching(/^(Dark|Light) mode$/)])
     expect(m.textContent).toContain('1 model ready')
     expect(m.textContent).toContain('Sync now')
+  })
+
+  // Every start of the server has some minutes before its first sync.
+  it('does not say all is up to date at the foot while the menu says a sync is pending', async () => {
+    synced = null
+    await show()
+    await waitFor(() => expect(screen.getByTestId('column-line').textContent).toBe('Sync pending'))
+    expect((await menu()).textContent).toContain('Sync pending')
   })
 
   it('says Settings at the foot where nobody signs in, not the name at the top again', async () => {
