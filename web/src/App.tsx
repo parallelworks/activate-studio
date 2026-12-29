@@ -41,6 +41,8 @@ import { ClassificationBanner, bannerInk, bannerShownColor } from './components/
 import { aiPagesMounted, applyNavWidth, sectionAllowed, setTabIcon, shownView, useAppConfig } from './config'
 import { NameTips } from './components/NameTip'
 import { NavResize } from './components/NavResize'
+import { MoreSheet } from './MoreSheet'
+import { useNavScroll } from './navScroll'
 import { applyAccent, applySurface } from './accents'
 import { onThemeChoice, rememberGround } from './theme'
 import { FullViewHost, RunPane } from './components/RunPane'
@@ -222,6 +224,8 @@ export default function App() {
   // anywhere (the Search view itself where the box is hidden).
   const [navQuery, setNavQuery] = useState('')
   const navSearchRef = useRef<HTMLInputElement>(null)
+  const navListRef = useRef<HTMLDivElement>(null)
+  useNavScroll(navListRef, view)
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -742,7 +746,7 @@ export default function App() {
             <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
           </form>
         )}
-        <div className="sidenav-items">
+        <div className="sidenav-items" ref={navListRef}>
           {NAV_LAYOUT.flatMap(entry => {
             // One page button; inGroup indents it under its group header and
             // hides it while the group is closed (the collapsed rail and the
@@ -813,7 +817,7 @@ export default function App() {
         {moreOpen && (
           <>
             <div className="scope-overlay" onClick={() => setMoreOpen(false)} />
-            <div className="nav-more-sheet card">
+            <MoreSheet view={view}>
               {NAV.filter(i => !MOBILE_PRIMARY.has(i.id) && allowed(i.id)).map(item => (
                 <button
                   key={item.id}
@@ -829,7 +833,7 @@ export default function App() {
                   here in a phone's browser too. */}
               <ReloadItem onDone={() => setMoreOpen(false)} />
               <StatusFooter />
-            </div>
+            </MoreSheet>
           </>
         )}
         <div className="sidenav-items sidenav-secondary">

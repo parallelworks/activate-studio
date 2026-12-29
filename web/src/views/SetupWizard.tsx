@@ -297,7 +297,7 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
 
 const panel: CSSProperties = { width: '100%', maxWidth: 680, padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }
 const row: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }
-const label: CSSProperties = { margin: '0 0 6px', fontSize: 13, fontWeight: 500 }
+const label: CSSProperties = { margin: '0 0 6px', fontSize: 'var(--t-ui)', fontWeight: 500 }
 
 type OtherKind = 'local' | 'ssh' | 'pw'
 const KIND_TAB: Record<OtherKind, string> = { local: 'This computer', ssh: 'Remote computer over ssh', pw: 'On ACTIVATE (pw ssh)' }
@@ -520,11 +520,11 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
     <div className="setup-overlay" role="dialog" aria-modal="true" aria-labelledby="setup-title">
       <div className="card" style={panel}>
         <div>
-          <p className="muted" style={{ margin: 0, fontSize: 12 }}>Step {step + 1} of {STEPS.length}</p>
+          <p className="muted" style={{ margin: 0, fontSize: 'var(--t-meta)' }}>Step {step + 1} of {STEPS.length}</p>
           <div className="setup-progress" aria-hidden="true">
             {STEPS.map((s, i) => <span key={s} className={i <= step ? 'on' : ''} />)}
           </div>
-          <h1 id="setup-title" ref={heading} tabIndex={-1} style={{ margin: '4px 0 0', fontSize: 20, outline: 'none' }}>{STEPS[step]}</h1>
+          <h1 id="setup-title" ref={heading} tabIndex={-1} style={{ margin: '4px 0 0', fontSize: 'var(--t-title)', outline: 'none' }}>{STEPS[step]}</h1>
         </div>
 
         {step === STEP.welcome && (

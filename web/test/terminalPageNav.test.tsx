@@ -1,4 +1,6 @@
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { useEffect } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -118,6 +120,44 @@ it('puts the page in More on a phone, once, and leaves the bottom bar as it was'
   fireEvent.click(within(sheet).getByText('Terminal'))
   await waitFor(() => expect(location.hash).toBe('#view=terminal'))
   expect(shownAsPage(container)).toBe(true)
+})
+
+// On a phone on its side More was taller than the window, and its first
+// entries, Terminal among them, stood above the top, out of reach.
+it('keeps More under the top of the window, and scrolls it', () => {
+  const css = readFileSync(resolve(__dirname, '../src/styles.css'), 'utf8')
+  const rule = (name: string) => css.match(new RegExp(`^  \\${name} \\{([^}]*)\\}`, 'm'))?.[1] ?? ''
+  const sheet = rule('.nav-more-sheet')
+  expect(sheet).toMatch(/max-height: calc\(100dvh - var\(--sheet-room\)\)/)
+  expect(sheet).toMatch(/--sheet-foot: [^;]*safe-area-inset-bottom/)
+  expect(sheet).toMatch(/--sheet-room: [^;]*--sheet-foot[^;]*safe-area-inset-top/)
+  expect(sheet).toMatch(/bottom: var\(--sheet-foot\)/)
+  expect(rule('.nav-more-list')).toMatch(/min-height: 0; overflow-y: auto; overscroll-behavior: contain/)
+})
+
+it('opens More with the open page in view', async () => {
+  history.replaceState(null, '', `${location.pathname}#view=help`)
+  const { container } = render(<App />)
+  await waitFor(() => expect(within(nav(container)).getByTitle('Terminal')).toBeInTheDocument())
+  // jsdom lays nothing out: rows 44 high in a list that shows 200.
+  const list = (e: Element) => e.classList.contains('nav-more-list')
+  const spies = [
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) { return list(this) ? 200 : 44 }),
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) { return list(this) ? this.children.length * 44 : 44 }),
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (list(this)) return new DOMRect(0, 0, 300, 200)
+      const at = [...(this.parentElement?.children ?? [])].indexOf(this)
+      return new DOMRect(0, at * 44 - (this.parentElement?.scrollTop ?? 0), 300, 44)
+    }),
+  ]
+  try {
+    fireEvent.click(within(nav(container)).getByTitle('More'))
+    const row = within(container.querySelector('.nav-more-sheet') as HTMLElement).getByText('Help').closest('button')!
+    expect(row.classList.contains('active')).toBe(true)
+    expect(container.querySelector('.nav-more-list')?.scrollTop).toBeGreaterThan(0)
+    expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(200)
+    expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(0)
+  } finally { spies.forEach(s => s.mockRestore()) }
 })
 
 // Switched off while the page is on screen (another window's Settings, read

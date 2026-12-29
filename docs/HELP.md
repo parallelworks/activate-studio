@@ -1021,11 +1021,13 @@ What needs you shows without it: the foot of the sidebar says when models cannot
 
 A blue pulsing lamp is work under way, green is done or ready, red a failure, amber needs a look or an answer, and an unlit ring is idle.
 
-### Zoom, the app and phones
+### Text size, zoom and phones
 
+- **Settings**, **General**, **Appearance**, **Text size** has **Small**, **Standard**, **Large** and **Larger**, for this browser alone. The terminal has a font size of its own, in its settings.
+- On a phone or a tablet, text and buttons are larger than on a computer with a mouse, also with a keyboard attached to the tablet.
 - In the desktop app, Ctrl+= and Ctrl+- (⌘ on a Mac) zoom, and Ctrl+0 goes back.
 - **Install app**, in the sidebar, installs the Studio as an app in its own window. It has no address bar, so its sidebar has **Reload**.
-- On a window 760 pixels wide or narrower, as on a phone, the sidebar is a bar along the bottom, with the rest under **More**.
+- On a window 760 pixels wide or narrower, as on a phone, the sidebar is a bar along the bottom, with the rest under **More**, which scrolls where the window is short.
 
 ### Offline and behind a proxy
 
@@ -1153,7 +1155,7 @@ Where the card says something else, as after a move or when the index's folder i
 
 ## Settings for everyone
 
-On a Studio people sign in to, the settings belong to its administrators: the deployment's owner and the accounts it names. Everyone else sees them read only, with the reason at the top. Each person's theme, sidebar width, accounts, keys and own libraries stay theirs.
+On a Studio people sign in to, the settings belong to its administrators: the deployment's owner and the accounts it names. Everyone else sees them read only, with the reason at the top. Each person's theme, text size, sidebar width, accounts, keys and own libraries stay theirs.
 
 Most settings save as they change; where a **Save** button shows, click it. A number box holding text it can't read as a number, such as `12,5`, is outlined in red, and **Save** keeps nothing until it holds a number.
 

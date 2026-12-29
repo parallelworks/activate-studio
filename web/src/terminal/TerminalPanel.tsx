@@ -7,9 +7,10 @@ import {
 import { api, type PwSystem, type PwSystems, type UserLibrary } from '../api'
 import { systemImage } from '../code/machineIcon'
 import { useShared } from '../statusShare'
+import { useTouchDevice } from '../textSize'
 import { useEffectiveTheme } from '../theme'
 import { Terminal, type TermHandle } from './Terminal'
-import { TouchKeys, touchKeysShown, useTouchScreen } from './TouchKeys'
+import { TouchKeys, touchKeysShown } from './TouchKeys'
 import { termLook, type TermThemeChoice } from './palettes'
 import { checkTerminal, END_SHELLS_EVENT, OPEN_PIKO_EVENT, openTerminal, setRunningShells, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
 import { libraryPicks, LOCAL_PICK, PIKO_LIST_PICK, pikoPick, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
@@ -139,7 +140,7 @@ export function TerminalPanel({ page = false, onPlace }: {
   const shown = open || page
   // The active pane's view, for the row of keys on a touch screen.
   const handles = useRef(new Map<number, TermHandle>())
-  const touch = useTouchScreen()
+  const touch = useTouchDevice()
   const [keysShown, setKeysShown] = useState(touchKeysShown)
 
   const pwUsable = pw?.usable === true

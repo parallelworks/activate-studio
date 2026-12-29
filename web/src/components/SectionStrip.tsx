@@ -5,7 +5,7 @@ const ARROW = 44
 
 /**
  * The section rail of Settings and the user guide. Beside the page it is a
- * column; at the phone layout's width (styles.css) it is a strip along the
+ * column; up to 860px (styles.css) it is a strip along the
  * top that scrolls sideways with its scrollbar hidden. The strip shows an
  * arrow over each edge it has more sections past, which moves it along, and
  * a section reached with Tab is brought into view clear of the arrows.

@@ -103,7 +103,7 @@ In a browser there is no handler, and the folder step lists folders through `GET
 
 ### Who changes settings
 
-On a Studio with sign-in, settings belong to the administrators: the deployment's owner and the accounts they name. Everyone else sees them read only, with that reason at the top. The theme a person picks, their sidebar width, their own accounts and keys, and their own libraries stay theirs.
+On a Studio with sign-in, settings belong to the administrators: the deployment's owner and the accounts they name. Everyone else sees them read only, with that reason at the top. The theme and text size a person picks, their sidebar width, their own accounts and keys, and their own libraries stay theirs.
 
 - `core.SettingsLocked` (`mainlib.Request`: `PW_USER` and `STUDIO_ADMINS`) decides.
 - `PUT /api/settings` builds the request's result, compares the effective settings before and after (`settings.EffectiveOf`), and refuses anyone else a change to any of them, whole (403, the reason and the fields). A request that changes nothing is answered with the settings as they are and writes nothing.
@@ -135,6 +135,26 @@ The page (`index.html`, at every address the app routes) is written as it is ser
 - Its `<link rel="icon">` is the configured tab icon's address (`BrandURL("favicon")`, the dark variant when the `ade_ground` cookie is dark or, without one, the default theme is dark) where it can be shown, else `/favicon.svg`.
 - Its `<link rel="apple-touch-icon">` is `/apple-touch-icon.png?v=` with the version of what that serves.
 - `GET /apple-touch-icon.png` is the configured `APP_ICON` (or `iconUrl`) as a 180 pixel PNG: as it is when it is one, else fitted on white, or on the dark ground for a light logo (`touchIcon`), else the build's mark; `Cache-Control: no-cache`.
+
+### Text size and touch devices
+
+Text has a size by its role, a token in `web/src/styles.css` that every rule uses; `web/test/textSizes.test.ts` fails on a size written in pixels. In pixels at Standard, with the browser's font size at its usual 16:
+
+| Role | Token | With a mouse | Touch device |
+|---|---|---|---|
+| Reading: chat messages and their tables, an open document, Help | `--t-read` | 16 | 17 |
+| Interface: navigation, buttons, fields, lists | `--t-ui` | 14 | 16 |
+| Secondary: notes, times, status lines | `--t-meta` | 13 | 14 |
+| Dense: result tables, spreadsheets, logs, code, the Library tree | `--t-dense`, `--t-dense-sm` | 13, 12 | 14 |
+| Smallest | `--t-min` | 12 | 13 |
+
+- **Text size** in Appearance is this browser's choice (`ade-text-size` in local storage: `small`, `large`, `larger`, or none for Standard), on the root element as `data-text-size`. Small is about the size text had before there was a choice.
+- The tokens are in `rem`, so the browser's own font size setting counts too, and zoom works as on any page.
+- The root element has `data-touch` on a device whose main pointer is coarse, and on an iPad, an iPhone or an Android device whatever its pointer: an iPad in a keyboard case is still touched. A laptop with a touch screen, used with its mouse, has the desktop's sizes. `web/src/textSize.ts` decides it, and the `theme-boot` script by the same rules before the first frame.
+- On a touch device what is pressed is 44 pixels high, by its own size or by the area around it, and no field's text is under 16 pixels, since Safari zooms the page into a smaller one. The icon buttons over the Library tree are 36 wide, and the status lines at the foot of the sidebar 32 high. On a tablet under 900 pixels high the status lines are 26 and the sidebar's group heading 30, for the pages to be in view.
+- The phone's **More** (`MoreSheet.tsx`) is as high as what is visible above the bottom bar, less the safe areas, and scrolls past that. It opens with the open page's row in view, and an edge with more past it fades.
+- Where the window is too short for the sidebar's pages, their list scrolls (`web/src/navScroll.ts`): the row at an edge with more past it fades, and the open page is brought into view. On a touch device under 900 pixels high the sidebar's spacing is closer, and its status lines are 26 high.
+- The section list of Settings and Help is a strip across the top on a window 860 pixels wide or narrower, as on an upright iPad.
 
 ### The first frame's theme
 
@@ -224,7 +244,7 @@ General is a page of tabs, each with an address of its own: `#view=settings:appe
 
 Settings, Indexing has the tabs Libraries, Sync and search, Building, Embedding model (while that preview is on) and Storage and logs. Each setting saves as it changes, except where a **Save** shows.
 
-- Appearance has the theme, accent and surface tone, then Branding: the product name, the icon and the classification banner. All of it saves as it changes (the name and icon addresses once typing pauses, on leaving the box, or on Enter) except the banner, which has its own Save banner, so a marking typed a letter at a time never shows visitors a partial one.
+- Appearance has the theme, [text size](#text-size-and-touch-devices), accent and surface tone, then Branding: the product name, the icon and the classification banner. All of it saves as it changes (the name and icon addresses once typing pauses, on leaving the box, or on Enter) except the banner, which has its own Save banner, so a marking typed a letter at a time never shows visitors a partial one.
 - The tab icon, and the icon of Studio added to an iPhone or iPad Home Screen, are the Studio's brand icon where it has one. When the icon this Studio was given cannot be shown (a missing file, a file the server cannot read, an address that fails), Appearance says why under Branding ([Brand images](#brand-images)).
 - The sidebar switches, the sidebar width (`navWidth`, a whole number of pixels from 200 to 400, default 240; Narrow is 200 and Wide 320; dragging the sidebar's edge does the same) and the AI features switch save as they change; AI features has Save settings for its other fields.
 - Updates shows on a hosted Studio too ([Updates](#updates)); someone who does not administer it sees the version and who does.

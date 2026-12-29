@@ -10,16 +10,16 @@
 
 .pwcode-accounts-header { display: flex; flex-shrink: 0; align-items: flex-start; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--theme-border); }
 .pwcode-accounts-heading { flex: 1; min-width: 0; }
-.pwcode-accounts-title { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; }
+.pwcode-accounts-title { margin: 0; display: flex; align-items: center; gap: 8px; font-size: var(--t-head); font-weight: 600; }
 .pwcode-accounts-subline { margin-top: 2px; display: flex; min-width: 0; align-items: center; gap: 4px; }
-.pwcode-accounts-description { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--theme-muted-text-color); }
+.pwcode-accounts-description { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta); color: var(--theme-muted-text-color); }
 
 .pwcode-accounts-pad { padding: 16px; }
 .pwcode-accounts-stack { display: flex; flex-direction: column; gap: 16px; }
-.pwcode-accounts-text { margin: 0; font-size: 14px; }
+.pwcode-accounts-text { margin: 0; font-size: var(--t-ui); }
 .pwcode-accounts-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .pwcode-accounts-error { flex-shrink: 0; padding: 12px 16px 0; }
-.pwcode-accounts-empty { padding: 16px; font-size: 14px; color: var(--theme-muted-text-color); }
+.pwcode-accounts-empty { padding: 16px; font-size: var(--t-ui); color: var(--theme-muted-text-color); }
 .pwcode-accounts-empty p { margin: 0 0 4px; }
 .pwcode-accounts-move { flex-shrink: 0; padding: 12px 16px; border-top: 1px solid var(--theme-border); }
 
@@ -37,7 +37,7 @@
 
 .pwcode-accounts-columns {
   flex-shrink: 0; padding: 8px 4px; border-bottom: 1px solid var(--theme-border);
-  text-align: right; font-size: 11px; color: var(--theme-muted-text-color);
+  text-align: right; font-size: var(--t-min); color: var(--theme-muted-text-color);
 }
 .pwcode-accounts-name-head { text-align: left; padding-left: 26px; }
 
@@ -64,19 +64,19 @@
 .pwcode-account-mark svg { width: 10px; height: 10px; }
 .pwcode-account-option[aria-checked='true'] .pwcode-account-mark { border-color: var(--theme-accent); background: var(--theme-accent); color: var(--theme-accent-text); }
 .pwcode-account-names { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
-.pwcode-account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
-.pwcode-account-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.pwcode-account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-weight: 500; }
+.pwcode-account-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-min); }
 .pwcode-account-detail.is-hint { white-space: normal; }
 
 /* Muted words read as plain text on a highlighted or chosen row. */
 .pwcode-account-name[data-muted], .pwcode-account-detail, .pwcode-account-status, .pwcode-account-muted, .pwcode-account-reset { color: var(--theme-muted-text-color); }
 .pwcode-account-option:is([data-highlighted], [aria-checked='true']) :is(.pwcode-account-name, .pwcode-account-detail, .pwcode-account-status, .pwcode-account-muted, .pwcode-account-reset) { color: var(--theme-app); }
 
-.pwcode-account-status { grid-column: span 2; text-align: right; font-size: 11px; }
+.pwcode-account-status { grid-column: span 2; text-align: right; font-size: var(--t-min); }
 .pwcode-account-limit { display: flex; min-width: 0; flex-direction: column; align-items: flex-end; gap: 4px; font-variant-numeric: tabular-nums; }
 .pwcode-account-meter { width: 100%; }
 .pwcode-account-track { margin-left: auto; height: 3px !important; width: 48px !important; }
-.pwcode-account-reset { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 1.25; }
+.pwcode-account-reset { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-min); line-height: 1.25; }
 .pwcode-account-reset-short { display: none; }
 @media (max-width: 480px) {
   .pwcode-account-reset-short { display: inline; }
@@ -93,7 +93,7 @@
 .pwcode-account-chip {
   display: inline-flex; min-width: 0; max-width: 12rem; align-items: center; gap: 4px;
   padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; cursor: pointer;
-  font: inherit; font-size: 11px; color: var(--theme-muted-text-color); outline: none;
+  font: inherit; font-size: var(--t-min); color: var(--theme-muted-text-color); outline: none;
   transition: color 150ms, background-color 150ms;
 }
 .pwcode-account-chip:hover { color: var(--theme-app); background: var(--theme-muted-panel-bg); }

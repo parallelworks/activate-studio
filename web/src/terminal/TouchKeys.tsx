@@ -39,21 +39,6 @@ export function touchKeysShown(set?: boolean): boolean {
   }
 }
 
-/** Whether the main pointer is a finger: a phone or a tablet, a keyboard
- *  attached or not. Followed as it changes. */
-export function useTouchScreen(): boolean {
-  const query = '(pointer: coarse)'
-  const [touch, setTouch] = useState(() => typeof matchMedia === 'function' && matchMedia(query).matches)
-  useEffect(() => {
-    if (typeof matchMedia !== 'function') return
-    const m = matchMedia(query)
-    const on = () => setTouch(m.matches)
-    m.addEventListener?.('change', on)
-    return () => m.removeEventListener?.('change', on)
-  }, [])
-  return touch
-}
-
 export function TouchKeys({ pane, handleOf, onPutAway }: {
   /** The pane in front, whose view the keys go to. */
   pane: number
