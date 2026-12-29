@@ -170,6 +170,15 @@ describe('Settings, Transfers', () => {
     expect(screen.queryByText('/home/user/Gone', { selector: 'code' })).toBeNull()
   })
 
+  it('offers the computers a library\'s files are on, and says one with only its index is not one', async () => {
+    serve()
+    render(<TransfersSettingsSection />)
+    await screen.findByRole('table', { name: 'Saved locations' })
+    expect(screen.getByText("Offer the home folder of each computer a library's files are on")).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Offer archive-host' })).toBeInTheDocument()
+    expect(screen.getByText("A computer that holds only a library's index is not listed.")).toBeInTheDocument()
+  })
+
   it('marks Save fields as unsaved and saves them with Save', async () => {
     serve()
     render(<TransfersSettingsSection />)
