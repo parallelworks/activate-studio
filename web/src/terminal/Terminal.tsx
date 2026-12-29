@@ -72,7 +72,13 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     // draw where WebGL2 is not there.
     if (hasWebGL2()) {
       try {
-        webgl = new WebglAddon()
+        // The drawing buffer is kept between frames. WebKit (the Linux
+        // app's web view) shows a WebGL frame that swaps its buffer only
+        // when the next one starts, so the last frame drawn stayed unseen:
+        // after a switch of theme, output with no key after it, and in a
+        // pane without focus, whose cursor does not blink. Kept, the frame
+        // is shown as drawn, and no frame more is drawn.
+        webgl = new WebglAddon(true)
         term.loadAddon(webgl)
         webgl.onContextLoss(() => {
           webgl?.dispose()
@@ -178,7 +184,12 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     termRef.current.options.theme = readTheme(hostRef.current, termTheme)
     if (lookRef.current === termTheme) return
     lookRef.current = termTheme
-    if (reportsRef.current) connectionRef.current.write(schemeReport(termTheme))
+    if (!reportsRef.current) return
+    // Sent as a notice, not as typed input: the server drops it where the
+    // shell itself is in front, as after a program that asked was killed.
+    const c = connectionRef.current
+    if (c.notify) c.notify(schemeReport(termTheme))
+    else c.write(schemeReport(termTheme))
   }, [theme, termTheme])
 
   // The settings' font size reflows the same view, keeping its scrollback.
@@ -215,7 +226,9 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
         <span className="terminal-title" title={heading}>{heading}</span>
       </div>
       <div className="terminal-body">
-        <div ref={hostRef} className="terminal-host" />
+        {/* What is behind the rows (the part of a row the height leaves,
+            the padding) is the terminal's own background. */}
+        <div ref={hostRef} className="terminal-host" style={{ background: PALETTES[termTheme].background }} />
         {connecting && exited === undefined && (
           <div className="terminal-cover" role="status"><span className="terminal-dot" />Connecting…</div>
         )}

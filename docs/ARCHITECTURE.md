@@ -251,6 +251,7 @@ The Studio's transport is a WebSocket at `/api/terminal/socket` (`web/src/termin
 | `0x03` | server → page | the PTY's output |
 | `0x04` | server → page | exit, `{"code":N}` |
 | `0x05` | server → page | an error sentence, for a shell that could not start after the socket opened |
+| `0x06` | page → server | a notice no key made: mode 2031's light or dark report. A shell on this computer gets it only while a program it started is the PTY's foreground process group, so a program killed with the mode on leaves nothing typed at the prompt |
 
 A page cannot read the answer to a WebSocket handshake, so before opening the socket it asks `GET /api/terminal/ready` with the same query, which makes the socket's checks and answers why a target is refused. For `kind=piko` it starts no daemon, and its refusal carries `standing`, true where no change in the chat would make it open (the terminal off, sign-in on, Windows), where the page offers no button. For every target but one, a refusal, or a shell that cannot start, is an HTTP answer before the socket opens. The exception is the person's workspace (`kind=pw&site=workspace`): starting it can take minutes, so the socket opens first, the shell says what it waits for, and a shell that then cannot start is reported with `0x05`. `POST /api/terminal/workspace/start` asks for the workspace to start as the page loads, where people sign in, and `GET /api/terminal/libraries` lists the libraries a shell can open in.
 

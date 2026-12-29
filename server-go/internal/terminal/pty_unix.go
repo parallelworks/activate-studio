@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 // localShell is the user's login shell: $SHELL, else /bin/sh, as a login.
@@ -62,4 +63,26 @@ func (p *unixPTY) Kill() {
 	if p.cmd.Process != nil {
 		_ = p.cmd.Process.Kill()
 	}
+}
+
+// ForegroundIsOwn is whether the PTY's foreground process group is the
+// program's own: a shell with job control gives the terminal to each
+// program it runs in front, and takes it back when that one ends. Read
+// through the file's raw connection, which leaves it non-blocking (Fd
+// would not).
+func (p *unixPTY) ForegroundIsOwn() bool {
+	pid := p.Pid()
+	if pid == 0 {
+		return false
+	}
+	rc, err := p.File.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var pgrp int
+	var ioErr error
+	if err := rc.Control(func(fd uintptr) { pgrp, ioErr = unix.IoctlGetInt(int(fd), unix.TIOCGPGRP) }); err != nil || ioErr != nil {
+		return false
+	}
+	return pgrp == pid
 }

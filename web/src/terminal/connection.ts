@@ -14,6 +14,10 @@
 export interface TerminalConnection {
   /** Send bytes (typed input, pasted text) to the shell. */
   write(data: string | Uint8Array): void
+  /** Send a notice no key made, which a program asked for by setting a
+   *  mode (mode 2031's light or dark report). A host may drop it where no
+   *  such program is in front; one without this gets it by write. */
+  notify?(data: string): void
   /** Tell the shell its viewport changed size. */
   resize(cols: number, rows: number): void
   /** Subscribe to the shell's output. Returns an unsubscribe function. */

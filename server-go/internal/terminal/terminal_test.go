@@ -638,3 +638,70 @@ func TestTerminalIsOffWhileTheSettingsAreNotRead(t *testing.T) {
 		t.Errorf("refusal: %v", err)
 	}
 }
+
+// TestNoticeReachesOnlyAProgramInFront: a notice (mode 2031's report) is
+// written to the PTY while a program the shell started is in front, and
+// dropped while the shell itself is, as after a program that set the mode
+// was killed: it would be typed at the prompt.
+func TestNoticeReachesOnlyAProgramInFront(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	t.Setenv("SHELL", "/bin/sh")
+	s := &Routes{
+		a:          &app.App{Log: slog.Default()},
+		viewer:     func(*http.Request) (*platform.Viewer, error) { return &platform.Viewer{}, nil },
+		key:        func(*platform.Viewer) (string, error) { return "", nil },
+		sameOrigin: func(*http.Request) bool { return true },
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/terminal/socket", s.socket)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ws, err := websocket.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/terminal/socket?kind=local", "", srv.URL)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer ws.Close()
+	ws.PayloadType = websocket.BinaryFrame
+	_ = ws.SetReadDeadline(time.Now().Add(20 * time.Second))
+	send := func(kind byte, s string) {
+		t.Helper()
+		if _, err := ws.Write(append([]byte{kind}, s...)); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	var out bytes.Buffer
+	until := func(mark string) {
+		t.Helper()
+		for !strings.Contains(out.String(), mark) {
+			var b []byte
+			if err := websocket.Message.Receive(ws, &b); err != nil {
+				t.Fatalf("read: %v, waiting for %q in %q", err, mark, out.String())
+			}
+			if len(b) > 0 && b[0] == frameOutput {
+				out.Write(b[1:])
+			}
+		}
+	}
+	// The shell in front: the notice is not typed.
+	send(frameInput, "printf 'SHELL_%s\\n' ready\n")
+	until("SHELL_ready")
+	send(frameNotice, "printf 'NOTE_%s\\n' one\n")
+	// cat in front: the notice reaches it, and it writes the line back.
+	send(frameInput, "printf 'CAT_%s\\n' ready; cat\n")
+	until("CAT_ready")
+	time.Sleep(300 * time.Millisecond)
+	send(frameNotice, "to the program\n")
+	until("to the program")
+	send(frameInput, "\x04")
+	// The shell in front again.
+	send(frameInput, "printf 'BACK_%s\\n' here\n")
+	until("BACK_here")
+	send(frameNotice, "printf 'NOTE_%s\\n' two\n")
+	send(frameInput, "printf 'DONE_%s\\n' now\n")
+	until("DONE_now")
+	if seen := out.String(); strings.Contains(seen, "NOTE_") {
+		t.Fatalf("a notice was typed at the shell's prompt: %q", seen)
+	}
+}

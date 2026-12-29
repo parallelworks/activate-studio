@@ -84,6 +84,35 @@ describe('Terminal theme switches', () => {
     await waitFor(() => expect(sent).toContain('\x1b[?2031;1$y'))
   })
 
+  // A report no question asked for goes as a notice, which the server drops
+  // where the shell itself is in front (a program that set the mode was
+  // killed); the answers to questions are typed, as the program waits for them.
+  it('sends a switch as a notice where the connection takes one, and answers as typed input', async () => {
+    const { connection, sent, feed } = fakeConnection()
+    const notices: string[] = []
+    const withNotice = { ...connection, notify: (d: string) => { notices.push(d) } } as TerminalConnection
+    const view = render(<Terminal connection={withNotice} termTheme="dark" />)
+    await feed('\x1b[?2031h')
+    await new Promise(r => setTimeout(r, 50))
+    view.rerender(<Terminal connection={withNotice} termTheme="light" />)
+    await waitFor(() => expect(notices).toEqual([LIGHT_REPORT]))
+    expect(sent.filter(s => s.includes('997'))).toEqual([])
+    await feed('\x1b[?996n')
+    await waitFor(() => expect(sent).toContain(LIGHT_REPORT))
+    expect(notices).toEqual([LIGHT_REPORT])
+  })
+
+  // What the rows leave at the foot of the view is the terminal's own
+  // background, not xterm's black viewport.
+  it("gives what is behind the rows the look's background", () => {
+    const { connection } = fakeConnection()
+    const view = render(<Terminal connection={connection} termTheme="light" />)
+    const host = () => view.container.querySelector<HTMLElement>('.terminal-host')!
+    expect(host().style.background).toBe('rgb(251, 251, 250)')
+    view.rerender(<Terminal connection={connection} termTheme="dark" />)
+    expect(host().style.background).toBe('rgb(22, 24, 29)')
+  })
+
   // xterm answers OSC 11 from its palette: what piko reads its band from.
   it('answers a color question from the palette of the look in force', async () => {
     const { connection, sent, feed } = fakeConnection()
