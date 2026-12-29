@@ -238,7 +238,8 @@ export default function App() {
   const [navCollapsed, setNavCollapsed] = useState(() => localStorage.getItem('ade-nav-collapsed') === '1')
   // The sidebar's search box, as on the platform: Enter searches the
   // knowledge base in the Search view, and Cmd+K or Ctrl+K reaches it from
-  // anywhere (the Search view itself where the box is hidden).
+  // any page (the Search view itself where the box is hidden), but while the
+  // terminal has the focus: there those keys are the terminal's.
   const [navQuery, setNavQuery] = useState('')
   const navSearchRef = useRef<HTMLInputElement>(null)
   const navListRef = useRef<HTMLDivElement>(null)

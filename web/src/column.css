@@ -15,12 +15,24 @@
 .column-brand { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
 .column-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-weight: 600; }
 
-/* The menu and the chats scroll as one, so More opened never leaves the
-   chats a strip of their own. */
-.column-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; }
+/* The menu and the chats scroll as one under New chat and Search, which
+   stay, so More opened never leaves the chats a strip of their own. */
+.column-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; --row: 34px; scroll-padding-top: calc(2 * var(--row) + 4px); }
 .column-scroll[hidden] { display: none; }
 .column-pages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.column-top { position: sticky; top: 0; z-index: 2; padding-bottom: 1px; background: var(--pw-nav-bg); }
 .column-row { position: relative; display: flex; }
+/* A window too low for that (a phone on its side, a page zoomed to twice its
+   size): they scroll with the rest, and lower still so do the head and the
+   foot. */
+@media (max-height: 480px) {
+  .column-top { position: static; }
+  .column-scroll { scroll-padding-top: 0; }
+}
+@media (max-height: 260px) {
+  .column { overflow-y: auto; }
+  .column > :is(.column-scroll, .column-takeover) { flex: none; overflow: visible; }
+}
 .column-item {
   all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
   min-height: 32px; padding: 4px 8px; border-radius: 6px; cursor: pointer;
@@ -52,6 +64,13 @@
 /* The list's own foot has only its fold button, and the column has one. */
 .column-chats aside > [data-chat-list-top] + div + div { display: none; }
 .column-chats aside > [data-chat-list-top] + div > :first-child h4 { margin-top: 2px; }
+/* The row's title is what tells one chat from another: its date is as short
+   as its group allows, whole beside the row on hover and focus, and with a
+   finger the title has the room. Hidden with the row's menu over it, it is
+   still read out. */
+.column-chats .chat-row-end > .sr-only { visibility: visible; }
+:root[data-touch] .column-chats .chat-row-when { display: none; }
+:root[data-touch] .column-chats span:has(> .chat-row-end) { min-width: 0; }
 .column-chats-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 8px; }
 .column-chats-head h2 { margin: 0; font-size: var(--t-ui); font-weight: 600; color: var(--pw-text); }
 
@@ -78,10 +97,15 @@
 .column-gear { width: 28px; display: grid; place-items: center; color: var(--pw-nav-text); }
 .column-gear > svg { width: 18px; height: 18px; }
 .column-updown { color: var(--pw-muted); }
-.column-menu.column-menu { width: var(--anchor-width); min-width: 15rem; max-width: calc(100vw - 16px); }
+/* In em too: with larger text the version and Check for updates still fit
+   on one line. */
+.column-menu.column-menu { width: var(--anchor-width); min-width: min(max(15rem, 15.5em), 100vw - 16px); max-width: calc(100vw - 16px); }
 .column-menu:focus-visible { outline: none; }
 .column-menu-rows { display: flex; flex-direction: column; gap: 1px; }
 .column-status.column-status { display: block; margin-top: 8px; padding: 8px 8px 0; border-top: 1px solid var(--pw-border); }
+/* The menu has room for the actions' whole words, which a narrow sidebar
+   cuts (.footer-long). */
+.column-status .footer-long { display: inline; }
 
 /* Every page's header: the column's button first, the terminal's and the
    Status panel's last. */
@@ -148,6 +172,7 @@ html.shell-inset .app.one-column.column-away:not(:has(> .cls-banner)) .terminal-
 
 /* A finger's rows, and no key to press. */
 :root[data-touch] .column-key { display: none; }
+:root[data-touch] .column-scroll { --row: 46px; }
 :root[data-touch] :is(.column-item, .find-box-row, .column-sections .help-nav button) { min-height: 44px; }
 :root[data-touch] .column-row-menu { opacity: 1; background: none; }
 :root[data-touch] .column-row:has(> .column-row-menu) > .column-item { padding-right: 48px; }

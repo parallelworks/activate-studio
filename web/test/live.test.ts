@@ -1,4 +1,4 @@
-import { renderHook } from '@testing-library/react'
+import { cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { feedSocket, readNow, resetLiveForTests, shownInterval, shownTimeout, startLive, useWatch, watch, type LiveError } from '../src/live'
 
@@ -108,6 +108,37 @@ describe('over the socket', () => {
     rerender({ on: false })
     await tick(0)
     expect(Object.keys(sock().want!)).toEqual(['/api/fleet'])
+    stop()
+  })
+
+  // As when one layout's foot takes over from the other's: let go of and
+  // followed again before the server is told, which then has no news to send
+  // until the paths are next due, up to a minute later.
+  it('gives the last reading at once to what takes over from another', async () => {
+    const stop = startLive(opener)
+    const first = renderHook(() => useWatch('/api/whoami', 60_000, true, () => {}))
+    await tick(0)
+    sock().open()
+    await tick(0)
+    sock().say({ path: '/api/whoami', status: 200, body: { user: 'alex' } })
+    asked.length = 0
+    const sent = sock().sent.length
+    first.unmount()
+    const on = vi.fn()
+    renderHook(() => useWatch('/api/whoami', 60_000, true, on))
+    await tick(0)
+    expect(on.mock.calls).toEqual([[{ user: 'alex' }]])
+    expect(asked).toEqual([])
+    expect(sock().sent.length).toBe(sent)
+    // Told that nobody shows it, the server follows it no more: read anew.
+    cleanup()
+    await tick(0)
+    expect(Object.keys(sock().want!)).toEqual([])
+    const later = vi.fn()
+    watch('/api/whoami', 60_000, later)
+    await tick(0)
+    expect(sock().want!['/api/whoami']).toEqual([60_000, 0])
+    expect(later).not.toHaveBeenCalled()
     stop()
   })
 

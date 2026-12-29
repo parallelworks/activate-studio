@@ -998,6 +998,14 @@ textarea.field { line-height: 1.5; }
 .help-view { padding: 12px; overflow: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
 .help-stats { display: flex; gap: 26px; flex-wrap: wrap; margin: 12px 0; }
 .help-stats > div { display: flex; flex-direction: column; }
+/* Five tiles in a row need a word such as attention whole in each: until
+   then they stand as three and two. The query's em is the value's size. */
+.ov-tiles { font-size: var(--text-2xl); }
+@container stat-tiles (min-width: 42rem) and (max-width: 32em) {
+  .ov-tiles > div { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .ov-tiles > div > * { grid-column: span 2; }
+  .ov-tiles > div > :nth-child(n + 4) { grid-column: span 3; }
+}
 .stat-num { font-size: var(--t-head); font-weight: 650; color: var(--pw-navy); }
 .stat-label { font-size: var(--t-min); color: var(--pw-muted); text-transform: uppercase; letter-spacing: 0.05em; }
 

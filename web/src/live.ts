@@ -92,6 +92,8 @@ let openedAt = 0
 let leaving: ReturnType<typeof setTimeout> | null = null
 let telling = false
 let wanted = ''
+/** The paths the server was last told of, which it follows until told anew. */
+let told = new Set<string>()
 let asks = 0
 /** The server answers the combined read. */
 let together = true
@@ -216,6 +218,7 @@ function tell(): void {
     const key = shown.map(e => `${e.path} ${pace(e)}`).join()
     if (key === wanted) return
     wanted = key
+    told = new Set(shown.map(e => e.path))
     // Each with how long until it is due, from what the page has read.
     const want = Object.fromEntries(shown.map(e => [e.path, [pace(e), e.at ? Math.max(0, e.at + pace(e) - Date.now()) : 0]]))
     socket?.send(JSON.stringify({ want }))
@@ -303,6 +306,7 @@ function dial(): WebSocket | null {
 function taken(): void {
   open = everOpen = together = true
   wanted = ''
+  told.clear()
   openedAt = Date.now()
   lostAt = 0
   if (renewing) { clearTimeout(renewing); renewing = null }
@@ -416,7 +420,11 @@ export function watch<T>(path: string, every: number, on: (value: T) => void, er
   listen()
   const e = entry(path)
   const s: Sub = { every, on: on as (v: unknown) => void, error }
-  const shared = e.subs.size > 0 || (keep && Date.now() - e.at < every)
+  // Let go of and followed again before the server was told, as where one
+  // layout takes over from another: it is followed still, so the server has
+  // nothing new to send before it is next due, and the last reading holds.
+  const still = open && told.has(path)
+  const shared = e.subs.size > 0 || still || (keep && Date.now() - e.at < every)
   e.subs.add(s)
   if (shared && e.last) {
     const r = e.last
@@ -540,4 +548,5 @@ export function resetLiveForTests(): void {
   away = false
   together = true
   wanted = ''
+  told.clear()
 }

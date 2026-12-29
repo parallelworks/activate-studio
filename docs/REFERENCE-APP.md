@@ -4,7 +4,7 @@
 
 The address bar follows what you are looking at, so back and forward work.
 
-- **Search**, in the navigation, or Ctrl+K (⌘K on a Mac), opens Search from anywhere.
+- **Search**, in the navigation, or Ctrl+K (⌘K on a Mac), opens Search from any page. While you type in the terminal those keys are the terminal's: Ctrl+K goes to the shell, where it cuts to the end of the line, and ⌘K on a Mac clears the screen. Search is then a click away in the sidebar.
 - In the desktop app, Ctrl+= and Ctrl+- (⌘= and ⌘- on a Mac) make everything larger or smaller, and Ctrl+0 returns to actual size. In a browser, its own zoom does this.
 - The pages are under **Knowledge** and **Run**; click a group's name to fold it away. On a window 760 pixels wide or narrower, as on a phone, the navigation is a bar along the bottom, and in the Library the tree fills the page until you open a file.
 - The bottom of the navigation shows who you are signed in as, whether the models are reachable, the index's file count for the library selected, and when the background sync last ran, with **Sync now** for those who may change the main library. Before the main library's first build it says **Not indexed yet**, with no **Sync now**, since a sync has nothing to bring up to date; its tooltip says where the index is built.
@@ -354,6 +354,8 @@ Settings, "Feature previews" turns on capabilities still in preview; each is off
 
 - `web/src/App.tsx` draws `Column` (`web/src/components/Column.tsx`) in place of the two-column sidebar. The pages beside it are the same elements in both, so switching keeps what is open and typed.
 - The list of chats is the chat page's own, put in the column through a portal (`chatsSlot`). The chat page is mounted on every page in both layouts, so the list adds no request on the others. A chat opened from another page brings the chat page to the front, and the page before it is one step back in the browser's history.
+- New chat and Search are sticky at the top of the column's one scroll, and the foot is outside it. In a window 480 pixels high or lower the two scroll with the rest, and at 260 or lower the head and the foot do too.
+- A chat's row has its age in at most four letters (`shortAge` in `ChatList.tsx`), hidden on a touch device. The day in full is in the row for a screen reader, and in its tip on hover and focus.
 - Settings and Help put their sections in the column the same way (`sectionsSlot`, `SectionStrip`). **Back to Studio** goes to the last address that was neither.
 - The foot (`ColumnFoot`) shows the person's avatar and name where `GET /api/whoami` names one, which is on a Studio people sign in to. Else, with sign-in off or nobody signed in, it shows a gear and "Settings". The ACTIVATE account of a Studio with sign-in off is not shown: no answer the page reads names it.
 - Every page has a header of its own but two. The chat page's is `ChatHeader`. The Terminal page's is the terminal's bar: `TerminalPanel` takes the column's button (`lead`) and the status panel's (`tail`) at its two ends, on the page only.

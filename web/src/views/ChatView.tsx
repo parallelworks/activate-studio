@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import React, { Activity, type ComponentPropsWithRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ModelNotOffered } from '../components/ModelNotOffered'
 import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
@@ -711,16 +711,18 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
     return () => window.removeEventListener(CHAT_HERE_EVENT, on)
   }, [openNewChat])
   const signInHere = useRef('')
-  const LinkComponent = useCallback(function StudioChatLink({ target, className, title, onClick, children }: ChatLinkProps) {
+  const LinkComponent = useCallback(function StudioChatLink({ target, className, title, onClick, children, ...rest }: ChatLinkProps & Omit<ComponentPropsWithRef<'a'>, keyof ChatLinkProps>) {
     return (
       <a
+        // What a tooltip around it gives its anchor (ChatList.tsx).
+        {...rest}
         href="#"
         className={className}
         title={title}
         // A chat the pointer rests on is read ahead, so it opens from what
         // is known (chatRecord.ts).
-        onPointerEnter={target.kind === 'conversation' ? () => prefetchChat(target.id) : undefined}
-        onFocus={target.kind === 'conversation' ? () => prefetchChat(target.id) : undefined}
+        onPointerEnter={e => { rest.onPointerEnter?.(e); if (target.kind === 'conversation') prefetchChat(target.id) }}
+        onFocus={e => { rest.onFocus?.(e); if (target.kind === 'conversation') prefetchChat(target.id) }}
         onClick={e => {
           e.preventDefault()
           onClick?.(e)

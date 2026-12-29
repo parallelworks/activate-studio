@@ -99,7 +99,7 @@ export function Column({ view, main, more, brand, onOpen, onNewChat, hasChats, t
         ) : null}
         {/* Under a takeover the menu and the chats stay as they are, out of sight. */}
         <div className="column-scroll" hidden={!!takeover}>
-          <ul className="column-pages">
+          <ul className="column-pages column-top">
             {onNewChat && (
               <li className="column-row">
                 <button type="button" className="column-item" onClick={() => { setDrawer(false); onNewChat() }}>
@@ -108,10 +108,14 @@ export function Column({ view, main, more, brand, onOpen, onNewChat, hasChats, t
               </li>
             )}
             <li className="column-row">
-              <button type="button" className={`column-item${view === 'search' ? ' active' : ''}`} aria-haspopup="dialog" aria-current={view === 'search' ? 'page' : undefined} onClick={() => setSearchOpen(true)}>
+              <button type="button" className={`column-item${view === 'search' ? ' active' : ''}`} aria-haspopup="dialog" aria-current={view === 'search' ? 'page' : undefined}
+                // The terminal keeps the focus until the box has it, so Escape there goes back to it.
+                onMouseDown={e => { if (document.activeElement?.closest('.xterm')) e.preventDefault() }} onClick={() => setSearchOpen(true)}>
                 <SearchIcon /><span className="column-label">Search</span><kbd className="column-key">{searchKey}</kbd>
               </button>
             </li>
+          </ul>
+          <ul className="column-pages">
             {main.map(p => row(p))}
             {keptPages.map(p => row(p, hasChats ? [{ label: 'Move back under More', icon: <GridIcon />, onClick: () => setKept(p.id, false) }] : undefined))}
             {grouped && (

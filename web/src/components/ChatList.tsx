@@ -176,10 +176,33 @@ export function chatMachine(n: ChatNotice | undefined, session: PwCodeSession | 
   return id || n.machineName ? { id, name: n.machineName, kind: n.local ? 'local' : undefined } : undefined
 }
 
+const DAY = 86_400_000
+
+/** The day of a chat's last turn, in full. */
+const fullDay = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })
+
+/** How long ago it was, in the letters a row of the one sidebar has for it:
+ *  5m, 3h, 6d as every list has it, then 2w, 5mo and 1y, never a date. */
+export function shortAge(iso: string, now = Date.now()): string | null {
+  const days = Math.floor((now - Date.parse(iso)) / DAY)
+  return !(days >= 7) ? null : days < 30 ? `${Math.floor(days / 7)}w` : days < 365 ? `${Math.floor(days / 30)}mo` : `${Math.floor(days / 365)}y`
+}
+
+/** When a chat was last used, for the one sidebar: short, with the day in
+ *  full for a screen reader (its row's tip has it on hover and focus). */
+function ColumnWhen({ iso }: { iso: string }) {
+  return (
+    <>
+      <span className="chat-row-when" aria-hidden="true">{shortAge(iso) ?? <RelativeTime value={iso} format="compact" exact={false} />}</span>
+      <span className="sr-only">{fullDay(iso)}</span>
+    </>
+  )
+}
+
 /** What a row ends with: a chat that works, waits or has something new says
  *  so, with its mark; else when it last changed. A computer other than the
  *  Studio's own comes before it. */
-function RowEnd({ conv, state, machine }: { conv: Conversation; state: ChatRowState | null; machine: MachineRef | undefined }) {
+function RowEnd({ conv, state, machine, inColumn }: { inColumn?: boolean; conv: Conversation; state: ChatRowState | null; machine: MachineRef | undefined }) {
   const matters = !!state && (state.active || !!state.unread || state.detail)
   return (
     <span className="chat-row-end" data-testid="chat-row-end" {...(state ? { 'data-state': stateName(state) } : {})} {...(state && !matters ? { title: state.text } : {})}>
@@ -188,34 +211,42 @@ function RowEnd({ conv, state, machine }: { conv: Conversation; state: ChatRowSt
       {matters && state.detail
         ? <span className={`chat-row-state ${statusTextClass(state.tone)}`}>{state.text}</span>
         // Its mark alone says it works.
-        : !(matters && state.active) && <RelativeTime value={lastTurn(conv)} format="compact" />}
+        : !(matters && state.active) && (inColumn ? <ColumnWhen iso={lastTurn(conv)} /> : <RelativeTime value={lastTurn(conv)} format="compact" />)}
     </span>
   )
 }
 
-function ChatRow({ conv, state, machine, current, menuItems, openMenu, onOpen }: {
+function ChatRow({ conv, state, machine, current, inColumn, menuItems, openMenu, onOpen }: {
   conv: Conversation
   state: ChatRowState | null
   /** Where its pw code session is, for one not on the Studio's computer. */
   machine: MachineRef | undefined
   current: boolean
+  /** In the one sidebar. */
+  inColumn?: boolean
   menuItems: (row: HTMLLIElement) => MenuEntry[]
   openMenu: ReturnType<typeof useContextMenu>['openMenu']
   onOpen: () => void
 }) {
   const { LinkComponent, strings } = useChatConfig()
   const title = conv.title || strings.sidebar.untitled
-  return (
-    <SidebarRow selected={current} menuItems={menuItems} openMenu={openMenu}>
+  const link = (
       <LinkComponent target={{ kind: 'conversation', id: conv.id }} className="flex min-w-0 flex-1 py-1 text-left"
         onClick={e => { if (isPlainClick(e)) onOpen() }}>
         <SidebarRowBody
           // Someone else's chat, shared.
           leading={conv.isOwner === false && <span className="code-row-leading"><UsersIcon className="h-3 w-3 theme-muted-text" title={strings.sidebar.sharedWithYou} /></span>}
           title={state?.unread || state?.waiting ? <b className="chat-row-new">{title}</b> : title}
-          time={<RowEnd conv={conv} state={state} machine={machine} />}
+          time={<RowEnd conv={conv} state={state} machine={machine} inColumn={inColumn} />}
+          {...(inColumn ? { titleTooltip: false } : {})}
         />
       </LinkComponent>
+  )
+  return (
+    <SidebarRow selected={current} menuItems={menuItems} openMenu={openMenu}>
+      {inColumn
+        ? <Tooltip side="right" positionAgainst={a => a.closest('[data-sidebar-row]')} content={<>{title}<br />{fullDay(lastTurn(conv))}</>}>{link}</Tooltip>
+        : link}
     </SidebarRow>
   )
 }
@@ -428,7 +459,7 @@ function ChatSidebar({ top, column }: { top: (state: { collapsed: boolean }) => 
               groupTestId="chat-list-group"
               getKey={c => c.id}
               renderRow={c => (
-                <ChatRow conv={c} state={states.get(c.id) ?? null} machine={places.get(c.id)} current={column.onScreen && activeConversationId === c.id}
+                <ChatRow conv={c} state={states.get(c.id) ?? null} machine={places.get(c.id)} inColumn current={column.onScreen && activeConversationId === c.id}
                   menuItems={row => [...toCode(c), ...menuItems(c, row)]} openMenu={openRowMenu} onOpen={closeDrawer} />
               )}
               loading={isLoading}

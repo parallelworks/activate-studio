@@ -203,7 +203,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
             : idx.scan && <IndexScanView scan={idx.scan} />}
         </section>
       )}
-      <StatTileGroup>
+      <StatTileGroup className="ov-tiles">
         <StatTile value={countsRefused && !stats ? 'n/a' : stats?.files ?? 0} loading={!stats && !countsRefused} label="files indexed" />
         <StatTile value={countsRefused && !stats ? 'n/a' : stats?.dirs ?? 0} loading={!stats && !countsRefused} label="directories" />
         <StatTile value={countsRefused && !stats ? 'n/a' : stats?.totalBytes ? fmtBytes(stats.totalBytes) : 0} loading={!stats && !countsRefused} label="corpus size" />
