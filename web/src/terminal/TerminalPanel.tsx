@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionMenu, NumberInput, SegmentedControl, SettingRow, Tooltip, type MenuEntry } from '@parallelworks/ui'
 import {
-  AddIcon, ChevronDownIcon, CloseIcon, ClusterIcon, ExpandIcon, MinimizeIcon, MoreIcon, NodeIcon,
+  AddIcon, ChevronDownIcon, CloseIcon, ClusterIcon, ExpandIcon, KeyboardIcon, MinimizeIcon, MoreIcon, NodeIcon,
   FolderIcon, RenameIcon, ResetIcon, SettingsIcon, ShrinkIcon, SplitIcon, TerminalIcon, UnsplitIcon,
 } from '@parallelworks/ui/icons'
 import { api, type PwSystem, type PwSystems, type UserLibrary } from '../api'
 import { systemImage } from '../code/machineIcon'
 import { useShared } from '../statusShare'
 import { useEffectiveTheme } from '../theme'
-import { Terminal } from './Terminal'
+import { Terminal, type TermHandle } from './Terminal'
+import { TouchKeys, touchKeysShown, useTouchScreen } from './TouchKeys'
 import { termLook, type TermThemeChoice } from './palettes'
 import { checkTerminal, END_SHELLS_EVENT, OPEN_PIKO_EVENT, openTerminal, setRunningShells, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
 import { libraryPicks, LOCAL_PICK, PIKO_LIST_PICK, pikoPick, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
@@ -31,6 +32,12 @@ import { libraryPicks, LOCAL_PICK, PIKO_LIST_PICK, pikoPick, terminalLibraries, 
  * Hide only hides it: each view stays, with its output, scrollback and
  * size, and goes on taking the shell's output, drawing nothing until it is
  * shown. Gone from the page (the terminal switched off), it ends its shells.
+ *
+ * The Terminal page (#view=terminal) is this same panel given the page's
+ * place (`page`): the same tabs, panes, shells and focus, never a second
+ * panel and never made anew. Open as a page and Show as a drawer ask the
+ * app to change place (`onPlace`); the drawer's own open or closed state is
+ * kept apart, so leaving the page leaves the drawer as it was.
  */
 
 const HEIGHT_KEY = 'ade-terminal-height'
@@ -74,7 +81,12 @@ interface Tab {
   name?: string
 }
 
-export function TerminalPanel() {
+export function TerminalPanel({ page = false, onPlace }: {
+  /** Shown as the Terminal page, in the page's place, not as the drawer. */
+  page?: boolean
+  /** Asks the app for the page (true) or the drawer (false). */
+  onPlace?: (page: boolean) => void
+} = {}) {
   const [open, setOpen] = useState(false)
   const [tabs, setTabs] = useState<Tab[]>([])
   // The tabs as they are now, for the code that runs after an await: a tab
@@ -82,7 +94,6 @@ export function TerminalPanel() {
   const tabsRef = useRef<Tab[]>(tabs)
   tabsRef.current = tabs
   const [active, setActive] = useState<number | null>(null)
-  const [maximized, setMaximized] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
   const [libraries, setLibraries] = useState<UserLibrary[] | null>(null)
@@ -114,13 +125,22 @@ export function TerminalPanel() {
   // What each pane's shell has said, for the connection failures worth
   // naming; capped, since only the start of the output matters.
   const output = useRef(new Map<number, string>())
-  // The panel's open state, readable after an await. A close while the
-  // target check is in flight must not be undone by its answer.
+  // Whether the panel is on screen (the drawer open, or the page), readable
+  // after an await. A close while the target check is in flight must not be
+  // undone by its answer.
   const openRef = useRef(false)
+  const pageRef = useRef(page)
+  pageRef.current = page
+  openRef.current = open || page
   const setPanelOpen = useCallback((v: boolean) => {
-    openRef.current = v
+    openRef.current = v || pageRef.current
     setOpen(v)
   }, [])
+  const shown = open || page
+  // The active pane's view, for the row of keys on a touch screen.
+  const handles = useRef(new Map<number, TermHandle>())
+  const touch = useTouchScreen()
+  const [keysShown, setKeysShown] = useState(touchKeysShown)
 
   const pwUsable = pw?.usable === true
   const targets = useMemo(() => terminalTargets(libraries, systems, signedIn, pwUsable), [libraries, systems, signedIn, pwUsable])
@@ -203,9 +223,10 @@ export function TerminalPanel() {
    *  piko opened again in it where it had ended. */
   const openPiko = useCallback((detail: OpenPikoDetail) => {
     const pick = detail.session ? pikoPick(detail.session, detail.label) : PIKO_LIST_PICK
-    // Coming up for piko, the panel opens no shell of its own first.
+    // Coming up for piko, the panel opens no shell of its own first. On the
+    // page, its tab shows there; the drawer stays as it was.
     autoTried.current = true
-    setPanelOpen(true)
+    if (!pageRef.current) setPanelOpen(true)
     for (const t of tabsRef.current) {
       const p = t.panes.find(x => x.pick.key === pick.key)
       if (!p || !detail.session) continue
@@ -286,7 +307,6 @@ export function TerminalPanel() {
     setActive(null)
     setConfirmClose(false)
     setError(null)
-    setMaximized(false)
     setPanelOpen(false)
   }, [tabs, setPanelOpen])
 
@@ -313,7 +333,23 @@ export function TerminalPanel() {
     closeAll()
   }, [tabs, closeAll])
 
+  /** Show as a drawer: back to the page the person came from, the drawer
+   *  open with the same tabs. */
+  const toDrawer = useCallback(() => {
+    setPanelOpen(true)
+    onPlace?.(false)
+  }, [onPlace, setPanelOpen])
+  const toPage = useCallback(() => {
+    setConfirmClose(false)
+    onPlace?.(true)
+  }, [onPlace])
+
   const toggle = useCallback(() => {
+    // On the page, the sidebar's icon and Ctrl+` show it as the drawer.
+    if (page) {
+      toDrawer()
+      return
+    }
     if (!open) {
       setPanelOpen(true)
       return
@@ -323,9 +359,7 @@ export function TerminalPanel() {
       return
     }
     requestClose()
-  }, [open, confirmClose, requestClose, setPanelOpen])
-
-  const toggleMaximize = useCallback(() => setMaximized(m => !m), [])
+  }, [page, toDrawer, open, confirmClose, requestClose, setPanelOpen])
 
   const changeSettings = useCallback((next: Partial<TermSettings>) => {
     setSettings(s => {
@@ -396,10 +430,11 @@ export function TerminalPanel() {
     void fetch('/api/terminal/workspace/start', { method: 'POST' }).catch(() => {})
   }, [signedIn])
 
-  // The sidebar lights its terminal icon from this.
+  // The sidebar lights its terminal icon from this: the drawer, open on
+  // another page.
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('ade:terminal-open', { detail: { open } }))
-  }, [open])
+    window.dispatchEvent(new CustomEvent('ade:terminal-open', { detail: { open: open && !page } }))
+  }, [open, page])
 
   // What the panel offers is read whenever it opens and whenever the ssh
   // menu opens: a cluster that came up, or a pw CLI installed, since the last
@@ -418,29 +453,29 @@ export function TerminalPanel() {
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!shown) return
     // A fresh read: the auto-open below waits for this one, not a stale list.
     setLoaded(false)
     void refreshTargets()
-  }, [open, refreshTargets])
+  }, [shown, refreshTargets])
 
   // Pulling the panel up with no shell in it opens the first one offered,
   // so it is ready to type into; if that is refused, the panel says why.
   useEffect(() => {
-    if (!open) autoTried.current = false
-  }, [open])
+    if (!shown) autoTried.current = false
+  }, [shown])
   useEffect(() => {
     // Wait for the footer to say whether people sign in: until then a local
     // shell looks offered on a Studio that would refuse it.
-    if (!open || !loaded || authOn === null || tabs.length > 0 || autoTried.current) return
+    if (!shown || !loaded || authOn === null || tabs.length > 0 || autoTried.current) return
     const first = targets[0]
     if (!first) return
     autoTried.current = true
     void openPick(first)
-  }, [open, loaded, authOn, tabs.length, targets, openPick])
+  }, [shown, loaded, authOn, tabs.length, targets, openPick])
 
   const onGripDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (maximized) return
+    if (page) return
     e.preventDefault()
     drag.current = { y: e.clientY, h: height }
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -475,7 +510,7 @@ export function TerminalPanel() {
 
   // Hidden with shells, the panel stays, out of sight, so their views keep
   // what they show.
-  if (!open && tabs.length === 0) return null
+  if (!shown && tabs.length === 0) return null
 
   const activePane = activeTab?.panes.find(p => p.id === activeTab.activePane) ?? null
   const showList = tabs.length > 1 || tabs.some(t => t.panes.length > 1)
@@ -483,31 +518,21 @@ export function TerminalPanel() {
   // ACTIVATE's SSH menu: the places a shell starts on another machine, each
   // row with the platform's provider icon where it has one, after the
   // libraries, each of which opens in its own folder. A shell on this
-  // computer is the plus, not a row here.
-  const menuItems: MenuEntry[] = [
-    ...(libPicks.length > 0
-      ? [{
-          group: 'Open in a library',
-          items: libPicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
-        }]
-      : []),
-    ...(remotePicks.length > 0
-      ? [{
-          group: 'Start SSH session',
-          items: remotePicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
-        }]
-      : []),
-    // piko's list of chats on this computer, as `activate-studio piko`
-    // opens it: a Studio of one person's, as a shell here is, and only
-    // where the server says piko opens (not on Windows yet).
-    ...(!signedIn && pikoHere
-      ? [{
-          group: 'piko',
-          items: [{ label: PIKO_LIST_PICK.label, description: PIKO_LIST_PICK.detail, icon: <TerminalIcon />, onClick: () => void openPick(PIKO_LIST_PICK) }],
-        }]
-      : []),
-  ]
-  const menuOffered = libPicks.length > 0 || remotePicks.length > 0 || (!signedIn && pikoHere)
+  // computer is the plus, not a row here. piko's list of chats on this
+  // computer, as `activate-studio piko` opens it: a Studio of one person's,
+  // as a shell here is, and only where the server says piko opens (not on
+  // Windows yet).
+  const offered: { group: string; picks: TerminalPick[] }[] = [
+    { group: 'Open in a library', picks: libPicks },
+    { group: 'Start SSH session', picks: remotePicks },
+    { group: 'piko', picks: !signedIn && pikoHere ? [PIKO_LIST_PICK] : [] },
+  ].filter(g => g.picks.length > 0)
+  const iconOf = (p: TerminalPick) => (p.key === PIKO_LIST_PICK.key ? <TerminalIcon /> : pickIcon(p, dark))
+  const menuItems: MenuEntry[] = offered.map(g => ({
+    group: g.group,
+    items: g.picks.map(p => ({ label: p.label, description: p.detail, icon: iconOf(p), onClick: () => void openPick(p) })),
+  }))
+  const menuOffered = offered.length > 0
 
   const actions: MenuEntry[] = [
     { label: 'Split terminal', icon: <SplitIcon />, disabled: !activePane, onClick: splitActive },
@@ -523,6 +548,9 @@ export function TerminalPanel() {
       onClick: () => { if (activePane) setClear({ pane: activePane.id, tick: ++clearSeq.current }) },
     },
     { label: 'Terminal settings', icon: <SettingsIcon />, onClick: () => setSettingsOpen(true) },
+    ...(touch && !keysShown
+      ? [{ label: 'Show the row of keys', icon: <KeyboardIcon />, onClick: () => setKeysShown(touchKeysShown(true)) } satisfies MenuEntry]
+      : []),
     { divider: true },
     {
       label: 'Close terminal',
@@ -534,8 +562,8 @@ export function TerminalPanel() {
   ]
 
   return (
-    <section className={`terminal-panel theme-${look}${maximized ? ' maximized' : ''}`} hidden={!open} style={maximized ? undefined : { height }} aria-label="Terminal">
-      <div
+    <section className={`terminal-panel theme-${look}${page ? ' as-page' : ''}`} hidden={!shown} style={page ? undefined : { height }} aria-label="Terminal">
+      {!page && <div
         className="terminal-panel-grip"
         role="separator"
         aria-orientation="horizontal"
@@ -543,21 +571,21 @@ export function TerminalPanel() {
         aria-valuemin={MIN_HEIGHT}
         aria-valuemax={Math.max(180, Math.round(window.innerHeight * 0.8))}
         aria-valuenow={height}
-        tabIndex={maximized ? -1 : 0}
+        tabIndex={0}
         onPointerDown={onGripDown}
         onPointerMove={onGripMove}
         onPointerUp={onGripUp}
         onPointerCancel={onGripUp}
         onKeyDown={onGripKey}
-      />
+      />}
       <div
         className="terminal-panel-head"
         onDoubleClick={e => {
-          // Anywhere on the header but its controls and tabs: ACTIVATE's
-          // header toggles on a double-click the same way.
+          // Anywhere on the header but its controls and tabs: the drawer
+          // opens as the page, the page shows as the drawer.
           const el = e.target as HTMLElement
           if (el.closest('button, [role="tab"], [role="menu"], a, input, [data-no-maximize]')) return
-          toggleMaximize()
+          if (page) toDrawer(); else toPage()
         }}
       >
         <div className="terminal-panel-title">
@@ -660,18 +688,20 @@ export function TerminalPanel() {
           >
             <MoreIcon />
           </ActionMenu>
-          <Tooltip content={maximized ? 'Restore' : 'Maximize'}>
-            <button
-              type="button"
-              className="terminal-head-btn"
-              aria-label={maximized ? 'Restore' : 'Maximize'}
-              data-testid="maximize-terminal"
-              onClick={toggleMaximize}
-            >
-              {maximized ? <ShrinkIcon /> : <ExpandIcon />}
-            </button>
-          </Tooltip>
-          <Tooltip content="Hide terminal (Ctrl+`)">
+          {onPlace && (
+            <Tooltip content={page ? 'Show as a drawer, back on the page you came from' : 'Open as a page'}>
+              <button
+                type="button"
+                className="terminal-head-btn"
+                aria-label={page ? 'Show as a drawer' : 'Open as a page'}
+                data-testid="terminal-place"
+                onClick={page ? toDrawer : toPage}
+              >
+                {page ? <ShrinkIcon /> : <ExpandIcon />}
+              </button>
+            </Tooltip>
+          )}
+          {!page && <Tooltip content="Hide terminal (Ctrl+`)">
             <button
               type="button"
               className="terminal-head-btn"
@@ -681,7 +711,7 @@ export function TerminalPanel() {
             >
               <MinimizeIcon />
             </button>
-          </Tooltip>
+          </Tooltip>}
         </div>
       </div>
       {confirmClose && (
@@ -770,7 +800,9 @@ export function TerminalPanel() {
                     })))}
                     onReconnect={() => reopen(p)}
                     autoFocus={t.id === active && p.id === t.activePane}
-                    shown={open}
+                    shown={shown}
+                    place={page ? 'page' : 'drawer'}
+                    onHandle={h => { if (h) handles.current.set(p.id, h); else handles.current.delete(p.id) }}
                   />
                 </div>
               ))}
@@ -788,6 +820,28 @@ export function TerminalPanel() {
               )}
               {pw && !pw.usable && pw.why && <p className="terminal-note">{pw.why}</p>}
               {pw?.error && <p className="terminal-note">{pw.error}</p>}
+              {/* Where no shell opens by itself, or the one it opened was
+                  refused, what can be opened: +'s shell and the list
+                  beside it. */}
+              {loaded && (!targets[0] || error) && (localPick || menuOffered) && (
+                <div className="terminal-chooser-list" role="group" aria-label="Open a shell">
+                  {localPick && (
+                    <button type="button" className="terminal-chooser-pick" onClick={newLocal}>
+                      {iconOf(localPick)}<span>{localPick.label}</span><span className="terminal-chooser-detail">{localPick.detail}</span>
+                    </button>
+                  )}
+                  {offered.map(g => (
+                    <div key={g.group} className="terminal-chooser-group">
+                      <h3>{g.group}</h3>
+                      {g.picks.map(p => (
+                        <button key={p.key} type="button" className="terminal-chooser-pick" onClick={() => void openPick(p)}>
+                          {iconOf(p)}<span>{p.label}</span><span className="terminal-chooser-detail">{p.detail}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -877,6 +931,11 @@ export function TerminalPanel() {
           </aside>
         )}
       </div>
+      {/* On a touch screen, the keys its keyboard lacks, for the pane in
+          front. Put away (a keyboard attached), it stays away. */}
+      {touch && keysShown && activePane && (
+        <TouchKeys pane={activePane.id} handleOf={id => handles.current.get(id)} onPutAway={() => setKeysShown(false)} />
+      )}
     </section>
   )
 }

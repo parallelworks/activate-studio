@@ -52,7 +52,7 @@ import { setPanelView } from './panelState'
 import { studioMark } from './studioMark'
 import { SEARCH_NOTE, searchReach, useSearchScope } from './searchReach'
 
-type ViewId = 'chat' | 'library' | 'transfers' | 'search' | 'query' | 'overview' | 'history' | 'agents' | 'workflows' | 'code' | 'notices' | 'settings' | 'help'
+type ViewId = 'chat' | 'terminal' | 'library' | 'transfers' | 'search' | 'query' | 'overview' | 'history' | 'agents' | 'workflows' | 'code' | 'notices' | 'settings' | 'help'
 /** Pages whose sidebar item always leads to their main page: Workflows from a
  *  workflow's form, Transfers from New transfer or a transfer's details. */
 const HOME_EVENT: Partial<Record<ViewId, string>> = { workflows: 'ade:workflows-home', transfers: 'ade:transfers-home' }
@@ -84,6 +84,13 @@ const NAV: { id: ViewId; label: string; icon: ReactElement }[] = [
     id: 'chat',
     label: 'Assistant',
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M6.5 3 7.7 6.3 11 7.5 7.7 8.7 6.5 12 5.3 8.7 2 7.5 5.3 6.3 6.5 3z"/><path d="M12.5 1.8v3.4M10.8 3.5h3.4M12.5 10.8v3M11 12.3h3"/></svg>,
+  },
+  {
+    // The terminal drawer, given the page's place (TerminalPanel's page).
+    // The icon is drawn at the text's size unless told; the others' box is 16.
+    id: 'terminal',
+    label: 'Terminal',
+    icon: <TerminalIcon size={16} />,
   },
   {
     id: 'library',
@@ -153,6 +160,7 @@ const NAV: { id: ViewId; label: string; icon: ReactElement }[] = [
 type NavEntry = { id: ViewId } | { group: string; label: string; items: ViewId[] }
 const NAV_LAYOUT: NavEntry[] = [
   { id: 'chat' },
+  { id: 'terminal' },
   {
     group: 'knowledge', label: 'Knowledge', items: ['library', 'transfers', 'search', 'query', 'overview', 'history'],
   },
@@ -608,6 +616,14 @@ export default function App() {
     rememberHash(hash)
   }, [view, display])
 
+  // The page the Terminal page was opened from, which Show as a drawer goes
+  // back to; Assistant where it was the first page loaded.
+  const cameFrom = useRef<ViewId>('chat')
+  useEffect(() => { if (view !== 'terminal') cameFrom.current = view }, [view])
+  const placeTerminal = useCallback((page: boolean) => {
+    setView(page ? 'terminal' : cameFrom.current)
+  }, [])
+
   // A search result opens with the query it matched, so the viewer can
   // land on the match instead of the top of the file.
   const openFile = (path: string, q?: string) => {
@@ -809,10 +825,6 @@ export default function App() {
                   {navMark(item.id)}
                 </button>
               ))}
-              {terminalOn && <button className={`sidenav-item ${termOpen ? 'active' : ''}`} title="Terminal" onClick={() => { setMoreOpen(false); toggleTerminal() }}>
-                <TerminalIcon />
-                <span>Terminal</span>
-              </button>}
               {/* A phone's installed app has no other way to reload; it fits
                   here in a phone's browser too. */}
               <ReloadItem onDone={() => setMoreOpen(false)} />
@@ -855,7 +867,7 @@ export default function App() {
         <StatusFooter collapsed={navCollapsed} />
       </nav>
       {!navCollapsed && <NavResize width={cfg.navWidth} />}
-      <main className="content">
+      <main className={`content${view === 'terminal' ? ' terminal-page' : ''}`}>
         <div className="content-views">
         {/* A part of the page that cannot load until a reload says so here,
             and in its own place (PartBoundary); the rest of the page stays. */}
@@ -900,7 +912,9 @@ export default function App() {
         <PikoSetupDialog />
         <PikoWindowsDialog />
         </div>
-        {terminalOn && <PartBoundary><TerminalPanel /></PartBoundary>}
+        {/* One terminal: the drawer under every page, and on the Terminal
+            page the same panel in the page's place. */}
+        {terminalOn && <PartBoundary><TerminalPanel page={view === 'terminal'} onPlace={placeTerminal} /></PartBoundary>}
       </main>
       <PartBoundary><StatusPanel view={view} cfg={cfg} /></PartBoundary>
       <PartBoundary><FullViewHost /></PartBoundary>
