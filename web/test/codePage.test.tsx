@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { layOut } from './layOut'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sessionGroupsPreference, startEffortPreference } from '@parallelworks/piko'
 import { pagePath } from '../src/code/api'
@@ -250,11 +251,15 @@ describe('the Code page', () => {
   }
   const toolsMark = () => screen.findByTestId('machine-tools-button')
 
-  it('names the effort slider\'s levels as the Studio\'s menu does', async () => {
+  it('has the effort in the model\'s menu, named as in the Studio\'s chats', async () => {
     localStorage.setItem(`studio.code.${startEffortPreference.key}`, '"xhigh"')
     studio()
     render(<CodePage />)
-    expect(await screen.findByRole('button', { name: 'Effort: Extra high' })).toBeInTheDocument()
+    // The menu draws only the rows in view, and jsdom has no heights.
+    layOut()
+    fireEvent.click(await screen.findByTestId('agents-model-chip'))
+    expect((await screen.findAllByRole('option')).slice(0, 5).map(o => o.textContent)).toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max'])
+    expect(screen.getByRole('option', { name: /Extra high/ })).toContainElement(screen.getByRole('img', { name: 'set now' }))
   })
 
   it('has no line of text or row of buttons over the start: they are in the header and on the machine', async () => {

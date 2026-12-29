@@ -11,10 +11,11 @@ import { CHAT_TURN_EVENT } from '../chatTurn'
 import { chatFilename, chatMarkdown, downloadText } from '../chatDownload'
 import { CHAT_GONE, chatGoneFromList } from '../chatGone'
 import { useChatSessionHref } from '../code/chatSession'
-import { RowDetail, SessionMark, type Translate } from '../code/parts'
+import { SessionMark, type Translate } from '../code/parts'
 import type { MachineRef } from '../machines'
 import { type ChatNotice, useNotices } from '../notices'
 import { MachineLabel } from './MachineLabel'
+import { STUDIO_MACHINE } from '../pwcode/newChatStart'
 import { usePwCodeWords } from '../pwcode/PWCodeSession'
 
 /**
@@ -174,35 +175,44 @@ export function chatMachine(n: ChatNotice | undefined, session: PwCodeSession | 
   return id || n.machineName ? { id, name: n.machineName, kind: n.local ? 'local' : undefined } : undefined
 }
 
-function ChatRow({ conv, state, machine, marks, current, menuItems, openMenu, onOpen }: {
+/** What a row ends with: a chat that works, waits or has something new says
+ *  so, with its mark; else when it last changed. A computer other than the
+ *  Studio's own comes before it. */
+function RowEnd({ conv, state, machine }: { conv: Conversation; state: ChatRowState | null; machine: MachineRef | undefined }) {
+  const matters = !!state && (state.active || !!state.unread || state.detail)
+  return (
+    <span className="chat-row-end" data-testid="chat-row-end" {...(state ? { 'data-state': stateName(state) } : {})} {...(state && !matters ? { title: state.text } : {})}>
+      {machine && <MachineLabel machine={machine} className="chat-row-machine" />}
+      {matters && <span className="code-row-leading chat-row-mark">{state.mark('row')}</span>}
+      {matters && state.detail
+        ? <span className={`chat-row-state ${statusTextClass(state.tone)}`}>{state.text}</span>
+        // Its mark alone says it works.
+        : !(matters && state.active) && <RelativeTime value={lastTurn(conv)} format="compact" />}
+    </span>
+  )
+}
+
+function ChatRow({ conv, state, machine, current, menuItems, openMenu, onOpen }: {
   conv: Conversation
   state: ChatRowState | null
-  /** Where its pw code session is, for a chat that has one. */
+  /** Where its pw code session is, for one not on the Studio's computer. */
   machine: MachineRef | undefined
-  /** The list has marks, so a chat without one keeps their place. */
-  marks: boolean
   current: boolean
   menuItems: (row: HTMLLIElement) => MenuEntry[]
   openMenu: ReturnType<typeof useContextMenu>['openMenu']
   onOpen: () => void
 }) {
   const { LinkComponent, strings } = useChatConfig()
+  const title = conv.title || strings.sidebar.untitled
   return (
     <SidebarRow selected={current} menuItems={menuItems} openMenu={openMenu}>
       <LinkComponent target={{ kind: 'conversation', id: conv.id }} className="flex min-w-0 flex-1 py-1 text-left"
         onClick={e => { if (isPlainClick(e)) onOpen() }}>
         <SidebarRowBody
-          leading={state
-            ? <span className="code-row-leading" data-testid="chat-row-mark" data-state={stateName(state)}>{state.mark('row')}</span>
-            // Someone else's chat, shared: it has no state here.
-            : conv.isOwner === false ? <span className="code-row-leading"><UsersIcon className="h-3 w-3 theme-muted-text" title={strings.sidebar.sharedWithYou} /></span>
-              : marks && <span className="code-row-leading"><span className="code-mark code-mark-row" /></span>}
-          title={state?.unread || state?.waiting ? <b className="chat-row-new">{conv.title || strings.sidebar.untitled}</b> : conv.title || strings.sidebar.untitled}
-          time={<RelativeTime value={lastTurn(conv)} format="compact" />}
-          detail={(machine || state?.detail) && <RowDetail parts={[
-            machine && <MachineLabel key="machine" machine={machine} className="code-row-machine" />,
-            state?.detail && <span key="state" className={statusTextClass(state.tone)}>{state.text}</span>,
-          ]} />}
+          // Someone else's chat, shared.
+          leading={conv.isOwner === false && <span className="code-row-leading"><UsersIcon className="h-3 w-3 theme-muted-text" title={strings.sidebar.sharedWithYou} /></span>}
+          title={state?.unread || state?.waiting ? <b className="chat-row-new">{title}</b> : title}
+          time={<RowEnd conv={conv} state={state} machine={machine} />}
         />
       </LinkComponent>
     </SidebarRow>
@@ -294,7 +304,7 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   const sessionHref = useChatSessionHref()
   const toCode = (c: Conversation): MenuEntry[] => {
     const href = sessionHref(c.id)
-    return href ? [{ label: 'Open in Code', icon: <CodeIcon />, onClick: () => { closeDrawer(); location.hash = href } }] : []
+    return href ? [{ label: 'Open on the Code page', icon: <CodeIcon />, onClick: () => { closeDrawer(); location.hash = href } }] : []
   }
   const { states, places } = useMemo(() => {
     const machines = machinesById(notices.machines)
@@ -306,7 +316,8 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
       const s = chatRowState(n, session, session && machines.get(session.machineId), notices.listed, t)
       if (s) out.set(id, s)
       const place = chatMachine(n, session)
-      if (place) places.set(id, place)
+      // The Studio's own computer goes without saying.
+      if (place && !n.local && place.id !== STUDIO_MACHINE) places.set(id, place)
     }
     return { states: out, places }
   }, [notices, t])
@@ -395,7 +406,7 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
           groupTestId="chat-list-group"
           getKey={c => c.id}
           renderRow={c => (
-            <ChatRow conv={c} state={states.get(c.id) ?? null} machine={places.get(c.id)} marks={states.size > 0} current={activeConversationId === c.id}
+            <ChatRow conv={c} state={states.get(c.id) ?? null} machine={places.get(c.id)} current={activeConversationId === c.id}
               menuItems={row => [...toCode(c), ...menuItems(c, row)]} openMenu={openRowMenu} onOpen={closeDrawer} />
           )}
           loading={isLoading}
@@ -442,7 +453,9 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
 export function StudioChatLayout({ sidebarMode, sidebarTop, children }: { sidebarMode: SidebarMode; sidebarTop: (state: { collapsed: boolean }) => ReactNode; children: ReactNode }) {
   return (
     <KeyboardShortcutsProvider>
-      <ConversationLayout sidebar={<ChatSidebar top={sidebarTop} />} sidebarMode={sidebarMode}>{children}</ConversationLayout>
+      <ConversationLayout sidebar={<ChatSidebar top={sidebarTop} />} sidebarMode={sidebarMode}
+        // The page's own header opens it.
+        drawerToggle={false}>{children}</ConversationLayout>
     </KeyboardShortcutsProvider>
   )
 }

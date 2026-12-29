@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { onPolicyChanged } from './pikoLimit'
 import { Button } from '@parallelworks/ui'
 import {
-  EffortPicker,
   NoticeBar,
   NoticeCard,
   OutputCard,
@@ -50,10 +49,10 @@ import { SessionActivity, SessionStatusRow, type StatusActivity, useSessionAgent
 import { BackgroundCommandsContext, useBackgroundShortcut } from './session/BackgroundCommandHint'
 import { ComposerImages } from './session/ComposerImages'
 import { PwUpdateNotice } from './session/PwUpdateNotice'
-import { SessionContextRow } from './session/ContextRow'
+import { SessionPlace, SessionPullRequests } from './session/ContextRow'
 import { GoalControl } from './session/GoalControl'
 import { SessionTasks } from './session/SessionTasks'
-import { SessionTokensChip } from './session/SessionTokens'
+import { ContextFull } from './session/SessionTokens'
 import { hideSessionTokens, sessionTokens, showSessionTokens } from './session/tokenCounts'
 import { SubagentView, type SubagentTasks } from './session/SubagentView'
 import { TerminalHandoff } from './session/TerminalHandoff'
@@ -90,6 +89,7 @@ import { endpointOf, EndpointStopNotice, fixedOf, saidByStop, sessionKey, useEnd
 import { goneReplyOf, ModelGoneNotice } from './ModelGoneNotice'
 import { replyModelsOf } from './modelGone'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
+import { withoutTurnEnds } from './turnEnd'
 import { useNewestState } from './newestState'
 import { useKeptWords, withKeptWords } from './keptWords'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
@@ -165,6 +165,7 @@ function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offe
             shell: false,
             tools: false,
             requireModel: false,
+            placeholder: 'Reply to piko',
             inputLabel: 'Message to this session',
             sendLabel: 'Send',
             notices: <>{!asking && <PikoGoneLine offer={offer} session={sessionId} conversation={conversationId} />}<ComposerImages images={kept.images} onRemove={kept.remove} />{notes}</>,
@@ -210,8 +211,12 @@ export function usePwCodeWords(): Translate | null {
 // first draws its session in the same frame, not one load later.
 let loadedMessages: PwCodeMessages | null = null
 let loadingMessages: Promise<PwCodeMessages> | null = null
+/** The box of a session with nothing to say of itself names who reads it. */
+const withReply = (m: PwCodeMessages): PwCodeMessages => ({
+  ...m, agents: { ...m.agents, detail: { ...m.agents.detail, composerPlaceholder: 'Reply to piko' } },
+})
 function loadMessages(): Promise<PwCodeMessages> {
-  loadingMessages ??= loadPikoWords().then(m => (loadedMessages = m), e => { loadingMessages = null; throw e })
+  loadingMessages ??= loadPikoWords().then(m => (loadedMessages = withReply(m)), e => { loadingMessages = null; throw e })
   return loadingMessages
 }
 
@@ -701,7 +706,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const shownMessages = useMemo(() => {
     const list = withoutCarried(stored ?? withStopped(withEarlier(withoutClaimed(messages, claimed), record, owed), stopped))
     const withKept = keptReply && list ? list.map(m => (m.id === keptReply.id ? withKeptWords(m, keptReply.text) : m)) : list
-    return drawnMessages(withKept, owner, endTold)
+    return withoutTurnEnds(drawnMessages(withKept, owner, endTold))
   }, [stored, messages, claimed, record, owed, stopped, owner, keptReply, endTold])
   const shownStreaming = useMemo(() => shownMessage(withKeptWords(streaming, kept), owner, LIVE), [streaming, kept, owner])
   useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
@@ -760,7 +765,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const pane = useRef<HTMLDivElement>(null)
   // A chat that just became this session's: its box's text and focus come here.
   useCarriedComposer(conversationId, pane)
-  // What the session has spent, for the status panel and the phone's chip:
+  // What the session has spent, for the status panel, the phone's menu and the line under the box:
   // its stored totals until a state frame on its feed brings the latest.
   const tokens = useMemo(() => sessionTokens({ live: liveState, stored: [listed, detail], subagents: conversation.subagents, context: conversation.context }),
     [liveState, listed, detail, conversation.subagents, conversation.context])
@@ -809,10 +814,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
           agent={agent} onSelectAgent={setAgent} switcher={switcher} />
       : undefined
   const banner = <SessionBanner banner={screen.banner} />
-  const contextRow = detail && (
-    <SessionContextRow machine={machine} sessionId={sessionId} machineName={page.machineName} on={machineRead.machine ?? undefined}
-      workspace={detail.workspace} added={addDirs} allowed={allowedDirs} pullRequests={detail.pullRequests}
-      extra={<SessionTokensChip tokens={tokens} />} />
+  const contextRow = detail && !!detail.pullRequests?.length && <SessionPullRequests machine={machine} sessionId={sessionId} pullRequests={detail.pullRequests} />
+  const place = detail && (
+    <SessionPlace machine={machine} sessionId={sessionId} machineName={page.machineName} on={machineRead.machine ?? undefined}
+      workspace={detail.workspace} added={addDirs} allowed={allowedDirs} />
   )
   const viewing = agent ? agents.find(a => a.id === agent) : undefined
   // A plan waiting on an answer is answered here (session/PlanAnswer.tsx).
@@ -929,7 +934,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   {notes}
                 </>,
                 context: contextRow,
-                settingsLeft: <>
+                settingsLeft: <div className="chat-line">
+                  {place}
                   <PermissionPicker
                     mode={screen.permission.mode}
                     ceiling={screen.permission.ceiling}
@@ -939,8 +945,9 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   />
                   <AccountChip model={settings.model.value} account={settings.account.value} onOpen={openAccounts} />
                   {settingsExtra}
+                  <ContextFull usage={conversation.context} tokens={tokens} />
                   {settings.saving && <span className="muted pwcode-saving">Saving…</span>}
-                </>,
+                </div>,
                 settingsRight: <>
                   <AgentModelControls
                     key={`${machine}/${sessionId}`}
@@ -963,10 +970,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                     onEndpoint={onEndpoint}
                     onPick={move.onPick}
                   />
-                  <TerminalHandoff machine={machine} sessionId={sessionId} username={username} chatLabel={name || chatTitle(conversationId)} />
                   {/* Speech goes to a voice service of its own: a chat on
                       the person's own endpoint sends its text nowhere else. */}
                   {!onEndpoint && <VoiceButton />}
+                  <TerminalHandoff machine={machine} sessionId={sessionId} username={username} chatLabel={name || chatTitle(conversationId)} />
                 </>,
                 hint: state.hint || undefined,
               }}

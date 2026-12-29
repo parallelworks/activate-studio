@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const chat = vi.hoisted(() => ({ loadConversation: vi.fn(async () => {}), streaming: false, messages: [] as unknown[] }))
 vi.mock('@parallelworks/ui/ai', async original => ({
   ...(await original<typeof import('@parallelworks/ui/ai')>()),
-  useChat: () => ({ currentConversation: { id: 'c9', messages: chat.messages }, isStreaming: chat.streaming, loadConversation: chat.loadConversation }),
+  useChat: () => ({ currentConversation: { id: 'c9', messages: chat.messages }, isStreaming: chat.streaming, loadConversation: chat.loadConversation, models: [], providerIssues: [], unreachableSessions: [], selectedProvider: null, setSelectedProvider: () => {} }),
 }))
 
 // pw code's own model picker, which its chats have in the composer.

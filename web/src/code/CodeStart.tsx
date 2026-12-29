@@ -272,22 +272,26 @@ export function machineMenuEntries(location: PwCodeStartLocation<Machine>, t: Tr
   return [...lead, ...startable, menuDivider, { label: menu.downLabel, items: unavailable }, ...rest]
 }
 
-export function MachineChip({ finding, machine, pending, items, t }: {
+export function MachineChip({ finding, machine, pending, items, t, here }: {
   finding: boolean
   machine: Machine | undefined
   /** The workspace the start waits for while it starts. */
   pending?: Machine | undefined
   items: MenuEntry[]
   t: Translate
+  /** What the Studio's own machine is called where the chip reads as part
+   *  of a sentence, in place of its name. */
+  here?: string
 }) {
   const chip = machineChip(machine, t, finding, !!pending)
   const look = useMachineLook(machine ?? {})
-  const icon = machine ? <MachineIcon machine={machine} /> : chip.waiting && <Loader inline decorative size={12} />
+  // "this computer" in a sentence needs no picture of it.
+  const icon = machine ? !(here && isStudioMachine(machine)) && <MachineIcon machine={machine} /> : chip.waiting && <Loader inline decorative size={12} />
   const host = machine && look.known && look.title !== machine.name ? look.title : undefined
   const ours = studioMachineTip(machine)
   const title = ours ? [ours, host].filter(Boolean).join(' ') : host
   return (
-    <SystemChip finding={finding} label={chip.label} text={machine && !finding ? studioMachineName(machine) : chip.text} title={title} icon={icon} items={items}
+    <SystemChip finding={finding} label={chip.label} text={machine && !finding ? (here && isStudioMachine(machine) ? here : studioMachineName(machine)) : chip.text} title={title} icon={icon} items={items}
       testId="agents-machine-chip" findingTestId="agents-finding-machines" />
   )
 }
@@ -457,7 +461,7 @@ function Composer({ location, finding, permission, tools, onStarting, onStarted,
           <GroupChip start={startGroup} t={t} />
         </>
       }
-      settingsLeft={<PermissionPicker mode={permission.mode} ceiling={permission.ceiling} accepted={permission.accepted} onPick={permission.pick} />}
+      settingsLeft={<div className="chat-line"><PermissionPicker mode={permission.mode} ceiling={permission.ceiling} accepted={permission.accepted} onPick={permission.pick} /></div>}
       settingsRight={
         <AgentModelControls
           key={machine?.id}

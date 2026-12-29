@@ -22,8 +22,8 @@ describe('Plan in an open chat', () => {
     const adapter = { listConversations: async () => [], getConversation: async () => null } as unknown as ChatAdapter
     render(createElement(ChatProvider, { adapter, currentUser: { username: 'alex' }, navigation: { toConversation: () => {}, toNewChat: () => {} } as never, config: { strings: { permissions: PIKO_PERMISSION_WORDS } } },
       createElement(PermissionPicker, { mode: 'read-only', ceiling: 'read-only', accepted: modesOffered(WIRE, STUDIO_MACHINE, LISTS), onPick: () => {} })))
-    fireEvent.click(screen.getByText('Read only'))
-    expect(screen.getByText(/allow at most Read only from here/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Reads only'))
+    expect(screen.getByText(/allow piko to read only from here/)).toBeInTheDocument()
     expect(screen.queryByText(/Type \/plan/)).toBeNull()
   })
 

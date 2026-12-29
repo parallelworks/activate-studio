@@ -1,10 +1,9 @@
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { needsActivate } from '../accounts'
 import { Button, Callout, ExternalLink, Popover } from '@parallelworks/ui'
-import { CodeIcon } from '@parallelworks/ui/icons'
+import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { ApprovalBlock, type ApprovalPart, type ApprovalQuestion, useChat } from '@parallelworks/ui/ai'
 import { type Engine, type EngineInfo, answersNow, readEngine, REPLY_RUNNING, switchEngine, useEngine } from '../chatEngine'
-import { useChatSessionHref } from '../code/chatSession'
 import { hasActivate, reloadAppConfig, useAppConfig } from '../config'
 import { sessionToolsSaid } from './studioTools'
 import { announceModel, liveModel, onModel } from '../pwcode/liveModel'
@@ -99,8 +98,8 @@ export function useSession(conversationId: string | null): SessionInfo {
  * Studio, or an outside harness switched on in Settings. Someone with
  * ACTIVATE sees pw code in it always, greyed out with the reason where it
  * cannot answer; someone without never does, and with no harness has one
- * answer and nothing to choose. The links to the conversation's session
- * sit in its menu, and Open in Code beside it, once pw code has answered.
+ * answer and nothing to choose. The ways to open the conversation's session
+ * elsewhere are in the header's menu (ChatHeader.tsx).
  */
 export function PWCodeEngine({ conversationId }: { conversationId: string | null }) {
   // What answers, from the one place the chat's parts learn it
@@ -216,17 +215,9 @@ export function PWCodeEngine({ conversationId }: { conversationId: string | null
   const offerRow = !pwcode && offered(offer) ? offer : null
   const shown = pwcode || harnesses.length > 0 || !!offerRow
   const current: Exclude<Engine, ''> = answersNow(engine)
-  const codeHref = useChatSessionHref()(conversationId, session)
   if (!shown || !info) return null
   return (
-    <>
-      {codeHref && current === 'pwcode' && (
-        <a className="scope-btn open-in-code" href={codeHref} title="Open this conversation's session in Code">
-          <CodeIcon width={13} height={13} aria-hidden /><span className="persona-label">Open in Code</span>
-        </a>
-      )}
-      <EngineMenu {...{ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running: isStreaming, reread: read, offer: offerRow }} />
-    </>
+    <EngineMenu {...{ info, current, pwcode, session, tools, open, setOpen, conversationId, running: isStreaming, reread: read, offer: offerRow }} />
   )
 }
 
@@ -241,8 +232,8 @@ function ModelNote({ session }: { session: SessionInfo }) {
 }
 
 /** The chat bar's engine button and its menu. */
-function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, setOpen, conversationId, running, reread, offer }: {
-  info: EngineInfo; current: Exclude<Engine, ''>; pwcode: boolean; session: SessionInfo; codeHref?: string; tools: ToolsState | null; open: boolean
+function EngineMenu({ info, current, pwcode, session, tools, open, setOpen, conversationId, running, reread, offer }: {
+  info: EngineInfo; current: Exclude<Engine, ''>; pwcode: boolean; session: SessionInfo; tools: ToolsState | null; open: boolean
   setOpen: (v: boolean) => void; conversationId: string | null; running: boolean; reread: () => void; offer: PikoOffer | null
 }) {
   // The canvas says what answers, so the composer's model picker, which
@@ -283,8 +274,8 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
   }
   const harnesses = info.harnesses ?? []
   const harness = harnesses.find(h => h.id === current)
-  const label = current === 'pwcode' ? (session.model ? `piko · ${shortModel(session.model)}` : 'piko')
-    : harness ? harness.name : 'Studio'
+  // Its model is named in the message box.
+  const label = current === 'pwcode' ? 'piko' : harness ? harness.name : 'Studio'
   const named = [...(pwcode || offer ? ['piko'] : []), ...harnesses.map(h => h.name), 'the Studio']
   const choices = `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`
   return (
@@ -295,9 +286,8 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
       align="end"
       className="scope-menu persona-menu engine-menu"
       trigger={
-        <button className={`scope-btn engine-btn ${current === 'studio' ? '' : 'active'}`} title={`What answers this conversation: ${choices}`}>
-          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M5 4.5 1.5 8 5 11.5M11 4.5 14.5 8 11 11.5M9.2 3 6.8 13"/></svg>
-          <span className="persona-label">{label}</span>
+        <button type="button" className="chat-head-chip engine-btn" title={`What answers this conversation: ${choices}`}>
+          {label}<ChevronDownIcon className="code-chip-caret" aria-hidden />
         </button>
       }
     >
@@ -332,16 +322,7 @@ function EngineMenu({ info, current, pwcode, session, codeHref, tools, open, set
         )
       })()}
       {!tools && !session.continued && info.toolsDown && <p className="engine-tools engine-tools-off">{info.toolsDown}</p>}
-      {codeHref && (
-        <p className="engine-web">
-          {session.continued && 'This chat continues a piko session. '}<a href={codeHref}>Open in Code</a>
-        </p>
-      )}
-      {session.url && !session.endpoint && (
-        <p className="engine-web">
-          <ExternalLink href={session.url}>Open this chat in piko on the web</ExternalLink>
-        </p>
-      )}
+      {session.continued && <p className="engine-web">This chat continues a piko session.</p>}
     </Popover>
   )
 }

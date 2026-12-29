@@ -624,12 +624,11 @@ describe('a new chat piko answers, with no model for piko', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull())
   })
 
-  it('starts at the effort its slider shows, named as the Studio\'s menu names it', async () => {
+  it('starts at the effort shown with its model', async () => {
     localStorage.setItem(`studio.code.${startEffortPreference.key}`, '"xhigh"')
     await show()
-    expect(await screen.findByRole('button', { name: 'Effort: Extra high' })).toBeInTheDocument()
-    expect(screen.queryByTestId('composer-effort')).toBeNull()
     await act(async () => pickModel(null, { model: 'm' }))
+    await waitFor(() => expect(screen.getByTestId('agents-model-chip')).toHaveTextContent(/, extra high$/))
     await opened()
     await start(1, 'hello')
     expect(streams.get(ID(1))!.body).toMatchObject({ pwcodeEffort: 'xhigh' })

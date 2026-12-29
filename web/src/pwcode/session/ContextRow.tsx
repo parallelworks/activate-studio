@@ -1,9 +1,8 @@
-import { Fragment, memo, useId, type ReactElement, type ReactNode } from 'react'
+import { Fragment, memo, useId, type ReactElement } from 'react'
 import {
   donePullRequestsToFold,
   foldPullRequests,
   isPullRequestState,
-  lastSegmentAt,
   type LabeledPullRequest,
   pathSegments,
   type PullRequestFoldGroup,
@@ -20,136 +19,82 @@ import {
   sessionDirectories,
   useRemoveSessionDirectory,
   usePwCodeTranslations,
-  workingDirectoryText,
 } from '@parallelworks/piko'
 import { IconButton, Popover, Tooltip } from '@parallelworks/ui'
 import { ExternalLinkIcon, FolderIcon, PullRequestIcon, RemoveIcon } from '@parallelworks/ui/icons'
-import { MachineIcon } from '../../code/parts'
+import { isStudioMachine } from '../../code/studioMachine'
+import { useAppConfig } from '../../config'
 import { type MachineRef, useMachineLook } from '../../machines'
+import { plural } from '../../plural'
 import { pwCode } from '../api'
 import { describeError as describeDefault } from '../describeError'
 import './ContextRow.css'
 
-export interface SessionContextRowProps {
+export interface SessionPlaceProps {
   machine: string
   sessionId: string
   /** The machine's name as the session shows it, such as `gpu-box`. */
   machineName: string
   /** The machine as it is read, for the resource it is. */
-  on?: MachineRef
+  on?: MachineRef & { studioHome?: boolean }
   workspace: string
   added: PwCodeAddedDirectory[] | null | undefined
   allowed: PwCodeAllowedDirectory[] | null | undefined
-  pullRequests: string[] | null | undefined
   /** Words a failed removal; the session view's own by default. */
   describeError?: (e: unknown) => string
-  /** Drawn at the row's end, such as the phone's tokens chip. */
-  extra?: ReactNode
 }
 
 // Pull requests shown before the rest fold into counts; done ones always fold.
 const SHOWN_PULL_REQUESTS = 3
-// Added directories shown before the rest fold into the last one's count.
-const SHOWN_DIRECTORIES = 2
 
-/** The session's machine and folder, the directories added to it and its pull
- *  requests, on one line over the composer. Memoized: the view draws again for
- *  each frame of a reply. */
-export const SessionContextRow = memo(function SessionContextRow({
-  machine,
-  sessionId,
-  machineName,
-  on,
-  workspace,
-  added,
-  allowed,
-  pullRequests,
-  describeError = describeDefault,
-  extra,
-}: SessionContextRowProps) {
-  const states = pwCode.useSessionPullRequestStates(machine, sessionId, pullRequests)
-  const context = sessionContextRow({ added, allowed, pullRequests, states })
-  const opens = (trigger: ReactElement) => (
-    <DirectoriesPopover
-      trigger={trigger}
-      machine={machine}
-      sessionId={sessionId}
-      workspace={workspace}
-      added={context.added}
-      allowed={context.allowed}
-      describeError={describeError}
-    />
-  )
+/** The computer the Studio runs on, as a person reads it: their own, or
+ *  the one a Studio people sign in to is on. */
+export const hereWords = (signIn: boolean | undefined): string => (signIn ? "the Studio's computer" : 'this computer')
+
+/** The session's folder and machine in words, "Wing study on this computer",
+ *  and how many folders were added to it. It opens the list of them. The
+ *  host and the full path are in its tooltip, and the path in its list.
+ *  Memoized: the view draws again for each frame of a reply. */
+export const SessionPlace = memo(function SessionPlace({
+  machine, sessionId, machineName, on, workspace, added, allowed, describeError = describeDefault,
+}: SessionPlaceProps) {
+  const { signIn } = useAppConfig()
+  const ref = { ...on, id: machine, name: machineName }
+  const look = useMachineLook(ref)
+  const context = sessionContextRow({ added, allowed, pullRequests: null, states: NO_STATES })
+  const folder = workspace.split('/').filter(Boolean).pop() ?? workspace
+  const more = context.added.length
+  const here = isStudioMachine(ref) || on?.kind === 'local'
   return (
-    <div className="pwcode-ctx" data-testid="pwcode-context-row">
-      <WorkspaceChip machine={{ ...on, id: machine, name: machineName }} workspace={workspace} opens={opens} />
-      {context.added.length > 0 && <AddedDirectoryChips dirs={context.added} opens={opens} />}
-      {context.pullRequests.length > 0 && <PullRequestPills ordered={context.pullRequests} stateOf={context.stateOf} />}
-      {extra}
-    </div>
+    <DirectoriesPopover
+      machine={machine} sessionId={sessionId} workspace={workspace} added={context.added} allowed={context.allowed} describeError={describeError}
+      trigger={
+        <button type="button" className="chat-line-item chat-line-place"
+          title={`${look.title || look.name}:${workspace}`} data-testid="pwcode-workspace">
+          <FolderIcon aria-hidden className="chat-line-icon" />
+          <span className="chat-line-text">{folder} on {here ? hereWords(signIn) : look.name}</span>
+          {more > 0 && <span className="chat-line-more" data-testid="pwcode-added-directory">+{plural(more, 'folder')}</span>}
+        </button>
+      }
+    />
   )
 })
 
-type Opens = (trigger: ReactElement) => ReactElement
+const NO_STATES: never[] = []
 
-/** The machine's icon and `name:folder`, as the Studio has always named the
- *  session's place; the host and the full path are in its tooltip, and the
- *  path in its popover. */
-function WorkspaceChip({ machine, workspace, opens }: { machine: MachineRef; workspace: string; opens: Opens }) {
-  const t = usePwCodeTranslations('agents')
-  const look = useMachineLook(machine)
-  const { label } = workingDirectoryText(look.name, workspace, t)
-  const folder = workspace.split('/').filter(Boolean).pop() ?? workspace
-  return opens(
-    <button type="button" className="pwcode-ctx-chip" aria-label={label} title={`${look.title || look.name}:${workspace}`} data-testid="pwcode-workspace">
-      <MachineIcon machine={look.icon} />
-      <span className="pwcode-ctx-text">{look.name}:{folder}</span>
-    </button>,
-  )
-}
-
-/** A path whose leading part ellipsizes first, keeping its last segment whole. */
-function PathText({ path }: { path: string }) {
-  const cut = lastSegmentAt(path)
+/** The session's pull requests, over the message box. */
+export const SessionPullRequests = memo(function SessionPullRequests({ machine, sessionId, pullRequests }: {
+  machine: string; sessionId: string; pullRequests: string[] | null | undefined
+}) {
+  const states = pwCode.useSessionPullRequestStates(machine, sessionId, pullRequests)
+  const context = sessionContextRow({ added: null, allowed: null, pullRequests, states })
+  if (!context.pullRequests.length) return null
   return (
-    <span className="pwcode-ctx-path">
-      {cut > 0 && <span className="pwcode-ctx-path-head">{path.slice(0, cut)}</span>}
-      <span className="pwcode-ctx-path-tail">{path.slice(cut)}</span>
-    </span>
+    <div className="pwcode-ctx" data-testid="pwcode-context-row">
+      <PullRequestPills ordered={context.pullRequests} stateOf={context.stateOf} />
+    </div>
   )
-}
-
-function AddedDirectoryChips({ dirs, opens }: { dirs: PwCodeAddedDirectory[]; opens: Opens }) {
-  const t = usePwCodeTranslations('agents')
-  const shown = dirs.slice(0, SHOWN_DIRECTORIES)
-  const folded = dirs.length - shown.length
-  return (
-    <>
-      {shown.map((dir, i) => {
-        const more = i === shown.length - 1 ? folded : 0
-        return (
-          <Fragment key={dir.path}>
-            {opens(
-              <button
-                type="button"
-                className="pwcode-ctx-chip"
-                title={dir.path}
-                data-testid="pwcode-added-directory"
-                aria-label={more > 0
-                  ? t('detail.addedDirectoryAndMore', { path: dir.path, count: more })
-                  : t('detail.addedDirectory', { path: dir.path })}
-              >
-                <FolderIcon aria-hidden className="pwcode-ctx-icon" />
-                <PathText path={dir.path} />
-                {more > 0 && <span className="pwcode-ctx-more">{t('detail.directoriesMore', { count: more })}</span>}
-              </button>,
-            )}
-          </Fragment>
-        )
-      })}
-    </>
-  )
-}
+})
 
 /** A full path that wraps after a separator rather than inside a folder name. */
 function WrappingPath({ path }: { path: string }) {

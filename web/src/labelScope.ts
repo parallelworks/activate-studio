@@ -31,12 +31,12 @@ export function getChatLibrary(): ChatLibraries { return chatLibrary }
  *  one of EFFORTS. Each conversation keeps its own, a new chat starts from
  *  the last one chosen, and both are kept in this browser. */
 export const EFFORTS = [
-  { value: '', label: 'Default', hint: "The model's own effort" },
-  { value: 'low', label: 'Low', hint: 'Quick answers, little reasoning' },
-  { value: 'medium', label: 'Medium', hint: 'Balanced' },
-  { value: 'high', label: 'High', hint: 'Reasons longer before answering' },
-  { value: 'xhigh', label: 'Extra high', hint: 'Reasons for most of what the model allows' },
-  { value: 'max', label: 'Max', hint: 'The most reasoning the model allows' },
+  { value: '', label: 'Default' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'Extra high' },
+  { value: 'max', label: 'Max' },
 ] as const
 /** The same names on pw code's effort slider, which has its own as they are
  *  sent ("xhigh"). */

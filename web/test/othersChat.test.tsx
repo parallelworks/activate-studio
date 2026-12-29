@@ -59,13 +59,19 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); clearChatRecords(); localSto
 
 vi.setConfig({ testTimeout: 30_000 })
 
+/** What the chat's menu, in the header, offers. */
+const chatMenu = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'More for this chat' }))
+  return (await screen.findAllByRole('menuitem')).map(i => i.querySelector('.truncate')?.textContent ?? i.textContent)
+}
+
 describe("another person's chat, where chats are shared", () => {
   it('is read and not added to, saved or switched', async () => {
     studio(false)
     await open()
     const box = screen.getByPlaceholderText('You can read this chat but not add to it')
     expect(box).toBeDisabled()
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect((await chatMenu()).find(i => i === 'Save chat')).toBeUndefined()
     expect(document.querySelector('.engine-btn')).toBeNull()
     expect(screen.getByTitle('Not your chat')).toBeInTheDocument()
   })
@@ -80,7 +86,7 @@ describe("another person's chat, where chats are shared", () => {
     studio(true)
     await open()
     expect(screen.queryByPlaceholderText('You can read this chat but not add to it')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
+    expect(await chatMenu()).toContain('Save chat')
     expect(document.querySelector('.engine-btn')).not.toBeNull()
   })
 
@@ -97,14 +103,14 @@ describe('a chat with no owner', () => {
     studio(false, false, null)
     await open()
     expect(screen.getByPlaceholderText('You can read this chat but not add to it')).toBeDisabled()
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect((await chatMenu()).find(i => i === 'Save chat')).toBeUndefined()
   })
 
   it('is an administrator’s to add to', async () => {
     studio(true, false, null)
     await open()
     expect(screen.queryByPlaceholderText('You can read this chat but not add to it')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
+    expect(await chatMenu()).toContain('Save chat')
   })
 
   it('is among one’s own chats, and deleted with them, only as the server says', async () => {

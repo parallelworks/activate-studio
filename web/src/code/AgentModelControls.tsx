@@ -1,6 +1,7 @@
 import { lastModelPreference, type PwCodeApi, type PwCodePanel, type PwCodePlatformModelList, useLastModelPreference, useModelPicker } from '@parallelworks/piko'
 import { Combobox } from '@parallelworks/ui'
-import { AllocationSelector, type BoundSetting, EffortPicker, useChat, useChatConfig } from '@parallelworks/ui/ai'
+import { AllocationSelector, type BoundSetting, useChat, useChatConfig } from '@parallelworks/ui/ai'
+import { DEFAULT_EFFORT, EFFORT_LEVELS } from '@parallelworks/ui/ai/headless'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { describeError } from '../pwcode/describeError'
 import { type EndpointModels, endpointGroups, endpointLabel, notServed, refreshEndpointModels } from '../pwcode/endpoints'
@@ -11,6 +12,7 @@ function withEndpoints<P extends { refresh: () => void }>(p: P): P {
   return { ...p, refresh: () => { p.refresh(); void refreshEndpointModels() } }
 }
 import { useSavedPreference } from './parts'
+import { effortGroup, effortOf, MODEL_SEARCH, modelAndEffort, openAtTop } from './effortGroup'
 
 /** The model last chosen for a new session, kept in this browser. */
 export function useLastAgentModel() {
@@ -51,9 +53,9 @@ export function platformSaid(entries: ReturnType<typeof useModelPicker>['entries
 }
 
 /**
- * The model, effort and allocation a session runs with, chosen as PW Code
- * on the web chooses them (its AgentModelControls, without the Claude
- * account chip): the platform's models from `platform`, else from the
+ * The model and effort a session runs with, in one control whose menu has
+ * both, and the allocation that pays for it, else chosen as PW Code on the
+ * web chooses them (its AgentModelControls, without the account chip): the platform's models from `platform`, else from the
  * surrounding ChatProvider's adapter (useChat), and Claude's models from the machine where it runs
  * Claude Code, through api. Used by the Code page's start and a pw code
  * chat's session composer.
@@ -74,7 +76,7 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   canStart: boolean
   model: BoundSetting
   modelNames?: Readonly<Record<string, string>> | undefined
-  /** Left out where the composer has its own effort control. */
+  /** Left out where there is none to choose. */
   effort?: BoundSetting | undefined
   allocation: BoundSetting
   /** The Claude account Claude's models are listed for. */
@@ -132,19 +134,26 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
   // is marked after its name, as the Studio marks a model it keeps that
   // does not answer; the chat keeps it until the person picks another.
   const gone = notServed(endpoints, model.value)
+  // The effort's rows come first, in view with the menu just opened.
+  const words = strings.effort as unknown as Record<string, string | undefined>
+  const levels = EFFORT_LEVELS.map(value => ({ value, label: words[value] ?? value }))
+  const level = effort ? effort.value || DEFAULT_EFFORT : ''
+  const withEffort = effort ? [effortGroup(levels, level, effort.disabled), ...items] : items
   return (
     <>
       <Combobox
-        items={items}
+        items={withEffort}
         value={model.value}
         disabled={model.disabled}
         open={panel === 'models'}
         onOpenChange={open => {
-          if (open) picker.opened()
+          if (open) { picker.opened(); if (effort) openAtTop() }
           onPanelChange(open)
         }}
         onValueChange={value => {
           const v = value ?? ''
+          const e = effortOf(v)
+          if (e !== null) { effort?.onChange(e); onPanelChange(false); return }
           if (onPick?.(v)) { onPanelChange(false); return }
           // An endpoint's model is the package's to know nothing of: it is
           // set as it is.
@@ -152,16 +161,15 @@ export function AgentModelControls({ api, platform, machine, machineName, sessio
           picker.pick(v)
         }}
         aria-label={strings.modelPicker.choose}
-        placeholder={strings.modelPicker.search}
+        placeholder={effort ? MODEL_SEARCH : strings.modelPicker.search}
         trigger={
           <button type="button" data-testid="agents-model-chip" className={gone ? 'code-setting-chip code-chip-gone' : 'code-setting-chip'} {...(gone ? { 'data-gone': 'true' } : {})}>
-            <span className="code-chip-label">{label}</span>
+            <span className="code-chip-label">{model.value ? modelAndEffort(label, level && (words[level] ?? level)) : label}</span>
             {gone && <span className="code-chip-mark">· {NOT_OFFERED}</span>}
             <ChevronDownIcon className="code-chip-caret" aria-hidden />
           </button>
         }
       />
-      {effort && <EffortPicker effort={effort.value} onPick={effort.onChange} disabled={effort.disabled} className="code-setting-chip code-effort-chip" />}
       {picker.allocation && <AllocationSelector model={model.value} allocation={picker.allocation} />}
     </>
   )

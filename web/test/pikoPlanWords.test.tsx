@@ -15,7 +15,7 @@ describe('the permission picker in a piko chat', () => {
         <PermissionPicker mode="auto" ceiling="auto" accepted={['read-only', 'accept-edits', 'auto']} onPick={() => {}} />
       </ChatProvider>,
     )
-    fireEvent.click(await screen.findByText('Auto'))
+    fireEvent.click(await screen.findByText('Rarely asks'))
     expect(await screen.findByText('Type /plan in the message box to plan.')).toBeInTheDocument()
     expect(screen.queryByText(/does not accept plan mode/)).toBeNull()
   })

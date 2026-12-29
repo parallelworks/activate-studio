@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Popover, PopoverClose, Radio, RadioGroup } from '@parallelworks/ui'
+import { Button, PopoverClose, Radio, RadioGroup } from '@parallelworks/ui'
 import { useAppConfig } from '../config'
 import { libraryLabel } from '../libraryLabel'
 
@@ -71,11 +71,10 @@ export function againNote(d: ChatDest): string {
  * saves a copy of the open one as Markdown in chat-sessions/ of a library
  * the person chooses: their own library by default, the shared main
  * library (which everyone who uses the Studio can read), or another they
- * may write in. The popover says where, and who can read it there, before
- * anything is written.
+ * may write in. The panel says where, and who can read it there, before
+ * anything is written. The chat's menu opens it.
  */
-export function SaveChatButton({ conversationId }: { conversationId: string }) {
-  const [open, setOpen] = useState(false)
+export function SaveChat({ conversationId }: { conversationId: string }) {
   const nameOf = useDestName()
   const [where, setWhere] = useState<ChatSave | null>(null)
   const [choice, setChoice] = useState('')
@@ -84,14 +83,13 @@ export function SaveChatButton({ conversationId }: { conversationId: string }) {
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    if (!open) return
     let live = true
     setWhere(null); setSaved(null); setError('')
     call(conversationId, 'GET')
       .then(d => { if (live) { setWhere(d); setChoice(d.library) } })
       .catch(e => { if (live) setError(`Cannot save this chat: ${sentence((e as Error).message)}`) })
     return () => { live = false }
-  }, [open, conversationId])
+  }, [conversationId])
 
   const choices = where ? (where.choices?.length ? where.choices : [where]) : []
   const dest = choices.find(d => d.library === choice) ?? choices[0] ?? null
@@ -109,20 +107,7 @@ export function SaveChatButton({ conversationId }: { conversationId: string }) {
   }
 
   return (
-    <Popover
-      open={open}
-      onOpenChange={setOpen}
-      title="Save this chat to a library"
-      align="end"
-      initialFocus="popup"
-      className="scope-menu save-chat-menu"
-      trigger={
-        <button className="scope-btn" title="Save a copy of this chat to a library">
-          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M2.5 2.5h8.5l2.5 2.5v8.5h-11z"/><path d="M5 2.5v3.5h5V2.5M5 13.5V9.5h6v4"/></svg>
-          <span className="persona-label">Save</span>
-        </button>
-      }
-    >
+    <>
       <div className="save-chat-body" aria-live="polite">
         {saved ? (
           <p>Saved to {nameOf(saved)} as <code>{saved.path}</code>. {readersNote(saved)}</p>
@@ -153,6 +138,6 @@ export function SaveChatButton({ conversationId }: { conversationId: string }) {
           : <Button size="sm" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</Button>}
         <PopoverClose render={<Button variant="secondary" size="sm" />}>{saved ? 'Done' : 'Cancel'}</PopoverClose>
       </div>
-    </Popover>
+    </>
   )
 }

@@ -13,9 +13,3 @@
 .pwcode-tokens-part td { color: var(--pw-muted); }
 .pwcode-tokens-popover { width: min(20rem, calc(100vw - 32px)); }
 .pwcode-tokens-popover .pwcode-tokens { padding: 0; }
-
-/* The status panel has the counts wherever there is one; a phone has none. */
-.pwcode-tokens-chip { display: none; }
-@media (max-width: 760px) {
-  .pwcode-tokens-chip { display: inline-flex; font-variant-numeric: tabular-nums; }
-}

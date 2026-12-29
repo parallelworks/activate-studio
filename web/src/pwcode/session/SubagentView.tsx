@@ -22,6 +22,7 @@ import { type StatusActivity, SubagentBar } from './AgentSwitcher'
 import { ComposerImages } from './ComposerImages'
 import { type KeptImages, useComposerImages } from './useComposerImages'
 import { useTakeHandedBack } from './useTakeHandedBack'
+import { withoutTurnEnds } from '../turnEnd'
 import { useSendNowProps } from './sendNow'
 import './SubagentView.css'
 
@@ -96,6 +97,7 @@ export function SubagentView({
     onSent,
   })
   const { transcript, messages, composer, activity, historyId } = view
+  const shownMessages = useMemo(() => withoutTurnEnds(messages), [messages])
   const sendNow = useSendNowProps(view.sendNow, machine)
   const history = useMemo(
     () => promptHistory(username, { id: historyId, messages: transcript?.messages }),
@@ -109,7 +111,7 @@ export function SubagentView({
       ref={sessionView}
       sessionKey={view.draftKey}
       foldEveryRun
-      messages={messages}
+      messages={shownMessages}
       streamingMessage={view.streaming}
       queuedMessages={view.queued}
       canRemoveQueued={view.canRemoveQueued}

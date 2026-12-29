@@ -40,12 +40,11 @@ const reconfigure = () => act(async () => { reloadAppConfig(); await new Promise
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('What answers a conversation', () => {
-  it('shows piko as the default where it is offered, links the session, and keeps a change for the chat', async () => {
+  it('shows piko as the default where it is offered, and keeps a change for the chat', async () => {
     const calls = serve({ setting: 'auto', default: 'pwcode', pwcode: true, reason: null }, { pwcode: { url: 'https://platform.example/code?session=s1', session: 's1' } })
     render(<PWCodeEngine conversationId="c1" />)
     const button = await screen.findByRole('button', { name: /piko/ })
     fireEvent.click(button)
-    expect(await screen.findByRole('link', { name: /Open this chat in piko on the web/ })).toHaveAttribute('href', 'https://platform.example/code?session=s1')
     expect(await screen.findByText(/has the Studio's tools: 31 of them, the index included/)).toBeInTheDocument()
     expect(screen.getByText('default')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /^Studio/ }))
@@ -95,39 +94,18 @@ describe('What answers a conversation', () => {
     await waitFor(() => expect(calls).toContain('POST /api/chat/pwcode/c1/new-session'))
   })
 
-  it('links a chat that continues a session back to it on the Code page', async () => {
+  it('says that a chat continues a session', async () => {
     serve({ setting: 'auto', default: 'studio', current: 'pwcode', pwcode: true, reason: null },
       { pwcode: { url: 'https://platform.example/code/m1/s1', session: 's1', continued: true, machine: 'm1' } },
       { session: 's1', status: 'idle', tools: null, continued: true })
     render(<PWCodeEngine conversationId="c1" />)
-    // In the bar, and in the menu, where a phone has it.
-    const bar = await screen.findByRole('link', { name: 'Open in Code' })
-    expect(bar).toHaveAttribute('href', '#view=code?machine=m1&session=s1')
-    fireEvent.click(screen.getByRole('button', { name: /piko/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /piko/ }))
     const menu = await screen.findByRole('dialog')
-    expect(within(menu).getByRole('link', { name: 'Open in Code' })).toHaveAttribute('href', '#view=code?machine=m1&session=s1')
     expect(menu).toHaveTextContent('This chat continues a piko session.')
     expect(await screen.findByText(/began outside the Studio, so it works with its own tools/)).toBeInTheDocument()
     // Going to the session leaves no menu over the page.
     act(() => { window.dispatchEvent(new HashChangeEvent('hashchange')) })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  })
-
-  it('opens no session in Code while the Studio answers, or where the person has no Code page', async () => {
-    const linked = { pwcode: { session: 's1', continued: true, machine: 'm1' } }
-    serve({ setting: 'auto', default: 'pwcode', current: 'studio', pwcode: true, reason: null }, linked)
-    const { unmount } = render(<PWCodeEngine conversationId="c1" />)
-    expect(await screen.findByRole('button', { name: /Studio/ })).toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: 'Open in Code' })).toBeNull()
-    unmount()
-    config = { platform: true, sections: ['chat', 'library'] }
-    forgetEngines()
-    serve({ setting: 'auto', default: 'pwcode', current: 'pwcode', pwcode: true, reason: null }, linked)
-    render(<PWCodeEngine conversationId="c1" />)
-    await reconfigure()
-    fireEvent.click(await screen.findByRole('button', { name: /piko/ }))
-    await screen.findByRole('dialog')
-    expect(screen.queryByRole('link', { name: 'Open in Code' })).toBeNull()
   })
 
   it('says why piko is not offered to a person with ACTIVATE when the Studio is set to it', async () => {
@@ -297,14 +275,14 @@ describe('When piko cannot reach the Studio tools', () => {
 })
 
 describe("The model piko answers with", () => {
-  it('is named on the button and in the menu, and the composer is told piko answers', async () => {
+  it('is named in the menu, and the composer is told piko answers', async () => {
     expect(shortModel('acct:codex/gpt-6.2-sol')).toBe('gpt-6.2-sol')
     expect(shortModel('claude-code/haiku')).toBe('haiku')
     const note = 'Runs on gpt-b because sonnet-x is not enabled for you. Choose another under Settings, External access, piko model.'
     serve({ setting: 'auto', default: 'pwcode', pwcode: true, reason: null }, { pwcode: { session: 's1', model: 'acct:codex/gpt-b', modelFrom: 'acct:anthropic/sonnet-x', modelNote: note } })
     const canvas = document.createElement('div'); canvas.className = 'chat-canvas'; document.body.appendChild(canvas)
     render(<PWCodeEngine conversationId="c1" />)
-    fireEvent.click(await screen.findByRole('button', { name: 'piko · gpt-b' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'piko' }))
     // Short names in the text, the full ids on hover, and the setting a link.
     const link = await screen.findByRole('link', { name: 'Settings, External access' })
     expect(link).toHaveAttribute('href', '#view=settings:rag')
@@ -315,22 +293,6 @@ describe("The model piko answers with", () => {
     act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: 'c1', session: 's2', model: 'acct:codex/gpt-b', modelNote: '' } })) })
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Settings, External access' })).toBeNull())
     canvas.remove()
-  })
-  it('follows the model the session runs on now, picked after the chat was linked', async () => {
-    serve({ setting: 'auto', default: 'pwcode', pwcode: true, reason: null }, { pwcode: { session: 's1', model: 'claude-code/haiku' } })
-    // The session view said its model before the button mounted.
-    announceModel('c7', 'claude-code/haiku')
-    const { unmount } = render(<PWCodeEngine conversationId="c7" />)
-    expect(await screen.findByRole('button', { name: 'piko · haiku' })).toBeInTheDocument()
-    act(() => announceModel('c7', 'claude-code/sonnet'))
-    expect(await screen.findByRole('button', { name: 'piko · sonnet' })).toBeInTheDocument()
-    // Another chat's session changing model leaves this one's name alone.
-    act(() => announceModel('c8', 'claude-code/opus'))
-    expect(screen.getByRole('button', { name: 'piko · sonnet' })).toBeInTheDocument()
-    unmount()
-    // Opened again, it names the model last said, not the one linked.
-    render(<PWCodeEngine conversationId="c7" />)
-    expect(await screen.findByRole('button', { name: 'piko · sonnet' })).toBeInTheDocument()
   })
   it('says once in the chat when the Studio moved the session to another model', async () => {
     render(<PWCodeModelNotice conversationId="c1" />)

@@ -73,14 +73,13 @@ const studioChat = (id: string) => {
 }
 
 describe("the status panel's Model card", () => {
-  it("shows a piko chat's session model, as the chat bar does, and follows it as it changes", async () => {
+  it("shows a piko chat's session model, as the message box does, and follows it as it changes", async () => {
     pwChat('a1')
     render(<Page id="a1" />)
     await waitFor(() => expect(row()).toHaveTextContent('haiku'))
     expect(row()).toHaveTextContent('piko')
     expect(row()).not.toHaveTextContent('selected')
     expect(row()).toHaveAttribute('title', 'org:up/haiku')
-    expect(screen.getByRole('button', { name: 'piko · haiku' })).toBeInTheDocument()
     expect(card()).not.toHaveTextContent('Studio model')
     // Picked in the session's composer, on the Code page or with /model.
     act(() => announceModel('a1', 'org:up/sonnet'))
@@ -98,7 +97,6 @@ describe("the status panel's Model card", () => {
     act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: 'a2', session: 's-a2', model: 'org:up/gpt', modelFrom: 'org:up/haiku', modelNote: 'Moved to gpt.', modelMoved: true } })) })
     await waitFor(() => expect(row()).toHaveTextContent('gpt'))
     expect(row()).toHaveAttribute('title', 'org:up/gpt\nMoved to gpt.')
-    expect(screen.getByRole('button', { name: 'piko · gpt' })).toBeInTheDocument()
   })
 
   it("keeps the session's live model over the one a later reply's stream names from the link", async () => {

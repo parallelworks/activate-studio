@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import createClient from 'openapi-fetch'
 import { createPwCodeApi, type PwCodePaths, useStartLocation } from '@parallelworks/piko'
@@ -10,7 +10,9 @@ import { DirectoryPicker } from '../code/DirectoryPicker'
 import { asksTools, ToolsChoice, ToolsMarkButton, useMachineTools } from '../code/machineTools'
 import type { PageSession } from '../code/api'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
-import { useAnsweredByPWCode } from './NewChatModel'
+import { useAppConfig } from '../config'
+import { NewChatMode, useAnsweredByPWCode } from './NewChatModel'
+import { hereWords } from './session/ContextRow'
 import { HELD_SAY, useModelHeld } from './ownModel'
 import { clearModelPick, pickedModel } from './newChatPick'
 import { hasStart, lastStart, type MachineFacts, modeOf, type NewChatStart, onStart, rememberStart, setDeployedMode, setMachineLimits, setStart, startOf, STUDIO_MACHINE } from './newChatStart'
@@ -294,16 +296,24 @@ function withRemote(entries: MenuEntry[], extra: MenuEntry[]): MenuEntry[] {
 const factsOf = ({ id, name, claudeCodeAllowed, claudeInstalled }: MachineFacts & { id: string }) => ({ id, name, claudeCodeAllowed, claudeInstalled })
 
 /**
- * Where a new pw code chat starts, over its composer until its first
- * message: the machine and the folder, with the Code page's own controls.
+ * Where a new pw code chat starts, on the line under its composer until its
+ * first message: the folder and the machine, with the Code page's own
+ * controls, then what piko may do there without asking (NewChatMode). What
+ * keeps it from starting, such as a sign-in, is said over the composer.
  * They start at the machine chosen last, where it still takes sessions, else
  * at what the Studio does by default, and the first message carries a choice
- * (newChatStart.ts). The permission mode is picked beside
- * the effort (NewChatModel.tsx), held to what the machine here takes, whose
+ * (newChatStart.ts). The mode is held to what the machine here takes, whose
  * limits this keeps from the listing. From then on the session's own
  * composer names them.
  */
-export function NewChatTarget({ conversationId, persona }: { conversationId: string | null; persona: string | null }) {
+export function NewChatTarget({ conversationId, persona, over }: {
+  conversationId: string | null
+  persona: string | null
+  /** The place over the composer for what it says; without one, it is said
+   *  with the controls. */
+  over?: HTMLElement
+}) {
+  const { signIn } = useAppConfig()
   const t = useTranslations('agents')
   const { isStreaming, models } = useChat()
   const read = useStartListing(persona)
@@ -434,25 +444,28 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
     if (!start.library && lastStart()?.machine?.id === machine.id) rememberStart({ machine: facts, folder })
   }, [other, machine, start.machine, start.library, folder, asks, ticked, conversationId])
 
+  const said = (notes: ReactNode) => (over ? createPortal(<div className="pwcode-start">{notes}</div>, over) : notes)
   if (!listing) {
     // Until the Studio says where a chat may start, the chip says it is
-    // looking, so the row does not appear out of nothing.
+    // looking, so the line does not appear out of nothing.
     return (
-      <fieldset className="pwcode-start" data-testid="pwcode-start" aria-label="Where this chat starts" aria-busy="true">
-        {signInNote}
+      <fieldset className="chat-line pwcode-start" data-testid="pwcode-start" aria-label="Where this chat starts" aria-busy="true">
+        {signInNote && said(signInNote)}
         <MachineChip finding machine={undefined} items={[]} t={t} />
       </fieldset>
     )
   }
   if (!listing.available) {
-    // piko not answering yet: said where the row was, and the first message
-    // waits in the box (useSendWhenAnswering).
+    // piko not answering yet: said over the box, and the first message
+    // waits in it (useSendWhenAnswering).
     if (!listing.stalled) return null
     return (
-      <fieldset className="pwcode-start" data-testid="pwcode-start" aria-label="Where this chat starts">
-        <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-stalled">
-          {STALLED_SAY}{studioCan && <> {STUDIO_GOES_ON}</>}
-        </p>
+      <fieldset className="chat-line pwcode-start" data-testid="pwcode-start" aria-label="Where this chat starts">
+        {said(
+          <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-stalled">
+            {STALLED_SAY}{studioCan && <> {STUDIO_GOES_ON}</>}
+          </p>,
+        )}
       </fieldset>
     )
   }
@@ -460,33 +473,41 @@ export function NewChatTarget({ conversationId, persona }: { conversationId: str
   // The machine that holds the Library's folder is not there to start on:
   // the chat says so, and takes the place of neither by itself.
   const lost = !waiting && !!start.library && (start.machine ? machine?.id !== start.machine.id : other)
+  const placed = !!machine && !lost && !waiting
   const pickFolder = (path: string) => {
     if (other) setStart(conversationId, { ...start, library: undefined, folder: path })
     else setStart(conversationId, path === listing.folder ? {} : { folder: path })
   }
+  const notes = [
+    other && persona && (
+      <p key="persona" className="pwcode-start-note warn" role="status" data-testid="pwcode-start-persona">
+        The {persona} persona works only on this Studio's own piko machine: a session on {machine.name} has no way to take it from the Studio. Choose Default under Persona, or the Studio's machine.
+      </p>
+    ),
+    lost && (
+      <p key="lost" className="pwcode-start-note warn" role="status" data-testid="pwcode-start-lost">
+        {start.folder} is on {start.library?.machineName ? <MachineLabel machine={{ id: start.machine?.id, name: start.library.machineName }} /> : 'another machine'}, which takes no new sessions now. Start this chat again from the Library once it does, or choose another machine here.
+      </p>
+    ),
+    !lost && !waiting && signInNote && <Fragment key="signin">{signInNote}</Fragment>,
+    !lost && !waiting && !other && machine?.notAnswering && (
+      <p key="quiet" className="pwcode-start-note warn" role="status" data-testid="pwcode-start-quiet">{quietSay(machine)}</p>
+    ),
+    waits && conversationId && !unsigned && !asking && (
+      <p key="held" className="pwcode-start-note" role="status">{HELD_SAY}</p>
+    ),
+    asks && toolsThere?.tools && <ToolsChoice key="tools" tools={toolsThere.tools} checked={ticked} disabled={isStreaming} onChange={on => setStart(conversationId, { ...start, tools: on })} />,
+  ].filter(Boolean)
   return (
-    <fieldset className="pwcode-start" data-testid="pwcode-start" disabled={isStreaming} aria-label="Where this chat starts">
-      {other && persona && (
-        <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-persona">
-          The {persona} persona works only on this Studio's own piko machine: a session on {machine.name} has no way to take it from the Studio. Choose Default under Persona, or the Studio's machine.
-        </p>
-      )}
-      {lost && (
-        <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-lost">
-          {start.folder} is on {start.library?.machineName ? <MachineLabel machine={{ id: start.machine?.id, name: start.library.machineName }} /> : 'another machine'}, which takes no new sessions now. Start this chat again from the Library once it does, or choose another machine here.
-        </p>
-      )}
-      {!lost && !waiting && signInNote}
-      {!lost && !waiting && !other && machine?.notAnswering && (
-        <p className="pwcode-start-note warn" role="status" data-testid="pwcode-start-quiet">{quietSay(machine)}</p>
-      )}
-      {waits && conversationId && !unsigned && !asking && (
-        <p className="pwcode-start-note" role="status">{HELD_SAY}</p>
-      )}
-      <MachineChip finding={waiting} machine={lost || waiting ? undefined : machine} items={withRemote(machineMenuEntries(location, t, tools), remoteEntries(read))} t={t} />
-      {machine && !lost && !waiting && <ToolsMarkButton machine={machine} control={tools} mode={mode} />}
-      {machine && !lost && !waiting && <DirectoryPicker key={machine.id} api={startApi} machine={machine} directory={folder} recents={at.directories} shortcuts={shortcuts} onPick={pickFolder} />}
-      {asks && toolsThere?.tools && <ToolsChoice tools={toolsThere.tools} checked={ticked} disabled={isStreaming} onChange={on => setStart(conversationId, { ...start, tools: on })} />}
+    <fieldset className="chat-line pwcode-start" data-testid="pwcode-start" disabled={isStreaming} aria-label="Where this chat starts">
+      {notes.length > 0 && said(notes)}
+      <span className="chat-line-where">
+        {placed && <DirectoryPicker key={machine.id} api={startApi} machine={machine} directory={folder} recents={at.directories} shortcuts={shortcuts} onPick={pickFolder} />}
+        {placed && <span className="chat-line-on">on</span>}
+        <MachineChip finding={waiting} machine={lost || waiting ? undefined : machine} items={withRemote(machineMenuEntries(location, t, tools), remoteEntries(read))} t={t} here={hereWords(signIn)} />
+        {placed && <ToolsMarkButton machine={machine} control={tools} mode={mode} />}
+      </span>
+      <NewChatMode conversationId={conversationId} machine={chosenId} machineName={machine?.name} />
       {tools.dialog}
     </fieldset>
   )
@@ -608,12 +629,12 @@ function useSendWhenAnswering(on: boolean, stalled: boolean, askNow: () => Promi
   }, [on, askNow, heard])
 }
 
-/** The place over the open chat's composer, as a portal's host: the package
- *  has no slot there. In the empty state it is the row the package keeps. */
-function useOverComposer(canvas: RefObject<HTMLElement | null>, on: boolean): HTMLElement {
+/** The place over the open chat's composer, or the line under it, as a
+ *  portal's host: the package has no slot for either. */
+export function useByComposer(canvas: RefObject<HTMLElement | null>, on: boolean, where: 'over' | 'under'): HTMLElement {
   const [host] = useState(() => {
     const el = document.createElement('div')
-    el.className = 'pwcode-start-host'
+    el.className = where === 'over' ? 'pwcode-start-host' : 'chat-line-host'
     return el
   })
   useEffect(() => {
@@ -621,20 +642,24 @@ function useOverComposer(canvas: RefObject<HTMLElement | null>, on: boolean): HT
     if (!on || !root) { host.remove(); return }
     const place = () => {
       const box = [...root.querySelectorAll('.chat-composer')].find(e => !e.closest('.pwcode-session'))?.parentElement
-      const row = box?.parentElement
-      if (!row || !box) { host.remove(); return }
-      const kept = row.querySelector(':scope > .min-h-7')
-      if (kept) { if (host.parentElement !== kept) kept.append(host) } else if (host.nextElementSibling !== box) row.insertBefore(host, box)
+      if (!box?.parentElement) { host.remove(); return }
+      // On its side of the box, wherever among what else is there: another
+      // part's host may be next to it, and two that each insisted on the
+      // place beside the box would move each other without end.
+      const side = where === 'over' ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING
+      if (host.parentElement === box.parentElement && host.compareDocumentPosition(box) & side) return
+      if (where === 'over') box.before(host)
+      else box.after(host)
     }
     place()
     const mo = new MutationObserver(place)
     mo.observe(root, { childList: true, subtree: true })
     return () => { mo.disconnect(); host.remove() }
-  }, [canvas, on, host])
+  }, [canvas, on, host, where])
   return host
 }
 
-/** The row, where it belongs: a pw code chat with no session yet. */
+/** The line, where it belongs: a pw code chat with no session yet. */
 export function NewChatTargetSlot({ conversationId, hasSession, persona, canvas }: {
   conversationId: string | null
   hasSession: boolean
@@ -642,6 +667,7 @@ export function NewChatTargetSlot({ conversationId, hasSession, persona, canvas 
   canvas: RefObject<HTMLElement | null>
 }) {
   const on = useAnsweredByPWCode() && !hasSession
-  const host = useOverComposer(canvas, on)
-  return on ? createPortal(<PwCodeWords><NewChatTarget key={conversationId ?? ''} conversationId={conversationId} persona={persona} /></PwCodeWords>, host) : null
+  const over = useByComposer(canvas, on, 'over')
+  const under = useByComposer(canvas, on, 'under')
+  return on ? createPortal(<PwCodeWords><NewChatTarget key={conversationId ?? ''} conversationId={conversationId} persona={persona} over={over} /></PwCodeWords>, under) : null
 }

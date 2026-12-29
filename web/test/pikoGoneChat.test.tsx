@@ -50,7 +50,7 @@ describe("a new chat's first message refused as piko is gone", () => {
     studio([], `event: engine_fallback\ndata: ${JSON.stringify({ conversationId: 'c5', note, install: true })}\n\nevent: content\ndata: {"content":"Hello"}\n\nevent: done\ndata: {"finishReason":"stop"}\n\n`)
     await createStudioAdapter().streamCompletion({ model: 'm', messages: [{ role: 'user', content: 'alpha one' }], conversationId: 'c5' } as never, { onContent: () => {} } as never).catch(() => {})
     render(<PikoMissingNotice conversationId="c5" />)
-    expect(await screen.findByTestId('piko-missing-notice')).toHaveTextContent('Once it is installed, piko is in the menu at the top right.')
+    expect(await screen.findByTestId('piko-missing-notice')).toHaveTextContent('Once it is installed, piko is in the menu at the top of the chat.')
   })
 
   it('another refusal read back offers no Install', async () => {
