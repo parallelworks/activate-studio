@@ -31,7 +31,9 @@ import { NextUp } from '../components/NextUp'
 import { VoiceBar, VoiceButton } from '../components/VoiceMode'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { endVoiceMode } from '../voice/mode'
-import { rememberHash } from '../lastLocation'
+import { rememberHash, restoredPlace } from '../lastLocation'
+import { keepOpenChat, keptChat } from '../chat/keptChat'
+import { pagePerson } from '../keptByPerson'
 import {
   ChatProvider, ChatThread, ChatEmptyState, AttachmentManager, useChat, type ChatLinkProps,
 } from '@parallelworks/ui/ai'
@@ -39,7 +41,7 @@ import { StudioChatLayout } from '../components/ChatList'
 import { ChatsManager } from '../components/ChatsManager'
 import { ManageChatsRailItem, SelectChatsIcon } from '../components/ManageChatsRailItem'
 import { createStudioAdapter, getChatListFilter, KEPT_IN_EVENT, type KeptIn, setChatListFilter, setViewerUsername } from '../adapter'
-import { KEPT_MORE_EVENT } from '../chatGone'
+import { CHAT_GONE, KEPT_MORE_EVENT } from '../chatGone'
 import { carryTypedOnMove } from '../chat/carryKept'
 import { boxHasFocus, followBoxFocus } from '../chat/focusAfterMove'
 import { ChatImageViewer } from '../chatAttachments'
@@ -378,15 +380,32 @@ const SIGN_IN_ELSEWHERE = 'Open this Studio from ACTIVATE to sign in.'
 export function ChatView({ active = true, onShow }: { active?: boolean; onShow?: () => void } = {}) {
   useState(unmarkKeptModel)
   // The open conversation lives in the URL, so a refresh (or a shared link)
-  // returns to the same session instead of an empty chat.
-  const [chosenId, setActiveIdState] = useState<string | null>(() => {
+  // returns to the same session instead of an empty chat. Where the address
+  // names none (another page's, or the app's window started again), the
+  // chat kept for the tab or the window (chat/keptChat.ts). One put back
+  // from what was kept, not from an address someone gave, has the person it
+  // was kept for: it is read before it shows, and where it is gone, or not
+  // this person's, New chat shows, with nothing said.
+  const [first] = useState<{ id: string | null; by?: string; kept?: boolean }>(() => {
     const m = location.hash.match(/^#chat=([0-9a-f-]{8,})$/i)
-    return m ? m[1] : null
+    if (m) {
+      const put = restoredPlace()
+      if (put?.hash === location.hash) return { id: m[1], by: put.by }
+      // The tab's own chat, as a reload finds it in the address.
+      const k = keptChat()
+      return k?.chat === m[1] ? { id: m[1], by: k.by } : { id: m[1] }
+    }
+    const k = keptChat()
+    return k ? { id: k.chat, by: k.by, kept: true } : { id: null }
   })
+  const [chosenId, setActiveIdState] = useState<string | null>(first.id)
+  const [checking, setChecking] = useState<string | null>(first.by !== undefined ? first.id : null)
   // A visitor who has not signed in opens no chat: a link to one keeps its
   // address, for after the sign-in, and the page asks them to sign in.
-  const visitor = !!useAppConfig().signedOut
+  const appCfg = useAppConfig()
+  const visitor = !!appCfg.signedOut
   const activeId = visitor ? null : chosenId
+  useEffect(() => { if (!visitor) keepOpenChat(chosenId) }, [chosenId, visitor])
   const setActiveId = useCallback((id: string | null) => {
     setActiveIdState(id)
     const next = id ? `#chat=${id}` : ''
@@ -397,6 +416,38 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
     // hash, so the open conversation is remembered separately.
     rememberHash(next)
   }, [])
+  // The kept chat shows in the address, as one picked does, where the page
+  // opened on the chat (a bare address).
+  useEffect(() => {
+    if (!first.kept || !first.id || (location.hash && location.hash !== '#')) return
+    history.replaceState(null, '', `${location.pathname}${location.search}#chat=${first.id}`)
+    rememberHash(`#chat=${first.id}`)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const id = checking
+    if (!id || !appCfg.loaded || visitor) return
+    // New chat in its place, in the address only where it was this chat's.
+    const drop = () => {
+      setChecking(null)
+      setActiveIdState(cur => (cur === id ? null : cur))
+      if (location.hash === `#chat=${id}`) {
+        history.replaceState(null, '', `${location.pathname}${location.search}`)
+        rememberHash('')
+      }
+    }
+    const person = pagePerson()
+    if (first.by && person !== undefined && person !== first.by) { drop(); return }
+    let on = true
+    // Shown as it is, where the Studio is slow to say.
+    const late = setTimeout(() => { if (on) setChecking(null) }, 5000)
+    // The open takes this read, so the chat is asked for once.
+    prefetchChat(id).then(() => { if (on) setChecking(null) }, (e: unknown) => {
+      if (!on) return
+      if (e instanceof Error && e.message === CHAT_GONE) drop()
+      else setChecking(null)
+    })
+    return () => { on = false; clearTimeout(late) }
+  }, [checking, appCfg.loaded, visitor]) // eslint-disable-line react-hooks/exhaustive-deps
   // The one-column layout opens chats from every page: the chat page comes
   // to the front with them.
   const oneColumn = useOneColumn()
@@ -762,7 +813,8 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
   const canvasRef = useRef<HTMLDivElement>(null)
   // The empty state freezes its greeting and starter prompts at mount, so
   // wait for the deployment config before mounting the chat tree.
-  if (!cfg.loaded) return <div className="chat-wrap"><div className="chat-canvas card" /></div>
+  // Nor while the chat put back is read: not New chat before it.
+  if (!cfg.loaded || (checking && !visitor)) return <div className="chat-wrap"><div className="chat-canvas card" /></div>
 
   setViewerUsername(cfg.user?.username ?? '')
   const signInFirst = !!cfg.signInFirst && noCredential !== false

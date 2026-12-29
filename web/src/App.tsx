@@ -4,6 +4,7 @@ import { TerminalIcon } from '@parallelworks/ui/icons'
 import { REVEAL_FOLDER, buildOpenHash, parseOpenHash } from './nav'
 import { currentLibrary, linkTarget, setLibrary, settleLibraries } from './api'
 import { rememberHash } from './lastLocation'
+import { openChatHash } from './chat/keptChat'
 import { dropItem, itemInAddress, openItem, replacedText } from './itemLinks'
 import { PartBoundary, PartTroubleStrip } from './components/PartBoundary'
 import { LinkNotice, LinkToCopy, type LinkState } from './components/LinkNotice'
@@ -635,7 +636,7 @@ export default function App() {
     if (!navReady.current) { navReady.current = true; return }
     const hash = display && view === 'library'
       ? buildOpenHash(display)
-      : view !== 'chat' ? `#view=${view}` : ''
+      : view !== 'chat' ? `#view=${view}` : openChatHash()
     if ((location.hash || '') === hash) return
     // Views may own a :section suffix or ?fields on their hash; leave them theirs.
     if (hash && (location.hash.startsWith(`${hash}:`) || location.hash.startsWith(`${hash}?`))) return
