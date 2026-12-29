@@ -363,7 +363,7 @@
  ],
  "advice": [
   "There is no ssh client on the machine the Studio runs on.",
-  "me@box did not accept a key and asked for a password or another prompt, which the Studio cannot answer. Set up key access (for example ssh-copy-id me@box), load the key into your ssh agent or name it in ~/.ssh/config, then test again.",
+  "me@box did not accept a key and asked for a password or another prompt, which the Studio cannot answer. Set up key access (for example ssh-copy-id me@box), load the key into your ssh agent or name it in ~/.ssh/config, or get a new Kerberos ticket (kinit) where the host signs in with one, then test again.",
   "The host key of me@box is not known here yet, or has changed. Connect once from a terminal (ssh me@box) and check and accept the key, then test again.",
   "The host name in me@box does not resolve. Check the spelling, or the Host entry in ~/.ssh/config.",
   "Nothing accepted the connection on port 2222. Check the port, and that the ssh server runs on me@box.",

@@ -877,7 +877,7 @@ func sshAdvice(message, dest string, port int) string {
 	case strings.Contains(said, "ENOENT"):
 		return "There is no ssh client on the machine the Studio runs on."
 	case regexp.MustCompile(`(?i)Permission denied`).MatchString(said):
-		return fmt.Sprintf("%s did not accept a key and asked for a password or another prompt, which the Studio cannot answer. Set up key access (for example ssh-copy-id %s), load the key into your ssh agent or name it in ~/.ssh/config, then test again.", dest, dest)
+		return fmt.Sprintf("%s did not accept a key and asked for a password or another prompt, which the Studio cannot answer. Set up key access (for example ssh-copy-id %s), load the key into your ssh agent or name it in ~/.ssh/config, or get a new Kerberos ticket (kinit) where the host signs in with one, then test again.", dest, dest)
 	case regexp.MustCompile(`(?i)Host key verification failed|IDENTIFICATION HAS CHANGED`).MatchString(said):
 		return fmt.Sprintf("The host key of %s is not known here yet, or has changed. Connect once from a terminal (ssh %s) and check and accept the key, then test again.", dest, dest)
 	case regexp.MustCompile(`(?i)Could not resolve hostname|not known|nodename nor servname`).MatchString(said):

@@ -302,6 +302,9 @@ func (e *Engine) RemoteQuery(ctx context.Context, root string, args []string, su
 		}
 		return "", apierr.New(502, "gufi_query on %s failed: %s", remote.SiteName(t.Site), why)
 	}
+	if !t.AsPerson {
+		noteRemoteDenied(ctx, r.Stderr)
+	}
 	return r.Stdout, nil
 }
 
@@ -356,6 +359,7 @@ func (e *Engine) RemoteQueryMany(ctx context.Context, roots, args []string) (str
 		}
 		return "", apierr.New(502, "%s", msg)
 	}
+	noteRemoteDenied(ctx, r.Stderr)
 	return r.Stdout, nil
 }
 

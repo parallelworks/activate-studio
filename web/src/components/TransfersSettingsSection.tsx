@@ -482,7 +482,7 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
           <label className="xfer-check">
             <Switch size="sm" checked={hostLocations.enabled} disabled={off} aria-label="Offer library hosts"
               onCheckedChange={v => change({ [HOST_LOCATIONS]: { ...hostLocations, enabled: v } })} />
-            Offer the home folder of each computer a library is on
+            Offer the home folder of each computer a library's files are on
             <SwitchNote className="xfer-settings-switch-state" testId="hosts-state" now={null}
               pending={pendingSwitchText(st.base[HOST_LOCATIONS]?.enabled ?? hostLocations.enabled)}
               shown={hostLocations.enabled !== (st.base[HOST_LOCATIONS]?.enabled ?? hostLocations.enabled) ? 'pending' : 'now'} />
@@ -499,7 +499,8 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
               ))}
             </ul>
           )}
-          {!hosts.length && <p className="muted">No library is on another computer.</p>}
+          {/* A host that holds only an index, with the files read on another, is not one. */}
+          <p className="muted">{hosts.length ? 'A computer that holds only a library\'s index is not listed.' : 'No library\'s files are on another computer.'}</p>
         </>
       )}
 

@@ -416,6 +416,12 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			done := make(chan []gufi.WalkRow, 1)
 			wctx, stop := context.WithCancel(ctx)
 			defer stop()
+			// Folders of a library on another computer that its account
+			// there may not open: the walk answers without them.
+			var denied *deniedSink
+			if members[0].Remote() && !e.personRoot(members[0].IndexRoot) {
+				wctx, denied = withDeniedSink(wctx)
+			}
 			go func() {
 				var roots []string
 				byRoot := map[string][]libraries.Library{}
@@ -444,6 +450,17 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 							c := r
 							c.Path = l.ID + sep + r.Path
 							rows = append(rows, c)
+						}
+					}
+					if paths := denied.list(); len(paths) > 0 {
+						for _, l := range members {
+							root, err := e.RemoteIndexRoot(l.IndexRoot)
+							if err != nil {
+								continue
+							}
+							if why, partial := libraries.RemoteDeniedReason(l, root, paths); why != "" {
+								o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: partial})
+							}
 						}
 					}
 				}

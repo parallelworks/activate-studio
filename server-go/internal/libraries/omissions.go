@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -226,7 +227,7 @@ func (r *Registry) Gap(l Library, words, meaning bool) *Omission {
 		return o("index not found", false)
 	}
 	var reasons []string
-	if t := r.DeniedText(l.ID); t != "" {
+	if t := r.DeniedText(l.ID); t != "" && l.Site == "" {
 		reasons = append(reasons, t)
 	}
 	if g := FormatGap(l.Format); g != "" {
@@ -263,6 +264,11 @@ var (
 // FailureReason is failureReason.
 func FailureReason(l Library, err error) string {
 	m := short(err.Error(), 160)
+	// A library on another computer: what was refused was refused there,
+	// by ssh or by that account's permissions, never by this computer.
+	if l.Site != "" {
+		return remoteFailure(l, m)
+	}
 	if IsDenied(err) {
 		root := l.SourceRoot
 		if root == "" {
@@ -280,6 +286,73 @@ func FailureReason(l Library, err error) string {
 		return f
 	}
 	return "search failed: " + m
+}
+
+// signInRefused is ssh refusing the sign-in: "me@host: Permission denied
+// (publickey,gssapi-with-mic)." with the methods it tried, which a key not
+// loaded, an agent gone or a ticket run out all end in, or ssh giving up
+// on the methods it had.
+var signInRefused = regexp.MustCompile(`(?i)Permission denied \([a-z][a-z-]*(?:,[a-z][a-z-]*)*\)|Too many authentication failures|No more authentication methods`)
+
+// remoteFailure is FailureReason for a library on another computer
+// (l.Site), with m what failed: a refused sign-in says which host refused
+// it and how to see why; a folder of the index that the account there may
+// not open says so, with the host.
+func remoteFailure(l Library, m string) string {
+	host := remote.ShortName(l.Site)
+	switch {
+	case signInRefused.MatchString(m):
+		return host + " refused the sign-in over ssh: press Check on " + l.Label + "'s card in Settings, Indexing, Libraries, or run " + strings.Join(remote.ShellFor(l.Site), " ") + " in a terminal to see why"
+	case deniedText.MatchString(m):
+		if p := index.DeniedPaths(m); len(p) > 0 {
+			return "the account on " + host + " may not open " + p[0]
+		}
+		return "the account on " + host + " may not read its index"
+	case sshish.MatchString(m):
+		return "not reachable over ssh: " + m
+	case missing.MatchString(m):
+		return "index not found"
+	}
+	if f := FormatFailure(m, l.Format); f != "" {
+		return f
+	}
+	return "search failed: " + m
+}
+
+// RemoteDeniedReason is what a search of a library on another computer
+// says of the folders of its index (paths, under the index's own folder
+// root there) that the account it reads them with may not open, and
+// whether the rest was searched: "" for none.
+func RemoteDeniedReason(l Library, root string, paths []string) (reason string, partial bool) {
+	if len(paths) == 0 {
+		return "", false
+	}
+	on := "the account on " + remote.ShortName(l.Site) + " may not open "
+	root = strings.TrimRight(root, "/")
+	var rels []string
+	for _, p := range paths {
+		p = strings.TrimRight(p, "/")
+		// A root under ~ is named there as the home folder makes it.
+		if tail, ok := strings.CutPrefix(root, "~/"); ok {
+			if i := strings.Index(p+"/", "/"+tail+"/"); i >= 0 {
+				p = "~/" + p[i+1:]
+			}
+		}
+		if p == root {
+			return on + "its index", false
+		}
+		if rel, ok := strings.CutPrefix(p, root+"/"); ok {
+			rels = append(rels, rel)
+		}
+	}
+	if len(rels) == 0 {
+		return "", false
+	}
+	what := "a folder of its index"
+	if n := len(rels); n > 1 {
+		what = fmt.Sprintf("%d folders of its index", n)
+	}
+	return on + what + ", such as " + rels[0] + "; the rest was searched", true
 }
 
 // OmissionsText is omissionsText.
