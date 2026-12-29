@@ -4284,9 +4284,11 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
   min-height: 120px; max-height: 80vh; border-top: 1px solid var(--pw-border); background: var(--theme-panel-bg);
   color: var(--theme-app);
 }
-/* Maximized covers the page the terminal was pulled up over, as ACTIVATE's
-   does, and the page behind comes back on restore. */
-.terminal-panel.maximized { position: absolute; inset: 0; z-index: 30; height: auto; max-height: none; border-top: 0; }
+/* The Terminal page: the same panel takes the page's place, with no
+   change of place played out (no slide), and the pages behind it take no
+   room. Leaving it gives the drawer its height back. */
+.content.terminal-page > .content-views { display: none; }
+.terminal-panel.as-page { flex: 1 1 auto; min-height: 0; max-height: none; border-top: 0; }
 /* Hidden, it takes no room and its views draw nothing; they stay, with
    their output, until it is shown again. */
 .terminal-panel[hidden] { display: none; }
@@ -4384,14 +4386,44 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .terminal-tabpanes.active { display: flex; }
 .terminal-pane { position: relative; flex: 1 1 0; min-width: 0; display: flex; }
 .terminal-pane + .terminal-pane { border-left: 1px solid var(--pw-border); }
-.terminal-pane.active::after {
+/* The frame says which pane takes the typing, so it shows only beside
+   another pane; a lone pane has its cursor. Forced colours drop the
+   shadow, so there it is an outline in the system's highlight. */
+.terminal-pane.active:not(:only-child)::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-accent) 55%, transparent);
+}
+@media (forced-colors: active) {
+  .terminal-pane.active:not(:only-child)::after { outline: 1px solid Highlight; outline-offset: -1px; }
 }
 .terminal-pane .terminal-view { border: 0; border-radius: 0; }
 .terminal-pane .terminal-bar { display: none; }
 .terminal-chooser { position: absolute; inset: 0; overflow: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
 .terminal-note { margin: 0; color: var(--pw-muted); font-size: 13px; max-width: 70ch; }
+/* What can be opened, where no shell opened by itself: + and its list. */
+.terminal-chooser-list { display: flex; flex-direction: column; gap: 2px; max-width: 520px; }
+.terminal-chooser-group h3 { margin: 10px 0 4px; font-size: 12px; font-weight: 500; color: var(--pw-muted); }
+.terminal-chooser-pick {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 6px;
+  background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.terminal-chooser-pick:hover, .terminal-chooser-pick:focus-visible { background: var(--theme-hover); }
+.terminal-chooser-pick svg, .terminal-chooser-pick img { width: 15px; height: 15px; flex: none; }
+.terminal-chooser-detail { color: var(--pw-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The row of keys on a touch screen, under the panes. Keys a finger can
+   take (44px tall), in one line that scrolls sideways on a phone. */
+.terminal-keys {
+  display: flex; gap: 6px; flex: none; padding: 6px 8px; overflow-x: auto; border-top: 1px solid var(--pw-border);
+  background: var(--theme-panel-bg); -webkit-user-select: none; user-select: none; touch-action: manipulation;
+}
+.terminal-key {
+  flex: none; min-width: 44px; height: 44px; padding: 0 10px; border: 1px solid var(--pw-border); border-radius: 8px;
+  background: var(--theme-hover); color: inherit; font-family: var(--font-mono); font-size: 15px; cursor: pointer;
+}
+.terminal-key.down { background: var(--theme-accent, var(--theme-focus)); border-color: transparent; color: var(--theme-panel-bg); }
+.terminal-key.locked { text-decoration: underline; text-underline-offset: 3px; }
+.terminal-keys-away { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; background: none; border-color: transparent; }
+.terminal-keys-away svg { width: 16px; height: 16px; }
 .terminal-note code { font-family: var(--font-mono); font-size: 12px; }
 /* Menus opened from the terminal carry the terminal's surface (the tokens
    above), a step off the panel's own background. */
@@ -4405,8 +4437,11 @@ body.terminal-resizing { cursor: row-resize; user-select: none; }
 .terminal-bar { display: flex; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--pw-border); background: var(--theme-muted-panel-bg); }
 .terminal-title { font-size: 12px; color: var(--pw-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .terminal-body { position: relative; flex: 1; min-height: 0; }
-.terminal-host { position: absolute; inset: 0; padding: 6px; touch-action: pan-y; }
-.terminal-host .xterm { height: 100%; }
+/* The padding is xterm's own element's, which the fit takes off the room
+   for rows; on the host, the fit counted it as room, and at some heights
+   (the page's among them) the last row ran up to 6px past the foot. */
+.terminal-host { position: absolute; inset: 0; touch-action: pan-y; }
+.terminal-host .xterm { height: 100%; padding: 6px; }
 /* xterm's own sheet makes the viewport black, and the rows rarely fill the
    height: what the rows leave shows the host's background, the terminal's. */
 .terminal-host .xterm .xterm-viewport { background-color: transparent; }

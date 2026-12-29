@@ -75,3 +75,24 @@ it("lets the host's background show under the rows, not xterm's black", () => {
   const css = readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8')
   expect(css).toMatch(/\.terminal-host \.xterm \.xterm-viewport \{ background-color: transparent; \}/)
 })
+
+// The fit takes the padding of xterm's own element off the room for rows,
+// not its host's: padding on the host was counted as room, and at some
+// heights (the Terminal page's among them) the last row ran past the foot.
+it("pads xterm's own element, which the fit counts, not its host", () => {
+  const css = readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8')
+  const rule = (sel: string) => css.match(new RegExp(`^${sel.replace(/[.*]/g, m => `\\${m}`)} \\{([^}]*)\\}`, 'm'))?.[1] ?? ''
+  expect(rule('.terminal-host')).not.toMatch(/padding/)
+  expect(rule('.terminal-host .xterm')).toMatch(/padding: 6px/)
+})
+
+// The frame round the pane that takes the typing is there to tell it from
+// another pane; a lone pane, on the page or in the drawer, has its cursor.
+it('frames the active pane only beside another, and in forced colours too', () => {
+  const css = readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8')
+  const framed = [...css.matchAll(/^([^{}\n]*\.terminal-pane\.active[^{}\n]*)\{([^}]*)\}/gm)]
+  expect(framed.length).toBeGreaterThan(0)
+  for (const [, sel] of framed) expect(sel).toContain(':not(:only-child)')
+  const forced = css.match(/@media \(forced-colors: active\) \{\s*\.terminal-pane\.active:not\(:only-child\)::after \{([^}]*)\}/)?.[1] ?? ''
+  expect(forced).toMatch(/outline: 1px solid Highlight/)
+})

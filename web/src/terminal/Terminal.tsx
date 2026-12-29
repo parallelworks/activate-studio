@@ -12,6 +12,43 @@ import { kittyEnterSequence, trackKittyKeyboard } from './kittyKeyboard'
 import { PALETTES, schemeReport, type TermLook } from './palettes'
 import type { TerminalProps } from './connection'
 
+/** A key of the row a touch screen shows under the terminal (TouchKeys). */
+export type RowKey = 'esc' | 'tab' | 'up' | 'down' | 'left' | 'right' | '/' | '~' | '|' | '-'
+/** Ctrl from the row: off, down for the next key only, or locked down. */
+export type CtrlMode = 'off' | 'once' | 'lock'
+/** What the row of keys drives in a view. */
+export interface TermHandle {
+  /** Sends a key of the row as the keyboard's own key would be sent: the
+   *  arrows in the program's cursor key mode, and with Ctrl where it is
+   *  down. */
+  press(key: RowKey, ctrl: boolean): void
+  /** Ctrl from the row for what is typed next; onUsed is told when a key
+   *  typed took the once-only Ctrl. */
+  setCtrl(mode: CtrlMode, onUsed?: () => void): void
+  focus(): void
+}
+
+/** What a key sends with Ctrl down, as a keyboard's Ctrl sends it, or null
+ *  where it sends the key itself. */
+export function withCtrl(ch: string): string | null {
+  if (ch.length !== 1) return null
+  const c = ch.toLowerCase()
+  if (c >= 'a' && c <= 'z') return String.fromCharCode(c.charCodeAt(0) - 96)
+  const table: Record<string, string> = { ' ': '\x00', '@': '\x00', '2': '\x00', '[': '\x1b', '3': '\x1b', '\\': '\x1c', '4': '\x1c', ']': '\x1d', '5': '\x1d', '^': '\x1e', '6': '\x1e', '_': '\x1f', '-': '\x1f', '/': '\x1f', '7': '\x1f', '?': '\x7f', '8': '\x7f' }
+  return table[c] ?? null
+}
+
+/** What a key of the row sends: the arrows as xterm sends them, in normal
+ *  or application cursor key mode (DECCKM), and as CSI 1;5 with Ctrl. */
+export function rowKeySequence(key: RowKey, ctrl: boolean, appCursor: boolean): string {
+  const arrow = { up: 'A', down: 'B', right: 'C', left: 'D' } as Record<string, string>
+  const a = arrow[key]
+  if (a) return ctrl ? `\x1b[1;5${a}` : appCursor ? `\x1bO${a}` : `\x1b[${a}`
+  if (key === 'esc') return '\x1b'
+  if (key === 'tab') return '\t'
+  return (ctrl && withCtrl(key)) || key
+}
+
 /**
  * A terminal view over a connection the host supplies.
  *
@@ -27,7 +64,7 @@ import type { TerminalProps } from './connection'
  * 2031, which xterm.js does not have) is told, so it can ask for the new
  * colors (OSC 10 and 11, which xterm.js answers from the palette).
  */
-export function Terminal({ connection, title, connecting, closedText, onReconnect, reconnectLabel, namedKeys, clearTick, className, autoFocus, shown = true, fontSize = 14, termTheme = 'dark', onTitle }: TerminalProps & { autoFocus?: boolean; shown?: boolean; fontSize?: number; termTheme?: TermLook; onTitle?: (title: string) => void }) {
+export function Terminal({ connection, title, connecting, closedText, onReconnect, reconnectLabel, namedKeys, clearTick, className, autoFocus, shown = true, place, fontSize = 14, termTheme = 'dark', onTitle, onHandle }: TerminalProps & { autoFocus?: boolean; shown?: boolean; place?: string; fontSize?: number; termTheme?: TermLook; onTitle?: (title: string) => void; onHandle?: (h: TermHandle | null) => void }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -42,6 +79,8 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
   const lookRef = useRef<TermLook>(termTheme)
   const connectionRef = useRef(connection)
   connectionRef.current = connection
+  const onHandleRef = useRef(onHandle)
+  onHandleRef.current = onHandle
 
   useEffect(() => {
     const host = hostRef.current
@@ -138,7 +177,23 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     // xterm owns the keyboard; every byte it encodes (a letter, Enter, an
     // arrow key, a paste) goes to the shell. Without this the view draws the
     // shell's output but the shell never hears what was typed.
-    const offInput = term.onData(data => connection.write(data))
+    // Ctrl from the touch row applies to the next key typed, from either
+    // keyboard; the row's own keys come through as they are.
+    const ctrl: { mode: CtrlMode; onUsed?: () => void; raw: boolean } = { mode: 'off', raw: false }
+    const offInput = term.onData(data => {
+      const c = !ctrl.raw && ctrl.mode !== 'off' ? withCtrl(data) : null
+      if (c !== null && ctrl.mode === 'once') { ctrl.mode = 'off'; ctrl.onUsed?.() }
+      connection.write(c ?? data)
+    })
+    onHandleRef.current?.({
+      press(key, withCtrlDown) {
+        // As typed: xterm scrolls to the foot and clears a selection.
+        ctrl.raw = true
+        try { term.input(rowKeySequence(key, withCtrlDown, term.modes.applicationCursorKeysMode), true) } finally { ctrl.raw = false }
+      },
+      setCtrl(mode, onUsed) { ctrl.mode = mode; ctrl.onUsed = onUsed },
+      focus() { term.focus() },
+    })
     const offExit = connection.onExit(code => setExited(code ?? null))
     const offResize = term.onResize(({ cols, rows }) => connection.resize(cols, rows))
     const offTitle = term.onTitleChange(t => { setShellTitle(t); onTitleRef.current?.(t) })
@@ -165,6 +220,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
       window.removeEventListener('resize', refit)
       offData()
       offInput.dispose()
+      onHandleRef.current?.(null)
       offExit()
       offResize.dispose()
       offTitle.dispose()
@@ -205,10 +261,10 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
 
   // The panel shows one shell at a time; the one it shows takes the keyboard
   // without a click, as a terminal pulled up should, also when the panel is
-  // shown again.
+  // shown again or moved between the drawer and the page.
   useEffect(() => {
     if (autoFocus && shown) termRef.current?.focus()
-  }, [autoFocus, shown])
+  }, [autoFocus, shown, place])
 
   // The header's terminal actions menu clears this pane by moving the tick.
   useEffect(() => {

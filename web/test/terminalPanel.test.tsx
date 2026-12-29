@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The panel's target check is held open by the test, so it can be answered
@@ -425,6 +426,141 @@ describe('TerminalPanel', () => {
     expect(mocks.links[0]!.closed).toBe(true)
     await waitFor(() => expect(shellsRunning()).toBe(0))
     expect(screen.queryByLabelText('Terminal')).toBeNull()
+  })
+
+  describe('as a page', () => {
+    // A host that moves the panel between the drawer and the page as the
+    // app does, and records each ask.
+    let asked: boolean[] = []
+    function Host({ start = false }: { start?: boolean }) {
+      const [page, setPage] = useState(start)
+      return <TerminalPanel page={page} onPlace={p => { asked.push(p); setPage(p) }} />
+    }
+    const section = () => document.querySelector('section.terminal-panel') as HTMLElement
+    const selected = () => [...document.querySelectorAll('[role="tab"][aria-selected="true"]')].map(e => e.textContent)
+    beforeEach(() => { asked = [] })
+
+    async function twoShells() {
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledTimes(1))
+      await act(async () => { mocks.answer(null) })
+      await waitFor(() => expect(document.querySelectorAll('.terminal-tabpanes').length).toBe(1))
+      fireEvent.click(screen.getByLabelText('New shell on this computer'))
+      await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledTimes(2))
+      await act(async () => { mocks.answer(null) })
+      await waitFor(() => expect(document.querySelectorAll('.terminal-tabpanes').length).toBe(2))
+      return [...document.querySelectorAll('.terminal-tabpanes .xterm')]
+    }
+
+    // One terminal in two places: the page has the drawer's tabs, the tab
+    // chosen, the same views and the keyboard, and back as the drawer it is
+    // the tab chosen on the page. Nothing is made anew.
+    it('is the same terminal on the page and in the drawer, with the tab chosen', async () => {
+      render(<Host />)
+      const views = await twoShells()
+      const tabs = () => [...document.querySelectorAll('.terminal-list-tab')] as HTMLElement[]
+      fireEvent.click(tabs()[0]!)
+      expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true')
+      expect(screen.queryByLabelText('Maximize')).toBeNull()
+
+      fireEvent.click(screen.getByLabelText('Open as a page'))
+      expect(asked).toEqual([true])
+      expect(section().classList.contains('as-page')).toBe(true)
+      expect(section().hidden).toBe(false)
+      expect([...document.querySelectorAll('.terminal-tabpanes .xterm')]).toEqual(views)
+      expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true')
+      await waitFor(() => expect(views[0]!.contains(document.activeElement)).toBe(true))
+      expect(screen.queryByLabelText('Hide terminal')).toBeNull()
+
+      fireEvent.click(tabs()[1]!)
+      fireEvent.click(screen.getByLabelText('Show as a drawer'))
+      expect(asked).toEqual([true, false])
+      expect(section().classList.contains('as-page')).toBe(false)
+      expect(section().hidden).toBe(false)
+      expect(tabs()[1]!.getAttribute('aria-selected')).toBe('true')
+      expect([...document.querySelectorAll('.terminal-tabpanes .xterm')]).toEqual(views)
+      expect(mocks.openTerminal).toHaveBeenCalledTimes(2)
+      expect(mocks.links.every(l => !l.closed)).toBe(true)
+      expect(selected().length).toBeGreaterThan(0)
+    })
+
+    // Leaving the page another way (the sidebar) leaves the drawer as it
+    // was before the page: closed stays closed, open stays open.
+    it('leaves the drawer as it was when the page is left', async () => {
+      const view = render(<TerminalPanel />)
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+      await act(async () => { mocks.answer(null) })
+      await waitFor(() => expect(document.querySelector('.terminal-tabpanes .xterm')).not.toBeNull())
+      fireEvent.click(screen.getByLabelText('Hide terminal'))
+      expect(section().hidden).toBe(true)
+      view.rerender(<TerminalPanel page />)
+      expect(section().hidden).toBe(false)
+      view.rerender(<TerminalPanel />)
+      expect(section().hidden).toBe(true)
+
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      expect(section().hidden).toBe(false)
+      view.rerender(<TerminalPanel page />)
+      view.rerender(<TerminalPanel />)
+      expect(section().hidden).toBe(false)
+      expect(section().classList.contains('as-page')).toBe(false)
+    })
+
+    // A double click on the bar changes place both ways, as Maximize and
+    // Restore did; the sidebar's icon and Ctrl+` on the page show it as the
+    // drawer.
+    it('changes place on a double click on the bar, and on the icon from the page', async () => {
+      render(<Host />)
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalled())
+      fireEvent.doubleClick(document.querySelector('.terminal-panel-head')!)
+      expect(asked).toEqual([true])
+      fireEvent.doubleClick(document.querySelector('.terminal-panel-head')!)
+      expect(asked).toEqual([true, false])
+      expect(section().hidden).toBe(false)
+      fireEvent.doubleClick(document.querySelector('.terminal-panel-head')!)
+      act(() => { window.dispatchEvent(new Event('ade:toggle-terminal')) })
+      expect(asked).toEqual([true, false, true, false])
+      expect(section().classList.contains('as-page')).toBe(false)
+      expect(section().hidden).toBe(false)
+    })
+
+    // The chat's button, with the terminal on the page, shows its tab there;
+    // the drawer, closed before, stays closed after the page.
+    it("shows a chat's piko tab on the page, leaving the drawer as it was", async () => {
+      const view = render(<TerminalPanel page />)
+      await waitFor(() => expect(mocks.checkTerminal).toHaveBeenCalledTimes(1))
+      await act(async () => { mocks.answer(null) })
+      act(() => { openPikoInTerminal({ session: 'e1', label: 'Fix the build' }) })
+      await waitFor(() => expect(mocks.checkTerminal).toHaveBeenLastCalledWith({ kind: 'piko', session: 'e1' }))
+      await act(async () => { mocks.answer(null) })
+      await waitFor(() => expect(screen.getAllByText('Fix the build').length).toBeGreaterThan(0))
+      expect(section().classList.contains('as-page')).toBe(true)
+      view.rerender(<TerminalPanel />)
+      expect(section().hidden).toBe(true)
+    })
+
+    // Opened with no shell that opens by itself, the page says what can be
+    // opened, with the list + has beside it.
+    it('lists what can be opened where no shell opens by itself', async () => {
+      share({ authEnabled: false })
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), 'http://studio.example')
+        const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        if (url.pathname === '/api/terminal/libraries') return json({ libraries: [{ id: 'lab', label: 'Lab data', where: 'This computer', folder: '/data/lab' }], piko: true })
+        if (url.pathname === '/api/user-libraries') return json({ libraries: [], available: true })
+        if (url.pathname === '/api/user-libraries/pw/systems') return json({ usable: false, systems: [], error: null })
+        return json({})
+      }))
+      mocks.checkTerminal.mockImplementationOnce(() => Promise.resolve('Shells on this computer are off here.'))
+      render(<TerminalPanel page />)
+      const list = await screen.findByRole('group', { name: 'Open a shell' })
+      expect(within(list).getByText('Lab data')).toBeInTheDocument()
+      expect(within(list).getByText("piko's list of chats on this computer")).toBeInTheDocument()
+      fireEvent.click(within(list).getByText('Lab data'))
+      await waitFor(() => expect(mocks.checkTerminal).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'library' })))
+    })
   })
 
   describe('terminal theme', () => {

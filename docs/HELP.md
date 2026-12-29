@@ -931,12 +931,16 @@ Without ACTIVATE, run workflow files of your own with [Meridian](https://github.
 
 ## Terminal
 
-The terminal is a panel that opens over the foot of any page. Open it with the terminal button at the top of the sidebar, or Ctrl+` from anywhere. It stays open as you move between pages; drag its top edge to resize it.
+The terminal is a page of its own, **Terminal** in the sidebar after **Assistant** (on a phone, under **More**). It is also a drawer over the foot of any other page: open it with the terminal button at the top of the sidebar, or Ctrl+`. Both are one terminal, with the same tabs, shells and output.
+
+The drawer stays open as you move between pages; drag its top edge to resize it.
 
 - **+** opens a shell. The arrow beside it picks where: **This computer**, **Your workspace** on ACTIVATE, a library's folder, a host the Studio reaches over ssh, or a cluster that is up.
 - **piko**, on the same list, opens piko on this computer with its list of chats. A chat's terminal button, **Open in the Studio's terminal** beside **Send**, opens that chat in a tab named after it. When piko ends, the tab says so, with **Open piko again**; the chat goes on in the Studio.
 - piko's header names the ACTIVATE platform a chat on ACTIVATE runs on. Where piko runs on a saved key alone, it names the one the pw CLI is set to.
-- **Split** puts a second shell beside the first, **Maximize** fills the window, and **Hide terminal** puts it away. Shown again, each shell has its output, scrollback and size as before, with what it printed meanwhile. Each tab's **×** ends its shells.
+- **Open as a page** in the drawer's bar, or a double click on the bar, shows it as the page. **Show as a drawer** on the page goes back to the page you came from with the drawer open. Leaving the page from the sidebar leaves the drawer open or closed, as it was.
+- **Split** puts a second shell beside the first, and **Hide terminal** puts the drawer away. Shown again, each shell has its output, scrollback and size as before, with what it printed meanwhile. Each tab's **×** ends its shells.
+- On a touch screen a row of keys sits under the terminal: **esc**, **tab**, **ctrl**, the arrows, **/**, **~**, **|** and **-**. **ctrl** is down for the next key; press it twice to keep it down. Held, an arrow repeats. With a keyboard attached, **×** puts the row away; **…**, **Show the row of keys** brings it back.
 - Switching **Terminal** off under **Settings**, **General**, **Sidebar** while shells run asks first. **Switch off and end** ends them; **Keep it on** leaves the terminal on.
 - **…**, **Terminal settings** picks the theme. **Match Studio**, the default, follows the Studio's light or dark; **Dark** and **Light** keep one. A switch recolors open terminals in place, shells and output kept, and piko redraws in the new colors. A **Dark** picked before **Match Studio** came reads as **Match Studio**: pick **Dark** again to keep it.
 - Shells on this computer are told the terminal draws full color. Over ssh or on a cluster they usually are not, as ssh does not pass it on unless both ends allow it, so piko there draws the band behind your messages in a plain grey.
