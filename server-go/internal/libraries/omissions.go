@@ -267,7 +267,7 @@ func FailureReason(l Library, err error) string {
 	// A library on another computer: what was refused was refused there,
 	// by ssh or by that account's permissions, never by this computer.
 	if l.Site != "" {
-		return remoteFailure(l, m)
+		return remoteFailure(l, err.Error(), m)
 	}
 	if IsDenied(err) {
 		root := l.SourceRoot
@@ -292,25 +292,29 @@ func FailureReason(l Library, err error) string {
 // (publickey,gssapi-with-mic)." with the methods it tried, which a key not
 // loaded, an agent gone or a ticket run out all end in, or ssh giving up
 // on the methods it had.
-var signInRefused = regexp.MustCompile(`(?i)Permission denied \([a-z][a-z-]*(?:,[a-z][a-z-]*)*\)|Too many authentication failures|No more authentication methods`)
+// The bracket is open: a long line of methods may be cut before it
+// closes, where gufi_query's own "Permission denied (13)" has a number.
+var signInRefused = regexp.MustCompile(`(?i)Permission denied \([a-z]|Too many authentication failures|No more authentication methods`)
 
 // remoteFailure is FailureReason for a library on another computer
-// (l.Site), with m what failed: a refused sign-in says which host refused
-// it and how to see why; a folder of the index that the account there may
-// not open says so, with the host.
-func remoteFailure(l Library, m string) string {
+// (l.Site), with said what failed, whole, and m its last line cut to be
+// shown: a refused sign-in says which host refused it and how to see why;
+// a folder of the index that the account there may not open says so, with
+// the host. The kind of failure is read from the whole of what was said,
+// so a long line cut short is not taken for another kind.
+func remoteFailure(l Library, said, m string) string {
 	host := remote.ShortName(l.Site)
 	switch {
-	case signInRefused.MatchString(m):
+	case signInRefused.MatchString(said):
 		return host + " refused the sign-in over ssh: press Check on " + l.Label + "'s card in Settings, Indexing, Libraries, or run " + strings.Join(remote.ShellFor(l.Site), " ") + " in a terminal to see why"
-	case deniedText.MatchString(m):
-		if p := index.DeniedPaths(m); len(p) > 0 {
+	case deniedText.MatchString(said):
+		if p := index.DeniedPaths(said); len(p) > 0 {
 			return "the account on " + host + " may not open " + p[0]
 		}
 		return "the account on " + host + " may not read its index"
-	case sshish.MatchString(m):
+	case sshish.MatchString(said):
 		return "not reachable over ssh: " + m
-	case missing.MatchString(m):
+	case missing.MatchString(said):
 		return "index not found"
 	}
 	if f := FormatFailure(m, l.Format); f != "" {

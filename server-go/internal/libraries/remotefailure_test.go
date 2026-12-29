@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // What a search says of a library it could not read: of a library on
@@ -36,6 +38,25 @@ func TestFailureReasonOfALibraryOnAnotherComputer(t *testing.T) {
 		}
 		if c.l.Site != "" && strings.Contains(got, "macOS") {
 			t.Errorf("%q names macOS", got)
+		}
+	}
+}
+
+// A refused sign-in in a line longer than what is shown of it, with a long
+// host and every method ssh tried, as ssh says it and as a search's
+// gufi_query on that host passes it on: still a refused sign-in.
+func TestALongRefusedSignInIsStillOne(t *testing.T) {
+	host := "me@index-node-00042.storage-cluster.research-lab.example.org"
+	l := Library{ID: "u-lab", Label: "Lab index", Site: "ssh://" + host}
+	said := host + ": Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password,keyboard-interactive,hostbased)."
+	want := remote.ShortName(l.Site) + " refused the sign-in over ssh: "
+	for _, m := range []string{said, "gufi_query on " + host + " failed: " + said} {
+		if len(m) <= 160 {
+			t.Fatalf("not longer than what is shown: %d %q", len(m), m)
+		}
+		got := FailureReason(l, errors.New(m))
+		if !strings.HasPrefix(got, want) {
+			t.Errorf("%q:\n got %q\nwant %q...", m, got, want)
 		}
 	}
 }
