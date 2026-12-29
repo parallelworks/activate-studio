@@ -15,8 +15,9 @@ const KEY = 'ade-last-hash'
 /** Whose place it is: the person signed in as it was kept ('' no one). A
  *  place is not put back for anyone else (keptByPerson.ts). */
 const BY = 'ade-last-hash-by'
-/** The place put back as this page loaded, if one was. */
+/** The place put back as this page loaded, if one was, and whose. */
 let restored: string | null = null
+let restoredBy = ''
 
 /**
  * Session storage, not local: a refresh keeps the tab, so the restore does
@@ -81,7 +82,14 @@ export function restoreLastHash(): void {
     if (by && by !== recordedPerson()) { forgetHash(); return }
     history.replaceState(null, '', location.pathname + location.search + last)
     restored = last
+    restoredBy = by ?? ''
   } catch { /* storage unavailable, or a hash we cannot restore */ }
+}
+
+/** The address put back from what the tab kept as this page loaded, and
+ *  the person it was kept for ('' not said); null where none was. */
+export function restoredPlace(): { hash: string; by: string } | null {
+  return restored === null ? null : { hash: restored, by: restoredBy }
 }
 
 /** A place the app's window keeps across Reopen: a chat, or a file or item

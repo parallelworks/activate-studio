@@ -266,7 +266,7 @@ Ask in plain language. The assistant searches your libraries, reads the files th
 
 ### Start a chat
 
-1. Open **Assistant**. An empty chat is open; **New chat**, in the list, opens another.
+1. Open **Assistant**. An empty chat is open, or the chat you had open, after a reload, an update or a restart of the app. **New chat**, in the list, opens another; a tab or window you open yourself starts with it.
 2. Type a question and press Enter. The starters under the box are examples to click.
 
 Chats are kept in the Studio, and go into a library only when you save one; see [The chat list](#view=help:the-chat-list).

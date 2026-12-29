@@ -112,13 +112,15 @@ const AHEAD_MS = 5000
 const ahead = new Map<string, { at: number; read: Promise<ChatRecord> }>()
 
 /** Starts reading a chat the person is about to open (a pointer resting on
- *  it in the list), unless that is already on its way. */
-export function prefetchChat(id: string): void {
+ *  it in the list, or the chat a reload comes back to), unless that is
+ *  already on its way; the read, for one that waits on it. */
+export function prefetchChat(id: string): Promise<ChatRecord> {
   const had = ahead.get(id)
-  if (had && Date.now() - had.at < AHEAD_MS) return
+  if (had && Date.now() - had.at < AHEAD_MS) return had.read
   const read = readChat(id)
   read.catch(() => { /* the open reads it again and says why */ })
   ahead.set(id, { at: Date.now(), read })
+  return read
 }
 
 /**
