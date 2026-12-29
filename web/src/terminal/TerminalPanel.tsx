@@ -9,6 +9,7 @@ import { systemImage } from '../code/machineIcon'
 import { useShared } from '../statusShare'
 import { useEffectiveTheme } from '../theme'
 import { Terminal } from './Terminal'
+import { termLook, type TermThemeChoice } from './palettes'
 import { checkTerminal, OPEN_PIKO_EVENT, openTerminal, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
 import { libraryPicks, LOCAL_PICK, PIKO_LIST_PICK, pikoPick, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
 
@@ -39,10 +40,15 @@ const MIN_FONT = 8
 const MAX_FONT = 48
 const DEFAULT_FONT = 14
 
+/** The settings as they are stored, written whole on every change. v is 2
+ *  from the release that added Match Studio; a record without it was
+ *  written when Dark was the default (see readSettings). */
 interface TermSettings {
-  theme: 'dark' | 'light'
+  theme: TermThemeChoice
   fontSize: number
+  v?: number
 }
+const SETTINGS_VERSION = 2
 
 interface Pane {
   id: number
@@ -92,7 +98,10 @@ export function TerminalPanel() {
   const clearSeq = useRef(0)
   const authOn = useShared().authEnabled
   const signedIn = authOn === true
-  const dark = useEffectiveTheme() === 'dark'
+  const pageTheme = useEffectiveTheme()
+  // The whole panel, its menus and its views follow the setting's look.
+  const look = termLook(settings.theme, pageTheme)
+  const dark = look === 'dark'
   const nextPane = useRef(0)
   const nextTab = useRef(0)
   const autoTried = useRef(false)
@@ -301,7 +310,7 @@ export function TerminalPanel() {
 
   const changeSettings = useCallback((next: Partial<TermSettings>) => {
     setSettings(s => {
-      const merged = { ...s, ...next }
+      const merged = { ...s, ...next, v: SETTINGS_VERSION }
       merged.fontSize = Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(merged.fontSize)))
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged)) } catch { /* private mode */ }
       return merged
@@ -505,7 +514,7 @@ export function TerminalPanel() {
   ]
 
   return (
-    <section className={`terminal-panel${maximized ? ' maximized' : ''}`} style={maximized ? undefined : { height }} aria-label="Terminal">
+    <section className={`terminal-panel theme-${look}${maximized ? ' maximized' : ''}`} style={maximized ? undefined : { height }} aria-label="Terminal">
       <div
         className="terminal-panel-grip"
         role="separator"
@@ -589,7 +598,7 @@ export function TerminalPanel() {
                 align="end"
                 side="top"
                 size="sm"
-                popupClassName="terminal-menu-popup"
+                popupClassName={`terminal-menu-popup theme-${look}`}
                 empty="No clusters or ssh hosts"
                 onOpenChange={o => { if (o) void refreshTargets() }}
                 trigger={
@@ -625,7 +634,7 @@ export function TerminalPanel() {
             align="end"
             side="top"
             size="sm"
-            popupClassName="terminal-menu-popup"
+            popupClassName={`terminal-menu-popup theme-${look}`}
             triggerClassName="terminal-head-btn"
             items={actions}
           >
@@ -695,7 +704,7 @@ export function TerminalPanel() {
             <SegmentedControl
               label="Terminal theme"
               size="sm"
-              options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]}
+              options={[{ value: 'studio', label: 'Match Studio' }, { value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]}
               value={settings.theme}
               onValueChange={v => changeSettings({ theme: v })}
             />
@@ -734,7 +743,7 @@ export function TerminalPanel() {
                     reconnectLabel={p.pick.target.kind === 'piko' ? 'Open piko again' : undefined}
                     clearTick={clear?.pane === p.id ? clear.tick : 0}
                     fontSize={settings.fontSize}
-                    termTheme={settings.theme}
+                    termTheme={look}
                     onTitle={title => setTabs(ts => ts.map(x => ({
                       ...x,
                       panes: x.panes.map(y => (y.id === p.id && y.title !== title ? { ...y, title } : y)),
@@ -886,15 +895,22 @@ function readHeight(): number {
   }
 }
 
+/** The stored settings. A stored Light stays Light. A Dark stored before
+ *  Match Studio (no v) reads as Match Studio: the settings are written
+ *  whole, so changing only the font size stored the Dark default, and Dark
+ *  could not be chosen apart from it without first choosing Light. A Dark
+ *  chosen since (v 2) stays Dark. */
 function readSettings(): TermSettings {
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '') as Partial<TermSettings> | null
     const n = Number(raw?.fontSize)
+    const chosen = raw?.v === SETTINGS_VERSION
     return {
-      theme: raw?.theme === 'light' ? 'light' : 'dark',
+      theme: raw?.theme === 'light' ? 'light' : chosen && raw?.theme === 'dark' ? 'dark' : 'studio',
       fontSize: Number.isFinite(n) ? Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(n))) : DEFAULT_FONT,
+      v: SETTINGS_VERSION,
     }
   } catch {
-    return { theme: 'dark', fontSize: DEFAULT_FONT }
+    return { theme: 'studio', fontSize: DEFAULT_FONT, v: SETTINGS_VERSION }
   }
 }

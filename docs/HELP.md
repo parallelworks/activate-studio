@@ -915,6 +915,8 @@ The terminal is a panel that opens over the foot of any page. Open it with the t
 - **piko**, on the same list, opens piko on this computer with its list of chats. A chat's **Open in the Studio's terminal** opens that chat in a tab named after it. When piko ends, the tab says so, with **Open piko again**; the chat goes on in the Studio.
 - piko's header names the ACTIVATE platform a chat on ACTIVATE runs on. Where piko runs on a saved key alone, it names the one the pw CLI is set to.
 - **Split** puts a second shell beside the first, **Maximize** fills the window, and **Hide terminal** puts it away. Each tab's **×** ends its shells.
+- **…**, **Terminal settings** picks the theme. **Match Studio**, the default, follows the Studio's light or dark; **Dark** and **Light** keep one. A switch recolors open terminals in place, shells and output kept, and piko redraws in the new colors. A **Dark** picked before **Match Studio** came reads as **Match Studio**: pick **Dark** again to keep it.
+- Shells on this computer are told the terminal draws full color. Over ssh or on a cluster they usually are not, as ssh does not pass it on unless both ends allow it, so piko there draws the band behind your messages in a plain grey.
 
 On a Studio people sign in to, **+** opens a shell on your own ACTIVATE workspace, as you, after your ACTIVATE sign-in. Shells on the Studio's own computer are not offered there, since they would run as the Studio's account. A cluster login always uses your own ACTIVATE sign-in.
 

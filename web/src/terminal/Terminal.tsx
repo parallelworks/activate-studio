@@ -9,6 +9,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
 import { useEffectiveTheme } from '../theme'
 import { kittyEnterSequence, trackKittyKeyboard } from './kittyKeyboard'
+import { PALETTES, schemeReport, type TermLook } from './palettes'
 import type { TerminalProps } from './connection'
 
 /**
@@ -18,10 +19,15 @@ import type { TerminalProps } from './connection'
  * parallelworks/foundation#859: xterm.js with the fit, unicode11, web-links
  * and clipboard addons, WebGL when the browser has it and xterm's own
  * renderer when it does not, the kitty keyboard handling Pwtty already has,
- * the package's colors following light and dark, and the connecting, closed
- * and reconnect states. It knows nothing of websockets or ssh.
+ * a dark and a light palette (palettes.ts), and the connecting, closed and
+ * reconnect states. It knows nothing of websockets or ssh.
+ *
+ * A switch of termTheme recolors the same view in place, keeping the shell
+ * and its scrollback, and a program that asked to hear of switches (mode
+ * 2031, which xterm.js does not have) is told, so it can ask for the new
+ * colors (OSC 10 and 11, which xterm.js answers from the palette).
  */
-export function Terminal({ connection, title, connecting, closedText, onReconnect, reconnectLabel, namedKeys, clearTick, className, autoFocus, fontSize = 14, termTheme = 'dark', onTitle }: TerminalProps & { autoFocus?: boolean; fontSize?: number; termTheme?: 'dark' | 'light'; onTitle?: (title: string) => void }) {
+export function Terminal({ connection, title, connecting, closedText, onReconnect, reconnectLabel, namedKeys, clearTick, className, autoFocus, fontSize = 14, termTheme = 'dark', onTitle }: TerminalProps & { autoFocus?: boolean; fontSize?: number; termTheme?: TermLook; onTitle?: (title: string) => void }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
@@ -30,6 +36,12 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
   const theme = useEffectiveTheme()
   const onTitleRef = useRef(onTitle)
   onTitleRef.current = onTitle
+  // Whether the program in the view asked to hear of a switch between dark
+  // and light (mode 2031), and the look it was last told of or started in.
+  const reportsRef = useRef(false)
+  const lookRef = useRef<TermLook>(termTheme)
+  const connectionRef = useRef(connection)
+  connectionRef.current = connection
 
   useEffect(() => {
     const host = hostRef.current
@@ -45,6 +57,8 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
       theme: readTheme(host, termTheme),
     })
     termRef.current = term
+    reportsRef.current = false
+    lookRef.current = termTheme
     const fit = new FitAddon()
     fitRef.current = fit
     term.loadAddon(fit)
@@ -72,6 +86,27 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     fit.fit()
 
     const kitty = trackKittyKeyboard(term)
+    // Mode 2031 (contour-terminal/vt-extensions, color-palette-update-
+    // notifications): a program sets it to be told of a switch between dark
+    // and light, and CSI ? 996 n asks which it is now. xterm.js knows
+    // neither; its own handling of the rest of each sequence goes on.
+    const has2031 = (params: (number | number[])[]) => params.includes(2031)
+    const offModes = [
+      term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, params => { if (has2031(params)) reportsRef.current = true; return false }),
+      term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, params => { if (has2031(params)) reportsRef.current = false; return false }),
+      term.parser.registerCsiHandler({ prefix: '?', intermediates: '$', final: 'p' }, params => {
+        if (params[0] !== 2031) return false
+        connection.write(`\x1b[?2031;${reportsRef.current ? 1 : 2}$y`)
+        return true
+      }),
+      term.parser.registerCsiHandler({ prefix: '?', final: 'n' }, params => {
+        if (params[0] !== 996) return false
+        connection.write(schemeReport(lookRef.current))
+        return true
+      }),
+      // A full reset turns the mode off, as it does every other.
+      term.parser.registerEscHandler({ final: 'c' }, () => { reportsRef.current = false; return false }),
+    ]
     term.attachCustomKeyEventHandler(e => {
       const mac = navigator.userAgent.includes('Mac')
       if (mac && e.metaKey && e.key === 'k' && !namedKeys) {
@@ -127,6 +162,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
       offExit()
       offResize.dispose()
       offTitle.dispose()
+      offModes.forEach(d => d.dispose())
       webgl?.dispose()
       term.dispose()
       termRef.current = null
@@ -134,10 +170,15 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
     }
   }, [connection, namedKeys])
 
-  // The tokens behind the view change with the page's theme, and the
-  // terminal's own theme with the panel's settings.
+  // The accent behind the cursor changes with the page's theme, and the
+  // palette with the panel's settings. The program is told after the colors
+  // changed, so the colors it then asks for are the new ones.
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = readTheme(hostRef.current, termTheme)
+    if (!termRef.current) return
+    termRef.current.options.theme = readTheme(hostRef.current, termTheme)
+    if (lookRef.current === termTheme) return
+    lookRef.current = termTheme
+    if (reportsRef.current) connectionRef.current.write(schemeReport(termTheme))
   }, [theme, termTheme])
 
   // The settings' font size reflows the same view, keeping its scrollback.
@@ -169,7 +210,7 @@ export function Terminal({ connection, title, connecting, closedText, onReconnec
 
   const heading = shellTitle || title || 'Terminal'
   return (
-    <div className={`terminal-view${termTheme === 'light' ? ' theme-light' : ''} ${className ?? ''}`}>
+    <div className={`terminal-view ${className ?? ''}`}>
       <div className="terminal-bar">
         <span className="terminal-title" title={heading}>{heading}</span>
       </div>
@@ -199,61 +240,10 @@ function hasWebGL2(): boolean {
   }
 }
 
-/** xterm's colors from the terminal's own surface: the dark tokens the panel
- *  sets, falling back to the page's contract tokens. The light theme is its
- *  own palette on a paper-white surface. */
-function readTheme(host?: HTMLElement | null, termTheme: 'dark' | 'light' = 'dark'): ITheme {
-  if (termTheme === 'light') return LIGHT_THEME
-  const css = getComputedStyle(host ?? document.documentElement)
-  const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
-  const bg = v('--theme-panel-bg', '#1e1e1e')
-  return {
-    background: bg,
-    foreground: v('--theme-app', '#d7d7d7'),
-    cursor: v('--theme-accent', '#4a9eff'),
-    cursorAccent: bg,
-    selectionBackground: v('--theme-element-hover', 'rgba(127,127,127,0.35)'),
-    black: '#3b4252',
-    red: '#bf616a',
-    green: '#a3be8c',
-    yellow: '#ebcb8b',
-    blue: '#81a1c1',
-    magenta: '#b48ead',
-    cyan: '#88c0d0',
-    white: '#e5e9f0',
-    brightBlack: '#4c566a',
-    brightRed: '#d08770',
-    brightGreen: '#b8d68a',
-    brightYellow: '#f0d39b',
-    brightBlue: '#8fb3d9',
-    brightMagenta: '#c9a3c7',
-    brightCyan: '#8fbcbb',
-    brightWhite: '#eceff4',
-  }
-}
-
-/** A light terminal on the same surface as the page, for the settings' Light
- *  choice: dark text, the accent for the cursor. */
-const LIGHT_THEME: ITheme = {
-  background: '#fbfbfa',
-  foreground: '#24262b',
-  cursor: '#2b5fa8',
-  cursorAccent: '#fbfbfa',
-  selectionBackground: 'rgba(43, 95, 168, 0.22)',
-  black: '#24262b',
-  red: '#a3353c',
-  green: '#2f7a3e',
-  yellow: '#7a5a00',
-  blue: '#2b5fa8',
-  magenta: '#7d3d7d',
-  cyan: '#1f6f74',
-  white: '#6b6e74',
-  brightBlack: '#5b5f66',
-  brightRed: '#c04a52',
-  brightGreen: '#3f9a52',
-  brightYellow: '#946f00',
-  brightBlue: '#3d78c8',
-  brightMagenta: '#9a559a',
-  brightCyan: '#2f8a90',
-  brightWhite: '#3c3f45',
+/** xterm's colors for a look, with the cursor in the accent the panel
+ *  gives (the page's own where the terminal matches it). */
+function readTheme(host: HTMLElement | null | undefined, look: TermLook): ITheme {
+  const palette = PALETTES[look]
+  const accent = getComputedStyle(host ?? document.documentElement).getPropertyValue('--theme-accent').trim()
+  return { ...palette, cursor: accent || palette.cursor, cursorAccent: palette.background }
 }
