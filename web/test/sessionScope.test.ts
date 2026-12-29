@@ -54,6 +54,12 @@ const ALLOWED = new Set([
   '.xfer-list > [class*="callout"]',
   // A long address breaks in a session's card that asks for an answer too.
   "[data-testid='approval-part']",
+  // Text sizes, by role: a session's replies and their tables read at the
+  // size of the Studio's own (font-size and nothing else).
+  ".markdown [data-streamdown='table-wrapper'] table",
+  ".markdown [data-streamdown='table'] :is(th, td)",
+  ".markdown-compact [data-streamdown='table-wrapper'] table",
+  ".markdown-compact [data-streamdown='table'] :is(th, td)",
 ])
 
 describe('the Studio\'s restyles of the package\'s chat', () => {

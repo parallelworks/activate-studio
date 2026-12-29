@@ -755,10 +755,10 @@ function TopologyCanvas({ node, height, colorOf, onDrill, api, highlight = null 
       g.rect(vx, Math.max(vy, 0), vw, vh)
       g.clip()
       g.fillStyle = inkOn(cl.color)
-      g.font = '600 11.5px system-ui, sans-serif'
+      g.font = '600 12px system-ui, sans-serif'
       g.fillText(cl.node.name, vx + 5, vy + 3)
       if (!hasKids && vw > 90 && vh > 34) {
-        g.font = '11px system-ui, sans-serif'
+        g.font = '12px system-ui, sans-serif'
         g.fillText(`${plural(cl.node.files, 'file')} · ${fmtB(cl.node.bytes)}`, vx + 5, vy + 17)
       }
       g.restore()

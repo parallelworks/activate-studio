@@ -113,6 +113,20 @@ describe('the row of keys', () => {
     expect([...row.querySelectorAll('button')].map(b => b.textContent)).toEqual(['esc', 'tab', 'ctrl', '↑', '↓', '←', '→', '/', '~', '|', '-', ''])
   })
 
+  // An iPad in a keyboard case says its pointer is fine and calls itself a
+  // Mac: its keyboard may have no esc, and its screen is still touched.
+  it('shows on an iPad with a keyboard case', async () => {
+    coarse = false
+    const own = (key: string, value: unknown) => Object.defineProperty(navigator, key, { value, configurable: true })
+    own('platform', 'MacIntel'); own('maxTouchPoints', 5)
+    try {
+      await openPanel()
+      expect(screen.getByRole('toolbar', { name: 'Keys' })).toBeInTheDocument()
+    } finally {
+      for (const key of ['platform', 'maxTouchPoints']) Reflect.deleteProperty(navigator, key)
+    }
+  })
+
   // A press keeps the terminal's focus (and so the on-screen keyboard), and
   // sends what the key sends.
   it("keeps the terminal's focus, and sends esc", async () => {

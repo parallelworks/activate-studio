@@ -32,6 +32,7 @@ import { UpdatesSection } from '../components/UpdatesSection'
 import { PikoSection } from '../components/PikoSection'
 import { usePikoOffer } from '../pwcode/pikoOffer'
 import { NAV_WIDTHS, aiOn as aiOnIn, reloadAppConfig, saveNavWidth, saveAiEnabled, saveSections, saveSettings, useAppConfig } from '../config'
+import { TEXT_SIZE_OPTIONS, type TextSize, setTextSize, textSizeChoice } from '../textSize'
 import { type ThemeChoice, currentThemeChoice, setThemeChoice } from '../theme'
 import { useUpdateFlow } from '../updateFlow'
 import { SidebarSwitches, THEME_OPTIONS, saveThemeChoice } from './SetupWizard'
@@ -436,6 +437,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const updatesFlow = useUpdateFlow()
   const tabs = GENERAL_TABS.filter(t => t.value !== 'updates' || !updatesFlow.none)
   const [theme, setTheme] = useState<ThemeChoice | null>(null)
+  const [textSize, setSize] = useState<TextSize>(textSizeChoice)
   // #view=settings:setup (the macOS app's Run Setup…, or any link) opens the
   // setup wizard over General, where setup runs.
   const [setupAsked, setSetupAsked] = useState(() => /^#view=settings:setup$/.test(location.hash))
@@ -724,6 +726,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <Tabs label="General settings" items={[...tabs]} value={tab} onValueChange={v => goSection(v)} className="settings-tabs">
                 <TabPanel value="appearance">
                   <p className="muted view-sub">Saved as you change them, apart from the classification banner, which has its own Save.</p>
+                  <div className="settings-stack">
                   <Field group label={setupAvailable ? 'Theme' : 'Theme in this browser'}
                     description={setupAvailable
                       ? "System follows this computer's light or dark setting. The sidebar's theme button switches it too."
@@ -736,6 +739,11 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                       } else setThemeChoice(t)
                     }} />
                   </Field>
+                  <Field group label="Text size"
+                    description="For this browser: another device can have its own. The terminal has a font size of its own, in its settings.">
+                    <SegmentedControl options={TEXT_SIZE_OPTIONS} value={textSize} onValueChange={v => { setSize(v); setTextSize(v) }} />
+                  </Field>
+                  </div>
                   <Locked why={locked}>
                   <div className="settings-grid">
                     {!setupAvailable && (
