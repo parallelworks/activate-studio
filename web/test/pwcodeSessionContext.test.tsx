@@ -36,11 +36,17 @@ const term = vi.hoisted(() => ({
   ready: { ok: false, why: '', standing: true } as { ok: true } | { ok: false; why: string; standing: boolean },
   asked: [] as string[],
   pending: false,
+  // Set, each ask waits for its own resolve, in the order asked.
+  held: null as null | ((r: { ok: true } | { ok: false; why: string; standing: boolean }) => void)[],
   open: vi.fn(),
 }))
 vi.mock('../src/terminal/socket', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/terminal/socket')>()),
-  pikoReady: (session: string) => { term.asked.push(session); return term.pending ? new Promise(() => {}) : Promise.resolve(term.ready) },
+  pikoReady: (session: string) => {
+    term.asked.push(session)
+    if (term.held) { const held = term.held; return new Promise(res => { held.push(res) }) }
+    return term.pending ? new Promise(() => {}) : Promise.resolve(term.ready)
+  },
   openPikoInTerminal: (detail: unknown) => term.open(detail),
 }))
 
@@ -61,6 +67,7 @@ beforeEach(() => {
   term.ready = { ok: false, why: '', standing: true }
   term.asked = []
   term.pending = false
+  term.held = null
   term.open.mockClear()
 })
 
@@ -182,55 +189,149 @@ describe('The terminal handoff', () => {
     expect(screen.queryByText(/pw code -r/)).toBeNull()
   })
 
-  // The Studio's own terminal comes first where the server says piko opens
-  // there on this chat: one press opens the panel on it, by the id alone.
-  it("opens the chat in the Studio's terminal first, where the server says it can", async () => {
+  const STUDIO = "Open in the Studio's terminal"
+  const ARROW = 'Continue in a terminal'
+  const notYet = { ok: false as const, why: 'piko has not answered in this chat yet, so a terminal has nothing to open.', standing: false }
+
+  // Where the Studio's terminal can open the chat, the terminal button opens
+  // it in one press, by the id alone; the arrow beside it has the commands.
+  it("opens the chat in the Studio's terminal in one press, and keeps the commands behind the arrow", async () => {
     listed('activate-studio piko -r s9')
     shell.program = 'xterm'
     term.ready = { ok: true }
     withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" chatLabel="  Fix the build  " />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
-    const studio = await screen.findByRole('button', { name: "Open in the Studio's terminal" })
-    expect(term.asked).toEqual(['s9'])
-    const window = await screen.findByRole('button', { name: 'Open in a terminal' })
-    const buttons = screen.getAllByRole('button').map(b => b.textContent)
-    expect(buttons.indexOf("Open in the Studio's terminal")).toBeLessThan(buttons.indexOf('Open in a terminal'))
-    expect(window.className).not.toBe(studio.className)
-    fireEvent.click(studio)
-    expect(term.open).toHaveBeenCalledWith({ session: 's9', label: 'Fix the build' })
-    await waitFor(() => expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull())
+    await act(async () => {})
+    const studio = screen.getByRole('button', { name: STUDIO })
+    const arrow = screen.getByRole('button', { name: ARROW })
+    expect(studio.compareDocumentPosition(arrow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await act(async () => { fireEvent.click(studio) })
+    expect(term.open.mock.calls).toEqual([[{ session: 's9', label: 'Fix the build' }]])
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.click(arrow)
+    const dialog = await screen.findByRole('dialog')
+    expect(await within(dialog).findByRole('button', { name: 'Open in a terminal' })).toBeInTheDocument()
+    expect(within(dialog).queryByRole('button', { name: STUDIO })).toBeNull()
+    expect(within(dialog).getByText(/activate-studio piko -r/)).toHaveTextContent('activate-studio piko -r s9')
   })
 
-  // While the answer is out its place is kept, unseen and out of reach,
-  // so nothing below moves under the pointer when it comes.
-  it("keeps the place of the Studio's terminal button while the answer is out", async () => {
+  // Where it never can here, one button gives the commands, as before.
+  it('offers one button, with no arrow, where the Studio\'s terminal never opens a chat here', async () => {
     listed('activate-studio piko -r s9')
-    term.pending = true
-    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
-    expect(await screen.findByText(/activate-studio piko -r/)).toBeInTheDocument()
-    const held = document.querySelector('.pwcode-handoff-held')
-    expect(held).not.toBeNull()
-    expect(held).toHaveAttribute('aria-hidden', 'true')
-    expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull()
-  })
-
-  it("says why the Studio's terminal does not open it yet, and offers nothing where it never would", async () => {
-    listed('activate-studio piko -r s9')
-    term.ready = { ok: false, why: 'piko has not answered in this chat yet, so a terminal has nothing to open.', standing: false }
-    const { unmount } = withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
-    expect(await screen.findByText(/piko has not answered in this chat yet/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull()
-    unmount()
-
     term.ready = { ok: false, why: 'The terminal is switched off in Settings.', standing: true }
     withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue in a terminal' }))
-    expect(await screen.findByText(/activate-studio piko -r/)).toBeInTheDocument()
     await act(async () => {})
+    expect(screen.queryByRole('button', { name: STUDIO })).toBeNull()
+    expect(screen.getAllByRole('button')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: ARROW }))
+    expect(await screen.findByText(/activate-studio piko -r/)).toBeInTheDocument()
     expect(screen.queryByText(/switched off/)).toBeNull()
-    expect(screen.queryByRole('button', { name: "Open in the Studio's terminal" })).toBeNull()
+  })
+
+  // Where it cannot for now, a press is not lost: it opens the commands
+  // with the server's sentence.
+  it("opens the commands with the server's sentence where the Studio's terminal cannot open the chat yet", async () => {
+    listed('activate-studio piko -r s9')
+    term.ready = notYet
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    await act(async () => {})
+    const studio = screen.getByRole('button', { name: STUDIO })
+    studio.focus()
+    await act(async () => { fireEvent.click(studio) })
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/piko has not answered in this chat yet/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/activate-studio piko -r/)).toBeInTheDocument()
+    expect(term.open).not.toHaveBeenCalled()
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: ARROW })))
+  })
+
+  // The answer changes while the chat is open (piko's first reply): a press
+  // asks again and acts on that, never on the refusal it had.
+  it('acts on a fresh answer at each press, not on the one the chat opened with', async () => {
+    listed('activate-studio piko -r s9')
+    term.ready = notYet
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" chatLabel="Fix" />)
+    await act(async () => {})
+    expect(term.asked).toEqual(['s9'])
+    term.ready = { ok: true }
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: STUDIO })) })
+    expect(term.asked).toEqual(['s9', 's9'])
+    expect(term.open.mock.calls).toEqual([[{ session: 's9', label: 'Fix' }]])
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    term.ready = notYet
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: STUDIO })) })
+    expect(term.open).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(/piko has not answered in this chat yet/)).toBeInTheDocument()
+  })
+
+  it('opens one tab for two presses while the answer is out', async () => {
+    listed('activate-studio piko -r s9')
+    term.held = []
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    await act(async () => { term.held!.shift()!({ ok: true }) })
+    const studio = screen.getByRole('button', { name: STUDIO })
+    fireEvent.click(studio)
+    fireEvent.click(studio)
+    expect(term.held).toHaveLength(1)
+    await act(async () => { term.held!.shift()!({ ok: true }) })
+    expect(term.open).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens nothing for a chat left while its answer was out', async () => {
+    listed('activate-studio piko -r s9')
+    term.held = []
+    const { rerender } = withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" chatLabel="Old" />)
+    await act(async () => { term.held!.shift()!({ ok: true }) })
+    fireEvent.click(screen.getByRole('button', { name: STUDIO }))
+    rerender(<IntlProvider locale="en" messages={messages} timeZone="UTC"><TerminalHandoff machine="studio" sessionId="s10" username="user" chatLabel="New" /></IntlProvider>)
+    const [press, opening] = [term.held!.shift()!, term.held!.shift()!]
+    await act(async () => { press({ ok: true }); opening({ ok: true }) })
+    expect(term.open).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: STUDIO })) })
+    await act(async () => { term.held!.shift()!({ ok: true }) })
+    expect(term.open.mock.calls).toEqual([[{ session: 's10', label: 'New' }]])
+  })
+
+  // Opening another chat can unmount the composer instead.
+  it('opens nothing for a chat closed while its answer was out', async () => {
+    listed('activate-studio piko -r s9')
+    term.held = []
+    const { unmount } = withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    await act(async () => { term.held!.shift()!({ ok: true }) })
+    fireEvent.click(screen.getByRole('button', { name: STUDIO }))
+    unmount()
+    await act(async () => { term.held!.shift()!({ ok: true }) })
+    expect(term.open).not.toHaveBeenCalled()
+  })
+
+  it('reaches both by Tab, and Escape gives focus back to the arrow', async () => {
+    listed('activate-studio piko -r s9')
+    term.ready = { ok: true }
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    await act(async () => {})
+    const studio = screen.getByRole('button', { name: STUDIO })
+    const arrow = screen.getByRole('button', { name: ARROW })
+    expect(studio.tabIndex).toBe(0)
+    expect(arrow.tabIndex).toBe(0)
+    arrow.focus()
+    fireEvent.click(arrow)
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(arrow))
+  })
+
+  it("says why the Studio's terminal does not open it yet, behind the arrow too", async () => {
+    listed('activate-studio piko -r s9')
+    term.ready = notYet
+    withIntl(<TerminalHandoff machine="studio" sessionId="s9" username="user" />)
+    fireEvent.click(screen.getByRole('button', { name: ARROW }))
+    expect(await screen.findByText(/piko has not answered in this chat yet/)).toBeInTheDocument()
+    expect(screen.queryAllByRole('button', { name: STUDIO })).toHaveLength(1)
   })
 
   const resume = 'XDG_STATE_HOME=/home/me/.pw-studio/e1 PW_CREDENTIALS_DIR=/home/me/.pw-studio/e1/none /home/me/.local/bin/pw code --resume s9'
