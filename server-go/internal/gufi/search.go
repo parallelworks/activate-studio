@@ -690,6 +690,17 @@ type WalkLimits struct {
 	// so the walk sends nothing for the Studio's earlier one
 	// (ext_bm25_by_file, ext_vectors_by_file).
 	CommonOnly bool `json:"commonOnly,omitempty"`
+	// Passages: above 1, the walk also sends up to that many of each kept
+	// file's nearest passages by meaning, distinct, nearest first, as
+	// rows of kind 'q' (KindPassage) that rank nothing. With the Studio's
+	// own passages (gvec) each folder reads them for each file it found
+	// (rows of kind 'w', in the walk alone); else they are the folder's
+	// nearest passages that rank. The files found and their order are as
+	// without. 0 or 1: the walk is as it was.
+	Passages int `json:"passages,omitempty"`
+	// PassageFiles: with Passages, only the files this many places from
+	// the top by the walk's fused score bring passages; 0 is all.
+	PassageFiles int `json:"passageFiles,omitempty"`
 }
 
 // GuardedTables are the tests an --internal-copy statement of a guarded
@@ -819,15 +830,23 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if lim.DirectEntries {
 		entries = walkFiles
 	}
-	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3, heldCases(per), lim.Vectors*3)
+	vh := lim.Vectors * 3
+	// wh is the passages rows (kind 'w', Passages) a thread holds: twice
+	// what the files that bring passages may send, nearest first.
+	wh, whCase := 0, ""
+	if lim.Passages > 1 && studioVecs {
+		wh = 2 * 2 * lim.Passages * max(lim.PassageFiles, lim.Vectors)
+		whCase = fmt.Sprintf(" WHEN 'w' THEN %d", wh)
+	}
+	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s%s ELSE %d END", lim.Names, lim.Paths, lim.Words, vh, heldCases(per), whCase, vh)
 	if len(per) == 0 {
 		// No per-model ranks: keep the plan exactly as before.
-		held = fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3)
+		held = fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d%s ELSE %d END", lim.Names, lim.Paths, lim.Words, whCase, vh)
 	}
 	// Trimming in every folder costs a big tree more than the rows it drops,
 	// so the trim waits until t holds 4x what is kept (a LIMIT of 0 skips
 	// its subquery), which still bounds t.
-	keep := lim.Names + lim.Paths + lim.Words + lim.Vectors*3
+	keep := lim.Names + lim.Paths + lim.Words + vh + wh
 	for _, m := range per {
 		keep += m.k * 3
 	}
@@ -918,6 +937,18 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 				fmt.Sprintf("FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH %s ORDER BY distance LIMIT %d) k ", qe, lim.VectorsPerDir)+
 				"JOIN gchunks g ON g.cid = k.cid JOIN "+entries+" e ON e.inode = g.tinode;")
 		}
+		if wh > 0 {
+			// Passages (WalkLimits.Passages): every file of the folder
+			// found here so far, by any kind, sends its own nearest
+			// passages, measured as vec0 measures the nearest above, as
+			// rows of kind 'w' that rank nothing. Each file's chunks are
+			// read by their ids, not searched.
+			own(HasGvecSQL, "INSERT INTO t SELECT 'w', d, p, n, s, m, x FROM (SELECT vec_distance_l2(v.fp384, "+qe+") AS d, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS m, "+
+				chunkSnippet+" AS x, row_number() OVER (PARTITION BY g.tinode ORDER BY vec_distance_l2(v.fp384, "+qe+"), g.seq) AS rn "+
+				"FROM "+entries+" e CROSS JOIN gchunks g ON g.tinode = e.inode CROSS JOIN gvec v ON v.cid = g.cid "+
+				"WHERE "+qe+" IS NOT NULL AND rpath(e.sname, e.sroll)||'/'||e.name IN (SELECT p FROM t WHERE k <> 'w')) "+
+				fmt.Sprintf("WHERE rn <= %d;", 2*lim.Passages))
+		}
 	}
 	if studioModels {
 		// The library's own endpoint-model vectors, one statement per model
@@ -982,10 +1013,30 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	out = append(out, guarded...)
 	finalSelect := "SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+	passageFiles, best := "fused", "agg"
+	if wh > 0 {
+		best = "agg WHERE k <> 'w'"
+	}
+	if lim.PassageFiles > 0 {
+		passageFiles = fmt.Sprintf("(SELECT * FROM fused ORDER BY score DESC, fp LIMIT %d)", lim.PassageFiles)
+	}
+	if lim.Passages > 1 && (studioVecs || studioModels || (external != "" && len(vecs) > 0)) {
+		// Each kept file's nearest passages by meaning, of any model, a
+		// passage that repeats once, after the rows that rank: twice as
+		// many as asked, as one that overlaps another is dropped here
+		// (distinctPassages) and the rest still fill the count.
+		finalSelect = "SELECT k, r, p, n, s, m, x FROM (SELECT k, r, p, n, s, m, x, score AS o, 0 AS q FROM kept JOIN fused ON p = fp UNION ALL " +
+			"SELECT 'q', r, p, n, s, m, x, o, 1 FROM (SELECT min(a.r) AS r, a.p, a.n, a.s, a.m, a.x, f.score AS o, row_number() OVER (PARTITION BY a.p ORDER BY min(a.r), a.x) AS rn " +
+			fmt.Sprintf("FROM agg a JOIN %s f ON a.p = f.fp WHERE (a.k IN ('v', 'w') OR a.k GLOB 'v[0-9]*') AND a.x <> '' GROUP BY a.p, a.x) WHERE rn <= %d ", passageFiles, 2*lim.Passages) +
+			// A file looked at with no passage by meaning near the search
+			// says so with one empty passage, so it is not taken for one
+			// whose passages were not looked for (PassageFiles).
+			fmt.Sprintf("UNION ALL SELECT 'q', 0, fp, '', 0, 0, '', score, 1 FROM %s WHERE fp NOT IN (SELECT p FROM agg WHERE (k IN ('v', 'w') OR k GLOB 'v[0-9]*') AND x <> '')) ORDER BY o DESC, p, q, k, r;", passageFiles)
+	}
 	return append(out,
 		"-E", strings.Join(E, " "),
 		"-J", "INSERT INTO agg SELECT * FROM t;",
-		"-G", "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), "+
+		"-G", "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM "+best+" GROUP BY k, p), "+
 			"ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), "+
 			fmt.Sprintf("kept AS (SELECT * FROM ranked WHERE rn <= %s), ", capSQL)+
 			fmt.Sprintf("fused AS (SELECT p AS fp, sum(1.0 / (%d.0 + rn)) AS score FROM kept GROUP BY p) ", RRFK)+

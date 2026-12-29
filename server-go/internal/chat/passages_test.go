@@ -1,0 +1,103 @@
+package chat
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
+)
+
+// search_kb's answer where several passages of each file were asked for:
+// each file under its library's id and name, its path in the library
+// and, where the Studio knows it, its full path on the computer that
+// holds it (the library's own host, or the host its originals are read
+// through); its passages numbered; and what falls short, said.
+func TestSearchKBPassagesAnswer(t *testing.T) {
+	dir := t.TempDir()
+	ix := filepath.Join(dir, "ix")
+	h := sha256.Sum256([]byte("single"))
+	ud := filepath.Join(ix, "users", hex.EncodeToString(h[:])[:16])
+	os.MkdirAll(ud, 0o755)
+	os.WriteFile(filepath.Join(ud, "owner"), []byte("single"), 0o644)
+	def := func(id, label string, src any, through any) map[string]any {
+		return map[string]any{"id": id, "label": label, "transport": "ssh", "site": "ssh://me@lab-index", "destination": "me@lab-index", "existing": true,
+			"resource": "", "sourceDir": "", "sourceRoot": src, "indexRoot": "/data/idx/notes", "gufiBin": "/opt/gufi/bin", "state": "ready", "vectors": true,
+			"readThrough": through, "run": nil, "error": nil, "builtAt": nil, "directories": 1, "files": 1, "scheduler": nil}
+	}
+	b, _ := json.Marshal([]any{
+		def("u-lab", "Lab notes", "/data/notes", nil),
+		def("u-far", "Far notes", nil, map[string]any{"destination": "me@files-host", "port": nil, "root": "/srv/originals/notes"}),
+	})
+	os.WriteFile(filepath.Join(ud, "libraries.json"), b, 0o644)
+	getenv := func(string) string { return "" }
+	reg := libraries.New(libraries.Options{KBRoot: filepath.Join(dir, "kb"), IndexBase: ix, GufiIndex: filepath.Join(ix, "gufi", "kb"),
+		GufiBin: filepath.Join(dir, "no-gufi"), Getenv: getenv, SSHSite: remote.SSHSite})
+	e := &search.Engine{Reg: reg, Keys: libraries.DeploymentKeys{Getenv: getenv}, IndexBase: ix, KBRoot: filepath.Join(dir, "kb"), Getenv: getenv}
+	libs, _, err := reg.Scope(context.Background(), []string{"u-lab", "u-far"}, libraries.ViewerOf(""), "kb")
+	if err != nil || len(libs) != 2 {
+		t.Fatalf("scope %v %v", libs, err)
+	}
+	words := libraries.Library{ID: "words", Label: "Word notes", Meaning: "off", SourceRoot: "/home/me/words"}
+	libs = append(libs, words)
+	m := &Module{Corpus: &Corpus{Reg: reg, Search: e}}
+	hit := func(lib, path string, ps ...string) search.ScopedHit {
+		snippet := ""
+		if len(ps) > 0 {
+			snippet = ps[0]
+		}
+		return search.ScopedHit{SearchHit: gufi.SearchHit{Path: path, Snippet: snippet, Passages: ps}, Library: search.HitLibrary{ID: lib}}
+	}
+	out := m.passagesOutcome([]search.ScopedHit{
+		hit("u-lab", "survey/lynx.md", "The lynx crossed the ridge.", "Three sightings near the creek.", "A female with two kittens."),
+		hit("u-far", "puma.md", "A puma track by the tank."),
+		hit("words", "hare.md", "the snowshoe [hare] numbers fell"),
+	}, libs, 3, true, "")
+	// A file whose passages were not looked for (past the files a walk
+	// brings passages for) says so, and is not one with no more.
+	far := hit("u-lab", "survey/far.md")
+	far.Snippet, far.PassagesUnsought = "A far ridge, seen once.", true
+	marked := m.passagesOutcome([]search.ScopedHit{hit("u-lab", "survey/lynx.md", "The lynx crossed the ridge.", "Three sightings near the creek."), far}, libs, 3, true, "")
+	want := `[library u-lab: Lab notes] survey/lynx.md
+  full path on me@lab-index: /data/notes/survey/lynx.md
+  1. The lynx crossed the ridge.
+  2. Three sightings near the creek.
+  3. A female with two kittens.
+
+[library u-far: Far notes] puma.md
+  full path on me@files-host: /srv/originals/notes/puma.md
+  1. A puma track by the tank.
+
+[library words: Word notes] hare.md
+  full path: /home/me/words/hare.md
+  1. the snowshoe [hare] numbers fell
+Read a hit with read_kb_file and its library id.
+A file with fewer than 3 passages has no more distinct ones near the search. Word notes was not searched by meaning, so its files give one passage each, from the text around the best match.`
+	if out.Result != want {
+		t.Fatalf("answer:\n%s\n\nwant:\n%s", out.Result, want)
+	}
+	wantMarked := `[library u-lab: Lab notes] survey/lynx.md
+  full path on me@lab-index: /data/notes/survey/lynx.md
+  1. The lynx crossed the ridge.
+  2. Three sightings near the creek.
+
+[library u-lab: Lab notes] survey/far.md
+  full path on me@lab-index: /data/notes/survey/far.md
+  1. A far ridge, seen once.
+  (more passages of this file were not looked for)
+Read a hit with read_kb_file and its library id.
+A file with fewer than 3 passages, unless marked so, has no more distinct ones near the search.`
+	if marked.Result != wantMarked {
+		t.Fatalf("answer:\n%s\n\nwant:\n%s", marked.Result, wantMarked)
+	}
+	if out.Hits == nil || len(out.Hits.Entries) != 3 || out.Hits.Entries[0].Library != "u-lab" || out.Hits.Entries[0].Path != "survey/lynx.md" {
+		t.Fatalf("rows %+v", out.Hits)
+	}
+}

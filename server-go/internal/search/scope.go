@@ -24,6 +24,10 @@ type ScopedHit struct {
 	Library HitLibrary `json:"library"`
 	// Tags are set by Annotate (nil before: searchScope gives none).
 	Tags *[]string `json:"tags,omitempty"`
+	// PassagesUnsought: several passages were asked for, and this file's
+	// were not looked for (gufi.WalkLimits.PassageFiles, or a search that
+	// brings none); it gives its snippet alone.
+	PassagesUnsought bool `json:"-"`
 }
 
 // HitLibrary names a hit's library.
@@ -60,6 +64,15 @@ type ScopeOpts struct {
 	// JoinNested after it filters by labels: labels are each library's
 	// own, so a file labelled in the outer library alone keeps its hit.
 	JoinLater bool
+	// Passages: above 1, each hit carries up to that many of its file's
+	// passages (SearchHit.Passages), from the same walk; a search asking
+	// for them is a walk of each library, not the gufi_vt statement. 0 or
+	// 1: as before.
+	Passages int
+	// Shown is how many hits the caller shows, where it asks for more to
+	// filter some out (search_kb asks for 5 more); 0 is the limit. The
+	// files that bring passages are counted from it.
+	Shown int
 }
 
 // TimeLimitMs is how long each library's search runs before it is
@@ -264,7 +277,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	extOnly := slices.ContainsFunc(libs, func(l libraries.Library) bool {
 		return l.ExtText || l.Caps.ExtText || l.Caps.ExtVectors || l.ExtCounting
 	})
-	if refine == nil && len(libs) > 1 && !extOnly && !person && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
+	if refine == nil && len(libs) > 1 && !extOnly && !person && o.Passages <= 1 && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
 		return e.searchScopeVt(ctx, libs, q, limit, o)
 	}
 	nameLimit := o.NameLimit
@@ -336,8 +349,19 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		if e.personRoot(members[0].IndexRoot) {
 			ext = nil
 		}
-		return gufi.WalkLimits{Names: nameLimit * mult, Paths: nameLimit * mult, Words: limit * 3 * mult, WordsPerDir: limit,
+		lim := gufi.WalkLimits{Names: nameLimit * mult, Paths: nameLimit * mult, Words: limit * 3 * mult, WordsPerDir: limit,
 			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: ext, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
+		if o.Passages > 1 {
+			// Twice the hits asked for bring passages: the hits fuse
+			// again across walks, so a walk's own order is near the
+			// answer's but not the same; a hit past them gives its snippet.
+			shown := limit
+			if o.Shown > 0 {
+				shown = min(o.Shown, limit)
+			}
+			lim.Passages, lim.PassageFiles = o.Passages, passageFilesFor(shown*mult)
+		}
+		return lim
 	}
 	// The host each remote library reaches, so libraries of one host share a walk.
 	hostKeys := map[string]*string{}
@@ -575,10 +599,22 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		i := strings.Index(h.Path, sep)
 		l := byID[h.Path[:i]]
 		h.Path = h.Path[i+1:]
-		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot), root: l.IndexRoot}})
+		unsought := false
+		if o.Passages > 1 {
+			unsought = h.Passages == nil
+			if len(h.Passages) == 0 && h.Snippet != "" {
+				h.Passages = []string{strings.Join(strings.Fields(h.Snippet), " ")}
+			}
+			h.Passages = h.Passages[:min(len(h.Passages), o.Passages)]
+		}
+		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot), root: l.IndexRoot}, PassagesUnsought: unsought})
 	}
 	return out
 }
+
+// passageFilesFor is how many files of a walk bring passages, of the hits it
+// is asked for: twice as many, as the hits fuse again across walks.
+var passageFilesFor = func(hits int) int { return 2 * hits }
 
 // labelWait is how long a search without a label to narrow it to waits,
 // past its hits, for the person's labels.
