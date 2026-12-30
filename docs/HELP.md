@@ -874,6 +874,7 @@ A cloud cluster's home is on its own disks, and can be lost when its nodes are r
 
 - Where the cluster has a `/shared`, **Move to /shared** copies the index, and the folder when it is under home, to your folder there. Search goes on meanwhile. The old folder stays until you delete it.
 - A library whose folder or index is gone says so on its card, with **Rebuild** and **Remove**.
+- One that is there but that your account cannot read, for its permissions or a mount that does not open, says **Cannot be read**, with the folder that keeps your account out. Fix that on the computer, then press **Check**.
 
 ### Export and import
 

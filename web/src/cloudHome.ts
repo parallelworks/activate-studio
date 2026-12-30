@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type CloudHome, type LibraryGone, type MovePlan } from './api'
+import { onLastSearch } from './lastSearch'
 
 // Folders under home on a cloud cluster (docs/MULTI-USER.md, Home folders
 // on cloud clusters): home there is on the cluster's own disks, which can be
@@ -135,17 +136,79 @@ export function useMovePlans(ids: string[]): Record<string, MovePlan> {
   return plans
 }
 
-/** The viewer's libraries whose folder or index is gone from their system,
- *  by id; asked again when `key` (their list) changes. */
-export function useLibrariesGone(key: string): Record<string, LibraryGone> {
+/** A window looked at again asks at most this often. */
+const LOOK_AGAIN_MS = 5_000
+
+/**
+ * The viewer's libraries (`libs`) whose folder or index is gone from their
+ * system, or there and not readable now, by id. Each ask looks again
+ * (fresh): when `active` (the page is shown) turns true, when the list
+ * changes, after `again(id)` (a Check that passed on its card), after a
+ * search of one of them that went through or failed, and when the window
+ * is looked at again while the page is shown. Never on a timer. A system
+ * that could not be asked is tried again only for the first two and for
+ * the page being shown (see ask). A search of a library that went
+ * through read its index, so whatever said its index is gone or cannot
+ * be read goes at once, before the answer.
+ */
+export function useLibrariesGone(libs: readonly { id: string; builtAt?: string | null }[], active = true): { gone: Record<string, LibraryGone>; again: (id?: string) => void } {
   const [gone, setGone] = useState<Record<string, LibraryGone>>({})
-  useEffect(() => {
-    if (!key) { setGone({}); return }
-    let live = true
-    void api.libraryGone().then(d => {
-      if (live) setGone(Object.fromEntries((d.gone ?? []).map(g => [g.id, g])))
+  const key = libs.map(l => `${l.id}\n${l.builtAt ?? ''}`).join('\n\n')
+  const ids = useRef(new Set<string>())
+  ids.current = new Set(libs.map(l => l.id))
+  const shown = useRef(active)
+  shown.current = active
+  // Only the answer to the last ask is taken, so an older one that comes
+  // after it does not bring back what it no longer says.
+  const asks = useRef(0)
+  const lastAt = useRef(0)
+  // A system that could not be asked (its sign-in refused, no answer) is
+  // asked again only for what the person did: try names libraries whose
+  // Check passed or whose search went through, and shown is Settings just
+  // opened. Every other ask leaves such a system alone (the server keeps
+  // which they are), as each try to sign in there may count against the
+  // account.
+  const ask = useCallback((also: { shown?: boolean; try?: readonly string[] } = {}) => {
+    if (!ids.current.size) { asks.current++; setGone({}); return }
+    const n = ++asks.current
+    lastAt.current = Date.now()
+    void api.libraryGone(true, also).then(d => {
+      if (n === asks.current) setGone(Object.fromEntries((d.gone ?? []).map(g => [g.id, g])))
     }, () => {})
-    return () => { live = false }
-  }, [key])
-  return gone
+  }, [])
+  const wasShown = useRef(false)
+  useEffect(() => {
+    const opened = active && !wasShown.current
+    wasShown.current = active
+    if (active) ask(opened ? { shown: true } : {})
+  }, [key, active, ask])
+  useEffect(() => () => { asks.current++ }, [])
+  useEffect(() => {
+    const searched = onLastSearch(last => {
+      const mine = Object.keys(last).filter(id => ids.current.has(id))
+      if (!mine.length) return
+      // null: it went through; partial: it went through with a folder left out.
+      const read = new Set(mine.filter(id => last[id] === null || last[id]?.partial))
+      if (read.size) setGone(g => indexRead(g, read))
+      ask({ try: [...read] })
+    })
+    const looked = () => {
+      if (shown.current && document.visibilityState !== 'hidden' && Date.now() - lastAt.current >= LOOK_AGAIN_MS) ask({})
+    }
+    window.addEventListener('focus', looked)
+    document.addEventListener('visibilitychange', looked)
+    return () => { searched(); window.removeEventListener('focus', looked); document.removeEventListener('visibilitychange', looked) }
+  }, [ask])
+  return { gone, again: useCallback((id?: string) => ask(id ? { try: [id] } : {}), [ask]) }
+}
+
+/** gone without what it said of the indexes of the libraries in read, which
+ *  a search has just read: one left with only that goes. */
+function indexRead(gone: Record<string, LibraryGone>, read: Set<string>): Record<string, LibraryGone> {
+  const out: Record<string, LibraryGone> = {}
+  for (const [id, g] of Object.entries(gone)) {
+    if (!read.has(id)) out[id] = g
+    else if (g.folderGone || g.folderUnread) out[id] = { ...g, indexGone: false, indexUnread: false }
+  }
+  return out
 }
