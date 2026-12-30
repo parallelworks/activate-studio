@@ -1,3 +1,5 @@
+import { useEffect, useRef, type RefObject } from 'react'
+
 /**
  * The edges a person drags to size things, for a finger or a pencil: the
  * sidebar's, the Library tree's, the terminal drawer's and the chat list's,
@@ -45,6 +47,31 @@ function tapUnder(edge: HTMLElement, at: PointerEvent): boolean {
 /** Whether the device has a touch screen, with a mouse or keys or without. */
 export const hasFinger = (): boolean => typeof matchMedia === 'function' && matchMedia('(any-pointer: coarse)').matches
 
+/**
+ * The ref of an edge. Safari selects text and opens its menu from a long
+ * touch unless the touch itself is taken, and what takes it may not be
+ * passive. Safari asks the page before it scrolls anywhere such a listener
+ * lies, so it is on the edges alone, never on the window.
+ */
+export function takeTouches(edge: HTMLElement | null): (() => void) | undefined {
+  if (!edge) return undefined
+  const take = (e: TouchEvent) => { if (e.cancelable) e.preventDefault() }
+  edge.addEventListener('touchstart', take, { passive: false })
+  edge.addEventListener('touchmove', take, { passive: false })
+  return () => {
+    edge.removeEventListener('touchstart', take)
+    edge.removeEventListener('touchmove', take)
+  }
+}
+
+/** The same for the edge the package draws in a chat list, inside the box
+ *  of the returned ref. It comes and goes with the list's way of showing. */
+export function useListEdge(shown: string): RefObject<HTMLDivElement | null> {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => takeTouches(box.current?.querySelector<HTMLElement>('[role="separator"].cursor-col-resize') ?? null), [shown])
+  return box
+}
+
 export function followEdges(touchDevice: () => boolean): () => void {
   const root = document.documentElement
   let held: Held | null = null
@@ -59,7 +86,11 @@ export function followEdges(touchDevice: () => boolean): () => void {
     ours.add(e)
     h.edge.dispatchEvent(e)
   }
-  const letGo = () => { held?.edge.removeAttribute('data-held'); held = null }
+  const letGo = () => {
+    if (held && !held.edge.isConnected) { root.classList.remove('nav-resizing'); document.body.classList.remove('terminal-resizing') }
+    held?.edge.removeAttribute('data-held')
+    held = null
+  }
 
   const down = (e: PointerEvent) => {
     if (ours.has(e)) return
@@ -70,7 +101,10 @@ export function followEdges(touchDevice: () => boolean): () => void {
     native = false
     e.stopPropagation()
     e.preventDefault()
-    if (held) return
+    // An edge that went away while it was held (the sidebar folded, another
+    // page) may never hear the finger lift.
+    if (held?.edge.isConnected) return
+    letGo()
     held = { edge, id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false, moved: false }
     edge.setAttribute('data-held', '')
     // Kept when the finger leaves the edge, and over a file's own frame.
@@ -119,9 +153,6 @@ export function followEdges(touchDevice: () => boolean): () => void {
     give(h, 'pointerup', h.x, h.y)
   }
 
-  // Safari selects text and opens its menu from a long touch, and scrolls,
-  // unless the touch itself is taken; the taps above are ours already.
-  const touch = (e: TouchEvent) => { if (edgeOf(e.target) && e.cancelable) e.preventDefault() }
   const menu = (e: Event) => { if (!native && edgeOf(e.target)) e.preventDefault() }
   const twice = (e: Event) => { if (!native && !ours.has(e) && edgeOf(e.target)) e.stopPropagation() }
 
@@ -144,8 +175,6 @@ export function followEdges(touchDevice: () => boolean): () => void {
   window.addEventListener('pointermove', move, on)
   window.addEventListener('pointerup', up, on)
   window.addEventListener('pointercancel', cancel, on)
-  window.addEventListener('touchstart', touch, { ...on, passive: false })
-  window.addEventListener('touchmove', touch, { ...on, passive: false })
   window.addEventListener('contextmenu', menu, on)
   window.addEventListener('dblclick', twice, on)
   return () => { stop.abort(); noMouse(); letGo(); root.removeAttribute('data-finger') }

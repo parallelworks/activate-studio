@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { takeTouches } from '../edgeTouch'
 import { NAV_WIDTHS, NAV_WIDTH_MAX, NAV_WIDTH_MIN, applyNavWidth, clampNavWidth, saveNavWidth } from '../config'
 
 /**
@@ -64,7 +65,7 @@ export function NavResize({ width }: { width: number }) {
   }
 
   return (
-    <div className={`sidenav-resize${dragging ? ' dragging' : ''}${pressed ? ' pressed' : ''}`} role="separator" aria-orientation="vertical"
+    <div ref={takeTouches} className={`sidenav-resize${dragging ? ' dragging' : ''}${pressed ? ' pressed' : ''}`} role="separator" aria-orientation="vertical"
       aria-label="Sidebar width" aria-valuemin={NAV_WIDTH_MIN} aria-valuemax={NAV_WIDTH_MAX} aria-valuenow={width}
       title="Drag to resize the sidebar; double click for the default width" tabIndex={0}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}

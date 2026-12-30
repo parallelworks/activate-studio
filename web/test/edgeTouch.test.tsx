@@ -5,7 +5,7 @@ import { useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NavResize } from '../src/components/NavResize'
 import { TreeResize } from '../src/components/TreeResize'
-import { followEdges } from '../src/edgeTouch'
+import { followEdges, useListEdge } from '../src/edgeTouch'
 
 class PointerEventShim extends MouseEvent {
   pointerType: string; pointerId: number
@@ -27,12 +27,12 @@ const puts: unknown[] = []
 const under = vi.fn()
 let below: Element[] = []
 
-function Page() {
+function Page({ folded }: { folded?: boolean }) {
   const rail = useRef<HTMLElement>(null)
   const [width, setWidth] = useState(320)
   return (
     <>
-      <nav className="sidenav" /><NavResize width={240} />
+      <nav className="sidenav" />{!folded && <NavResize width={240} />}
       <div className="library">
         <aside ref={rail} data-testid="rail" style={{ width }}><button onClick={under}>materials</button></aside>
         <TreeResize width={width} max={720} rail={() => rail.current} onWidth={w => { saved(w); setWidth(w) }} />
@@ -119,6 +119,50 @@ describe('an edge dragged with a finger', () => {
     tap(nav(), 246, 100)
     expect(under).toHaveBeenCalledTimes(2)
     expect(puts).toEqual([])
+  })
+
+  it('takes the touch on the edges alone: nothing on the window holds a scroll back', () => {
+    stop()
+    const wide: string[] = []
+    const add = EventTarget.prototype.addEventListener
+    const spy = vi.spyOn(EventTarget.prototype, 'addEventListener').mockImplementation(function (this: EventTarget, type, fn, options) {
+      if (/^(touch|wheel)/.test(type) && !(this instanceof Element && this.getAttribute('role') === 'separator') && !(typeof options === 'object' && options.passive)) {
+        if (this === window || this === document || this === document.body || this === document.documentElement) wide.push(type)
+      }
+      add.call(this, type, fn, options)
+    })
+    stop = followEdges(() => false)
+    render(<Page />)
+    expect(wide).toEqual([])
+    spy.mockRestore()
+    for (const edge of [tree(), nav()]) for (const type of ['touchStart', 'touchMove'] as const) expect(fireEvent[type](edge)).toBe(false)
+  })
+
+  it('works on another edge after the one held went away', () => {
+    const { rerender } = render(<Page />)
+    send(nav(), 'pointerdown', 240, 400)
+    send(nav(), 'pointermove', 280, 400)
+    expect(document.documentElement).toHaveClass('nav-resizing')
+    rerender(<Page folded />)
+    expect(screen.queryByRole('separator', { name: 'Sidebar width' })).toBeNull()
+    send(tree(), 'pointerdown', 320, 400)
+    expect(document.documentElement).not.toHaveClass('nav-resizing')
+    send(tree(), 'pointermove', 380, 400)
+    send(tree(), 'pointerup', 380, 400)
+    expect(saved.mock.calls).toEqual([[380]])
+  })
+
+  it('takes the touch on the chat list\'s edge, which the package draws, as it comes and goes', () => {
+    function List({ collapsed }: { collapsed: boolean }) {
+      const box = useListEdge(String(collapsed))
+      return <div ref={box}>{!collapsed && <div role="separator" aria-label="Chats width" className="cursor-col-resize" />}</div>
+    }
+    const { rerender } = render(<List collapsed={false} />)
+    const edge = () => screen.getByRole('separator', { name: 'Chats width' })
+    expect(fireEvent.touchStart(edge())).toBe(false)
+    rerender(<List collapsed />)
+    rerender(<List collapsed={false} />)
+    expect(fireEvent.touchStart(edge())).toBe(false)
   })
 
   it('selects no text and opens no menu on a long touch', () => {

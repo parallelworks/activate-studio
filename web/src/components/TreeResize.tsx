@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { takeTouches } from '../edgeTouch'
 import { textBox } from './NameTip'
 import { layoutSize } from '../shellScroll'
 
@@ -104,7 +105,7 @@ export function TreeResize({ width, max, rail, onWidth }: {
   }
 
   return (
-    <div className={`divider${dragging ? ' dragging' : ''}${pressed ? ' pressed' : ''}`} role="separator" aria-orientation="vertical"
+    <div ref={takeTouches} className={`divider${dragging ? ' dragging' : ''}${pressed ? ' pressed' : ''}`} role="separator" aria-orientation="vertical"
       aria-label="Tree width" aria-valuemin={TREE_MIN} aria-valuemax={max} aria-valuenow={width}
       title="Drag to resize; double click to fit the names" tabIndex={0}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}

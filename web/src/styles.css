@@ -4416,7 +4416,7 @@ body.terminal-resizing { cursor: row-resize; -webkit-user-select: none; user-sel
 :root[data-finger] :is(.sidenav-resize, .library .divider, .terminal-panel-grip, [role='separator'].cursor-col-resize) {
   touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
 }
-:root[data-finger] { --edge-target: polygon(0 0, 24px 0, 24px calc(50% - 22px), 44px calc(50% - 22px), 44px calc(50% + 22px), 24px calc(50% + 22px), 24px 100%, 0 100%); }
+:root[data-finger] { --edge-held: var(--pw-link); --edge-ring: var(--pw-panel); --edge-target: polygon(0 0, 24px 0, 24px calc(50% - 22px), 44px calc(50% - 22px), 44px calc(50% + 22px), 24px calc(50% + 22px), 24px 100%, 0 100%); }
 :root[data-finger]:not([data-by-mouse]) :is(.sidenav-resize, .library .divider, [role='separator'].cursor-col-resize)::before {
   content: ''; position: absolute; top: 0; bottom: 0; left: auto; right: -32px; width: 44px; background: none; clip-path: var(--edge-target);
 }
@@ -4431,8 +4431,12 @@ body.terminal-resizing { cursor: row-resize; -webkit-user-select: none; user-sel
 }
 :root[data-finger] [role='separator'].cursor-col-resize::after { right: 0; }
 :root[data-finger] .terminal-panel-grip::after { top: 1px; width: 56px; height: 6px; margin-left: -28px; border-radius: 3px; box-shadow: 0 0 0 1px var(--pw-panel); opacity: 1; }
-:root[data-finger] :is(.sidenav-resize, .library .divider, [role='separator'].cursor-col-resize)[data-held]::after { width: 8px; height: 64px; margin: -32px -1px 0 0; background: var(--pw-link); }
-:root[data-finger] .terminal-panel-grip[data-held]::after { top: 0; width: 72px; height: 8px; margin-left: -36px; background: var(--pw-link); }
+:root[data-finger] :is(.sidenav-resize, .library .divider, [role='separator'].cursor-col-resize)[data-held]::after { width: 8px; height: 64px; margin: -32px -1px 0 0; background: var(--edge-held); }
+:root[data-finger] .terminal-panel-grip[data-held]::after { top: 0; width: 72px; height: 8px; margin-left: -36px; background: var(--edge-held); box-shadow: 0 0 0 1px var(--edge-ring); }
+/* Held, the mark alone says so, the same on every edge. A finger leaves
+   the hover on what it touched last. */
+:root[data-finger]:not([data-by-mouse]) .library .divider:is(:hover, .dragging) { border-right-color: var(--theme-border, var(--pw-border)); }
+:root[data-finger]:not([data-by-mouse]) [role='separator'].cursor-col-resize:is(:hover, [data-held]) { background: none; }
 /* The room for it: a scroll bar beside an edge stops short of the target,
    in the margin the rows already leave. */
 :root[data-finger] .library .divider { width: 13px; }

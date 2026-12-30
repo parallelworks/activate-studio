@@ -10,6 +10,7 @@ import { chatsSlot, setDrawer, setSearchOpen, shareChats, useOneColumn } from '.
 import { prefetchChat } from '../chatRecord'
 import { CHAT_TURN_EVENT } from '../chatTurn'
 import { chatFilename, chatMarkdown, downloadText } from '../chatDownload'
+import { useListEdge } from '../edgeTouch'
 import { CHAT_GONE, chatGoneFromList } from '../chatGone'
 import { useChatSessionHref } from '../code/chatSession'
 import { SessionMark, type Translate } from '../code/parts'
@@ -400,6 +401,7 @@ function ChatSidebar({ top, column }: { top: (state: { collapsed: boolean }) => 
     if (opened) { menuOpen.current = true; holdNow() }
     return opened
   }
+  const listEdge = useListEdge(inColumn ? 'column' : drawer ? 'drawer' : sidebar)
   const hold = {
     onPointerOver: (e: SyntheticEvent) => { over.current = !inTop(e.target); holdNow() },
     onPointerOut: () => { over.current = false; holdNow() },
@@ -481,7 +483,7 @@ function ChatSidebar({ top, column }: { top: (state: { collapsed: boolean }) => 
   const link = 'flex items-center h-9 px-2 gap-3 rounded-lg transition-colors hover:chat-tint'
   const label = `text-sm transition-opacity duration-200 ${collapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'}`
   return (
-    <div className="contents" {...hold}>
+    <div className="contents" ref={listEdge} {...hold}>
       {(drawer || sidebar !== 'hidden') && (
         <ConversationSidebar<Conversation>
           collapsed={collapsed}
