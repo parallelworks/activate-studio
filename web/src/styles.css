@@ -1887,6 +1887,10 @@ a.identity-btn { text-decoration: none; }
 
 /* A chat being opened over another: the other's thread is not drawn. */
 .chat-own { display: contents; }
+/* The thread takes the room the header and notices over it leave: the
+   package draws it at the full height of the column, which the clipping
+   card cuts at the bottom, with the line under the box and the box's foot. */
+.chat-own > * { min-height: 0; }
 .chat-own[data-opening] [data-transcript] { visibility: hidden; }
 
 /* Slash-command palette above the composer. */

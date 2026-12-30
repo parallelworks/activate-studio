@@ -21,6 +21,7 @@ import { runsThere } from './useNewChatModel'
 import { MachineLabel } from '../components/MachineLabel'
 import { useLibraryShortcuts } from './libraryShortcuts'
 import { CheckAgain, letHeldSendGo, SIGNIN_EVENT, type SignIn, signInBlocks, SignInSteps, useRowShowsSignIn, useSignInNow } from './signIn'
+import { dockedComposers } from '../chat/composerBox'
 
 /** Lists a machine's folders as the Studio reads them for this chat: on its
  *  own pw code machine as the person, on another through ACTIVATE. */
@@ -641,7 +642,7 @@ export function useByComposer(canvas: RefObject<HTMLElement | null>, on: boolean
     const root = canvas.current
     if (!on || !root) { host.remove(); return }
     const place = () => {
-      const box = [...root.querySelectorAll('.chat-composer')].find(e => !e.closest('.pwcode-session'))?.parentElement
+      const box = dockedComposers(root).find(e => !e.closest('.pwcode-session'))?.parentElement
       if (!box?.parentElement) { host.remove(); return }
       // On its side of the box, wherever among what else is there: another
       // part's host may be next to it, and two that each insisted on the
