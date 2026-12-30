@@ -352,7 +352,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			ext = nil
 		}
 		lim := gufi.WalkLimits{Names: nameLimit * mult, Paths: nameLimit * mult, Words: limit * 3 * mult, WordsPerDir: limit,
-			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: ext, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
+			Vectors: v, VectorsPerDir: 10, StudioText: words, StudioVectors: vec, External: ext, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
 		if o.Passages > 1 {
 			// Twice the hits asked for bring passages: the hits fuse
 			// again across walks, so a walk's own order is near the

@@ -132,11 +132,19 @@ func jsSlice(s string, n int) string {
 // WalkSearch is walkSearch: one walk over one or more index roots on one
 // machine, local roots in one gufi_query, a remote host's in one command.
 // A walk here too long for this computer to start (errLineTooLong) runs
-// again without its search by meaning, which the context's meaningSink
-// is told of.
+// again without marking the files whose meaning is not known
+// (gufi.WalkLimits.KnownOnly), then without its search by meaning, which
+// the context's meaningSink is told of.
 func (e *Engine) WalkSearch(ctx context.Context, text string, lim gufi.WalkLimits, roots []string, vectors []gufi.QueryVector, refine *gufi.RefineSpec) ([]gufi.WalkRow, error) {
 	rows, err := e.walkSearch(ctx, text, lim, roots, vectors, refine)
 	var long *errLineTooLong
+	if errors.As(err, &long) && len(vectors) > 0 && !lim.KnownOnly {
+		known := lim
+		known.KnownOnly = true
+		if rows, err = e.walkSearch(ctx, text, known, roots, vectors, refine); !errors.As(err, &long) {
+			return rows, err
+		}
+	}
 	if errors.As(err, &long) && len(vectors) > 0 {
 		noteMeaningLeftOut(ctx, long.why)
 		return e.walkSearch(ctx, text, lim, roots, nil, refine)
