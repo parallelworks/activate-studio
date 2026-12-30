@@ -2,6 +2,8 @@ package gufi
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 )
 
 // The walk's passages (WalkLimits.Passages above 1) are quotes: what the
@@ -16,9 +18,9 @@ import (
 //	    character before the chunk, 2 where its place is not known and it
 //	    is not its file's first (it may start within a word)
 //	s|<space>|<pos>|<text>      a stretch of the stored text holding words
-//	    searched, marked with char(2) before each match (and char(3)
-//	    after, in GUFI's tables); pos is the place of its first character,
-//	    markers not counted
+//	    searched, marked with char(2) before each match: a part of the
+//	    text and its margins (stretchChars); pos is the place of its first
+//	    character, markers not counted
 //	i|<space>|<len>|<whole>|<found>|<sent>|<cut>|<cover>  what the walk
 //	    knows of a text: its length, whether every part of it has its
 //	    meaning in the index (1, 0, or -1 not known), how many stretches
@@ -35,13 +37,12 @@ const (
 	stretchTag = 300
 	infoTag    = 301
 	// stretchChars is the stored text a stretch is found in: the text is
-	// cut every stretchChars characters, and each part that holds words
-	// searched sends the text round the first of them, stretchBefore
-	// characters before it and stretchAfter from it, enough for its
-	// sentence and the sentences beside it.
-	stretchChars  = 2000
-	stretchBefore = 350
-	stretchAfter  = 450
+	// cut every stretchChars characters, and a part that holds words
+	// searched is sent whole, with stretchMargin characters each side of
+	// it. A sentence of a match in the part is then whole in what is sent,
+	// or longer than a quote (quoteMost), which is cut round its match.
+	stretchChars  = 1300
+	stretchMargin = 400
 	// quoteChunk is the most of a chunk by meaning that is sent: the
 	// Studio's are 1,000 characters, GUFI's passages about 800.
 	quoteChunk = 1200
@@ -57,9 +58,97 @@ func flatSQL(s string) string {
 }
 
 // stretchesFor is how many stretches of one file a walk sends: one for
-// each passage asked, and one more, so a file with more than it sends is
-// told from one that had no more.
-func stretchesFor(passages int) int { return 2*passages + 1 }
+// each passage asked, and one more. They are the parts that hold the most
+// of the words searched (stretchScore), the first among equals; the
+// facts say how many parts hold any, so a file with more than were sent
+// is told from one that had no more.
+func stretchesFor(passages int) int { return passages + 1 }
+
+// StretchTerms is the words of a search a stretch and a quote are
+// weighed by: its words (QuoteTerms) but the very common ones, which a
+// words search leaves out too (all of them where it has no other), at
+// most eight.
+func StretchTerms(q string) []string {
+	return countTerms(QuoteTerms(q))
+}
+
+func countTerms(terms []string) []string {
+	var out []string
+	for _, t := range terms {
+		if !stopwords[t] {
+			out = append(out, t)
+		}
+	}
+	if len(out) == 0 {
+		out = terms
+	}
+	return out[:min(len(out), 8)]
+}
+
+// stretchScore is how many of the words weighed (termsView) the
+// lower-case part lo holds, each at a word's start: after a match marker
+// or a space. The words are written once, in -I, and not in each
+// statement that weighs parts: an argument on Windows holds about 8 KB.
+func stretchScore(lo string) string {
+	return "(SELECT count(*) FROM " + termsView + " WHERE instr(" + lo + ", char(2) || " + termsView + ".w) + instr(" + lo + ", ' ' || " + termsView + ".w) > 0)"
+}
+
+// AnyWordsExpr is the fts5 expression that matches a text holding any of
+// the words of a search, its phrases and prefixes kept and what it
+// excludes left out: the stretches are the places with some of them.
+func AnyWordsExpr(p ParsedQuery) string {
+	var any []string
+	for _, g := range p.Groups {
+		for _, i := range g.Items {
+			e := ftsQuote(i.fts())
+			if i.Prefix {
+				e += "*"
+			}
+			if !slices.Contains(any, e) {
+				any = append(any, e)
+			}
+		}
+	}
+	return strings.Join(any, " OR ")
+}
+
+// anyView is the table that holds AnyWordsExpr for the stretches (-I),
+// and termsView the words they are weighed by (StretchTerms), one a row.
+const (
+	anyView   = "wo"
+	termsView = "wt"
+)
+
+// anyWordsInit makes anyView with the expression e and termsView with
+// terms.
+func anyWordsInit(e string, terms []string) string {
+	s := "CREATE TEMP TABLE " + anyView + " (e TEXT); INSERT INTO " + anyView + " VALUES (" + q(e) + "); CREATE TEMP TABLE " + termsView + " (w TEXT);"
+	if len(terms) > 0 {
+		v := make([]string, len(terms))
+		for i, t := range terms {
+			v[i] = "(" + q(t) + ")"
+		}
+		s += " INSERT INTO " + termsView + " VALUES " + strings.Join(v, ", ") + ";"
+	}
+	return s
+}
+
+// stretchParts is the WITH clauses that cut each text of hl (one row per
+// text, keyed by key, its text with the words marked in col) into parts
+// of stretchChars and keep those with a match as pk: each with its score
+// (sc), its rank in its file (rn, by score, then place) and how many parts
+// of its file hold a match (qn), and where its stretch starts (s0).
+func stretchParts(hl, key, col, file string) string {
+	return fmt.Sprintf("sg (sk, i, L) AS (SELECT %[2]s, 0, length(%[3]s) FROM %[1]s UNION ALL SELECT sk, i + 1, L FROM sg WHERE (i + 1) * %[5]d < L), ", hl, key, col, file, stretchChars) +
+		fmt.Sprintf("pk AS (SELECT *, row_number() OVER (PARTITION BY %[4]s ORDER BY sc DESC, %[2]s, i) AS rn, count(*) OVER (PARTITION BY %[4]s) AS qn FROM (SELECT x.*, %[7]s AS sc FROM (SELECT %[1]s.*, i, max(1, i * %[5]d + 1 - %[6]d) AS s0, lower(substr(%[3]s, i * %[5]d + 1, %[5]d)) AS lo FROM sg JOIN %[1]s ON %[1]s.%[2]s = sg.sk) x WHERE instr(lo, char(2))))",
+			hl, key, col, file, stretchChars, stretchMargin, stretchScore("lo"))
+}
+
+// stretchText is a pk row's stretch as passages rows send it: its place
+// and its text, from col.
+func stretchText(col string) string {
+	return fmt.Sprintf("(1 + length(replace(substr(%[1]s, 1, s0 - 1), char(2), ''))) || '|' || substr(%[1]s, s0, (i + 1) * %[2]d + %[3]d + 1 - s0)", col, stretchChars, stretchMargin)
+}
 
 // studioPassages is filePassages for the Studio's own chunks (measured:
 // one row per chunk, its distance d, path p, name n, chunk text x, file f
@@ -88,6 +177,10 @@ const (
 	// chunks are read and after.
 	stretchView = "qs"
 	factsView   = "qi"
+	// stretchRowsView is the stretches both read send: those of each file
+	// found here that has no facts row yet, so the second read sends those
+	// of the files the first did not reach.
+	stretchRowsView = "qp"
 	// extFactsView is extStretches' rows, read in a statement that
 	// attaches GUFI's tables.
 	extFactsView = "qx"
@@ -98,6 +191,9 @@ const (
 // factsView.
 func studioViews(entries string, words, chunks bool, passages int) string {
 	v := "CREATE TEMP VIEW " + foundView + " AS SELECT CAST(e.inode AS TEXT) AS ti, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + foundHere + "; "
+	if words {
+		v += "CREATE TEMP VIEW " + stretchRowsView + " AS " + studioStretchRows(passages) + "; "
+	}
 	v += "CREATE TEMP VIEW " + stretchView + " AS " + studioStretches(words, false, passages) + "; "
 	if chunks {
 		v += "CREATE TEMP VIEW " + factsView + " AS " + studioStretches(words, true, passages) + "; "
@@ -106,50 +202,48 @@ func studioViews(entries string, words, chunks bool, passages int) string {
 }
 
 // studioStretches is the facts of each file found here that has a words
-// row (infoTag), and, where the search has words (they are in wq), the
-// stretches of its text that hold them (stretchTag), in text order, at
-// most stretchesFor(passages): the text round the first match in each
-// stretchChars characters that hold one (stretchBefore, stretchAfter),
-// each match marked with char(2) before it.
+// row (infoTag), and, where the search has words, the stretches of its
+// text that hold them (stretchTag, stretchRowsView).
 //
 // A walk reads them twice in a library with meaning: first with chunks
 // false, before the statements that fail in a folder with no chunks, so
 // a file there has its facts and stretches too; then with chunks true,
-// after them, for the facts alone of each file found by then: where its
-// last chunk ends, so whether its meaning is whole (-1 where it has
-// none, or the chunk is not found in its text), and for a file found by
-// meaning alone that has the words, how many stretches hold them as not
-// known (-1).
+// after them, for the facts of each file found by then: where its last
+// chunk ends, so whether its meaning is whole (-1 where it has none, or
+// the chunk is not found in its text), and for a file found by meaning
+// alone, its stretches and how many parts hold words searched.
 // The Studio takes the most of each fact (quoteInfo).
 func studioStretches(words, chunks bool, passages int) string {
 	k := stretchesFor(passages)
 	with := "WITH fe AS MATERIALIZED (SELECT * FROM " + foundView + " LIMIT -1)"
 	fw := " FROM fe JOIN words w ON CAST(w.tinode AS TEXT) = fe.ti"
-	if chunks {
-		le := "(SELECT CASE WHEN instr(w.wordf, g.ctext) > 0 THEN instr(w.wordf, g.ctext) + length(g.ctext) - 1 ELSE 0 END FROM gchunks g WHERE g.tinode = fe.ti ORDER BY g.seq DESC LIMIT 1)"
-		// A file without the words has no stretches; one with them,
-		// found by meaning alone, has some not known.
-		found := "0"
-		if words {
-			found = "-(w.rowid IN (SELECT rowid FROM words WHERE words MATCH (SELECT e FROM wq)))"
-		}
-		return fmt.Sprintf("%s SELECT 'w', 0, p, n, 0, %d, 'i||' || L || '|' || CASE WHEN coalesce(le, 0) = 0 THEN -1 ELSE le >= L END || '|' || q || '|%d|' || (L >= %d) || '|' || coalesce(nullif(le, 0), -1) FROM (SELECT fe.*, length(w.wordf) AS L, %s AS le, %s AS q%s)",
-			with, infoTag, k, TextCap, le, found, fw)
-	}
 	found, stretches := "0", ""
 	if words {
-		with = "WITH RECURSIVE" + with[4:] + ", " +
-			"hl AS MATERIALIZED (SELECT fe.*, " + flatSQL("highlight(words, 2, char(2), '')") + " AS h" + fw + " WHERE words MATCH (SELECT e FROM wq)), " +
-			fmt.Sprintf("sg (ti, i, L) AS (SELECT ti, 0, length(h) FROM hl UNION ALL SELECT ti, i + 1, L FROM sg WHERE (i + 1) * %d < L), ", stretchChars) +
-			fmt.Sprintf("pk AS (SELECT *, max(1, i * %d + m - %d) AS s0, row_number() OVER (PARTITION BY ti ORDER BY i) AS rn, count(*) OVER (PARTITION BY ti) AS qn FROM (SELECT hl.*, i, instr(substr(h, i * %d + 1, %d), char(2)) AS m FROM sg JOIN hl ON hl.ti = sg.ti) WHERE m)",
-				stretchChars, stretchBefore, stretchChars, stretchChars)
-		// A stretch's place is 1 and the text before it, markers aside.
-		stretches = fmt.Sprintf("SELECT 'w', 1000 + i, p, n, 0, %d, 's||' || (1 + length(replace(substr(h, 1, s0 - 1), char(2), ''))) || '|' || substr(h, s0, %d) FROM pk WHERE rn <= %d UNION ALL ",
-			stretchTag, stretchBefore+stretchAfter, k)
-		found = "coalesce((SELECT max(qn) FROM pk WHERE pk.ti = fe.ti), 0)"
+		with += ", sp AS MATERIALIZED (SELECT * FROM " + stretchRowsView + ")"
+		stretches = fmt.Sprintf("SELECT 'w', 1000 + rn, p, n, 0, %d, 's||' || x FROM sp UNION ALL ", stretchTag)
+		found = "coalesce((SELECT max(qn) FROM sp WHERE sp.ti = fe.ti), 0)"
+	}
+	if chunks {
+		le := "(SELECT CASE WHEN instr(w.wordf, g.ctext) > 0 THEN instr(w.wordf, g.ctext) + length(g.ctext) - 1 ELSE 0 END FROM gchunks g WHERE g.tinode = fe.ti ORDER BY g.seq DESC LIMIT 1)"
+		return fmt.Sprintf("%s %sSELECT 'w', 0, p, n, 0, %d, 'i||' || L || '|' || CASE WHEN coalesce(le, 0) = 0 THEN -1 ELSE le >= L END || '|' || q || '|%d|' || (L >= %d) || '|' || coalesce(nullif(le, 0), -1) FROM (SELECT fe.*, length(w.wordf) AS L, %s AS le, %s AS q%s)",
+			with, stretches, infoTag, k, TextCap, le, found, fw)
 	}
 	return fmt.Sprintf("%s %sSELECT 'w', 0, p, n, 0, %d, 'i||' || length(w.wordf) || '|-1|' || %s || '|%d|' || (length(w.wordf) >= %d) || '|-1'%s",
 		with, stretches, infoTag, found, k, TextCap, fw)
+}
+
+// studioStretchRows is stretchRowsView: of each file found here that
+// has no facts row (infoTag) in t yet and holds some of the words
+// searched (anyView), the stretchesFor(passages) parts that hold the most
+// (stretchParts), each with its file (ti, p, n), its rank (rn), how many
+// parts of its file hold one (qn) and its place and text (x), each match
+// marked with char(2) before it.
+func studioStretchRows(passages int) string {
+	return fmt.Sprintf("WITH RECURSIVE fe AS MATERIALIZED (SELECT * FROM %s WHERE p NOT IN (SELECT p FROM t WHERE k = 'w' AND m = %d) LIMIT -1), ", foundView, infoTag) +
+		"hl AS MATERIALIZED (SELECT fe.*, " + flatSQL("highlight(words, 2, char(2), '')") + " AS h FROM fe JOIN words w ON CAST(w.tinode AS TEXT) = fe.ti WHERE words MATCH (SELECT e FROM " + anyView + ")), " +
+		stretchParts("hl", "ti", "h", "ti") +
+		// A stretch's place is 1 and the text before it, markers aside.
+		fmt.Sprintf(" SELECT ti, p, n, rn, qn, %s AS x FROM pk WHERE rn <= %d", stretchText("h"), stretchesFor(passages))
 }
 
 // extText is the text of each asset of GUFI's tables, from its ext_bm25
@@ -181,8 +275,9 @@ func extPassages(measured, count string, tag, passages int) string {
 // meaning whole where its last vector's passage ends where its text
 // does, known where kn, the nearest rows of the last model searched,
 // holds every row of the folder's files), and where the search has words
-// (in wq) the stretches of it that hold them, at most
-// stretchesFor(passages) for each file.
+// (any of them in anyView) the stretches of it that hold them, at most
+// stretchesFor(passages) for each file, those that hold the most of
+// the words weighed (termsView).
 func extStretches(entries string, words bool, passages int) string {
 	k := stretchesFor(passages)
 	fe := "fe AS MATERIALIZED (SELECT " + InodeText("e.inode") + " AS ie, e.mtime AS mt, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + foundHere + " LIMIT -1)"
@@ -194,7 +289,7 @@ func extStretches(entries string, words bool, passages int) string {
 	col, hb := "c", ""
 	if words {
 		col = "coalesce(h, c)"
-		hb = "hb AS MATERIALIZED (SELECT asset_id AS ha, CAST(chunk_sequence AS INTEGER) AS hs, " + flatSQL("highlight(ext_bm25, 13, char(2), '')") + " AS h FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq) AND " + inFound + "), "
+		hb = "hb AS MATERIALIZED (SELECT asset_id AS ha, CAST(chunk_sequence AS INTEGER) AS hs, " + flatSQL("highlight(ext_bm25, 13, char(2), '')") + " AS h FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM " + anyView + ") AND " + inFound + "), "
 	}
 	rows := "SELECT bq.*" + map[bool]string{true: ", hb.h FROM bq LEFT JOIN hb ON hb.ha = bq.a AND hb.hs = bq.cs", false: " FROM bq"}[words]
 	// ft: each asset's file, length, text, and text with the words marked.
@@ -205,12 +300,8 @@ func extStretches(entries string, words bool, passages int) string {
 	with := "WITH " + fe + ", " + bq + ", " + hb + lv + ", " + ft + fi
 	found, stretches := "0", ""
 	if words {
-		with = "WITH RECURSIVE" + with[4:] + ", " +
-			fmt.Sprintf("sg (a, i, L) AS (SELECT a, 0, length(marked) FROM ft UNION ALL SELECT a, i + 1, L FROM sg WHERE (i + 1) * %d < L), ", stretchChars) +
-			fmt.Sprintf("pk AS (SELECT *, max(1, i * %d + m - %d) AS s0, row_number() OVER (PARTITION BY p ORDER BY a, i) AS rn, count(*) OVER (PARTITION BY p) AS qn FROM (SELECT fi.*, i, instr(substr(marked, i * %d + 1, %d), char(2)) AS m FROM sg JOIN fi ON fi.a = sg.a) WHERE m)",
-				stretchChars, stretchBefore, stretchChars, stretchChars)
-		stretches = fmt.Sprintf("SELECT 'w', 1000 + rn, p, n, 0, %d, 's|' || a || '|' || (1 + length(replace(substr(marked, 1, s0 - 1), char(2), ''))) || '|' || substr(marked, s0, %d) FROM pk WHERE rn <= %d UNION ALL ",
-			stretchTag, stretchBefore+stretchAfter, k)
+		with = "WITH RECURSIVE" + with[4:] + ", " + stretchParts("fi", "a", "marked", "p")
+		stretches = fmt.Sprintf("SELECT 'w', 1000 + rn, p, n, 0, %d, 's|' || a || '|' || %s FROM pk WHERE rn <= %d UNION ALL ", stretchTag, stretchText("marked"), k)
 		found = "coalesce((SELECT max(qn) FROM pk WHERE pk.p = fi.p), 0)"
 	}
 	return fmt.Sprintf("%s %sSELECT 'w', 0, p, n, 0, %d, 'i|' || a || '|' || len || '|' || CASE WHEN le IS NULL THEN -1 ELSE le >= len END || '|' || %s || '|%d|0|' || coalesce(le, -1) FROM fi",

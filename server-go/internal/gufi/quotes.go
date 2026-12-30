@@ -11,14 +11,24 @@ import (
 // A file's passages, where several are asked for, are quotes: the file's
 // own words, begun and ended on whole words, on whole sentences where one
 // is near, with nothing put in by the Studio. They are chosen from what
-// the walk sends of the file (quotesql.go): its chunks by meaning, nearest
-// first, each shown as the sentences of it that hold the words searched
-// (else its start); then the places in its stored text that hold those
-// words, in the order they come in the text, those past what its chunks
-// cover first. Two passages at one place, one within the other, are one;
-// where they overlap, the later loses the overlap, and a place's quote
-// that loses its words with it is left out. Two that read the same but
-// for spaces and case are one too: the first is kept.
+// the walk sends of the file (quotesql.go): its chunks by meaning, each
+// shown as the sentences of it that hold the words searched (else its
+// start), and the places in its stored text that hold those words.
+//
+// Each is weighed by how many different words of the search it holds,
+// the very common ones aside (StretchTerms). The nearest chunk comes
+// first. Then those that hold at least half of those words, the most
+// first; among equals, chunks before places, chunks nearest first and
+// places in the order of the text, those past what the chunks cover
+// first. Then the rest in that order without the count, so a place with
+// one word of four does not push out a chunk near by meaning, and a
+// search whose words are not in the file gives its chunks. Distance is
+// not compared with a place's count.
+//
+// Two passages at one place, one within the other, are one; where they
+// overlap, the later loses the overlap, and a place's quote that loses
+// its words with it is left out. Two that read the same but for spaces
+// and case are one too: the first is kept.
 
 const (
 	// quoteWant is about how long a quote is, and quoteMost the longest
@@ -158,6 +168,18 @@ type candidate struct {
 	// (-1 for a chunk's): what is left of it without the match is not
 	// kept.
 	match int
+	// chunk is the chunk's place among the file's, nearest first (-1 for
+	// a stretch's); past, a stretch's match is past what the chunks
+	// cover; count, how many of the words weighed its quote holds.
+	chunk int
+	past  bool
+	count int
+}
+
+// place is a match in a space's text.
+type place struct {
+	space string
+	at    int
 }
 
 // Quotes is a file's quotes from its passages rows (KindPassage, as the
@@ -212,8 +234,10 @@ func Quotes(rows []WalkRow, terms []string, n int, all bool) Quoted {
 			out.All = false
 		}
 	}
+	words := countTerms(terms)
+	need := (len(words) + 1) / 2
 	var cands []candidate
-	for _, c := range chunks {
+	for i, c := range chunks {
 		src := c.text
 		abs := c.pos - 1
 		if c.before && len(src) > 0 {
@@ -223,68 +247,96 @@ func Quotes(rows []WalkRow, terms []string, n int, all bool) Quoted {
 			abs = -1
 		}
 		cd := candidate{space: c.space, src: src, abs: abs, headWhole: c.pos == 1, tailWhole: abs >= 0 && abs+len(src) >= lengths[c.space] && lengths[c.space] > 0,
-			headWord: c.pos == 1 || c.before && len(c.text) > 0 && !wordRune(c.text[0]) || c.pos <= 0 && !c.cutHead, match: -1}
+			headWord: c.pos == 1 || c.before && len(c.text) > 0 && !wordRune(c.text[0]) || c.pos <= 0 && !c.cutHead, match: -1, chunk: i}
 		// A chunk that starts within a word starts at its next one.
 		lo := 0
 		if c.before && len(c.text) > 0 && wordRune(c.text[0]) {
 			lo = nextWord(src, 0)
 		}
-		cd.a, cd.b = chooseSpan(src, lo, len(src), cd.headWhole, cd.tailWhole, matchesIn(src, terms))
+		cd.a, cd.b = chooseSpan(src, lo, len(src), cd.headWhole, cd.tailWhole, words, need)
+		cd.count = wordsIn(src[cd.a:cd.b], words)
 		cands = append(cands, cd)
 	}
-	// The stretches past where the chunks end come first, then the
-	// others: the chunks stand for the part of the text they cover.
-	// A stretch is cut round its first match, so a later match whose
-	// quote meets its cut end is a piece of a sentence and is left out;
-	// the first, in a margin, is left to the stretch next to it, which
-	// holds it whole.
-	type held struct {
-		space string
-		a, b  int
+	// A stretch is its own part of the text with margins (quotesql.go): a
+	// match in a margin is left to the stretch whose own part holds it,
+	// where that was sent, and a quote that meets a cut end is a piece of
+	// a sentence.
+	var lost []place
+	owns := make([][2]int, len(stretches))
+	for i, s := range stretches {
+		a, b := ownPart(s.text, s.pos-1)
+		owns[i] = [2]int{s.pos - 1 + a, s.pos - 1 + b}
 	}
-	var spans []held
-	for _, s := range stretches {
-		spans = append(spans, held{s.space, s.pos - 1, s.pos - 1 + len(plainOf(s.text))})
-	}
-	elsewhere := func(space string, from, at int, before bool) bool {
-		for _, h := range spans {
-			if h.space == space && h.a != from && h.a <= at && at < h.b && (h.a < from) == before {
+	owned := func(space string, at int) bool {
+		for i, s := range stretches {
+			if s.space == space && at >= owns[i][0] && at < owns[i][1] {
 				return true
 			}
 		}
 		return false
 	}
-	var within []candidate
-	for _, s := range stretches {
+	for i, s := range stretches {
 		plain, marks := unmark(s.text)
 		abs := s.pos - 1
-		cd := candidate{space: s.space, src: plain, abs: abs, headWhole: abs == 0, headWord: abs == 0, tailWhole: abs+len(plain) >= lengths[s.space] && lengths[s.space] > 0}
+		cd := candidate{space: s.space, src: plain, abs: abs, headWhole: abs == 0, headWord: abs == 0, tailWhole: abs+len(plain) >= lengths[s.space] && lengths[s.space] > 0, chunk: -1}
 		end := trimRight(plain, 0, len(plain))
-		for i, m := range marks {
+		for _, m := range marks {
+			if at := abs + m; (at < owns[i][0] || at >= owns[i][1]) && owned(s.space, at) {
+				continue
+			}
 			c := cd
 			c.match = m
 			c.a, c.b = spanRound(plain, m, cd.headWhole, cd.tailWhole)
-			if c.b >= end && !c.tailWhole && (i > 0 || elsewhere(s.space, abs, abs+m, false)) || c.a == 0 && !c.headWhole && (i > 0 || elsewhere(s.space, abs, abs+m, true)) {
+			if c.b >= end && !c.tailWhole || c.a == 0 && !c.headWhole {
+				lost = append(lost, place{s.space, abs + m})
 				continue
 			}
-			if cv := covers[s.space]; cv > 0 && abs+m < cv {
-				within = append(within, c)
-			} else {
-				cands = append(cands, c)
-			}
+			c.count = wordsIn(plain[c.a:c.b], words)
+			cv := covers[s.space]
+			c.past = cv <= 0 || abs+m >= cv
+			cands = append(cands, c)
 		}
 	}
-	cands = append(cands, within...)
+	rank := func(c candidate) int {
+		switch {
+		case c.chunk == 0:
+			return 0
+		case need > 0 && c.count >= need:
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		x, y := cands[i], cands[j]
+		if rx, ry := rank(x), rank(y); rx != ry {
+			return rx < ry
+		}
+		if rank(x) == 1 && x.count != y.count {
+			return x.count > y.count
+		}
+		if (x.chunk >= 0) != (y.chunk >= 0) {
+			return x.chunk >= 0
+		}
+		if x.chunk >= 0 {
+			return x.chunk < y.chunk
+		}
+		if x.past != y.past {
+			return x.past
+		}
+		if x.space != y.space {
+			return x.space < y.space
+		}
+		return x.abs+x.match < y.abs+y.match
+	})
 	type taken struct {
 		space string
 		a, b  int
 		norm  string
 	}
 	var got []taken
+	// more: a distinct quote is left past the n given.
+	more := false
 	for _, c := range cands {
-		if len(out.Passages) >= n {
-			break
-		}
 		if c.abs >= 0 {
 			a, b := c.abs+c.a, c.abs+c.b
 			inside := false
@@ -311,12 +363,16 @@ func Quotes(rows []WalkRow, terms []string, n int, all bool) Quoted {
 			keepB := c.b == b-c.abs && (b-c.abs < len(c.src) || c.tailWhole)
 			c.a, c.b = wholeWords(c.src, a-c.abs, b-c.abs, keepA, keepB)
 			if c.match >= 0 && (c.match < c.a || c.match >= c.b) {
+				lost = append(lost, place{c.space, c.abs + c.match})
 				continue
 			}
 		} else {
 			c.a, c.b = wholeWords(c.src, c.a, c.b, c.a > 0 || c.headWord, c.b < len(c.src) || c.tailWhole)
 		}
 		if c.b-c.a < quoteLeast && c.b-c.a < len(c.src) {
+			if c.match >= 0 {
+				lost = append(lost, place{c.space, c.abs + c.match})
+			}
 			continue
 		}
 		text := strings.Join(strings.Fields(string(c.src[c.a:c.b])), " ")
@@ -334,12 +390,30 @@ func Quotes(rows []WalkRow, terms []string, n int, all bool) Quoted {
 		if same {
 			continue
 		}
+		if len(out.Passages) >= n {
+			more = true
+			break
+		}
 		t := taken{space: c.space, a: -1, b: -1, norm: norm}
 		if c.abs >= 0 {
 			t.a, t.b = c.abs+c.a, c.abs+c.b
 		}
 		got = append(got, t)
 		out.Passages = append(out.Passages, text)
+	}
+	// Every passage near the search was given only where none is left and
+	// every match sent is within one given.
+	if more {
+		out.All = false
+	}
+	for _, l := range lost {
+		in := false
+		for _, t := range got {
+			in = in || t.space == l.space && t.a >= 0 && l.at >= t.a && l.at < t.b
+		}
+		if !in {
+			out.All = false
+		}
 	}
 	return out
 }
@@ -358,10 +432,24 @@ func nextWord(t []rune, i int) int {
 	return i
 }
 
-// plainOf is t without its match markers.
-func plainOf(t []rune) []rune {
-	p, _ := unmark(t)
-	return p
+// ownPart is where a stretch's own part is in its text t, markers aside:
+// the stretchChars after its margin, which a stretch at the text's start
+// (abs 0) has not.
+func ownPart(t []rune, abs int) (int, int) {
+	from := 0
+	if abs > 0 {
+		from = stretchMargin
+	}
+	plain := func(i int) int {
+		n := 0
+		for _, r := range t[:min(i, len(t))] {
+			if r != '\x02' && r != '\x03' {
+				n++
+			}
+		}
+		return n
+	}
+	return plain(from), plain(from + stretchChars)
 }
 
 // unmark is a stretch's text without its match markers, and where each
@@ -405,6 +493,23 @@ func matchesIn(t []rune, terms []string) []int {
 		}
 	}
 	return out
+}
+
+// wordsIn is how many of words t holds (matchesIn).
+func wordsIn(t []rune, words []string) int {
+	seen := map[string]bool{}
+	low := []rune(strings.ToLower(string(t)))
+	if len(low) != len(t) {
+		return 0
+	}
+	for _, m := range matchesIn(t, words) {
+		for _, w := range words {
+			if strings.HasPrefix(string(low[m:]), w) {
+				seen[w] = true
+			}
+		}
+	}
+	return len(seen)
 }
 
 // sentence is a sentence's span in a text, and whether it is whole there.
@@ -464,22 +569,29 @@ func trimRight(t []rune, a, b int) int {
 }
 
 // chooseSpan is a chunk's quote within t[lo:hi]: the whole sentence that
-// holds the most of the words searched (the first of those), else its
-// first whole sentence near its start, grown with its neighbours to about
-// quoteWant characters; a sentence too long for that is cut round its
-// first match on whole words.
-func chooseSpan(t []rune, lo, hi int, headWhole, tailWhole bool, matches []int) (int, int) {
+// holds the most of words (the first of those), a heading only where it
+// holds need of them, else its first whole sentence near its start that
+// is not a heading, grown with its neighbours to about quoteWant
+// characters; a sentence too long for that is cut round its first match
+// on whole words.
+func chooseSpan(t []rune, lo, hi int, headWhole, tailWhole bool, words []string, need int) (int, int) {
 	ss := sentencesIn(t, lo, hi, headWhole, tailWhole)
 	if len(ss) == 0 {
 		return lo, lo
 	}
+	matches := matchesIn(t, words)
+	// A heading is a short sentence alone on its line.
+	line := func(a, b int) bool {
+		return strings.IndexFunc(string(t[a:b]), func(r rune) bool { return !spaceRune(r) }) < 0 && b-a >= 2
+	}
+	heading := func(i int) bool {
+		return ss[i].b-ss[i].a < quoteLeast && (i == 0 || line(ss[i-1].b, ss[i].a)) && i+1 < len(ss) && line(ss[i].b, ss[i+1].a)
+	}
 	best, score := -1, 0
 	for i, s := range ss {
-		n := 0
-		for _, m := range matches {
-			if m >= s.a && m < s.b {
-				n++
-			}
+		n := wordsIn(t[s.a:s.b], words)
+		if n < need && heading(i) {
+			continue
 		}
 		// A whole sentence wins over a part of one with as many, and one
 		// of some length over a heading.
@@ -496,7 +608,7 @@ func chooseSpan(t []rune, lo, hi int, headWhole, tailWhole bool, matches []int) 
 	}
 	if best < 0 {
 		best = 0
-		if !ss[0].whole && len(ss) > 1 && ss[1].a-lo <= quoteMost/2 {
+		if (!ss[0].whole || heading(0)) && len(ss) > 1 && ss[1].a-lo <= quoteMost/2 {
 			best = 1
 		}
 	}

@@ -781,6 +781,10 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	parsed := ParseSearchQuery(queryText)
 	relDir := relDirSQL(roots, "")
 	var nWhere, pWhere, expr, rank string
+	// anyExpr and terms: what the passages' stretches find and are
+	// weighed by (quotesql.go).
+	var anyExpr string
+	terms := StretchTerms(queryText)
 	var filter func(pre string) string
 	if refine != nil {
 		groups := ParseNameFilter(refine.Name)
@@ -794,8 +798,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			pWhere = nameFilterSQL(groups, roots, "", "either", "list")
 		}
 		if lim.Words > 0 {
-			expr = text
+			expr, anyExpr = text, text
 		}
+		terms = StretchTerms(text)
 		var ws []string
 		if len(groups) > 0 {
 			for _, t := range groups[0] {
@@ -820,7 +825,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			pWhere = whereOver(relDir, parsed)
 		}
 		if lim.Words > 0 {
-			expr = FtsExprFor(parsed)
+			expr, anyExpr = FtsExprFor(parsed), AnyWordsExpr(parsed)
 		}
 		rank = NameRank(parsed)
 	}
@@ -1042,6 +1047,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
+	}
+	if wh > 0 && expr != "" && (lim.StudioText || external != "") {
+		I = append(I, anyWordsInit(anyExpr, terms))
 	}
 	if wh > 0 && lim.StudioText {
 		I = append(I, studioViews(entries, expr != "", studioWords && (studioVecs || studioModels), lim.Passages))

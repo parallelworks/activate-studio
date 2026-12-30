@@ -91,6 +91,12 @@ func chunksOf(f passageFile) []string {
 // and its passages by meaning (gvec), as a build with meaning leaves it.
 func passagesIndex(t *testing.T) (src, idx string) {
 	t.Helper()
+	return passagesIndexOf(t, passageFiles)
+}
+
+// passagesIndexOf is passagesIndex of files.
+func passagesIndexOf(t *testing.T, passageFiles map[string]passageFile) (src, idx string) {
+	t.Helper()
 	if out, err := exec.Command(filepath.Join(realGufi, "gufi_sqlite3"), ":memory:", "SELECT vec_version();").CombinedOutput(); err != nil || strings.Contains(string(out), "Error") {
 		t.Skip("no gufi_sqlite3 with sqlite-vec")
 	}
@@ -109,7 +115,13 @@ func passagesIndex(t *testing.T) (src, idx string) {
 	}
 	idx = filepath.Join(out, "notes")
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-	for _, dir := range []string{".", "shut"} {
+	dirs := []string{}
+	for name := range passageFiles {
+		if !slices.Contains(dirs, filepath.Dir(name)) {
+			dirs = append(dirs, filepath.Dir(name))
+		}
+	}
+	for _, dir := range dirs {
 		stmts := []string{
 			"CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf);",
 			"CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT);",
@@ -141,8 +153,14 @@ func passagesIndex(t *testing.T) (src, idx string) {
 // ssh run here), with its files' folder known there.
 func passagesEngine(t *testing.T) (*Engine, string) {
 	t.Helper()
+	return passagesEngineOf(t, passageFiles)
+}
+
+// passagesEngineOf is passagesEngine of files.
+func passagesEngineOf(t *testing.T, files map[string]passageFile) (*Engine, string) {
+	t.Helper()
 	e := vtEngine(t)
-	src, idx := passagesIndex(t)
+	src, idx := passagesIndexOf(t, files)
 	b, _ := json.Marshal([]map[string]any{{"id": "here", "label": "Field notes", "indexRoot": idx, "sourceRoot": src}})
 	os.WriteFile(filepath.Join(e.IndexBase, "libraries.json"), b, 0o644)
 	h := sha256.Sum256([]byte("single"))
@@ -315,7 +333,7 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 				"Visit 3. A wildcat was seen at the spruce stand, again, after the thaw. The warden wrote \"tracks 9 metres apart, fresh\" in the log, and the guide said \"keep watching it, the cat is close to the camp\".",
 				note(4),
 				note(6),
-				"Tracks near the creek rose with the snow depth, fell when the path was cleared, and the trail showed claw marks, fur, and a thin line of scat. " + note(9),
+				"Tracks near the creek rose with the snow depth, fell when the path was cleared, and the trail showed claw marks, fur, and a thin line of scat. " + note(8),
 			}
 			if !reflect.DeepEqual(l.Passages, want) {
 				t.Errorf("lynx passages:\n%q\nwant\n%q", l.Passages, want)
@@ -359,13 +377,13 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 			}
 			// Past the files a walk brings passages for, a hit gives its
 			// snippet as a quote and is not one all of whose passages were
-			// sent.
+			// sent; the long file has more than the five it gives.
 			was := passageFilesFor
 			passageFilesFor = func(int) int { return 1 }
 			few := passageSearch(t, e, lib, "wildcat", 5)
 			passageFilesFor = was
 			for i, h := range few.hits {
-				if (i == 0) != h.PassagesAll || (i > 0 && !reflect.DeepEqual(h.Passages, []string{gufi.QuoteOfSnippet(h.Snippet)})) {
+				if h.PassagesAll || (i > 0 && !reflect.DeepEqual(h.Passages, []string{gufi.QuoteOfSnippet(h.Snippet)})) {
 					t.Errorf("one file with passages, hit %d: %+v", i, h)
 				}
 				isQuote(t, h.Path, passageFiles[h.Path].text, h.Passages)
@@ -377,7 +395,7 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 			// (search_kb asks for 5 more): twice one hit is two files.
 			libs, _, _ := e.Reg.Scope(context.Background(), []string{lib}, libraries.ViewerOf(""), "kb")
 			shown := e.SearchScope(context.Background(), libs, "wildcat", 10, ScopeOpts{Semantic: true, Passages: 5, Shown: 1, Omitted: &libraries.Omissions{}})
-			if len(shown) != 3 || !shown[0].PassagesAll || !shown[1].PassagesAll || shown[2].PassagesAll {
+			if len(shown) != 3 || shown[0].PassagesAll || len(shown[0].Passages) != 5 || !shown[1].PassagesAll || shown[2].PassagesAll {
 				t.Errorf("one hit shown: %+v", shown)
 			}
 
@@ -419,8 +437,8 @@ func TestAWordsSearchGivesThePlacesWithTheWords(t *testing.T) {
 				isQuote(t, h.Path, passageFiles[h.Path].text, h.Passages)
 			}
 			l := got["lynx.md"]
-			// Every place with the words was sent: none is left past them.
-			if len(l.Passages) != 5 || !l.PassagesLooked || !l.PassagesAll || !strings.HasPrefix(l.Passages[0], "# Wildcat report Visit 1. A wildcat") {
+			// Five of its places with the words, and more left.
+			if len(l.Passages) != 5 || !l.PassagesLooked || l.PassagesAll || !strings.HasPrefix(l.Passages[0], "# Wildcat report Visit 1. A wildcat") {
 				t.Errorf("lynx: %+v", l.SearchHit)
 			}
 			for _, p := range l.Passages {

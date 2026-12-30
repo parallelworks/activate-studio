@@ -427,10 +427,11 @@ func rowSnippet(s string, limit int) string {
 // passagesHit is a file's row where several of its passages were asked
 // for: the first is its snippet, the others follow it, each whole (up to
 // HitPassageMax), so the opened row shows each passage as the model was
-// given it.
+// given it, a file's one passage too. A file the walk sent none of keeps
+// its snippet.
 func passagesHit(h search.ScopedHit, ps []string) conversations.Hit {
 	hit := rowHit(h, h.Library.ID)
-	if len(ps) < 2 {
+	if len(h.Passages) == 0 || len(ps) == 0 {
 		return hit
 	}
 	hit.Snippet = rowSnippet(ps[0], conversations.HitPassageMax)
