@@ -3,6 +3,7 @@ package gufi
 import (
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,10 +49,13 @@ const (
 	KindName   = "name"
 	KindPath   = "path"
 	KindVector = "vector"
+	// KindPassage is a kept file's passage by meaning beyond the one that
+	// ranks it (WalkLimits.Passages): it ranks nothing.
+	KindPassage = "passage"
 )
 
 var kindOrder = []string{KindFTS, KindName, KindPath, KindVector}
-var codeKind = map[string]string{"n": KindName, "p": KindPath, "f": KindFTS, "v": KindVector}
+var codeKind = map[string]string{"n": KindName, "p": KindPath, "f": KindFTS, "v": KindVector, "q": KindPassage}
 
 // modelKind is a per-model vector rank's kind (v1, v2, ...). The walk gives
 // each embedding model its own rank, so vectors from different models are
@@ -132,7 +136,7 @@ func WalkRows(stdout string, printed, roots []string) []WalkRow {
 			continue
 		}
 		snippet := r[6]
-		if kind == KindVector || modelKind(kind) {
+		if kind == KindVector || kind == KindPassage || modelKind(kind) {
 			snippet = PassageSnippet(snippet)
 		}
 		rel := ""
@@ -158,6 +162,16 @@ type SearchHit struct {
 	Mode    string   `json:"mode"`
 	Kinds   []string `json:"kinds,omitempty"`
 	Rank    *float64 `json:"rank,omitempty"`
+	// Passages are the file's passages where several were asked for
+	// (WalkLimits.Passages): its words' snippet first where it has one,
+	// then its passages by meaning, nearest first, each once and none
+	// that overlaps one before it. Nil where they were not asked for.
+	Passages []string `json:"passages,omitempty"`
+	// PassagesAll: every chunk of the file was measured and its passages
+	// sent, so it has no distinct passage near the search beyond them.
+	// False where the walk may not have brought them all (a file with more
+	// chunks than it sends, rows dropped, a file it brought none of).
+	PassagesAll bool `json:"-"`
 }
 
 // jsLess is JavaScript's < on two strings: UTF-16 code unit order.
@@ -185,7 +199,12 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 	best := map[key]int{}
 	var keys []key
 	var kept []WalkRow
+	passages := map[string][]WalkRow{}
 	for _, row := range rows {
+		if row.Kind == KindPassage {
+			passages[row.Path] = append(passages[row.Path], row)
+			continue
+		}
 		k := key{row.Kind, row.Path}
 		if i, ok := best[k]; !ok {
 			best[k] = len(kept)
@@ -285,7 +304,13 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 			shown = KindVector
 		}
 		rank := main.R
-		hits = append(hits, SearchHit{Path: p, Name: main.Name, Size: sized.Size, Mtime: sized.Mtime, Snippet: snippet, Score: f.score, Mode: shown, Kinds: kinds, Rank: &rank})
+		hit := SearchHit{Path: p, Name: main.Name, Size: sized.Size, Mtime: sized.Mtime, Snippet: snippet, Score: f.score, Mode: shown, Kinds: kinds, Rank: &rank}
+		if q, ok := passages[p]; ok {
+			hit.Passages = distinctPassages(f.rows[KindFTS].Snippet, q)
+			// The walk marks a file all of whose chunks it sent ('all').
+			hit.PassagesAll = slices.ContainsFunc(q, func(r WalkRow) bool { return r.Name == "all" })
+		}
+		hits = append(hits, hit)
 	}
 	sort.SliceStable(hits, func(a, b int) bool {
 		x, y := hits[a], hits[b]
@@ -376,4 +401,65 @@ func RawError(stdout, stderr string) error {
 		first = utf16String(u[:300])
 	}
 	return newBadRequest(first)
+}
+
+// distinctPassages is a file's passages: its words' snippet first where
+// it has one, then the passages by meaning nearest first, each once, and
+// none that overlaps one before it (passageOverlaps).
+func distinctPassages(words string, rows []WalkRow) []string {
+	sort.SliceStable(rows, func(a, b int) bool { return rows[a].R < rows[b].R })
+	var out []string
+	add := func(t string) {
+		t = strings.Join(strings.Fields(t), " ")
+		if t == "" {
+			return
+		}
+		for _, o := range out {
+			if passageOverlaps(o, t) {
+				return
+			}
+		}
+		out = append(out, t)
+	}
+	add(words)
+	for _, r := range rows {
+		add(r.Snippet)
+	}
+	return out
+}
+
+// passageOverlaps is whether two passages show the same text: one holds
+// the other, a fragment of a words snippet ("… a [match] here …") of 40
+// characters or more is in the other, or they share a seam, as passages of
+// neighbouring chunks do: the one's first 40 characters are in the other,
+// or its last 40 are in the other's first 120. Two passages that share a
+// sentence elsewhere are two. Case, spacing and a snippet's brackets do
+// not count.
+func passageOverlaps(a, b string) bool {
+	plain := func(s string) string {
+		s = strings.NewReplacer("[", "", "]", "").Replace(strings.ToLower(s))
+		return strings.Join(strings.Fields(s), " ")
+	}
+	const seam = 40
+	pa, pb := plain(strings.ReplaceAll(a, "…", " ")), plain(strings.ReplaceAll(b, "…", " "))
+	if pa == "" || pb == "" {
+		return pa == pb
+	}
+	if strings.Contains(pa, pb) || strings.Contains(pb, pa) {
+		return true
+	}
+	for _, x := range [][2]string{{a, pb}, {b, pa}} {
+		for _, frag := range strings.Split(x[0], "…") {
+			f := []rune(plain(frag))
+			if len(f) < seam {
+				continue
+			}
+			head := []rune(x[1])
+			head = head[:min(len(head), 3*seam)]
+			if strings.Contains(x[1], string(f)) || strings.Contains(x[1], string(f[:seam])) || strings.Contains(string(head), string(f[len(f)-seam:])) {
+				return true
+			}
+		}
+	}
+	return false
 }

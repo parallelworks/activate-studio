@@ -336,6 +336,7 @@ var noRequestSites = map[string]string{
 	"root libapi/originals.go:Service.ownRootOf":          whyLooked,
 	"root libapi/originals.go:Service.readOwnRemote":      whyLooked,
 	"root search/details.go:Engine.Describe":              whyLooked,
+	"root search/fileplace.go:Engine.FilePlace":           "names where a hit's file is, from the record of a library search_kb looked up for the request; gives nothing for the shared library, a library read as the person or a bucket, and opens nothing",
 	"root search/remotefiles.go:Engine.FilesAs":           whyLooked,
 	"root search/remotefiles.go:Engine.RemoteDownload":    whyLooked,
 	"root search/remotefiles.go:Engine.RemoteFile":        whyLooked,

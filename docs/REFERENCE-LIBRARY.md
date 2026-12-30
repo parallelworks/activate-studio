@@ -181,6 +181,24 @@ In the chat:
 - The page puts the search in its address, `#view=search?q=` or `?name=&text=&match=all`, with `in=` naming the libraries when not all, and runs it on arrival, so a search can be bookmarked.
 - `search_kb` takes `name`, `text` and `match` beside `query`, and `library` as ids with commas.
 
+### Several passages of each file
+
+`search_kb` takes `passages`, 1 to 5, default 1 (`maxPassages` in `server-go/internal/chat/searchtools.go`). Left out or 1, the search and the answer are as without it, statements included (`TestAWalkWithoutPassagesIsAsBefore`, `TestSearchKBPassagesAsThePerson`).
+
+- Above 1, at most 10 files (`maxPassageFiles`): a larger `limit` is cut to 10, and the answer says how many were asked for. 10 files of 5 passages of about 200 characters is about 12,000 characters.
+- It is the same one walk (`WalkLimits.Passages` in `server-go/internal/gufi/search.go`), and the files found and their order are as with 1. In each folder, every file found there so far, by any kind, sends its own nearest `2 × passages` chunks as rows of kind `w` that rank nothing, with the count of its chunks measured (`filePassages`):
+  - the Studio's passages (`gvec`): the file's chunks read by id, measured as vec0 measures the nearest (`vec_distance_l2`);
+  - an endpoint model's vectors in a Studio index (`studio_vectors`): the file's chunks read by id, each chunk at its nearest part;
+  - GUFI's tables (`ext_vectors`): the folder's one search keeps up to 4096 rows (vec0's largest `k`) in the table `kn`, with vec0's own distance and each row's text read in that search, as a row of vec0 read again by rowid reads its block of vectors. The first rows that count rank as with 1, measured again; each file found takes its nearest rows of `kn`. The same guards hold as without passages (`nearestExternal`): a table declared cosine is put on the same scale, and a table vec0 cannot search is measured row by row (`standardVectors`). Where `kn` is full, no file counts as fully measured.
+- A thread's trim keeps a file's `w` rows as long as a row of that file that ranks is kept, so a file the walk keeps keeps all its passages.
+- In such a walk each endpoint model's query vector is written once, in the table `qm`, and every statement reads it there: written out in each statement, a vector of 1,536 dimensions is 12,288 characters each time, and Windows starts `gufi_query` with a command line of at most 32,767 (`TestPassagesKeepTheCommandLineWindowsTakes`). A walk with five passages is never longer than with one where an endpoint model is searched.
+- The last statement adds rows of kind `q` (`KindPassage`) for the first `2 × limit` files of the walk's fused order (`PassageFiles`, twice the hits, as the hits fuse again across walks): up to `2 × passages` distinct passages each, nearest first. Such a file whose chunks were all measured and sent, for each model, no more than `2 × passages`, is marked `all` (`SearchHit.PassagesAll`).
+- `FuseRows` (`server-go/internal/gufi/parse.go`) gives each hit its passages: the words snippet first where there is one, then the rest nearest first. A passage counts once where it is within another, holds a fragment of 40 characters or more of the words snippet, or shares a seam with another (its first 40 characters in the other, or its last 40 in the other's first 120). Two passages that share a sentence elsewhere are two.
+- A library not searched by meaning, and an index from before the current model, give one passage a file; the answer says so for a library not searched by meaning.
+- The `gufi_vt` route is not taken when passages are asked for.
+- The answer gives each file as `[library <id>: <name>] <path>`, then `full path on <host>: <path>` or `full path: <path>` where the Studio knows where the file is (`FilePlace` in `server-go/internal/search/fileplace.go`): a local library's folder, an ssh library's folder on its host, or the folder its originals are read through and that host. The main library, a library read as the person and a bucket give none. The passages follow, numbered. A file with fewer than asked that is marked `all` has no more distinct ones near the search, and the answer says that once. Any other file with fewer than asked says "(the search did not bring more passages of this file; it may have more)".
+- The MCP endpoint and pw code's tools take `passages` too, as they run the same `search_kb`. `GET /api/search` does not take it.
+
 ### Hosts whose login runs only gufi_query
 
 [`LIBRARIES.md`](LIBRARIES.md#hosts-whose-login-runs-only-gufi_query) has the whole of this; these are the routes and records (`server-go/internal/remote/pool.go`).

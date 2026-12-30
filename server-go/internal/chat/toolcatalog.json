@@ -2,7 +2,7 @@
  "specs": [
   {
    "name": "search_kb",
-   "description": "Find files in the Studio's libraries by name, by the words inside them and by meaning: full-text and semantic search over the connected knowledge base. Use this instead of find, grep or glob for library files: it answers from the index in under a second, searches the text of PDFs, Office files and images the index has read, which grep cannot, and reaches libraries on other hosts. Returns matching file paths with snippets. Use this before answering questions about the knowledge base content. Use query for a plain search, or name and text for a refined one: name for file and folder names (words, or patterns such as *.docx), text for the words in files and their meaning, with match \"all\" to look for the text only in files whose name or path matches.",
+   "description": "Find files in the Studio's libraries by name, by the words inside them and by meaning: full-text and semantic search over the connected knowledge base. Use this instead of find, grep or glob for library files: it answers from the index in under a second, searches the text of PDFs, Office files and images the index has read, which grep cannot, and reaches libraries on other hosts. Returns matching file paths with snippets; for several passages, quotes or phrases from each file, set passages. Use this before answering questions about the knowledge base content. Use query for a plain search, or name and text for a refined one: name for file and folder names (words, or patterns such as *.docx), text for the words in files and their meaning, with match \"all\" to look for the text only in files whose name or path matches.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -29,6 +29,10 @@
      "limit": {
       "type": "number",
       "description": "Max results, default 10"
+     },
+     "passages": {
+      "type": "number",
+      "description": "Passages from each file, 1 to 5, default 1; above 1 at most 10 files"
      },
      "tags": {
       "type": "string",

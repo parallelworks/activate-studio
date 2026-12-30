@@ -531,6 +531,12 @@ Ask for a note, a script, a PDF or Word report, or a table as an Excel workbook.
 
 - **Reports.** Ask for a cover page, landscape pages, a font, margins, page breaks, or a line at the top or bottom of every page. Images from the library go where the report names them.
 
+### Quotes from each file
+
+Ask for several passages from each file, up to five, such as "the top 5 phrases in each file". Each file comes with its library and its full path where the Studio knows it, ready for a table. With more than one passage a file, the answer holds at most ten files and says so when it leaves files out.
+
+A library searched by words only gives one passage a file. Where a file brings fewer passages than asked, the answer says whether the file has no more near the search or may have more.
+
 ### Where it writes
 
 On a Studio with My library, the assistant writes to the library you name ("save it to my library", or a path that starts with its name).
