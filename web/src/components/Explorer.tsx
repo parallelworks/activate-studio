@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Checkbox, IconButton } from '@parallelworks/ui'
-import { api, currentLibrary, FOLLOW_MS, KbEntry, treePath } from '../api'
+import { api, currentLibrary, FOLLOW_MS, KbEntry, libraryOf, treePath } from '../api'
+import { onReached } from '../lastSearch'
+import { libraryMachine } from './MachineLabel'
 import { useWatch } from '../live'
 import { useAppConfig } from '../config'
 import { libraryLabel, libraryMark } from '../libraryLabel'
@@ -272,17 +274,36 @@ function DirNode(props: NodeProps) {
   // refused the sign-in.
   const opened = useRef(false)
   const seen = useRef({ personTick, showHidden })
+  // A folder that could not be listed is listed again, by the page, once
+  // its library, or another on the same computer, answers: a Check that
+  // turned its card Ready, a search that went through there, a folder
+  // listed or a file read there. Collapsing and opening it is not needed.
+  const [reached, setReached] = useState(0)
+  const listing = useRef(false)
+  useEffect(() => {
+    if (!failed) return
+    const mine = libraryOf(path)
+    const where = (id: string) => libraryMachine(libraries?.find(l => l.id === id))?.name
+    const here = where(mine)
+    return onReached(ids => {
+      // Its own listing under way says so too; that one is the answer.
+      if (listing.current) return
+      if (ids.some(id => id === mine || (!!here && where(id) === here))) setReached(n => n + 1)
+    })
+  }, [failed, path, libraries])
   useEffect(() => {
     const was = seen.current
     seen.current = { personTick, showHidden }
     const person = opened.current || personTick !== was.personTick || showHidden !== was.showHidden
     opened.current = false
     if (open) {
+      listing.current = true
       api.tree(path, showHidden, !person)
         .then(r => { listed.current = JSON.stringify(r.entries); setEntries(r.entries); setFailed('') })
         .catch(e => { listed.current = ''; setEntries([]); setFailed(String((e as Error)?.message ?? e)) })
+        .finally(() => { listing.current = false })
     }
-  }, [open, path, tagsTick, refreshTick, personTick, showHidden])
+  }, [open, path, tagsTick, refreshTick, personTick, showHidden, reached])
 
   // The folder that holds the open file (the top one while none is open)
   // follows its listing as the viewer follows the file (live.ts): a file

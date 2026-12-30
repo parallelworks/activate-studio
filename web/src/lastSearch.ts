@@ -20,3 +20,27 @@ export function onLastSearch(fn: (last: LastSearches) => void): () => void {
   window.addEventListener(EVENT, on)
   return () => window.removeEventListener(EVENT, on)
 }
+
+const ANSWERED = 'studio:library-answered'
+
+/** Libraries that answered just now: a folder listed or a file read there,
+ *  or a card that turned Ready (a Check that passed). What the Library tree
+ *  could not list there is read again (Explorer). */
+export function tellAnswered(ids: readonly (string | null | undefined)[]): void {
+  const some = ids.filter((id): id is string => !!id)
+  if (some.length) window.dispatchEvent(new CustomEvent(ANSWERED, { detail: some }))
+}
+
+/** fn with the libraries that answered (tellAnswered), and those a search
+ *  went through, in part or whole (tellLastSearch). */
+export function onReached(fn: (ids: string[]) => void): () => void {
+  const answered = (e: Event) => fn((e as CustomEvent<string[]>).detail)
+  const searched = (e: Event) => {
+    const last = (e as CustomEvent<LastSearches>).detail
+    const ids = Object.keys(last).filter(id => last[id] === null || last[id]?.partial)
+    if (ids.length) fn(ids)
+  }
+  window.addEventListener(ANSWERED, answered)
+  window.addEventListener(EVENT, searched)
+  return () => { window.removeEventListener(ANSWERED, answered); window.removeEventListener(EVENT, searched) }
+}

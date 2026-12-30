@@ -8,6 +8,7 @@ import { useMapLibrary } from '../mapLibrary'
 import { openInLibrary } from '../scope'
 import { LibraryScope } from './LibraryScope'
 import { plural } from '../plural'
+import { AUTO_REQUEST } from '../ownRequest'
 
 /**
  * Two views of the corpus from the index, on canvases that zoom, pan and
@@ -551,13 +552,17 @@ export function TopologyMap({ libraries = [], follow }: { libraries?: PublicLibr
   const [highlight, setHighlight] = useState<string | null>(null)
   const gen = useRef(0)
   // `fresh` asks the server past its own short-lived copy of the counts.
-  const load = useCallback((dir: string, fresh = false): Promise<void> => {
+  // `auto`: read by the page itself (as it opens, at the start and for each
+  // library, which it does hidden behind the first page; again after a
+  // change), which tries no library computer that refused the sign-in
+  // (AUTO_REQUEST). A folder the person opens is theirs.
+  const load = useCallback((dir: string, fresh = false, auto = false): Promise<void> => {
     const my = gen.current
     if (reach.current.has(dir)) return Promise.resolve()
     reach.current.set(dir, 0)
     setLoading(true)
     const qs = new URLSearchParams({ ...(dir ? { dir } : {}), ...(fresh ? { refresh: '1' } : {}) }).toString()
-    return fetch(`${mainOrLibrary(lib, 'topology')}${qs ? `?${qs}` : ''}`, { cache: 'no-store' })
+    return fetch(`${mainOrLibrary(lib, 'topology')}${qs ? `?${qs}` : ''}`, { cache: 'no-store', ...(auto ? { headers: AUTO_REQUEST } : {}) })
       .then(async r => { const d = await r.json(); if (!r.ok) throw new Error(d?.error ?? `HTTP ${r.status}`); return d })
       .then((d: { available: boolean; dirs?: DirRow[]; levels?: number }) => {
         if (my !== gen.current) return
@@ -576,7 +581,7 @@ export function TopologyMap({ libraries = [], follow }: { libraries?: PublicLibr
     gen.current++
     reach.current = new Map()
     setDirs(null); setEmpty(false); setError(null); setFocus('')
-    load('')
+    load('', false, true)
   }, [lib]) // eslint-disable-line react-hooks/exhaustive-deps
   // Files added, moved or deleted, or an index job ended (ade-kb-changed):
   // the folders are read again. The map shown stays until the new counts
@@ -589,10 +594,10 @@ export function TopologyMap({ libraries = [], follow }: { libraries?: PublicLibr
       gen.current++
       reach.current = new Map()
       setError(null)
-      void load('', true).then(() => {
+      void load('', true, true).then(() => {
         const f = focusRef.current
         const r = f ? reachOf(reach.current, f) : null
-        if (r && r.levels && depthOf(f) - depthOf(r.root) >= r.levels - 2) void load(f, true)
+        if (r && r.levels && depthOf(f) - depthOf(r.root) >= r.levels - 2) void load(f, true, true)
       })
     }
     window.addEventListener('ade-kb-changed', onChange)
@@ -1107,7 +1112,11 @@ export function SemanticMap({ active = true, onOpen, libraries = [], follow }: {
   useEffect(() => {
     if (!base) return
     let alive = true, stop = () => {}
-    const load = () => fetch(base).then(r => r.json()).then((d: MapOverview) => {
+    // The page's own read (AUTO_REQUEST), as it opens (at the start, hidden
+    // behind the first page), for the library it follows, and again while a
+    // map is made: a library on another computer that refused the sign-in
+    // is not tried by it. Refresh is the person's.
+    const load = () => fetch(base, { headers: AUTO_REQUEST }).then(r => r.json()).then((d: MapOverview) => {
       if (!alive) return
       setData(prev => (prev && sameMap(prev, d) ? prev : d))
       setLive({ building: !!d.building, progress: d.progress ?? null, error: d.error ?? null })

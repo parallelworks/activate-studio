@@ -139,6 +139,11 @@ func copyError(c *libraries.CopyOf, err error) string {
 	return truncRunes(libraries.PlainBuildError(said), 400)
 }
 
+// copyStepFailed starts a build's error where its first step, the copy
+// from the location, failed: the index is the one before, and a later
+// look that reaches the location (Update now, the timed look) ends it.
+const copyStepFailed = "copying from "
+
 // pull brings a copy library's folder in step with its location and
 // records what it found. With wait it takes its turn behind a look that is
 // running (a build); without, it returns ran false when one is running.
@@ -207,6 +212,15 @@ func (b *builds) pull(ctx context.Context, id string, wait, accept bool, look st
 		st.Error = &msg
 	} else {
 		st.Error = nil
+		if !wait {
+			// The copy reached its location: a Rebuild that failed at the
+			// copy no longer says the last pass failed.
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) {
+				if lb.State == "ready" && lb.Error != nil && strings.HasPrefix(*lb.Error, copyStepFailed) {
+					lb.Error = nil
+				}
+			})
+		}
 		if res.SourceEmpty && !st.SourceEmpty {
 			b.logLib(id, fmt.Sprintf("library %s: its location's folder, %s, has no files; the copy's %d files are kept until it has files again or Update now empties the copy", b.libName(id), copyWhere(c), res.Kept))
 		}

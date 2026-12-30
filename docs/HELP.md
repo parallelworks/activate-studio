@@ -894,11 +894,15 @@ When the computer refuses the sign-in, its cards say **Sign-in refused**; when i
 
 After a refused sign-in the Studio does not sign in there by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, **Update now** or **Rebuild**, send a search with Enter, or open a file there.
 
-Results shown as you type do not try. A computer that does not answer is tried again at most once a minute.
+What the page reads by itself does not try: results shown as you type, the **@** list, a file still selected when you come back to the Library, a new chat's folder shortcuts, the folders a new transfer opens on, and pictures in a chat. The **@** list says which libraries it left out.
 
-Two things you set going try now and then. A copy library's timed look tries a computer that refused at most once an hour, however many copies come from it, and its card says what to press. The assistant's tools try at most once in ten minutes; in between, a search says the sign-in was refused.
+A computer that does not answer is tried again at most once a minute.
 
-Fix the sign-in or start the computer, then press **Check**. A **Check** that goes through clears **Last search failed** on the other cards for that computer.
+Two things you set going try now and then. A copy library's timed look tries a computer that refused at most once an hour after its last try, however many copies come from it, and its card says what to press. The assistant's tools try at most once in ten minutes; in between, a search says the sign-in was refused.
+
+Fix the sign-in or start the computer, then press **Check**. A **Check** that goes through clears **Last search failed** on the other cards for that computer, and the Library tree lists again the folders it could not list there.
+
+A copy's **Update now** that goes through clears **Ready; the last pass failed** left by a **Rebuild** that could not copy. A **Rebuild** that fails says so.
 
 ### Export and import
 

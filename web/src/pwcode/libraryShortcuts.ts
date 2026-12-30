@@ -7,6 +7,7 @@ import type { FolderShortcut, FolderShortcuts } from '../code/DirectoryPicker'
 import { useAppConfig } from '../config'
 import { libraryLabel, type Marked } from '../libraryLabel'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
+import { AUTO_REQUEST } from '../ownRequest'
 
 /** One shortcut as the Studio answers it. */
 export interface ShortcutAnswer { library: string; label: string; path: string }
@@ -37,7 +38,10 @@ export function useLibraryShortcuts(machine: string): FolderShortcuts {
   useEffect(() => {
     if (!machine) return
     let gone = false
-    fetch(shortcutsUrl(machine), { cache: 'no-store', credentials: 'same-origin' })
+    // The page's own read (AUTO_REQUEST), as the picker opens and as the
+    // first message goes: it tries no library computer that refused the
+    // sign-in, which only a Check or a search may try again.
+    fetch(shortcutsUrl(machine), { cache: 'no-store', credentials: 'same-origin', headers: AUTO_REQUEST })
       .then(r => (r.ok ? r.json() as Promise<{ shortcuts?: ShortcutAnswer[]; notAnswering?: boolean }> : null))
       .then(d => { if (!gone) setRead({ machine, answer: Array.isArray(d?.shortcuts) ? d.shortcuts : [], quiet: d?.notAnswering === true }) })
       .catch(() => { if (!gone) setRead({ machine, answer: [] }) })

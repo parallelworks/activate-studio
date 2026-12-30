@@ -424,6 +424,30 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     setBusy(key)
     try { await fn(); if (done) toast.success(done) } catch (e) { toast.error(errText(e)) } finally { setBusy(null) }
   }
+  // Rebuild of a library the Studio builds says it started, and then how it
+  // ended: a rebuild that fails at once (a copy whose computer refused the
+  // sign-in) says so, where a check mark at the press would say it went.
+  const shownHere = useRef(true)
+  useEffect(() => { shownHere.current = true; return () => { shownHere.current = false } }, [])
+  const rebuildBuilt = (id: string, label: string) => act(id, async () => {
+    const r = await api.rebuildLibrary(id)
+    toast.info(`Rebuilding ${label}.`)
+    await loadLibs()
+    const job = r.job?.id
+    if (!job) return
+    void (async () => {
+      for (let i = 0; i < 3600 && shownHere.current; i++) {
+        await new Promise(res => setTimeout(res, 1000))
+        const j = await api.indexJob(job).catch(() => null)
+        if (!j || j.state === 'queued' || j.state === 'running') continue
+        if (!shownHere.current) return
+        await loadLibs()
+        if (j.state === 'error') toast.error(`The rebuild of ${label} failed: ${(j.error ?? 'see its log').slice(0, 300)}`)
+        else if (j.state === 'done') toast.success(`Rebuilt ${label}.`)
+        return
+      }
+    })()
+  })
   // A copy library's Update now looks first, without emptying anything,
   // and only where the look this press started (named in its answer) ends
   // with the location's folder empty does the page ask, with the count; a
@@ -711,7 +735,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         actions: (
           <>
             <Button variant="secondary" size="sm" disabled={busyHere}
-              onClick={() => void act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)}>Rebuild</Button>
+              onClick={() => void rebuildBuilt(l.id, l.label)}>Rebuild</Button>
             <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere}
               onClick={() => void updateCopy(l.id, from)}>Update now</Button>
           </>
@@ -763,7 +787,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busyHere || !!l.missing}
             onClick={() => {
-              const rebuild = () => act(l.id, async () => { await api.rebuildLibrary(l.id); await loadLibs() }, `Rebuilding ${l.label}.`)
+              const rebuild = () => rebuildBuilt(l.id, l.label)
               if ((l.empty && l.caps.index) || l.heldFolders?.length) askRebuild(l.label, 'Rebuild', l.empty ? null : l.heldFolders?.[0] ?? null, b.files ?? null, rebuild)
               else void rebuild()
             }}>Rebuild</Button>

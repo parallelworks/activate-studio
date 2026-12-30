@@ -1,5 +1,12 @@
 import { useEffect, useState, type ComponentProps } from 'react'
 import { readScope } from '../scope'
+import { AUTO_REQUEST } from '../ownRequest'
+
+// Pictures, pages and models in a chat's replies are drawn whenever the chat
+// is shown, so every look-up here is the page's own (AUTO_REQUEST): it tries
+// no library computer that refused the sign-in. The <img> and <iframe>
+// loads cannot carry the header; the server takes an image's
+// (Sec-Fetch-Dest) as the page's own too (remote.ActOfRequest).
 
 /** Whether an image's source is a file of the library, drawn by the server. */
 export function isLibrarySource(src: unknown): src is string {
@@ -37,7 +44,7 @@ function chatLibraries(): string {
 
 async function whereIs(path: string, library: string): Promise<Where | null> {
   try {
-    const r = await fetch(`/api/kb/which?path=${encodeURIComponent(path)}${library ? `&library=${encodeURIComponent(library)}` : ''}`)
+    const r = await fetch(`/api/kb/which?path=${encodeURIComponent(path)}${library ? `&library=${encodeURIComponent(library)}` : ''}`, { headers: AUTO_REQUEST })
     return r.ok ? await r.json() as Where : null
   } catch {
     return null
@@ -104,7 +111,7 @@ export function LibraryImage(props: ComponentProps<'img'>) {
           const ask: Promise<{ src?: string; note: string }> = mine?.shown ? Promise.resolve({ note: goneNote(status) }) : resolveGone(shown, status)
           void ask.then(r => setState(s => (s?.src === src ? (r.src ? { src, note: '', shown: r.src } : { src, note: r.note }) : s)))
         }
-        fetch(shown).then(r => say(r.ok ? 0 : r.status)).catch(() => say(0))
+        fetch(shown, { headers: AUTO_REQUEST }).then(r => say(r.ok ? 0 : r.status)).catch(() => say(0))
       }}
     />
   )
@@ -120,7 +127,7 @@ export function LibraryPageFrame({ src }: { src: string }) {
   useEffect(() => {
     let alive = true
     const say = (r: { src?: string; note: string }) => { if (alive) setState({ src, note: r.note, shown: r.src }) }
-    fetch(src, { method: 'HEAD' })
+    fetch(src, { method: 'HEAD', headers: AUTO_REQUEST })
       .then(r => (r.ok ? say({ note: '' }) : resolveGone(src, r.status).then(say)))
       .catch(() => say({ note: '' }))
     return () => { alive = false }
@@ -143,7 +150,7 @@ export function useEmbedLibrary(path: string, lib: string | null): { library: st
     if (lib) return
     let alive = true
     const main = `/api/kb/raw?path=${encodeURIComponent(path)}`
-    fetch(main, { method: 'HEAD' })
+    fetch(main, { method: 'HEAD', headers: AUTO_REQUEST })
       .then(async r => {
         if (r.ok) return { library: 'kb', note: '' }
         const g = await resolveGone(main, r.status)

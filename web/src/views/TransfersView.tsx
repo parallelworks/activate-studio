@@ -129,15 +129,19 @@ export function TransfersView() {
             return usable.find(l => l.id !== a && l.writable && l.kind !== kindA)?.id
               ?? usable.find(l => l.id !== a && l.writable)?.id ?? usable.find(l => l.id !== a)?.id ?? null
           })()
+        // The page's picks (picked): their first listing is its own read.
         return {
-          a: a === p.a.locationId ? p.a : { locationId: a, path: '', selected: [] },
-          b: b === p.b.locationId ? p.b : { locationId: b, path: '', selected: [] },
+          a: a === p.a.locationId ? p.a : { locationId: a, path: '', selected: [], picked: true },
+          b: b === p.b.locationId ? p.b : { locationId: b, path: '', selected: [], picked: true },
         }
       })
     } catch (e) {
       setLocError((e as Error).message); setLocations(l => l ?? [])
     }
   }, [])
+  // New transfer pressed, or a link to it: the locations are the person's
+  // read, the one try of the press; the panes' first listings are the
+  // page's own (picked, TransferPane).
   useEffect(() => { if (mode === 'new') void loadLocations() }, [mode, loadLocations])
   // A new transfer starts from the defaults in Settings, Transfers, read by
   // the page as it opens (AUTO_REQUEST).

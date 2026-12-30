@@ -18,6 +18,10 @@ export interface PaneState {
   locationId: string | null
   path: string
   selected: string[]
+  /** The page picked this location by itself (a new transfer's first and
+   *  second location, a dialog's destination), until the person does
+   *  something in the pane: its listing there is the page's own read. */
+  picked?: boolean
 }
 
 export interface PaneHandle {
@@ -140,8 +144,10 @@ export function TransferPane({
   useEffect(() => { setTypedPath(state.path) }, [state.path])
 
   // `auto`: listed again by the page (refreshKey, as after a transfer
-  // lands), which tries no library computer that refused the sign-in
-  // (AUTO_REQUEST). A folder the person goes to, and Refresh, are theirs.
+  // lands), or at a location the page picked (state.picked), which tries
+  // no library computer that refused the sign-in (AUTO_REQUEST). A folder
+  // or a location the person goes to, and Refresh, are theirs: one press
+  // (New transfer) tries such a computer once, with the locations.
   const load = useCallback(async (auto = false) => {
     if (!location || !location.available || !location.browsable) {
       setListing(null); setError(null); onLoaded({ location, entries: [] })
@@ -168,13 +174,15 @@ export function TransferPane({
 
   const lastLoad = useRef({ load, refreshKey })
   useEffect(() => {
-    const auto = lastLoad.current.load === load && lastLoad.current.refreshKey !== refreshKey
+    const auto = !!state.picked || (lastLoad.current.load === load && lastLoad.current.refreshKey !== refreshKey)
     lastLoad.current = { load, refreshKey }
     void load(auto)
+    // picked says whose this listing is; it does not change what is listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load, refreshKey])
   useEffect(() => { setFilter(''); anchor.current = null }, [state.locationId, state.path])
 
-  const go = (path: string) => onChange({ ...state, path, selected: [] })
+  const go = (path: string) => onChange({ ...state, path, selected: [], picked: false })
   const entries = useMemo(() => sortEntries(listing?.entries ?? []), [listing])
   const q = filter.trim().toLowerCase()
   const visible = useMemo(() => (q ? entries.filter(e => e.name.toLowerCase().includes(q)) : entries), [entries, q])
@@ -183,7 +191,7 @@ export function TransferPane({
   const selectedVisible = visibleNames.filter(n => selectedSet.has(n)).length
   const allState = selectedVisible === 0 ? false : selectedVisible === visible.length ? true : 'some'
 
-  const setSelected = (selected: string[]) => onChange({ ...state, selected })
+  const setSelected = (selected: string[]) => onChange({ ...state, selected, picked: false })
   const toggle = (name: string, shift: boolean) => {
     if (shift && anchor.current) setSelected(rangeSelect(visibleNames, state.selected, anchor.current, name))
     else setSelected(selectedSet.has(name) ? state.selected.filter(n => n !== name) : [...state.selected, name])

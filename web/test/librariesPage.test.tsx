@@ -115,6 +115,8 @@ interface Server {
   calls: { method: string; url: string; body: unknown }[]
   /** The looks Update now answered with, in order. */
   looks: string[]
+  /** The job a Rebuild answers with, and how GET /api/index/job/{id} says it ended. */
+  rebuildJob?: { id: number; state: 'done' | 'error'; error?: string }
 }
 
 const server = (over: Partial<Server> = {}): Server => ({
@@ -181,7 +183,8 @@ function stubServer(s: Server) {
       s.libs = [...s.libs, BUILT_HERE]
       return reply({ library: BUILT_HERE, job: { id: 9 } })
     }
-    if (/^\/api\/libraries\/[^/]+\/rebuild$/.test(path)) return reply({ library: s.libs.find(l => path.includes(String(l.id))) })
+    if (/^\/api\/libraries\/[^/]+\/rebuild$/.test(path)) return reply({ library: s.libs.find(l => path.includes(String(l.id))), ...(s.rebuildJob ? { job: { id: s.rebuildJob.id, state: 'queued' } } : {}) })
+    if (s.rebuildJob && path === `/api/index/job/${s.rebuildJob.id}`) return reply({ id: s.rebuildJob.id, state: s.rebuildJob.state, error: s.rebuildJob.error ?? null })
     if (path === '/api/transfers/locations') {
       return reply({ locations: [
         { id: 'library:kb', kind: 'library', label: 'Notes', available: true, writable: true, browsable: true, indexed: true, detail: 'this computer' },
@@ -1104,6 +1107,31 @@ describe('Settings, Indexing, Libraries', () => {
     expect(within(row).getByText('6 folders, 40 files')).toBeInTheDocument()
     fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))
     await waitFor(() => expect(posted(s, '/api/libraries/papers/rebuild')).toHaveLength(1))
+  })
+
+  it('Rebuild of a copy says it started, and then that it failed where it failed at once, with what was said', async () => {
+    const s = server({ libs: [PRIMARY, COPY] })
+    s.rebuildJob = { id: 41, state: 'error', error: 'copying from Drop, upload: Drop cannot be reached: me@drop: Permission denied (publickey).' }
+    await renderPage(s)
+    const ui = await import('@parallelworks/ui')
+    const success = vi.spyOn(ui.toast, 'success')
+    const info = vi.spyOn(ui.toast, 'info')
+    const error = vi.spyOn(ui.toast, 'error')
+    const row = await waitFor(() => rowOf('upload'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))
+    await waitFor(() => expect(info).toHaveBeenCalledWith('Rebuilding upload.'))
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^The rebuild of upload failed: copying from Drop, upload: .*Permission denied/)), { timeout: 5000 })
+    expect(success).not.toHaveBeenCalled()
+  })
+
+  it('Rebuild that goes through says so once it is done', async () => {
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null } }] })
+    s.rebuildJob = { id: 42, state: 'done' }
+    await renderPage(s)
+    const success = vi.spyOn((await import('@parallelworks/ui')).toast, 'success')
+    fireEvent.click(within(await waitFor(() => rowOf('Papers'))).getByRole('button', { name: 'Rebuild' }))
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Rebuilt Papers.'), { timeout: 5000 })
+    expect(success).not.toHaveBeenCalledWith('Rebuilding Papers.')
   })
 
   it('sets the depth per library the Studio builds; an index it only reads shows what it has', async () => {

@@ -30,27 +30,49 @@ func refusedSSH(t *testing.T) (*Pool, string, *atomic.Int64) {
 	return p, site, n
 }
 
+// backdate moves the kept refusal of site with key to at.
+func backdate(p *Pool, site, key string, at time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	g := gateID(site, key)
+	u := p.unreached[g]
+	u.at = at
+	p.unreached[g] = u
+}
+
 func refusedSaid(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "Permission denied")
 }
 
 // A look the person set up on a timer (a copy library's) may try a system
-// that refused the sign-in at most once an hour, counted for the system:
-// the looks of two libraries there, and a second look within the hour, are
-// told what the refusal said and make no login. Everything else the Studio
-// does by itself stays at never.
+// that refused the sign-in at most once an hour, counted for the system
+// from its last try of any kind: the first timed look after a refusal, the
+// looks of two libraries there, and a second look within the hour of the
+// one that tried, are told what the refusal said and make no login.
+// Everything else the Studio does by itself stays at never.
 func TestATimedLookTriesARefusedSystemAtMostHourly(t *testing.T) {
 	p, site, n := refusedSSH(t)
 	look := func(key string) error {
 		_, err := p.RunOnce(Timed(context.Background()), site, key, []string{"true"}, 10*time.Second, nil)
 		return err
 	}
+	for _, key := range []string{"one", "two", ""} {
+		if err := look(key); !refusedSaid(err) {
+			t.Fatalf("a timed look within the hour of the refusal: %v", err)
+		}
+	}
+	if n.Load() != 1 {
+		t.Fatalf("timed looks within the hour of the refusal: %d logins in all, want 1", n.Load())
+	}
+	defer func(was time.Duration) { TimedRest = was }(TimedRest)
+	TimedRest = time.Hour
+	backdate(p, site, "", time.Now().Add(-61*time.Minute))
 	if err := look("one"); !refusedSaid(err) || n.Load() != 2 {
-		t.Fatalf("the first timed look: %v, %d logins, want 2", err, n.Load())
+		t.Fatalf("a timed look an hour after the refusal: %v, %d logins, want 2", err, n.Load())
 	}
 	for _, key := range []string{"one", "two", ""} {
 		if err := look(key); !refusedSaid(err) {
-			t.Fatalf("a timed look within the hour: %v", err)
+			t.Fatalf("a timed look within the hour of the one that tried: %v", err)
 		}
 	}
 	if _, err := p.RunOnce(Auto(context.Background()), site, "", []string{"true"}, 10*time.Second, nil); !refusedSaid(err) {
@@ -59,10 +81,20 @@ func TestATimedLookTriesARefusedSystemAtMostHourly(t *testing.T) {
 	if n.Load() != 2 {
 		t.Fatalf("timed looks within the hour, of two libraries: %d logins in all, want 2", n.Load())
 	}
+}
+
+// A refused Check, or any other try, starts the hour again: a timed look
+// 14 minutes after it makes no login, though no timed look has tried yet.
+func TestATimedLookWaitsAnHourFromAPressThatWasRefused(t *testing.T) {
+	p, site, n := refusedSSH(t)
 	defer func(was time.Duration) { TimedRest = was }(TimedRest)
-	TimedRest = 0
-	if err := look("two"); !refusedSaid(err) || n.Load() != 3 {
-		t.Fatalf("a timed look an hour on: %v, %d logins, want 3", err, n.Load())
+	TimedRest = time.Hour
+	if _, err := p.RunOnce(Act(context.Background(), time.Now()), site, "", []string{"true"}, 10*time.Second, nil); !refusedSaid(err) || n.Load() != 2 {
+		t.Fatalf("a Check: %v, %d logins, want 2", err, n.Load())
+	}
+	backdate(p, site, "", time.Now().Add(-14*time.Minute))
+	if _, err := p.RunOnce(Timed(context.Background()), site, "", []string{"true"}, 10*time.Second, nil); !refusedSaid(err) || n.Load() != 2 {
+		t.Fatalf("a timed look 14 minutes after a refused Check: %v, %d logins, want 2", err, n.Load())
 	}
 }
 
@@ -112,8 +144,9 @@ func TestAJobCarriesThePressThatStartedIt(t *testing.T) {
 	if err := job(press); !refusedSaid(err) || n.Load() != 2 {
 		t.Fatalf("the same press again: %v, %d logins, want 2", err, n.Load())
 	}
+	backdate(p, site, "", time.Now().Add(-2*TimedRest))
 	if err := job(Timed(context.Background())); !refusedSaid(err) || n.Load() != 3 {
-		t.Fatalf("a timed look's job: %v, %d logins, want 3", err, n.Load())
+		t.Fatalf("a timed look's job, an hour on: %v, %d logins, want 3", err, n.Load())
 	}
 }
 

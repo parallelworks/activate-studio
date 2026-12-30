@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SearchBox } from '../src/components/SearchBox'
@@ -11,6 +11,8 @@ import { TransferPane } from '../src/components/TransferPane'
 import { TransfersSettingsSection } from '../src/components/TransfersSettingsSection'
 import { selectLibraryEntry, useEntryDetails } from '../src/components/LibraryDetails'
 import { SearchView } from '../src/views/SearchView'
+import { TransfersView } from '../src/views/TransfersView'
+import { useLibraryShortcuts } from '../src/pwcode/libraryShortcuts'
 import type { TransferLocation } from '../src/transferApi'
 import { createTransfersMock } from './transfersMock'
 
@@ -167,6 +169,43 @@ describe('the page\'s own reads say so', () => {
     await waitFor(() => expect(sent('/api/transfers/browse')).toEqual([false, true, false]))
   })
 
+  it('a new chat\'s folder shortcuts, read as the picker opens and as the first message goes, are the page\'s own', async () => {
+    renderHook(() => useLibraryShortcuts('lab-box'))
+    await waitFor(() => expect(sent('/api/chat/pwcode/start/machines/lab-box/shortcuts')).toEqual([true]))
+  })
+
+  it('New transfer: the locations are the press\'s; the panes the page picked list by themselves; a folder opened is the person\'s', async () => {
+    transfers = createTransfersMock()
+    history.replaceState(null, '', `${location.pathname}#view=transfers:new`)
+    try {
+      render(<TransfersView />)
+      const panes = await screen.findAllByRole('region', { name: /: files$/ })
+      await waitFor(() => expect(within(panes[0]).getByRole('button', { name: 'datasets' })).toBeInTheDocument())
+      await waitFor(() => expect(sent('/api/transfers/browse').length).toBeGreaterThanOrEqual(2))
+      expect(sent('/api/transfers/locations').filter(a => !a)).toHaveLength(1)
+      expect(sent('/api/transfers/browse').every(a => a)).toBe(true)
+      const n = calls.length
+      fireEvent.click(within(panes[0]).getByRole('button', { name: 'datasets' }))
+      await waitFor(() => expect(since(n, '/api/transfers/browse')).toEqual([false]))
+    } finally { history.replaceState(null, '', location.pathname) }
+  })
+
+  it('the details of a selection shown again (the Library left and come back to) are the page\'s own; a new selection is the person\'s', async () => {
+    const { rerender } = renderHook(({ on }) => useEntryDetails(on), { initialProps: { on: true } })
+    act(() => { selectLibraryEntry({ path: 'lab/plan.md', isDir: false }) })
+    await waitFor(() => expect(sent('/api/kb/details')).toEqual([false]))
+    rerender({ on: false })
+    // Back after the details kept for a short while are let go.
+    const now = Date.now()
+    const later = vi.spyOn(Date, 'now').mockReturnValue(now + 60_000)
+    try {
+      rerender({ on: true })
+      await waitFor(() => expect(sent('/api/kb/details')).toEqual([false, true]))
+      act(() => { selectLibraryEntry({ path: 'lab/notes.md', isDir: false }) })
+      await waitFor(() => expect(sent('/api/kb/details')).toEqual([false, true, false]))
+    } finally { later.mockRestore() }
+  })
+
   it('the details of what is selected: read again after a change by itself', async () => {
     renderHook(() => useEntryDetails(true))
     act(() => { selectLibraryEntry({ path: 'papers', isDir: true }) })
@@ -181,7 +220,7 @@ describe('the page\'s own reads say so', () => {
 // library's computer is listed here with what it reads, and the reads are
 // marked as the page's own; a new one fails until it is looked at.
 const SRC = resolve(__dirname, '../src')
-const TRIGGER = /addEventListener\(\s*['"](?:focus|visibilitychange|ade-kb-changed|ade-tags-changed)['"]|addEventListener\(\s*TRANSFER_SETTINGS_CHANGED|setInterval\(|shownInterval\(|onLibrariesChanged\(|onLibraryChange\(/
+const TRIGGER = /addEventListener\(\s*['"](?:focus|visibilitychange|ade-kb-changed|ade-tags-changed)['"]|addEventListener\(\s*TRANSFER_SETTINGS_CHANGED|setInterval\(|shownInterval\(|shownTimeout\(|onLibrariesChanged\(|onLibraryChange\(|onReached\(/
 const REACHES = /\/api\/(?:kb\/|search|query|tags|live\/read|transfers\/(?:locations|browse|movers|settings))|\bapi\.(?:tree|file|tagsFor|details|search|stats|query|pdfInfo)\(|transferApi\.(?:locations|browse|movers|settings)\(|warmRemoteHosts\(|readAnswer\(/
 // File: why its own reads are marked, or why they need nothing.
 const LOOKED_AT: Record<string, string> = {
@@ -195,7 +234,7 @@ const LOOKED_AT: Record<string, string> = {
   'components/TransfersSettingsSection.tsx': 'the reads on focus, on being shown again and on activation are AUTO',
   'components/LibraryDetails.tsx': 'read again after a change (tick) is AUTO',
   'components/StatusFooter.tsx': 'the counts are followed reads (live.ts)',
-  'components/CorpusMaps.tsx': 'the map is read from this computer\'s index; no library computer is asked',
+  'components/CorpusMaps.tsx': 'the topology read again after a change, and the map while it is made, are AUTO',
   'components/ExtdbPreview.tsx': 'the export state is this computer\'s',
   'components/IndexingSection.tsx': 'the memory limit is this computer\'s',
   'components/LibrariesSection.tsx': 'the library lists are the Studio\'s records; the cards ask a computer only through /there',
@@ -213,7 +252,58 @@ function sources(dir: string): string[] {
   })
 }
 
+// Every part that reads as it is shown, or from what the page remembers (a
+// selection, a library chosen before, an address, a chat shown again), and
+// that can reach a library's computer, with whose read that is: the page's
+// own (it sends AUTO_REQUEST, or goes through a part that does) or the
+// person's (it follows a press, a click, a link, a file opened: one try for
+// one act). A new one fails until it is looked at here; one listed that no
+// longer reads is taken off.
+const ON_MOUNT_REACHES = new RegExp(`${REACHES.source}|/api/chat/pwcode/start/machines|shortcutsUrl\\(|mainOrLibrary\\(`)
+const ON_MOUNT: Record<string, ['page' | 'person' | 'here', string]> = {
+  'App.tsx': ['person', 'an embed opened at its address shows its file in a frame, which is the try; the transfer summary is this computer\'s'],
+  'components/ApplyToFolder.tsx': ['person', 'the folders of the library chosen in the dialog a press opened, and each folder opened in it'],
+  'components/BucketLibraryForm.tsx': ['person', 'the locations as the form a press opened shows, and the folders of the location chosen'],
+  'components/CopyLibraryForm.tsx': ['person', 'the locations as the form a press opened shows, and the folders of the location chosen'],
+  'components/CorpusMaps.tsx': ['page', 'both maps read as the Stats page mounts, hidden, and for the library they follow (AUTO); a folder opened in the topology, and Refresh, are the person\'s'],
+  'components/DagViewer.tsx': ['page', 'drawn after the file\'s own read, or in a chat reply each time the chat shows (AUTO)'],
+  'components/Explorer.tsx': ['page', 'the top as the Library shows, and a folder listed again once its library answers, are AUTO; a folder opened by a click is the person\'s'],
+  'components/LibraryDetails.tsx': ['page', 'the same entry read again (the Library shown again with it selected, a change) is AUTO; an entry selected is the person\'s'],
+  'components/LibraryImage.tsx': ['page', 'pictures, pages and models of a chat reply, drawn each time the chat shows (AUTO; an <img> by Sec-Fetch-Dest)'],
+  'components/MentionPalette.tsx': ['page', 'the folder and the names it looks up as a name is typed (AUTO)'],
+  'components/ModelViewer.tsx': ['page', 'drawn after the file\'s own read, or in a chat reply each time the chat shows (AUTO)'],
+  'components/ResultsTransfer.tsx': ['person', 'the locations are the press that opened the dialog; the destination it picks lists by itself (picked), and the settings are AUTO'],
+  'components/SearchBox.tsx': ['page', 'the names looked up at a pause in typing (AUTO); Enter is the person\'s'],
+  'components/SheetGrid.tsx': ['here', 'it draws a sheet it is given; nothing is read'],
+  'components/StatusFooter.tsx': ['page', 'the counts are followed reads (live.ts)'],
+  'components/TagMenu.tsx': ['person', 'the labels of what is selected, as the person opens the menu'],
+  'components/TransferPane.tsx': ['page', 'a location the page picked lists by itself (picked); a folder or a location the person goes to, and Refresh, are the person\'s'],
+  'components/TransfersReady.tsx': ['page', 'the places transfers can use, read once (AUTO)'],
+  'components/TransfersSettingsSection.tsx': ['page', 'read as the section shows (AUTO)'],
+  'components/Viewer.tsx': ['person', 'a file opened (a click, a result, a link, the address it was left at); the reads again are AUTO'],
+  'live.ts': ['page', 'every followed read sends AUTO_REQUEST'],
+  'pwcode/chatCommands.ts': ['page', 'the commands, read as / is typed (AUTO); piko\'s own show meanwhile'],
+  'pwcode/libraryShortcuts.ts': ['page', 'the shortcuts, as the folder picker opens and as the first message goes (AUTO)'],
+  'views/HelpView.tsx': ['page', 'the counts go through readAnswer'],
+  'views/HistoryView.tsx': ['here', 'the snapshots of this computer\'s main library'],
+  'views/LibraryView.tsx': ['page', 'the warm-up sends AUTO_REQUEST'],
+  'views/OverviewView.tsx': ['page', 'its lists are AUTO unless Refresh was pressed; the counts go through readAnswer'],
+  'views/QueryView.tsx': ['page', 'the warm-up sends AUTO_REQUEST; saved queries are this computer\'s; a query run is the person\'s'],
+  'views/SearchView.tsx': ['person', 'a search in the address, run as the page opens (a link, a reload): the person\'s, once; the warm-up is AUTO'],
+  'views/TransfersView.tsx': ['person', 'the locations are New transfer\'s press (or a link to it); the panes it picks list by themselves; movers and settings are AUTO'],
+}
+
 describe('reads the page makes by itself', () => {
+  it('every part that reads as it is shown, or from what it remembers, and can reach a library\'s computer has been looked at', () => {
+    const found = sources(SRC).filter(f => { const t = readFileSync(f, 'utf8'); return /useEffect\(/.test(t) && ON_MOUNT_REACHES.test(t) })
+      .map(f => relative(SRC, f).split('\\').join('/'))
+    expect(found.filter(f => !(f in ON_MOUNT))).toEqual([])
+    expect(Object.keys(ON_MOUNT).filter(f => !found.includes(f))).toEqual([])
+    // What is said to be the page's own says so, here or through a part that does.
+    const marks = /AUTO_REQUEST|readAnswer\(|useWatch|[(,] ?true\)|auto\b|picked/
+    for (const [f, [whose]] of Object.entries(ON_MOUNT)) if (whose === 'page') expect(marks.test(readFileSync(join(SRC, f), 'utf8')), f).toBe(true)
+  })
+
   it('every part that can reach a library\'s computer by itself has been looked at', () => {
     const found = sources(SRC).filter(f => { const t = readFileSync(f, 'utf8'); return TRIGGER.test(t) && REACHES.test(t) })
       .map(f => relative(SRC, f).split('\\').join('/'))
