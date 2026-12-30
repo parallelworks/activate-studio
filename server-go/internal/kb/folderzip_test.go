@@ -128,11 +128,14 @@ func TestAFolderDownloadsAsAZip(t *testing.T) {
 	if got := zipEntries(t, rec.Body.Bytes()); names(got) != "docs/deep/two.txt docs/one.txt" || got["docs/deep/two.txt"] != "two" || stub.downloads != 2 {
 		t.Errorf("remote zip %q, %d downloads", names(got), stub.downloads)
 	}
-	// What is still arriving there is not listed, hidden files shown or not.
-	stub.dirs["docs"] = append(stub.dirs["docs"], Entry{Name: ".studio-upload-1", Type: "dir"}, Entry{Name: ".studio-transfer-1", Type: "dir"})
+	// What is still arriving there is not listed, nor an editor's lock
+	// file, hidden files shown or not.
+	stub.dirs["docs"] = append(stub.dirs["docs"], Entry{Name: ".studio-upload-1", Type: "dir"}, Entry{Name: ".studio-transfer-1", Type: "dir"},
+		Entry{Name: ".~lock.one.txt#", Type: "file"}, Entry{Name: "~$report.docx", Type: "file"})
 	for _, q := range []string{"", "&hidden=1"} {
 		rec := get("/api/kb/tree?library=far&path=docs" + q)
-		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "one.txt") || strings.Contains(rec.Body.String(), ".studio-") || strings.Contains(rec.Body.String(), ".hidden") != (q != "") {
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "one.txt") || strings.Contains(rec.Body.String(), ".studio-") || strings.Contains(rec.Body.String(), "lock") ||
+			strings.Contains(rec.Body.String(), "~$") || strings.Contains(rec.Body.String(), ".hidden") != (q != "") {
 			t.Errorf("tree%s: %d %s", q, rec.Code, rec.Body.String())
 		}
 	}

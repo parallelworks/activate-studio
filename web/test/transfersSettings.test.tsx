@@ -179,6 +179,21 @@ describe('Settings, Transfers', () => {
     expect(screen.getByText("A computer that holds only a library's index is not listed.")).toBeInTheDocument()
   })
 
+  it('shows a library host as it was added, the address ssh reaches in its title and kept as its key', async () => {
+    const st = mockSettings()
+    serve({ settings: { ...st, detected: { ...st.detected, libraryHosts: ['me@10.0.0.5', 'storage-host'], libraryHostShown: { 'me@10.0.0.5': 'lab:2222' } } } })
+    render(<TransfersSettingsSection />)
+    await screen.findByRole('table', { name: 'Saved locations' })
+    const lab = screen.getByText('lab:2222', { selector: 'code' })
+    expect(lab).toHaveAttribute('title', 'me@10.0.0.5')
+    expect(screen.queryByText('me@10.0.0.5', { selector: 'code' })).toBeNull()
+    expect(screen.getByText('storage-host', { selector: 'code' })).not.toHaveAttribute('title')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Offer lab:2222' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved()).toHaveLength(1))
+    expect(saved()[0].hostLocations).toEqual({ enabled: true, hidden: ['storage-host', 'me@10.0.0.5'] })
+  })
+
   it('marks Save fields as unsaved and saves them with Save', async () => {
     serve()
     render(<TransfersSettingsSection />)

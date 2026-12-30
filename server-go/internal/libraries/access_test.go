@@ -19,6 +19,8 @@ func TestAccessOfEachKind(t *testing.T) {
 			Access{Where: "system", System: "cluster-a", Via: "pw", ReadAs: "you", Write: true, Index: "built"}},
 		{"connected over ssh", UserDef{Transport: "ssh", Site: dest, Destination: &dest, Existing: ptr(true), SourceRoot: &src}, false,
 			Access{Where: "system", System: dest, Via: "ssh", ReadAs: "you", Index: "connected"}},
+		{"connected over ssh on a port", UserDef{Transport: "ssh", Site: dest, Destination: &dest, Port: ptr(2222), Existing: ptr(true), SourceRoot: &src}, false,
+			Access{Where: "system", System: dest + ":2222", Via: "ssh", ReadAs: "you", Index: "connected"}},
 		{"built by the workflow", UserDef{Site: "cluster-b", Run: &WorkflowRun{}}, false,
 			Access{Where: "system", System: "cluster-b", Via: "workflow", ReadAs: "you", Index: "built"}},
 		{"My library", UserDef{Transport: "pw", Site: "cluster-a", Space: &SpaceInfo{Account: "ada"}, Build: &RemoteBuild{SourceRoot: src}}, true,

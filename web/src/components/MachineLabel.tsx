@@ -39,7 +39,12 @@ export function MachineGlyph({ machine }: { machine: MachineRef }) {
 export function libraryMachine(l: Partial<Pick<PublicLibrary, 'site' | 'host' | 'access'>> | undefined): MachineRef | null {
   const a = l?.access
   if (!l || a?.where === 'bucket') return null
-  if (a?.where === 'system' && a.via === 'ssh') return { name: a.system || l.site, kind: 'ssh' }
+  // Over ssh, by its host as it was added (access.system), with the address
+  // ssh reaches (site) in its title.
+  if (a?.where === 'system' && a.via === 'ssh') {
+    const name = a.system || l.site
+    return l.site && l.site !== name ? { name, kind: 'ssh', hostname: l.site } : { name, kind: 'ssh' }
+  }
   // The address says whose a cluster is; the name alone does not.
   const name = l.site || a?.system || l.host
   return name ? { name } : null

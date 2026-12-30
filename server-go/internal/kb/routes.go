@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -382,7 +383,7 @@ func (m *Module) treeBody(w http.ResponseWriter, r *http.Request) error {
 			for _, l := range libs {
 				name := l.Label
 				if l.Site != "" {
-					name = l.Label + " (on " + remote.ShortName(l.Site) + ")"
+					name = l.Label + " (on " + remote.ShortName(cmp.Or(l.SSHSite, l.Site)) + ")"
 				}
 				entries = append(entries, Entry{Name: name, Path: l.ID, Type: "dir", Kind: "dir"})
 			}

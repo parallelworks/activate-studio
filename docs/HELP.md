@@ -846,6 +846,8 @@ What the platform lets you do in that bucket, done with your own ACTIVATE sign-i
 
 **Settings**, **Indexing**, **Libraries** shows each library as a card: what you may do in it, its state and counts, its folder and index, and the button that keeps its index current, such as **Update index**, **Rebuild** or **List again**.
 
+A library on a host over ssh is named by the host as you added it, such as a name from your `~/.ssh/config` and its port, on its card, in the Library and in **Settings**, **Transfers**. Point at the host's icon for the account and address ssh reaches.
+
 ### Read only or Read and write
 
 On your own computer, the card of a folder you added has **Access**: **Read only** or **Read and write**. It is saved as soon as you choose. A library added before this was offered stays **Read only** until you change it here. Another tab or window of the Studio shows the change when you go back to it.
@@ -1232,6 +1234,8 @@ Documents that could not be read, such as ones with a password, are counted on t
 **Settings**, **Indexing**, **Building**, **What is left out** has two lists. A folder with a listed name, such as `.git` or `node_modules`, is not indexed at all. A file of a listed type, such as `.iso`, keeps its name in the index, but its text is not read.
 
 A library's card has **Left out**, where **Change…** gives it lists of its own. A change applies at the next sync.
+
+The lock files that LibreOffice and Office keep beside a file open in them, such as `.~lock.report.odt#` and `~$report.docx`, are never listed, indexed or counted.
 
 ### Building
 

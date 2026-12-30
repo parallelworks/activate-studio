@@ -35,6 +35,8 @@ describe('Machines with remote libraries', () => {
   it('names the machine as the server does on the Libraries card', () => {
     const A = 'user@host-a.example.org'
     expect(libraryLines([pub('a1', A)], [own('a1', 'ha', A)], null).map(l => [l.kind, l.machine])).toEqual([[`on ${A}`, { name: A, kind: 'ssh' }]])
+    // A server that says how the host was added: named so, the address ssh reaches in the title.
+    expect(libraryLines([pub('a1', A)], [{ ...own('a1', 'ha', A), shown: 'ha:2222' }], null).map(l => [l.kind, l.machine])).toEqual([['on ha:2222', { name: 'ha:2222', kind: 'ssh', hostname: A }]])
   })
 
   it('falls back to reached, then the typed site, from a server that does not name the machine', () => {

@@ -295,7 +295,10 @@ come from `web/icons/`.
 with the hardened runtime, a secure timestamp, and the entitlements in
 `deploy/mac/entitlements` (`server.plist` for the Go server, whose STEP
 preview runs WebAssembly compiled in memory; `app.plist`, the microphone for
-the window's dictation and voice conversations; `node.plist`, Node's JIT, in a Node build); `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
+the window's dictation and voice conversations; `node.plist`, Node's JIT, in a Node build). A file whose
+signing fails because Apple's timestamp service did not answer is signed
+again after 15, 30 and 60 s (`codesign_retry.sh`); any other failure stops
+it at once. `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
 `deploy/mac/notarize.sh APP DMG` signs the image, notarizes it with an
 App Store Connect API key, staples the ticket to the image and the app,
 and checks both with Gatekeeper. `deploy/mac/keychain.sh` keeps the

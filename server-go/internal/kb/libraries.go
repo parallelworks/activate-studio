@@ -37,6 +37,9 @@ type Library struct {
 	ReadThrough bool
 	// Site is the system a viewer's own library lives on; "" for one here.
 	Site string
+	// SSHSite is Site over plain ssh as its owner typed it, with its port
+	// (libraries.Library.SSHSite): the name it is shown by.
+	SSHSite string
 	// Space: the viewer's own space, whose files are read and written as
 	// them through SpaceFiles.
 	Space bool

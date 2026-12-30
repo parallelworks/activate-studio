@@ -226,6 +226,18 @@ func (s *Service) machineName(site string) string {
 	return remote.SiteName(site)
 }
 
+// shown is the host as its libraries were added: each site's name as typed,
+// with its port, where name is the address ssh reaches.
+func (h *libHost) shown() string {
+	var names []string
+	for _, site := range h.sites {
+		if n := remote.SiteName(site); !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 // hidden is whether the settings hide a host, by its name or by the
 // name one of its sites had before sites were joined by machine.
 func (h *libHost) hidden(hidden map[string]bool) bool {

@@ -49,6 +49,9 @@ func TestScanLatest(t *testing.T) {
 		// What Finder writes as it shows a folder does not move its time.
 		{"a/.DS_Store", false, 950},
 		{"a/b/.localized", false, 950},
+		// Nor does an editor's lock file, there while a document is open.
+		{"a/.~lock.x.md#", false, 950},
+		{"a/b/~$r.docx", false, 950},
 		{"ro", true, 1},
 		{"ro/inner", true, 4},
 	}

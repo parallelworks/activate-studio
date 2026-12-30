@@ -411,7 +411,7 @@ func (m *Module) remoteTree(r *http.Request, lib Library, rel string, showHidden
 	}
 	out := []Entry{}
 	for _, e := range list {
-		if (showHidden || !HiddenName(e.Name)) && !staging.Name(e.Name) && (showHidden || !m.ownInSpace(r, lib, e)) {
+		if (showHidden || !HiddenName(e.Name)) && !staging.Name(e.Name) && !(e.Type == "file" && LockFile(e.Name)) && (showHidden || !m.ownInSpace(r, lib, e)) {
 			out = append(out, e)
 		}
 	}

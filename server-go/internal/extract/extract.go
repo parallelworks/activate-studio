@@ -303,12 +303,9 @@ func (k Kind) String() string {
 	return [...]string{"none", "text", "downmark", "native", "image", "external"}[k]
 }
 
-// LockFile reports whether name is an Office (~$name) or LibreOffice
-// (.~lock.name#) lock file: a few bytes saying who has a document open,
-// never a document itself.
-func LockFile(name string) bool {
-	return strings.HasPrefix(name, "~$") || strings.HasPrefix(name, ".~lock.")
-}
+// LockFile is kb.LockFile: an Office or LibreOffice lock file, never a
+// document itself.
+func LockFile(name string) bool { return kb.LockFile(name) }
 
 func normSuffix(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))

@@ -29,6 +29,10 @@ type Detected struct {
 	RsyncText    string   `json:"rsyncText,omitempty"`
 	Clusters     int      `json:"clusters"`
 	LibraryHosts []string `json:"libraryHosts"`
+	// LibraryHostShown is how Settings shows each of LibraryHosts whose
+	// sites were added by another name than the address ssh reaches: those
+	// names as typed, with their ports. The address stays its key.
+	LibraryHostShown map[string]string `json:"libraryHostShown,omitempty"`
 	// Rclone is rclone on this computer and the remotes it has.
 	Rclone *RcloneDetected `json:"rclone,omitempty"`
 }
@@ -105,6 +109,12 @@ func (s *Service) detect(ctx context.Context, v Viewer, set Settings) Detected {
 	if !v.AuthOn {
 		for _, h := range s.libraryHosts(c, v) {
 			d.LibraryHosts = append(d.LibraryHosts, h.name)
+			if shown := h.shown(); shown != h.name {
+				if d.LibraryHostShown == nil {
+					d.LibraryHostShown = map[string]string{}
+				}
+				d.LibraryHostShown[h.name] = shown
+			}
 		}
 	}
 	d.Rclone = s.detectRclone(c, v, set)

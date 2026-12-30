@@ -253,6 +253,11 @@ jobs:
       # stand-in gh: a pull request GitHub names late is asked for again.
       - name: the release's CI gate
         run: bash deploy/test_require_ci.sh
+      # The macOS signing's tries again (deploy/mac/codesign_retry.sh)
+      # against a stand-in codesign: only Apple's timestamp service not
+      # answering is tried again.
+      - name: codesign tried again
+        run: bash deploy/mac/test_codesign_retry.sh
       - name: GUFI from an earlier run
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

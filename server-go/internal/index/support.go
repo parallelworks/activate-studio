@@ -67,6 +67,12 @@ var finderFiles = map[string]bool{".DS_Store": true, ".localized": true, "deskto
 // source with only those as one with no files.
 func FinderFile(name string) bool { return finderFiles[name] }
 
+// untimed are the files a scan counts but does not time, and which keep no
+// folder from being empty: a file manager's own (finderFiles), and an
+// editor's lock file (extract.LockFile), there while a document is open, which
+// the index leaves out (LeaveOutOwn).
+func untimed(name string) bool { return finderFiles[name] || extract.LockFile(name) }
+
 // ScanLatest is dirScan.ts's scanLatestDetail over what gufi_dir2index
 // indexes: the folders the skip file names (and the defaults skipfile.Set
 // adds) are passed over, and every other folder and file is taken, dot
@@ -172,7 +178,7 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 				continue
 			}
 			files = append(files, e.Name())
-			if !finderFiles[e.Name()] {
+			if !untimed(e.Name()) {
 				f.held++
 			}
 		}
@@ -187,7 +193,7 @@ func scanLatest(ctx context.Context, root string, skip []string, progress func(d
 			latest[p], ctime[p] = math.Inf(-1), math.MinInt64
 			slots.run(&wg, func() {
 				for _, name := range files[p*scanFilesPerPart : min(len(files), (p+1)*scanFilesPerPart)] {
-					if finderFiles[name] {
+					if untimed(name) {
 						continue
 					}
 					if st, err := os.Stat(filepath.Join(abs, name)); err == nil {

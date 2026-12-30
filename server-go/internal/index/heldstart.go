@@ -216,7 +216,7 @@ func nothingIn(root string, skip []string) bool {
 			}
 			return nil
 		}
-		if !finderFiles[d.Name()] {
+		if !untimed(d.Name()) {
 			return found
 		}
 		return nil

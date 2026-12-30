@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -50,6 +51,11 @@ func TestLibraryHostsOneMachine(t *testing.T) {
 	_, out := a.do("GET", "/api/transfers/settings", "", nil)
 	if lh := out["detected"].(map[string]any)["libraryHosts"].([]any); len(lh) != 1 || lh[0] != "me@host-a.example.org" {
 		t.Fatalf("libraryHosts %v", lh)
+	}
+	// Settings shows it by the hosts as they were added, the address ssh
+	// reaches staying its key.
+	if sh := out["detected"].(map[string]any)["libraryHostShown"]; !reflect.DeepEqual(sh, map[string]any{"me@host-a.example.org": "host-a.example.org, me@host-a.example.org, ha"}) {
+		t.Fatalf("libraryHostShown %v", sh)
 	}
 	// A host hidden by the name one of its sites had before is still hidden.
 	r.set.S.HostLocations.Hidden = []string{"ha"}
