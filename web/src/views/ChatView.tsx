@@ -28,6 +28,7 @@ import { MentionPalette } from '../components/MentionPalette'
 import { MentionLinks } from '../components/MentionLinks'
 import { breakable } from '../components/breakable'
 import { NextUp } from '../components/NextUp'
+import { workedFor } from '../workedFor'
 import { VoiceBar, VoiceButton } from '../components/VoiceMode'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { endVoiceMode } from '../voice/mode'
@@ -875,7 +876,7 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
         strings: {
           effort: EFFORT_WORDS,
           thinking: {
-            thoughtFor: (duration: string) => `Worked for ${duration}`,
+            thoughtFor: workedFor,
           },
           permissions: PIKO_PERMISSION_WORDS,
           agentTranscript: {

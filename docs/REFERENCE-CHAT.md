@@ -137,6 +137,11 @@ What **/** lists and what is sent, in one place; the routes are above and under 
 
 A transfer asked for in a chat ("copy the reports/2026 folder from the library to my cluster") shows the plan and waits for **Yes, allow this call**; **No** cancels it. The transfer is then listed on the Transfers page, and a note in the chat says how it ended. The assistant can report on transfers and cancel one, which asks first. With sign-in off it can propose a saved location, tested before it is saved. These tools have their own switch under **+**, **Tools**.
 
+### Suggested next messages
+
+- As a reply ends, `GET /api/chat/suggestions` answers up to three next messages, read from the reply's steps. They show above the message box while it is empty; the first is also the box's placeholder, which Tab writes. They go as the next message is sent, and each reply brings its own.
+- In a piko chat they follow the chat's first turn alone: later turns go straight to the session, so sending one takes them away.
+
 ### Messages sent while a reply runs
 
 - A message sent while a reply is running goes to that reply (`POST /api/chat/steer`), which takes it in whole as a user message before its next model call and shows "You added", several in the order sent. Once taken it leaves the chat's queue.

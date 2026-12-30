@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@parallelworks/ui/ai'
+import { tookTime } from '../workedFor'
 
 type Part = NonNullable<ChatMessage['parts']>[number]
 
@@ -10,7 +11,9 @@ const LINE = /^✻ \S+ for (.+?) · done ([^·]+)$/
 const ending = (p: Part): string | null => {
   if (p.kind !== 'notice' || !('turnEnd' in p) || typeof p.text !== 'string') return null
   const m = LINE.exec(p.text)
-  return m ? `Worked for ${m[1]}, done ${m[2]!.trim()}` : null
+  if (!m) return null
+  const at = m[2]!.trim()
+  return tookTime(m[1]!) ? `Worked for ${m[1]}, done ${at}` : `Done ${at}`
 }
 
 /** A session's messages without the line under each reply that says how

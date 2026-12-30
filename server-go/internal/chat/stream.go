@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"os"
 	"regexp"
@@ -755,12 +754,11 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 			if reasoningDuration == 0 {
 				reasoningDuration = elapsed
 			}
-			secs := int64(math.Max(1, math.Round(float64(elapsed)/1000)))
 			s := "s"
 			if callCount == 1 {
 				s = ""
 			}
-			finalReasoning = fmt.Sprintf("Ran %d tool call%s in %ds.", callCount, s, secs)
+			finalReasoning = fmt.Sprintf("Ran %d tool call%s%s.", callCount, s, tookWords(time.Duration(elapsed)*time.Millisecond))
 			res.event("reasoning", reqbody.O("text", finalReasoning))
 		}
 		parent := resumedFrom

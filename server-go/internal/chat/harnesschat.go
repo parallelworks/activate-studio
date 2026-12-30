@@ -718,7 +718,7 @@ func (t *harnessTurn) finish(made []harness.File) {
 		if calls == 1 {
 			s = ""
 		}
-		line := fmt.Sprintf("%s ran %d tool call%s in %ds.", t.info.Name, calls, s, int(max(1, time.Since(t.started).Round(time.Second).Seconds())))
+		line := fmt.Sprintf("%s ran %d tool call%s%s.", t.info.Name, calls, s, tookWords(time.Since(t.started)))
 		t.reasoning.WriteString(line)
 		t.res.event("reasoning", reqbody.O("text", line))
 	}

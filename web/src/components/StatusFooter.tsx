@@ -657,7 +657,7 @@ export function StatusFooter({ collapsed = false, frame }: { collapsed?: boolean
         </div>
       )}
       {(updated || (shellNewer && build)) && (
-        <div className="status-line" data-testid="footer-reload" title={`Version ${(updated ?? build)?.version} was deployed while this page was open, or since this device last loaded the page`}>
+        <div className="status-line status-version" data-testid="footer-reload" title={`Version ${(updated ?? build)?.version} was deployed while this page was open, or since this device last loaded the page`}>
           <StatusDot variant="warning" size={7} />
           <span className="identity-text">Updated<span className="footer-long"> to {(updated ?? build)?.version}</span></span>
           <Button variant="ghost" size="xs" className="footer-sync" onClick={() => { void reloadOntoNewest() }}>Reload</Button>
@@ -670,7 +670,7 @@ export function StatusFooter({ collapsed = false, frame }: { collapsed?: boolean
         </div>
       )}
       {build && (
-        <div className="status-line" title="Click for build details">
+        <div className="status-line status-version" title="Click for build details">
           <BuildPanel
             build={build}
             flow={flow}

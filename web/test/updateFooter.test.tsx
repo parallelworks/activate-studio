@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Changelog, UpdateRelease, UpdatesStatus } from '../src/api'
 import { SEEN_KEY } from '../src/afterUpdate'
@@ -116,6 +117,20 @@ function appWindow(answer: (message: { action: string }) => Promise<unknown>) {
 const REOPEN_KEY = 'ade-reopen-after-update'
 
 describe('a newer version, in the footer', () => {
+  it('never cuts the version: the action goes under it where both do not fit', async () => {
+    stubServer(server({ version: 'v1.238.13' }))
+    render(<StatusFooter />)
+    const version = await screen.findByText('v1.238.13')
+    // jsdom lays nothing out: the page's own rules, on the elements they name.
+    const css = document.createElement('style')
+    css.textContent = readFileSync('src/styles.css', 'utf8').split('\n').filter(l => /^\.(identity-text|status-version|status-line)\b/.test(l)).join('\n')
+    document.head.append(css)
+    expect(getComputedStyle(version).whiteSpace).toBe('normal')
+    expect(getComputedStyle(version.closest('button')!).flexShrink).toBe('0')
+    expect(getComputedStyle(version.closest('.status-line')!).flexWrap).toBe('wrap')
+    css.remove()
+  })
+
   it('in the app: "update available" beside the version, and the Build panel\'s What\'s new opens every newer version\'s changes, newest first, each opening to its description', async () => {
     stubServer(server())
     render(<StatusFooter />)

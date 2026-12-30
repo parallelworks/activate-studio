@@ -2,6 +2,7 @@ import { useChat } from '@parallelworks/ui/ai'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { currentLibrary, setLibrary } from '../api'
 import { buildOpenHash } from '../nav'
+import { onSent } from '../pwcode/sessionSent'
 import { leaveUnsaved } from '../unsaved'
 
 /**
@@ -12,6 +13,8 @@ import { leaveUnsaved } from '../unsaved'
  * while the box is empty, and Tab fills it in, as in a terminal that
  * completes a command; the others sit as chips above the composer. Typing
  * anything hides them, and a reply that asked a question offers nothing.
+ * They are the last reply's alone: sending the next message, or going to
+ * another chat, takes them away until that one's come.
  * The composer belongs to the chat package, so this attaches to its
  * textarea from outside, the same way the slash palette does.
  *
@@ -59,6 +62,17 @@ function goToWritten(s: Suggestion): void {
   else location.hash = hash
 }
 
+/** The message box of the chat on screen. The piko chats opened last stay
+ *  drawn, hidden, each with a box of its own (ChatView). */
+const boxOnScreen = (root: HTMLElement): HTMLTextAreaElement | null =>
+  [...root.querySelectorAll('textarea')].find(ta => {
+    for (let e: HTMLElement | null = ta; e && e !== root; e = e.parentElement) if (e.style.display === 'none') return false
+    return true
+  }) ?? null
+
+/** No suggestions, the same list where there were none. */
+const none = (was: Suggestion[]): Suggestion[] => (was.length ? [] : was)
+
 export function NextUp({ canvas }: { canvas: React.RefObject<HTMLDivElement | null> }) {
   const { currentConversation, isStreaming } = useChat()
   const [items, setItems] = useState<Suggestion[]>([])
@@ -66,7 +80,11 @@ export function NextUp({ canvas }: { canvas: React.RefObject<HTMLDivElement | nu
   const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement | null>(null)
-  const originalPlaceholder = useRef<string | null>(null)
+  // The box attached to, as state: a chat opened from the list draws a new
+  // one, whose placeholder is still its own.
+  const [box, setBox] = useState<HTMLTextAreaElement | null>(null)
+  // The placeholder put in the box and the box's own, which it gets back.
+  const lent = useRef<{ text: string; own: string } | null>(null)
   const seen = useRef<string | null>(null)
   const said = items.filter(s => s.kind !== 'open')
   const opens = items.filter(s => s.kind === 'open')
@@ -80,16 +98,30 @@ export function NextUp({ canvas }: { canvas: React.RefObject<HTMLDivElement | nu
   const lastKey = last ? `${convId}:${last.id}:${last.role}` : null
 
   useEffect(() => {
-    if (isStreaming || !convId || !last || last.role !== 'assistant') { if (!isStreaming && (!last || last.role !== 'assistant')) setItems([]); return }
+    if (isStreaming || !convId || last?.role !== 'assistant') { seen.current = null; setItems(none); return }
     if (seen.current === lastKey) return
     seen.current = lastKey
+    setItems(none)
+    // An answer that comes after the chat has moved on is not for this one.
+    const mine = () => seen.current === lastKey
     fetch(`/api/chat/suggestions?conversation=${encodeURIComponent(convId)}`).then(r => r.json())
       .then(d => {
+        if (!mine()) return
         const all: Suggestion[] = Array.isArray(d.suggestions) ? d.suggestions : []
         setItems([...all.filter(s => s.kind !== 'open').slice(0, 3), ...all.filter(s => s.kind === 'open').slice(0, 2)])
       })
-      .catch(() => setItems([]))
-  }, [isStreaming, convId, lastKey, last])
+      .catch(() => { if (mine()) setItems([]) })
+  }, [isStreaming, convId, lastKey, last?.role])
+
+  // A piko session runs its turns itself: what was offered after the last
+  // turn the provider saw goes as the session is sent another.
+  useEffect(() => convId ? onSent(convId, () => { seen.current = null; setItems(none) }) : undefined, [convId])
+
+  // Sending, or a draft put in the box, changes it with no input event, so
+  // what it holds is read again as the chat changes too, and which box is
+  // the one on screen.
+  const attachRef = useRef<() => void>(() => {})
+  useEffect(() => { attachRef.current(); if (taRef.current) setEmpty(!taRef.current.value) })
 
   const fill = (text: string) => {
     const ta = taRef.current
@@ -114,14 +146,15 @@ export function NextUp({ canvas }: { canvas: React.RefObject<HTMLDivElement | nu
       const c = root.getBoundingClientRect(); const t = ta.getBoundingClientRect()
       const dock = dockOf(ta)
       const above = dock ? dock.getBoundingClientRect().top : t.top - 8
-      setPos({ left: t.left - c.left, bottom: c.bottom - above, width: Math.min(720, Math.max(320, t.width)) })
+      const at = { left: t.left - c.left, bottom: c.bottom - above, width: Math.min(720, Math.max(320, t.width)) }
+      setPos(was => (was && was.left === at.left && was.bottom === at.bottom && was.width === at.width ? was : at))
     }
     const attach = () => {
-      const ta = root.querySelector('textarea') as HTMLTextAreaElement | null
-      if (!ta || ta === taRef.current) { if (ta) place(ta); return }
+      const ta = boxOnScreen(root)
+      if (!ta || ta === taRef.current) { if (ta) { setEmpty(!ta.value); place(ta) } return }
       detach?.()
       taRef.current = ta
-      originalPlaceholder.current = ta.getAttribute('placeholder')
+      setBox(ta)
       setEmpty(!ta.value)
       place(ta)
       const onInput = () => { setEmpty(!ta.value); place(ta) }
@@ -140,22 +173,31 @@ export function NextUp({ canvas }: { canvas: React.RefObject<HTMLDivElement | nu
       // A notice coming or going changes the dock's height, not the box's.
       const dock = dockOf(ta)
       if (dock) sized?.observe(dock)
-      detach = () => { ta.removeEventListener('input', onInput); ta.removeEventListener('keydown', onKey); sized?.disconnect(); taRef.current = null }
+      detach = () => {
+        // A box left, hidden or not, says its own words again.
+        if (lent.current && ta.getAttribute('placeholder') === lent.current.text) ta.setAttribute('placeholder', lent.current.own)
+        lent.current = null
+        ta.removeEventListener('input', onInput); ta.removeEventListener('keydown', onKey); sized?.disconnect(); taRef.current = null
+      }
     }
+    attachRef.current = attach
     attach()
     const obs = new MutationObserver(attach)
     obs.observe(root, { childList: true, subtree: true })
     const onResize = () => { if (taRef.current) place(taRef.current) }
     window.addEventListener('resize', onResize)
-    return () => { obs.disconnect(); detach?.(); window.removeEventListener('resize', onResize) }
+    return () => { attachRef.current = () => {}; obs.disconnect(); detach?.(); window.removeEventListener('resize', onResize) }
   }, [canvas])
 
   useEffect(() => {
-    const ta = taRef.current
-    if (!ta) return
-    if (placeholder && empty) ta.setAttribute('placeholder', `${placeholder}  (Tab)`)
-    else if (originalPlaceholder.current !== null) ta.setAttribute('placeholder', originalPlaceholder.current)
-  }, [placeholder, empty])
+    if (!box || box !== taRef.current) return
+    const now = box.getAttribute('placeholder') ?? ''
+    // One the box was given since is its own.
+    const own = lent.current?.text === now ? lent.current.own : now
+    const text = placeholder && empty ? `${placeholder}  (Tab)` : own
+    if (text !== now) box.setAttribute('placeholder', text)
+    lent.current = text === own ? null : { text, own }
+  }, [box, placeholder, empty])
 
   // The end of the thread leaves them their room (styles.css, --next-up-h), as
   // tall as they are at this width and text size. It stays while they are
