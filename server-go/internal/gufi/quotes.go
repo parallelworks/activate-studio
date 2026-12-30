@@ -17,13 +17,19 @@ import (
 //
 // Each is weighed by how many different words of the search it holds,
 // the very common ones aside (StretchTerms). The nearest chunk comes
-// first. Then those that hold at least half of those words, the most
-// first; among equals, chunks before places, chunks nearest first and
-// places in the order of the text, those past what the chunks cover
-// first. Then the rest in that order without the count, so a place with
-// one word of four does not push out a chunk near by meaning, and a
-// search whose words are not in the file gives its chunks. Distance is
-// not compared with a place's count.
+// first where it holds at least half of those words, or where nothing in
+// the file does. Then the rest by how many of the words they hold, the
+// most first; among equals, chunks before places, chunks nearest first
+// and places in the order of the text, those past what the chunks cover
+// first. A chunk that holds none of the words comes after all that hold
+// some, and where places with the words were sent, one such chunk at
+// most is given. So a search whose words are not in the file gives its
+// chunks, and a chunk near by meaning that holds two words of six comes
+// before a place with one. Distance is not compared with a count.
+//
+// A quote that loses part of itself to one taken before is weighed
+// again by what is left: a heading cut off from the sentence after it
+// holds fewer of the words and waits its turn.
 //
 // Two passages at one place, one within the other, are one; where they
 // overlap, the later loses the overlap, and a place's quote that loses
@@ -313,21 +319,29 @@ func Quotes(rows []WalkRow, terms []string, n int, all bool) Quoted {
 			cands = append(cands, c)
 		}
 	}
+	// half: some candidate holds at least half of the words; places: the
+	// walk sent places with the words.
+	half, places := false, false
+	for _, c := range cands {
+		half = half || need > 0 && c.count >= need
+		places = places || c.chunk < 0
+	}
 	rank := func(c candidate) int {
 		switch {
-		case c.chunk == 0:
+		case c.chunk == 0 && (!half || c.count >= need):
 			return 0
 		case need > 0 && c.count >= need:
 			return 1
+		case c.chunk < 0 || c.count > 0:
+			return 2
 		}
-		return 2
+		return 3
 	}
-	sort.SliceStable(cands, func(i, j int) bool {
-		x, y := cands[i], cands[j]
+	less := func(x, y candidate) bool {
 		if rx, ry := rank(x), rank(y); rx != ry {
 			return rx < ry
 		}
-		if rank(x) == 1 && x.count != y.count {
+		if x.count != y.count && rank(x) != 0 {
 			return x.count > y.count
 		}
 		if (x.chunk >= 0) != (y.chunk >= 0) {
@@ -343,7 +357,8 @@ func Quotes(rows []WalkRow, terms []string, n int, all bool) Quoted {
 			return x.space < y.space
 		}
 		return x.abs+x.match < y.abs+y.match
-	})
+	}
+	sort.SliceStable(cands, func(i, j int) bool { return less(cands[i], cands[j]) })
 	type taken struct {
 		space string
 		a, b  int
@@ -352,7 +367,16 @@ func Quotes(rows []WalkRow, terms []string, n int, all bool) Quoted {
 	var got []taken
 	// more: a distinct quote is left past the n given.
 	more := false
-	for _, c := range cands {
+	// fill: the chunks given that hold none of the words, where places
+	// with the words were sent: one at most. One left out is a passage
+	// not given, so the file is not said to have no more.
+	fill := 0
+	for i := 0; i < len(cands); i++ {
+		c := cands[i]
+		if rank(c) == 3 && places && fill == 1 {
+			more = true
+			continue
+		}
 		if c.abs >= 0 {
 			a, b := c.abs+c.a, c.abs+c.b
 			inside := false
@@ -381,6 +405,19 @@ func Quotes(rows []WalkRow, terms []string, n int, all bool) Quoted {
 			if c.match >= 0 && (c.match < c.a || c.match >= c.b) {
 				lost = append(lost, place{c.space, c.abs + c.match})
 				continue
+			}
+			// What is left holds fewer of the words: it takes the place that
+			// count gives, among those not yet taken.
+			if k := wordsIn(c.src[c.a:c.b], words); k < c.count {
+				c.count = k
+				j := i + 1
+				for j < len(cands) && !less(c, cands[j]) {
+					j++
+				}
+				if j > i+1 {
+					cands = slices.Insert(cands, j, c)
+					continue
+				}
 			}
 		} else {
 			c.a, c.b = wholeWords(c.src, c.a, c.b, c.a > 0 || c.headWord, c.b < len(c.src) || c.tailWhole)
@@ -416,6 +453,9 @@ func Quotes(rows []WalkRow, terms []string, n int, all bool) Quoted {
 		}
 		got = append(got, t)
 		out.Passages = append(out.Passages, text)
+		if rank(c) == 3 && places {
+			fill++
+		}
 	}
 	// Every passage near the search was given only where none is left and
 	// every match sent is within one given.

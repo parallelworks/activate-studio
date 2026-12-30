@@ -553,7 +553,9 @@ Ask for a note, a script, a PDF or Word report, or a table as an Excel workbook.
 
 Ask for several passages from each file, up to five, such as "the top 5 phrases in each file". Each is a quote of the file's own words, in whole sentences where it can. Each file comes with its library and, where known, its full path. The answer holds at most ten files and says when it leaves some out.
 
-The first passage is the part nearest the question in meaning. Then come the places holding the most of its words, anywhere in the file, before parts that hold fewer. Words such as "the" do not count. Two places with the same words give one passage. A library searched by words only gives the places with its words.
+The first passage is the part nearest the question in meaning, where it holds at least half of the question's words or no part holds that many. Then come the places holding the most of its words, anywhere in the file, before parts that hold fewer. Where some place holds them, one part at most holds none.
+
+Words such as "the" do not count. Two places with the same words give one passage. A library searched by words only gives the places with its words.
 
 Where a file brings fewer passages than asked, the answer says whether it has no more near the search or may have more. It also says when the index holds only the first part of a file's text, or the meaning of only its first part.
 

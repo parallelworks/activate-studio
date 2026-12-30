@@ -78,15 +78,15 @@ func valveExtTree(t *testing.T, bin string) (tree, text string) {
 }
 
 // In an index in GUFI's format, here and over ssh, a long file whose
-// words searched are only past its vectors gives its nearest passage by
-// meaning, then the places that hold the words, each begun at its
-// sentence, not passages by meaning that hold none; one passage is the
-// search as before.
+// words searched are only past its vectors gives the places that hold
+// them, each begun at its sentence, before any passage by meaning, even
+// its nearest; past its four late places, its header, which holds one of
+// the words, before passages by meaning that hold none. One passage is
+// the search as before.
 func TestExtIndexGivesALongFilesLaterPlacesWithTheWords(t *testing.T) {
 	bin := convertBin(t)
 	t.Setenv("STUDIO_EXTERNAL_DB_PATTERN", `^ext_(ur|gr|or|[0-9]+_[0-9]+)\.db$`)
 	tree, text := valveExtTree(t, bin)
-	_, ps := valveParagraphs()
 	here, reg := localEngine(t, bin, libraries.Def{ID: "logs", Label: "Logs", IndexRoot: tree})
 	no := false
 	remote, libs := remoteEngineFor(t, bin, tree, func(d *libraries.UserDef) {
@@ -116,10 +116,13 @@ func TestExtIndexGivesALongFilesLaterPlacesWithTheWords(t *testing.T) {
 					continue
 				}
 				got := hits[0].Passages
-				if !strings.Contains(ps[1], got[0]) {
-					t.Errorf("%d passages: the first is not the nearest passage by meaning: %q", n, got[0])
+				if n == 5 {
+					if !strings.HasPrefix(got[4], "# Belt and valve log") {
+						t.Errorf("5 passages: the fifth is not the header: %q", got[4])
+					}
+					got = got[:4]
 				}
-				for _, p := range got[1:] {
+				for _, p := range got {
 					at := strings.Index(flat, p)
 					if at < late || !strings.Contains(p, "stem") || !strings.ContainsAny(strings.TrimRight(flat[:at], " ")[at-2:], ".:") {
 						t.Errorf("%d passages: not a late place begun at its sentence: %q", n, p)

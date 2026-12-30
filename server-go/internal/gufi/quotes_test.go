@@ -197,9 +197,9 @@ func lateText() string {
 }
 
 // A place that holds the words searched is not kept out by chunks that
-// hold none of them: the nearest chunk, then the places with the most of
-// the words, in the order of the text; a place with one word of four (the
-// header) comes after the chunks.
+// hold none of them, not even the nearest: the places with the most of
+// the words come first, in the order of the text, then the header with
+// one word of four, then one chunk at most.
 func TestALatePlaceWithTheWordsComesBeforeChunksWithout(t *testing.T) {
 	text := lateText()
 	terms := QuoteTerms("packing leak at the valve stem")
@@ -209,21 +209,25 @@ func TestALatePlaceWithTheWordsComesBeforeChunksWithout(t *testing.T) {
 	for i, d := range []float64{0.3, 0.1, 0.2, 0.4} {
 		chunks = append(chunks, [3]float64{float64(i * 880), float64(min(i*880+1000, late-200)), d})
 	}
-	for _, n := range []int{2, 3, 5} {
+	for _, n := range []int{2, 3, 4} {
 		q := Quotes(walkRows(text, terms, chunks, n, late-200), terms, n, true)
-		if len(q.Passages) != n || strings.Contains(q.Passages[0], "valve") || q.All {
+		if len(q.Passages) != n || q.All {
 			t.Errorf("%d: %+v", n, q)
 			continue
 		}
-		for _, p := range q.Passages[1:] {
+		for _, p := range q.Passages {
 			if strings.Index(text, p) < late || !strings.Contains(p, "valve stem") {
 				t.Errorf("%d: a passage not of the late paragraphs: %q", n, p)
 			}
 		}
 	}
+	q := Quotes(walkRows(text, terms, chunks, 10, late-200), terms, 10, true)
+	if len(q.Passages) != 6 || !strings.HasPrefix(q.Passages[4], "# Belt and valve log") || strings.Contains(q.Passages[5], "valve") || q.All {
+		t.Errorf("ten asked: %+v", q)
+	}
 	// Words alone: the four late paragraphs, each begun at its sentence,
 	// then the header; none is left.
-	q := Quotes(walkRows(text, terms, nil, 10, -1), terms, 10, true)
+	q = Quotes(walkRows(text, terms, nil, 10, -1), terms, 10, true)
 	if len(q.Passages) != 5 || !strings.HasPrefix(q.Passages[4], "# Belt and valve log") || !q.All {
 		t.Errorf("words alone: %+v", q)
 	}
@@ -234,9 +238,10 @@ func TestALatePlaceWithTheWordsComesBeforeChunksWithout(t *testing.T) {
 	}
 }
 
-// A place that holds one of four words searched does not push out a
-// chunk near by meaning that holds none.
-func TestAPlaceWithOneWordOfFourDoesNotPushOutANearChunk(t *testing.T) {
+// Where no place holds half of four words searched, the nearest chunk
+// leads; a place that holds one of them comes before the chunks that
+// hold none, and of those one more is given.
+func TestAPlaceWithOneWordOfFourComesBeforeChunksWithNone(t *testing.T) {
 	text := lateText()
 	terms := QuoteTerms("packing leak at the valve stem")
 	late := strings.Index(text, "B-13.")
@@ -245,14 +250,40 @@ func TestAPlaceWithOneWordOfFourDoesNotPushOutANearChunk(t *testing.T) {
 	for i := range 4 {
 		chunks = append(chunks, [3]float64{float64(i * 880), float64(i*880 + 1000), 0.1 * float64(i+1)})
 	}
-	q := Quotes(walkRows(text, terms, chunks, 3, 3640), terms, 3, true)
-	if len(q.Passages) != 3 {
+	q := Quotes(walkRows(text, terms, chunks, 5, 3640), terms, 5, true)
+	flat := strings.Join(strings.Fields(strings.ReplaceAll(text, "\n", " ")), " ")
+	if len(q.Passages) != 3 || q.Passages[1] != "The valve room was locked for the night." || q.All {
 		t.Fatalf("%+v", q)
 	}
-	flat := strings.ReplaceAll(text, "\n", " ")
+	for i, at := range []int{0, 2} {
+		if p := q.Passages[at]; strings.Index(flat, p) < 0 || strings.Index(flat, p) >= i*880+1000 {
+			t.Errorf("passage %d is not of chunk %d: %q", at+1, i+1, p)
+		}
+	}
+}
+
+// A heading taken with the sentence after it, which a chunk taken before
+// holds, is what is left of it: two words of four. Places with all four
+// come first, though they read alike but for a part and a number.
+func TestAHeadingCutOffItsSentenceWaitsItsTurn(t *testing.T) {
+	var ps []string
+	for n := 1; n <= 12; n++ {
+		ps = append(ps, fmt.Sprintf("SR-B-P%d. Seal leakage at the pump shaft was checked on part %d, again, after the run. The fitter wrote \"drip rate %d drops a minute, steady\" in the log. "+
+			"Leakage at the shaft rose with the suction pressure and fell when the flush was cleaned. Note %d: the seal leakage was within the limit, but within is not fine.", n, n, 3*n, n))
+	}
+	text := "# Seal leakage report\n\n" + strings.Join(ps, "\n\n") + "\n"
+	terms := QuoteTerms("seal leakage at the pump shaft")
+	var chunks [][3]float64
+	for i, d := range []float64{0.1, 0.3, 0.2, 0.4} {
+		chunks = append(chunks, [3]float64{float64(i * 880), float64(i*880 + 1000), d})
+	}
+	q := Quotes(walkRows(text, terms, chunks, 5, 3640), terms, 5, true)
+	if len(q.Passages) != 5 {
+		t.Fatalf("%+v", q)
+	}
 	for i, p := range q.Passages {
-		if at := strings.Index(strings.Join(strings.Fields(flat), " "), p); at < 0 || at >= i*880+1000 || strings.Contains(p, "valve room") {
-			t.Errorf("passage %d is not of chunk %d: %q", i+1, i+1, p)
+		if strings.HasPrefix(p, "#") || !strings.Contains(p, "Seal leakage at the pump shaft") {
+			t.Errorf("passage %d: %q", i+1, p)
 		}
 	}
 }
