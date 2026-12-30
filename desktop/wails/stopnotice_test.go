@@ -249,3 +249,43 @@ func TestAPortMoveSaysWhatItWaitsFor(t *testing.T) {
 		t.Errorf("a move that never ended: %+v", s)
 	}
 }
+
+// A move whose stop runs past noticeAfter shows the start page, which
+// opens the Studio by itself once the server answers, as the shell does
+// then: both open the place the move asked for, so whichever goes last the
+// window is there. The start page had kept the page's old place, and the
+// install check once ended there (#view=library for #view=settings). A
+// Restart's start page keeps the page's own place, as before.
+func TestAMoveShowsTheStartPageAtThePlaceItAskedFor(t *testing.T) {
+	shortNotice(t, 50*time.Millisecond)
+	var mu sync.Mutex
+	var ran []string
+	took := func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), ran...) }
+	a := &App{cfg: Config{DataDir: t.TempDir(), StartOrigin: "http://127.0.0.1:1"}, proxy: &Proxy{}, sup: &portRunner{port: 4180}, localPort: 2}
+	a.ranJS = func(js string) { mu.Lock(); ran = append(ran, js); mu.Unlock() }
+	a.state = ShellState{Phase: "ready"}
+	if ok, err := (&Bridge{app: a}).StudioMoved(4190, "#view=settings"); !ok || err != nil {
+		t.Fatalf("StudioMoved: %v %v", ok, err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	a.onServerEvent(ServerEvent{Kind: "starting", Port: 4190})
+	a.onServerEvent(ServerEvent{Kind: "ready", Port: 4190})
+	got := took()
+	if len(got) != 2 {
+		t.Fatalf("ran %d scripts: %q", len(got), got)
+	}
+	if want := `"http://127.0.0.1:1/__shell/", "#view=settings"`; !strings.Contains(got[0], want) {
+		t.Errorf("the start page does not keep the place the move asked for: %s", got[0])
+	}
+	if want := `"http://127.0.0.1:2/#view=settings"`; !strings.Contains(got[1], want) {
+		t.Errorf("the shell does not open it: %s", got[1])
+	}
+
+	mu.Lock()
+	ran = nil
+	mu.Unlock()
+	a.whileStopping(stopRestart, func() { time.Sleep(300 * time.Millisecond) })
+	if got := took(); len(got) != 1 || !strings.Contains(got[0], `"http://127.0.0.1:1/__shell/", ""`) {
+		t.Errorf("a Restart's start page: %q", got)
+	}
+}
