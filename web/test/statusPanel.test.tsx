@@ -4,6 +4,8 @@ import type { AppConfig } from '../src/config'
 import { reloadPanelState, setPanelView, setSideShown } from '../src/panelState'
 import { share, type AiHealth } from '../src/statusShare'
 import { PageSideViewHost } from '../src/components/RunPane'
+import type { UserLibrary } from '../src/api'
+import { tellLastSearch } from '../src/lastSearch'
 import {
   PanelToggle, StatusPanel, activitySummary, delegatedState, connectionsSummary, connectionLines, freshLibraries, librariesSummary, libraryLines, modelSummary, resetStatusPanelForTests,
 } from '../src/components/StatusPanel'
@@ -287,5 +289,74 @@ describe('opening from the panel', () => {
     expect(location.hash).toBe('#view=code?session=20261021-120000-ab12cd34')
     fireEvent.click(screen.getByText('Queue watcher'))
     expect(location.hash).toBe('#view=agents:fleet?agent=watcher-1')
+  })
+})
+
+// A library on another computer is in Status as its card in Settings has
+// it, from what the Studio knows: a green dot and a count stood there
+// through a refused sign-in, a deleted index and a computer that was off.
+describe('a library on another computer', () => {
+  const remote = (id: string, over: Partial<UserLibrary> = {}) => ({
+    id, label: id, transport: 'ssh', site: 'ada@storage-lab1.example.org', destination: 'ada@storage-lab1.example.org', sourceDir: '~/x', sourceRoot: '/home/ada/x', indexRoot: '/home/ada/i',
+    state: 'ready', run: null, error: null, builtAt: '2026-12-01T00:00:00Z', directories: 1, files: 19, scheduler: null, ...over,
+  }) as unknown as UserLibrary
+  const gone = (id: string, over: object) => ({ id, folderGone: false, indexGone: false, line: `why ${id}`, ...over })
+  const serve = (libs: UserLibrary[], known: { current: object }) => {
+    const base = fetch as unknown as (u: string) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/user-libraries') { asked.push(url); return new Response(JSON.stringify({ libraries: libs, available: true })) }
+      if (url === '/api/user-libraries/known') { asked.push(url); return new Response(JSON.stringify(known.current)) }
+      return base(url)
+    }))
+  }
+  const row = (label: string) => screen.getByText(label, { selector: '[data-card=libraries] .status-row-name' }).closest('.status-row') as HTMLElement
+  const meta = (label: string) => row(label).querySelector('.status-row-meta')?.textContent
+
+  it('says what is wrong there in its card\'s words, and asks no computer to find out', async () => {
+    const reason = 'its index took too long to answer'
+    const known = { current: { gone: [
+      gone('refused', { unreached: 'sign-in' }), gone('away', { unreached: 'answer' }), gone('noindex', { indexGone: true }), gone('nofolder', { folderGone: true }), gone('shut', { indexUnread: true }),
+    ], unasked: ['fresh'] } }
+    serve([...['refused', 'away', 'noindex', 'nofolder', 'shut', 'fresh', 'well'].map(id => remote(id)), remote('slow', { lastSearch: { at: ago(9), reason, partial: false } }),
+      remote('partly', { lastSearch: { at: ago(9), reason, partial: true } }), remote('busy', { state: 'updating' })], known)
+    openPanel()
+    render(<StatusPanel view="search" cfg={cfg()} />)
+    await waitFor(() => expect(head('Libraries')).toHaveTextContent('6 unavailable'))
+    fireEvent.click(head('Libraries'))
+    expect(['refused', 'away', 'noindex', 'nofolder', 'shut', 'slow', 'fresh', 'well', 'partly', 'busy'].map(meta))
+      .toEqual(['sign-in refused', 'not reachable', 'index gone', 'folder gone', 'cannot be read', 'last search failed', 'not checked yet', '19 files', '19 files', 'updating'])
+    expect(row('refused')).toHaveAttribute('title', 'why refused')
+    expect(row('slow')).toHaveAttribute('title', reason)
+    expect(asked.filter(u => /\/there|\/check/.test(u))).toEqual([])
+    // The computer they are on is not shown as well either.
+    fireEvent.click(head('Connections'))
+    expect(document.querySelector('[data-card=connections]')).toHaveTextContent('ada@storage-lab1.example.orgsign-in refused')
+  })
+
+  it('follows a search made here at once', async () => {
+    const known = { current: { gone: [] as object[], unasked: [] } }
+    serve([remote('u-lab')], known)
+    openPanel()
+    render(<StatusPanel view="search" cfg={cfg()} />)
+    await waitFor(() => expect(asked).toContain('/api/user-libraries/known'))
+    fireEvent.click(head('Libraries'))
+    expect(meta('u-lab')).toBe('19 files')
+    known.current = { gone: [gone('u-lab', { indexGone: true })], unasked: [] }
+    act(() => tellLastSearch({ 'u-lab': { at: ago(0), reason: 'its index is not there', partial: false } }))
+    await waitFor(() => expect(meta('u-lab')).toBe('index gone'))
+    known.current = { gone: [], unasked: [] }
+    act(() => tellLastSearch({ 'u-lab': null }))
+    await waitFor(() => expect(meta('u-lab')).toBe('19 files'))
+  })
+
+  it('its computer\'s name breaks after the @ and each dot, not inside a word', async () => {
+    serve([remote('u-lab')], { current: { gone: [], unasked: [] } })
+    openPanel()
+    render(<StatusPanel view="search" cfg={cfg()} />)
+    await waitFor(() => expect(head('Libraries')).toBeInTheDocument())
+    fireEvent.click(head('Libraries'))
+    const name = await waitFor(() => row('u-lab').querySelector('.machine-label') as HTMLElement)
+    expect(name.textContent).toBe('ada@storage-lab1.example.org')
+    expect(name.innerHTML.replace(/<svg.*<\/svg>/, '')).toBe('ada@<wbr>storage-lab1.<wbr>example.<wbr>org')
   })
 })

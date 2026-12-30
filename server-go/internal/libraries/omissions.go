@@ -388,6 +388,10 @@ func RemoteDeniedReason(l Library, root string, paths []string) (reason string, 
 	return on + what + ", such as " + rels[0] + "; the rest was searched", true
 }
 
+// IndexNotThere begins what a search says of a library whose whole index
+// is not there (MissingReason).
+const IndexNotThere = "its index is not there"
+
 // MissingReason is what a library whose index (at root, as the walk named
 // it) has folders that are not there was told, from the paths a walk
 // named as not there: the index itself (deleted or moved, so none of it
@@ -408,7 +412,7 @@ func MissingReason(l Library, root string, paths []string) (reason string, parti
 			}
 		}
 		if p == root {
-			return "its index is not there" + where + " (deleted or moved), so none of it was searched", false
+			return IndexNotThere + where + " (deleted or moved), so none of it was searched", false
 		}
 		if rel, ok := strings.CutPrefix(p, root+"/"); ok {
 			rels = append(rels, rel)

@@ -260,6 +260,7 @@ Labels group files without moving them. Label a folder and everything in it carr
 **Stats** shows what your libraries hold: files, folders, size, file types, the largest files, recent changes and labels. **Statistics for** picks a library. Click a figure to see the files behind it.
 
 - Across all libraries, files in a library inside another's folder are counted once in the totals and in recent changes. Each library's own line still counts them, so the lines can add up to more; a line under the totals says so.
+- Across all libraries, each of the largest files and recent changes names its library.
 - **Refresh** reads it all again.
 - **Index runs** lists recent index builds and syncs and how long each took. **Update index** runs one now, and **View log** opens its log.
 - **Corpus topology** draws folders by size. Click a folder to open it; the crumbs back out.
@@ -891,6 +892,8 @@ A cloud cluster's home is on its own disks, and can be lost when its nodes are r
 Every card of a library on another computer has **Check**. It asks that computer again whether the library's folder and index are there, and changes nothing.
 
 When the computer refuses the sign-in, its cards say **Sign-in refused**; when it does not answer, **Not reachable**. In the Library tree, its folders say **Not listed:** and why.
+
+**Status** says the same beside the library and its computer, and **Settings**, **Transfers** names the places not usable now. Neither signs in to find out. After a restart, a library whose computer nothing has asked yet says **not checked yet**.
 
 After a refused sign-in the Studio does not sign in there by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, **Update now** or **Rebuild**, send a search with Enter, or open a file there.
 

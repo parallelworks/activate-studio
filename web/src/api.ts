@@ -1,3 +1,4 @@
+import type { LibrariesKnown } from './libraryState'
 import { AUTO_REQUEST, OWN_REQUEST } from './ownRequest'
 import { readAnswer, sharesReads } from './sharedRead'
 import { TextConflict } from './textFiles'
@@ -1591,6 +1592,9 @@ export const api = {
     const q = [fresh && 'fresh=1', also.try?.length && `try=${also.try.map(encodeURIComponent).join(',')}`].filter(Boolean)
     return getJson<{ gone: LibraryGone[] }>(`/api/user-libraries/there${q.length ? `?${q.join('&')}` : ''}`)
   },
+  /** What the Studio already knows of them: it asks none of their
+   *  computers (server-go/internal/userlibs/known.go). */
+  librariesKnown: () => getJson<LibrariesKnown>('/api/user-libraries/known'),
   agentSites: () => getJson<{ sites: { name: string; kind: 'local' | 'cluster'; type?: string }[] }>('/api/agent-sites'),
   /** The systems pw ssh reaches, running first; or why it cannot be used,
    *  or why the list could not be had. */

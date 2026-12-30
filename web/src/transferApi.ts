@@ -504,12 +504,42 @@ export interface PlacesReady {
   /** rclone remotes listed as places. */
   rclone: number
   rsync: { found: boolean; version?: string; text?: string } | null
+  /** Saved locations, library hosts and libraries on a computer that could
+   *  not be used just now, those with the same reason together. */
+  notNow: { why: string; labels: string[] }[]
   /** Why rclone offers no remotes (not installed, none configured), when it is on. */
   rcloneWhy: string | null
 }
 
-export function placesReady(locations: TransferLocation[], settings: TransferSettings | null): PlacesReady {
-  const on = locations.filter(l => l.available)
+const CHECK_ON_CARD = "Check on its library's card in Settings, Indexing asks it again."
+
+/** `known`: what the Studio knows of the libraries on other computers
+ *  (libraryState.ts). The list has such a library as available: its files
+ *  are read there, and its computer is not asked for the list. */
+export function placesReady(locations: TransferLocation[], settings: TransferSettings | null, known: LibrariesKnown | null = null): PlacesReady {
+  // A place's detail begins with its computer, by each name it was added
+  // under. One that refused a library's sign-in, or did not answer, is no
+  // more use to the other places on it.
+  const names = (l: TransferLocation) => l.detail.split(', ').slice(0, -1)
+  const lost = new Map((known?.gone ?? []).filter(g => g.unreached).map(g => [`library:${g.id}`, g.unreached]))
+  const hosts = new Map<string, string>()
+  for (const l of locations) {
+    const how = lost.get(l.id)
+    if (how) for (const n of names(l)) hosts.set(n, `${n} ${how === 'sign-in' ? 'refused the sign-in' : 'could not be reached'}. ${CHECK_ON_CARD}`)
+  }
+  const whyNot = (l: TransferLocation): string | undefined => {
+    const remote = l.kind === 'saved' || l.kind === 'host' || lost.has(l.id)
+    return remote ? names(l).map(n => hosts.get(n)).find(Boolean) ?? (l.available ? undefined : l.why) : undefined
+  }
+  const away = new Set<string>()
+  const notNow = new Map<string, string[]>()
+  for (const l of locations) {
+    const why = whyNot(l)
+    if (!why) continue
+    away.add(l.id)
+    notNow.set(why, [...notNow.get(why) ?? [], l.label])
+  }
+  const on = locations.filter(l => l.available && !away.has(l.id))
   const by = (k: LocationKind) => on.filter(l => l.kind === k).length
   // Library hosts are listed as `host` locations once offered, so they are
   // counted from the list, as the rest are.
@@ -517,6 +547,7 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
   const rc = settings?.detected?.rclone
   return {
     ...r,
+    notNow: [...notNow].map(([why, labels]) => ({ why, labels })),
     total: r.libraries + r.folders + r.clusters + r.saved + r.hosts + r.rclone,
     rsync: settings?.detected ? { found: settings.detected.rsyncLocal, version: settings.detected.rsyncVersion, text: settings.detected.rsyncText } : null,
     rcloneWhy: rc?.enabled && !r.rclone ? rcloneMissing(rc) : null,
@@ -527,6 +558,7 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
 export { plural } from './plural'
 import { plural } from './plural'
 import { AUTO_REQUEST } from './ownRequest'
+import type { LibrariesKnown } from './libraryState'
 
 /** The ready summary's parts, as short phrases. */
 export function readyParts(p: PlacesReady): string[] {

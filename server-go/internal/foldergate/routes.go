@@ -275,6 +275,7 @@ var Routes = map[string]Entry{
 	"GET /api/user-libraries":                             {},
 	"GET /api/user-libraries/cloud-home":                  {},
 	"GET /api/user-libraries/folders":                     {},
+	"GET /api/user-libraries/known":                       {},
 	"GET /api/user-libraries/pw/systems":                  {},
 	"GET /api/user-libraries/share-names":                 {},
 	"GET /api/user-libraries/shared-with-me":              {},

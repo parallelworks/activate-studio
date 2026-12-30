@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type CloudHome, type LibraryGone, type MovePlan } from './api'
 import { onLastSearch } from './lastSearch'
+import { tellLibrariesLooked } from './libraryState'
 
 // Folders under home on a cloud cluster (docs/MULTI-USER.md, Home folders
 // on cloud clusters): home there is on the cluster's own disks, which can be
@@ -174,6 +175,7 @@ export function useLibrariesGone(libs: readonly { id: string; builtAt?: string |
     lastAt.current = Date.now()
     void api.libraryGone(true, also).then(d => {
       if (n === asks.current) setGone(Object.fromEntries((d.gone ?? []).map(g => [g.id, g])))
+      tellLibrariesLooked()
     }, () => {})
   }, [])
   useEffect(() => {

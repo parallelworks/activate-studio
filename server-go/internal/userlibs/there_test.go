@@ -173,7 +173,7 @@ func TestLibFolders(t *testing.T) {
 func forgetThere(t *testing.T) {
 	reset := func() {
 		thereMu.Lock()
-		thereHosts = map[string]*thereHost{}
+		thereHosts, systemKnown = map[string]*thereHost{}, map[string]bool{}
 		thereMu.Unlock()
 	}
 	reset()

@@ -56,6 +56,7 @@ var paths = map[string]bool{
 	"/api/transfers":            true,
 	"/api/transfers/summary":    true,
 	"/api/user-libraries":       true,
+	"/api/user-libraries/known": true,
 	"/api/version":              true,
 	"/api/whoami":               true,
 	"/api/workflows/runs":       true,
