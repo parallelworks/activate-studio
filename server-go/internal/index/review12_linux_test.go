@@ -24,6 +24,13 @@ func holder(f *fixture) {
 		f.t.Fatal(err)
 	}
 	f.t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+	// Start can return before the process has its own command line: its
+	// /proc cmdline reads empty, or as this test's, for a moment.
+	for end := time.Now().Add(10 * time.Second); !app.IsStudio(c.Process.Pid); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			f.t.Fatal("the holder is not taken for a Studio")
+		}
+	}
 	os.WriteFile(filepath.Join(f.base, ".studio-instance"), []byte(fmt.Sprintf(`{"pid":%d,"port":7710}`, c.Process.Pid)), 0o644)
 }
 
