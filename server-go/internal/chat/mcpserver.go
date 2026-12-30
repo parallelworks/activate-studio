@@ -11,6 +11,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -79,6 +80,12 @@ func (m *Module) mcpGet(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
+	// A tool call is no act of its own: a computer that refused the
+	// sign-in is tried at most once in ten minutes, whoever calls (piko
+	// on the Studio's address, or over the relay), and told in between
+	// what the last try was told (remote.ToolCall). The built-in chat
+	// runs its tools with its message's request, so as that message.
+	r = r.WithContext(remote.ToolCall(r.Context()))
 	if !m.known() {
 		m.toNode(w, r, "the viewer is identified by Node")
 		return nil

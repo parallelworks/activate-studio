@@ -253,10 +253,13 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
 const post = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
 export const transferApi = {
-  locations: () => call<{ locations: TransferLocation[] }>(`${BASE}/locations`).then(r => r.locations ?? []),
+  /** `auto` for a read the page makes by itself (what a transfer may
+   *  write in, the ready summary): it signs in to no library host that
+   *  refused the sign-in (AUTO_REQUEST). */
+  locations: (auto = false) => call<{ locations: TransferLocation[] }>(`${BASE}/locations`, auto ? { headers: AUTO_REQUEST } : undefined).then(r => r.locations ?? []),
   /** A folder's listing; with no path, where browsing starts (a cluster's home folder). */
-  browse: (location: string, path: string | null) =>
-    call<BrowseResult>(`${BASE}/browse?${new URLSearchParams(path === null ? { location } : { location, path })}`),
+  browse: (location: string, path: string | null, auto = false) =>
+    call<BrowseResult>(`${BASE}/browse?${new URLSearchParams(path === null ? { location } : { location, path })}`, auto ? { headers: AUTO_REQUEST } : undefined),
   plan: (req: PlanRequest) => call<{ plan: Plan }>(`${BASE}/plan`, post(req)).then(r => ends(r.plan)),
   start: (planId: string) => call<{ transfer: Transfer }>(BASE, post({ planId })).then(r => ends(r.transfer)),
   list: (query: ListQuery) => {
@@ -275,9 +278,9 @@ export const transferApi = {
    *  answer is the summary as it now is. */
   seen: (id?: string) => call<TransferSummary>(`${BASE}/seen`, post(id ? { id } : {})),
   /** Which movers can reach between two locations, in that direction. */
-  movers: (source: string, destination: string) =>
-    call<{ movers?: MoverChoice[] }>(`${BASE}/movers?${new URLSearchParams({ source, destination })}`).then(r => r.movers ?? []),
-  settings: () => call<TransferSettings>(`${BASE}/settings`),
+  movers: (source: string, destination: string, auto = false) =>
+    call<{ movers?: MoverChoice[] }>(`${BASE}/movers?${new URLSearchParams({ source, destination })}`, auto ? { headers: AUTO_REQUEST } : undefined).then(r => r.movers ?? []),
+  settings: (auto = false) => call<TransferSettings>(`${BASE}/settings`, auto ? { headers: AUTO_REQUEST } : undefined),
   saveSettings: (s: TransferSettingsInput) =>
     call<TransferSettings>(`${BASE}/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(s) }),
   testSetting: (body: SettingTestBody | { conduit: string }) => call<SettingTest>(`${BASE}/settings/test`, post(body)),
@@ -296,7 +299,9 @@ export const transferApi = {
  *  the page and its error. */
 let probe: Promise<boolean> | null = null
 export function transfersPresent(): Promise<boolean> {
-  probe ??= fetch(`${BASE}/locations`).then(
+  // The page's own probe (AUTO_REQUEST): it signs in to no library host
+  // that refused the sign-in.
+  probe ??= fetch(`${BASE}/locations`, { headers: AUTO_REQUEST }).then(
     async r => {
       if (r.status === 404) return false
       if (!r.ok) return true
@@ -521,6 +526,7 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
 /** A count and its noun: "1 file", "3 files", "2 libraries". */
 export { plural } from './plural'
 import { plural } from './plural'
+import { AUTO_REQUEST } from './ownRequest'
 
 /** The ready summary's parts, as short phrases. */
 export function readyParts(p: PlacesReady): string[] {

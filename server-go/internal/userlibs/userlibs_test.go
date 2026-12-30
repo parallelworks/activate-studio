@@ -220,6 +220,9 @@ func (h *harness) do(method, url string, body any) answer {
 		r = auth.WithUser(r, h.user)
 	}
 	w := httptest.NewRecorder()
+	// As the server's dispatch marks it: for something the person did,
+	// unless it says the page made it by itself.
+	r = r.WithContext(remote.ActOfRequest(r.Context(), r.Header))
 	h.mux.ServeHTTP(w, r)
 	var out map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {

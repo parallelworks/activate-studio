@@ -808,7 +808,16 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     const homeFolder = (!!l.space || (!!l.built && !l.shared)) && underCloudHome(cloud, l.sourceRoot ?? l.sourceDir)
     const homeIndex = underCloudHome(cloud, l.indexFolder ?? l.indexRoot)
     const lost = gone[l.id]
-    const goneState = lost ? { tone: 'warning' as const, text: lost.folderGone ? 'Folder gone' : lost.indexGone ? 'Index gone' : 'Cannot be read' } : null
+    const goneState = lost ? { tone: 'warning' as const, text: lost.unreached === 'sign-in' ? 'Sign-in refused' : lost.unreached ? 'Not reachable' : lost.folderGone ? 'Folder gone' : lost.indexGone ? 'Index gone' : 'Cannot be read' } : null
+    // Check asks its computer again, as you, and changes nothing; one it
+    // could not ask leaves the card saying why, without asking again.
+    const check = (on: string) => (
+      <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
+        onClick={() => void act(l.id, async () => {
+          try { await api.checkUserLibrary(l.id) } catch (e) { lookAgain(); throw e }
+          await loadUser(); lookAgain()
+        }, `Checked ${l.label} on ${on}.`)}>Check</Button>
+    )
     const cloudNote = lost ? lost.line : l.moving ? null : (homeFolder || homeIndex) && cloud
       ? `${homeFolder && homeIndex ? 'Its folder and its index are' : homeFolder ? 'Its folder is' : 'Its index is'} under home on ${cloud.cluster}. ${cloudHomeFate(cloud.cluster)}${homeFolder ? '' : ' Rebuild makes the index again from the folder.'} ${attachedStorage(cloud)}`.trim()
       : null
@@ -875,8 +884,11 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         fullText: !!l.fullText, meaning: !!l.vectors,
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadUser, applies: 'rebuild', built: l.builtDepth, building: isBuilding(l.state) },
         actions: (
-          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || isBuilding(l.state)}
-            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); setAsked(null) }, `Rebuilding the index on ${host}.`)}>Rebuild</Button>
+          <>
+            {!isBuilding(l.state) && check(host)}
+            <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || isBuilding(l.state)}
+              onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); setAsked(null) }, `Rebuilding the index on ${host}.`)}>Rebuild</Button>
+          </>
         ),
         more: remove,
         detail: isBuilding(l.state) || choice
@@ -945,8 +957,11 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         : { tone: 'success', text: 'Ready', facts, notes },
       fullText: !!caps?.fullText, meaning: meaningIn(caps),
       actions: (
-        <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || building}
-          onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); lookAgain(l.id) }, 'Updating the index on the cluster.')}>Refresh</Button>
+        <>
+          {!building && l.indexRoot && check(l.site)}
+          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || building}
+            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); lookAgain(l.id) }, 'Updating the index on the cluster.')}>Refresh</Button>
+        </>
       ),
       more: remove,
     })

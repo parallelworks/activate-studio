@@ -98,6 +98,8 @@ interface Server {
   cloud?: Record<string, Record<string, unknown>>
   /** Where each library would move to. */
   plans?: Record<string, { index: string | null; folder: string | null; why: string | null }>
+  /** What a Check (POST /api/user-libraries/{id}/check) answers, as a 502; it passes where unset. */
+  checkSays?: string
   /** What /api/user-libraries/there says is gone. */
   gone?: { id: string; folderGone: boolean; indexGone: boolean; folderUnread?: boolean; indexUnread?: boolean; line: string }[]
   /** Held until it settles: what /api/user-libraries/there answers waits for it. */
@@ -268,6 +270,8 @@ function stubServer(s: Server) {
     }
     if (/^\/api\/user-libraries\/[^/]+\/old-folder$/.test(path)) return reply({})
     if (path === '/api/user-libraries/there') { await s.thereHold; return reply({ gone: s.gone ?? [] }) }
+    const check = /^\/api\/user-libraries\/([^/]+)\/check$/.exec(path)
+    if (check && method === 'POST') return s.checkSays ? reply({ error: s.checkSays }, 502) : reply({ id: decodeURIComponent(check[1]), gone: [] })
     if (path === '/api/user-libraries/cloud-home') {
       const c = new URL(url, 'http://x').searchParams.get('cluster') ?? ''
       return reply(s.cloud?.[c] ?? { cluster: c, cloud: false })
@@ -1436,8 +1440,9 @@ describe('a library whose folder or index is gone', () => {
     // Shown: asked, looked at afresh.
     page.shown(true)
     await waitFor(() => expect(rowOf('lab index').textContent).toContain('Index gone'))
-    // shown: a system that could not be asked may be tried again, after a while.
-    expect(s.calls.find(c => c.url.startsWith('/api/user-libraries/there'))?.url).toBe('/api/user-libraries/there?fresh=1&shown=1')
+    // Settings opened is not something done to the computer: it tries no
+    // system that refused the sign-in.
+    expect(s.calls.find(c => c.url.startsWith('/api/user-libraries/there'))?.url).toBe('/api/user-libraries/there?fresh=1')
     // Hidden and shown again, as Settings opened again: asked again.
     s.gone = []
     page.shown(false)
@@ -1464,6 +1469,44 @@ describe('a library whose folder or index is gone', () => {
       act(() => { window.dispatchEvent(new Event('focus')) })
       expect(thereAsks(s)).toBe(n)
     } finally { vi.useRealTimers() }
+  })
+
+  const REFUSED = 'me@box refused the sign-in over ssh (me@box: Permission denied (publickey)). The Studio does not sign in there again by itself: press Check once the sign-in works, or run ssh -p 2222 me@box in a terminal to see why.'
+  const BUILT_THERE = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', directories: 6, files: 40, progress: null }
+
+  it('a library built on another computer has a Check, which asks its computer again and changes nothing', async () => {
+    const s = server({ user: [BUILT_THERE], gone: [{ id: 'u-box-data', folderGone: false, indexGone: false, unreached: 'sign-in', line: REFUSED }] })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain('Sign-in refused'))
+    const row = rowOf('data on box')
+    expect(row.textContent).toContain(REFUSED)
+    expect(row.textContent).not.toContain('Ready')
+    expect(row.textContent).not.toContain('Index gone')
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeInTheDocument()
+    // Still refused: the card says so, and nothing else is asked of it.
+    s.checkSays = REFUSED
+    const error = vi.spyOn((await import('@parallelworks/ui')).toast, 'error')
+    fireEvent.click(within(row).getByRole('button', { name: 'Check' }))
+    await waitFor(() => expect(error).toHaveBeenCalled())
+    expect(s.calls.filter(c => c.method === 'POST' && c.url === '/api/user-libraries/u-box-data/check')).toHaveLength(1)
+    await waitFor(() => expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1'))
+    expect(rowOf('data on box').textContent).toContain('Sign-in refused')
+    // The sign-in works again: the Check passes and the card is Ready.
+    s.checkSays = undefined
+    s.gone = []
+    fireEvent.click(within(rowOf('data on box')).getByRole('button', { name: 'Check' }))
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain('Ready'))
+    expect(rowOf('data on box').textContent).not.toContain('Sign-in refused')
+    // A Check changes nothing: no rebuild, no other write.
+    expect(s.calls.filter(c => c.method !== 'GET' && !c.url.endsWith('/check') && c.url.startsWith('/api/user-libraries'))).toEqual([])
+  })
+
+  it('a computer that does not answer: Not reachable, and what to do', async () => {
+    const line = 'me@box could not be reached (ssh: connect to host box port 2222: Connection refused). Press Check once it is up.'
+    await renderPage(server({ user: [BUILT_THERE], gone: [{ id: 'u-box-data', folderGone: false, indexGone: false, unreached: 'answer', line }] }))
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain('Not reachable'))
+    expect(rowOf('data on box').textContent).toContain(line)
+    expect(within(rowOf('data on box')).getByRole('button', { name: 'Check' })).toBeInTheDocument()
   })
 
   it('a search of it that went through takes Index gone off at once, and one that failed asks again', async () => {

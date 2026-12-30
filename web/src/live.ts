@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { readAnswer, sharesReads } from './sharedRead'
+import { AUTO_REQUEST } from './ownRequest'
 
 /**
  * What the Studio's pages keep on the screen, read in one place.
@@ -140,7 +141,7 @@ function request(e: Entry): Promise<Reading> {
   const run = (async () => {
     // The counts and the labels: a read other parts have under way is
     // shared (sharedRead.ts).
-    const res = sharesReads(e.path) ? await readAnswer(e.path) : await fetch(e.path).then(async res => ({ status: res.status, ok: res.ok, text: await res.text() }))
+    const res = sharesReads(e.path) ? await readAnswer(e.path) : await fetch(e.path, { headers: AUTO_REQUEST }).then(async res => ({ status: res.status, ok: res.ok, text: await res.text() }))
     const r = { status: res.status, text: res.text }
     if (res.ok || res.status >= 502) reached(res.ok)
     take(e, n, r)
@@ -171,7 +172,7 @@ async function requestTogether(list: Entry[]): Promise<void> {
   for (const e of list) { e.at = Date.now(); e.reading++; ns.set(e, ++e.begun) }
   let reads: { path: string; status: number; body: unknown }[] | null = null
   try {
-    const res = await fetch(`/api/live/read?${list.map(e => `p=${encodeURIComponent(e.path)}`).join('&')}`)
+    const res = await fetch(`/api/live/read?${list.map(e => `p=${encodeURIComponent(e.path)}`).join('&')}`, { headers: AUTO_REQUEST })
     if (res.ok) reads = (await res.json() as { reads?: { path: string; status: number; body: unknown }[] }).reads ?? null
     // A server without it: each by itself from now on. One that had a
     // socket open has it, and is away.

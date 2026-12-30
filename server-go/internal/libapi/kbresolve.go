@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
@@ -79,7 +81,15 @@ func (k kbResolver) Tree(r *http.Request, lib kb.Library, rel string) ([]kb.Entr
 	if lib.Bucket {
 		return k.s.Engine.LocalTree(r.Context(), lib.IndexRoot, rel)
 	}
-	return k.s.Engine.RemoteTree(r.Context(), lib.IndexRoot, rel)
+	es, err := k.s.Engine.RemoteTree(r.Context(), lib.IndexRoot, rel)
+	// Its computer refused the sign-in or did not answer: the tree says
+	// so as the library's card does.
+	if err != nil && remote.UnreachedText(err.Error()) {
+		if l, _, e := k.full(r, lib); e == nil {
+			return nil, apierr.New(502, "%s", strings.Replace(libraries.FailureReason(l, err), " on "+libraries.Possessive(l.Label)+" card", " on its card", 1))
+		}
+	}
+	return es, err
 }
 
 func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, error) {

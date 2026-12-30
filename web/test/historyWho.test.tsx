@@ -31,5 +31,20 @@ describe('History says who changed what', () => {
     const who = await screen.findByTestId('hist-who')
     const rows = [...who.querySelectorAll('.ov-row-path')].map(e => e.textContent)
     expect(rows).toEqual(['ada edited sw/items.md', 'eve deleted sw/a.zip'])
+    expect(screen.getByText(/^snapshots · /)).toBeInTheDocument()
+  })
+
+  it('counts one snapshot as one', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const url = String(input)
+      if (url.startsWith('/api/kb/history/level')) return json({ available: true, dir: '', dirs: [], files: [], totals: { files: 1, bytes: 1 } })
+      if (url.startsWith('/api/kb/history/diff')) return json({ available: true, counts: { added: 0, removed: 0, modified: 0, renamed: 0 } })
+      if (url.startsWith('/api/kb/history')) return json({ available: true, snapshots: [{ id: '1', takenAt: 1_800_000_000, files: 2, bytes: 2, disk: 1 }], checks: [] })
+      return json({})
+    }))
+    render(<HistoryView onOpen={() => {}} />)
+    expect(await screen.findByText(/^snapshot · /)).toBeInTheDocument()
+    expect(screen.queryByText(/^snapshots · /)).toBeNull()
   })
 })

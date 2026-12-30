@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -319,6 +320,9 @@ const AsPersonTTL = 90 * time.Second
 // person, the counts are kept here only, 90 seconds, after their key is
 // found: never in remote-stats.json.
 func (m *Module) remoteCorpus(ctx context.Context, indexRoot string, args []string) (corpus, error) {
+	// The counts are the Studio's own: they try no system that could not
+	// be reached (remote.Act).
+	ctx = remote.Auto(ctx)
 	if LibraryResolver == nil {
 		return corpus{}, nil
 	}

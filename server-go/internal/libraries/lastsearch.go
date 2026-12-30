@@ -34,7 +34,7 @@ func (r *Registry) NoteSearch(l Library, started time.Time, said *Omission) {
 	var last *LastSearch
 	if said != nil {
 		// On the library's own card, which is where it is read.
-		reason := strings.Replace(said.Reason, " on "+l.Label+"'s card in Settings, Indexing, Libraries", "", 1)
+		reason := strings.Replace(said.Reason, " on "+Possessive(l.Label)+" card in Settings, Indexing, Libraries", "", 1)
 		last = &LastSearch{At: nowISO(), Reason: reason, Partial: said.Partial}
 	}
 	r.noteSearch(l.IndexRoot, started, last)

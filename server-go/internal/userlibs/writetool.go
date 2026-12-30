@@ -191,7 +191,7 @@ func (m *Module) findWriteTool(ctx context.Context, owner string, d *libraries.U
 			t.Path = kv["path"]
 		}
 	}
-	m.settle(owner, d, site, key, t)
+	m.settle(ctx, owner, d, site, key, t)
 	return t, true
 }
 
@@ -271,7 +271,7 @@ func (m *Module) pinOf(owner string, d *libraries.UserDef, now string, steady bo
 // settle has who else can change a library's folder read, in the
 // background, for one it was never read for, and for one whose record says
 // otherwise than where its writes go now.
-func (m *Module) settle(owner string, d *libraries.UserDef, site, key string, t writehelper.Tool) {
+func (m *Module) settle(from context.Context, owner string, d *libraries.UserDef, site, key string, t writehelper.Tool) {
 	if d.Shared != nil {
 		return
 	}
@@ -279,8 +279,10 @@ func (m *Module) settle(owner string, d *libraries.UserDef, site, key string, t 
 	if checked {
 		return
 	}
+	// As the write that asked may try (remote.Carry).
+	acts := remote.Carry(context.Background(), from)
 	go func() {
-		ctx, cancel := context.WithTimeout(m.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(remote.Carry(m.Background(), acts), 2*time.Minute)
 		defer cancel()
 		m.recheck(ctx, owner, d, site, key)
 	}()

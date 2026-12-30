@@ -1,0 +1,288 @@
+package remote
+
+import (
+	"context"
+	"regexp"
+	"sync"
+	"time"
+)
+
+// A system that refused the sign-in is not tried again by anything the
+// Studio does by itself: a page read again as the window comes back, the
+// counts in the status line, a warm-up, a sync in the background. Each
+// such try is a refused login there, and some systems lock an account
+// after a few. Only a call made for something a person did (Act: a Check,
+// a search, a file opened, a sync they pressed) tries again, once: one
+// begun after the last try ended. A system that did not answer (no login
+// was tried) is tried by the Studio itself again at most once a rest
+// (unreachedRest), and by a person's act as above. A call that may not try
+// is told at once what the last try was told. A session that answers, or a
+// call that goes through, ends it.
+
+// actKey marks a context as made for something a person did.
+type actKey struct{}
+
+// Act marks ctx as made for something a person did, begun at at: a call
+// with it may try a system that could not be reached once, where at is
+// after the last try there ended.
+func Act(ctx context.Context, at time.Time) context.Context {
+	return context.WithValue(ctx, actKey{}, at)
+}
+
+// ActOf is when the act ctx was made for began; ok false for a call the
+// Studio makes by itself.
+func ActOf(ctx context.Context) (at time.Time, ok bool) {
+	at, ok = ctx.Value(actKey{}).(time.Time)
+	return at, ok
+}
+
+// Carry is ctx with what from may try (its act, or Every), for a job a
+// press starts on a context of its own: the job tries as the press would,
+// and no more.
+func Carry(ctx, from context.Context) context.Context {
+	if at, ok := ActOf(from); ok {
+		ctx = Act(ctx, at)
+	}
+	if e, ok := from.Value(everyKey{}).(every); ok {
+		ctx = context.WithValue(ctx, everyKey{}, e)
+	}
+	return ctx
+}
+
+// everyKey marks a call the Studio makes by itself that may still try a
+// system that refused the sign-in, at most once a while (Every).
+type everyKey struct{}
+
+type every struct {
+	kind string
+	rest time.Duration
+}
+
+// Every is ctx for a call of kind that may try a system that refused the
+// sign-in at most once each rest, counted for the system and the kind,
+// whatever library or caller asks: in between it is told what the last
+// try was told. ctx carries no act.
+func Every(ctx context.Context, kind string, rest time.Duration) context.Context {
+	return context.WithValue(Auto(ctx), everyKey{}, every{kind, rest})
+}
+
+// TimedRest is how often a timed look the person set up (a copy
+// library's look for changes) may try a system that refused the sign-in.
+var TimedRest = time.Hour
+
+// ToolRest is how often an assistant's tool call may try one.
+var ToolRest = 10 * time.Minute
+
+// Timed is ctx for a look the person set up to run on a timer (Every).
+func Timed(ctx context.Context) context.Context { return Every(ctx, "timed", TimedRest) }
+
+// ToolCall is ctx for an assistant's tool call (Every): a turn of many
+// searches tries a system that refused at most once in ToolRest, over the
+// relay as on the Studio's own address.
+func ToolCall(ctx context.Context) context.Context { return Every(ctx, "tool", ToolRest) }
+
+// unreached is what the last try to open a session on a system was told,
+// and when it ended.
+type unreached struct {
+	err error
+	at  time.Time
+	// signIn: the login was refused, not the system out of reach.
+	signIn bool
+}
+
+// unreachedRest is how long after a try at a system that did not answer
+// the Studio itself may try it again.
+var unreachedRest = time.Minute
+
+// SetUnreachedRestForTests sets unreachedRest, and gives back what puts it
+// back.
+func SetUnreachedRestForTests(d time.Duration) (restore func()) {
+	was := unreachedRest
+	unreachedRest = d
+	return func() { unreachedRest = was }
+}
+
+// signInRe is what ssh says when it reached the system and the login was
+// refused.
+var signInRe = regexp.MustCompile(`(?i)Permission denied \([a-z]|Too many authentication failures|No more authentication methods`)
+
+// unreachedSaid is an ssh (or pw ssh) call that ended before it ran
+// anything because the system could not be signed in to or reached: ssh's
+// own exit code, or what it says.
+var unreachedRe = regexp.MustCompile(`(?i)Permission denied \([a-z]|Too many authentication failures|No more authentication methods|Connection refused|Connection timed out|Operation timed out|No route to host|Could not resolve hostname|Name or service not known|Network is unreachable|Connection closed by|Connection reset by|kex_exchange_identification|Host key verification failed`)
+
+// UnreachedText says what a call was told is ssh failing to sign in to a
+// system or to reach it.
+func UnreachedText(said string) bool { return unreachedRe.MatchString(said) }
+
+func unreachedSaid(site string, code int, stderr string) bool {
+	if IsSSH(site) && code == 255 {
+		return true
+	}
+	return unreachedRe.MatchString(stderr)
+}
+
+// gateID is whose sign-in a try at site with key is: a person's readings
+// and the shared sessions share it. Over ssh the key signs in nobody (it
+// is the platform's, for the CLI there), so it is the system's alone.
+func gateID(site, key string) string {
+	if IsSSH(site) {
+		key = ""
+	}
+	return channelID(site, key)
+}
+
+// mayTryLocked is nil where ctx may open a session on the system at gid,
+// else what the last try was told. p.mu is held.
+func (p *Pool) mayTryLocked(ctx context.Context, gid string) error {
+	u, ok := p.unreached[gid]
+	if !ok {
+		return nil
+	}
+	if at, act := ActOf(ctx); act && at.After(u.at) {
+		return nil
+	}
+	if !u.signIn && time.Since(u.at) >= unreachedRest {
+		return nil
+	}
+	if e, ok := ctx.Value(everyKey{}).(every); ok {
+		k := gid + "\x00" + e.kind
+		if last, seen := p.allowed[k]; !seen || time.Since(last) >= e.rest {
+			p.allowed[k] = time.Now()
+			return nil
+		}
+	}
+	return u.err
+}
+
+// mayTry is mayTryLocked, taking p.mu.
+func (p *Pool) mayTry(ctx context.Context, site, key string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.mayTryLocked(ctx, gateID(site, key))
+}
+
+// A try is one login under way to a system that has not answered since
+// it was last tried (or ever): until its outcome is known, no other login
+// there starts, whatever asks for it (a session, a call run once, a
+// warm-up), so a Studio starting, or a page asking for several things at
+// once, tries a system that refuses once, not once per thing. Once the
+// system has answered, logins there start side by side as before.
+type try struct {
+	p    *Pool
+	site string
+	w    chan struct{}
+	once sync.Once
+}
+
+// done ends the try: whoever waits for it looks again. p.mu is not held.
+func (t *try) done() {
+	if t == nil {
+		return
+	}
+	t.once.Do(func() {
+		t.p.mu.Lock()
+		t.endLocked()
+		t.p.mu.Unlock()
+	})
+}
+
+// doneLocked is done with p.mu held.
+func (t *try) doneLocked() {
+	if t == nil {
+		return
+	}
+	t.once.Do(t.endLocked)
+}
+
+func (t *try) endLocked() {
+	if t.p.tries[t.site] == t.w {
+		delete(t.p.tries, t.site)
+	}
+	close(t.w)
+}
+
+// tryLocked is the try a login to site about to start is, nil where the
+// system has answered since it was last tried; or, where another try there
+// is under way, what to wait for before looking again. p.mu is held.
+func (p *Pool) tryLocked(site string) (t *try, wait <-chan struct{}) {
+	if p.answered[site] {
+		return nil, nil
+	}
+	if w, ok := p.tries[site]; ok {
+		return nil, w
+	}
+	t = &try{p: p, site: site, w: make(chan struct{})}
+	p.tries[site] = t.w
+	return t, nil
+}
+
+// startTry waits for any try under way at site, then is mayTry and the
+// try a login about to start there is (end it with done).
+func (p *Pool) startTry(ctx context.Context, site, key string) (*try, error) {
+	for {
+		p.mu.Lock()
+		if err := p.mayTryLocked(ctx, gateID(site, key)); err != nil {
+			p.mu.Unlock()
+			return nil, err
+		}
+		t, wait := p.tryLocked(site)
+		p.mu.Unlock()
+		if wait == nil {
+			return t, nil
+		}
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// noteUnreached keeps err as what a try at site with key was told, just
+// now.
+func (p *Pool) noteUnreached(site, key string, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.unreached[gateID(site, key)] = unreached{err: err, at: time.Now(), signIn: signInRe.MatchString(err.Error())}
+	delete(p.answered, site)
+}
+
+// noteReached ends what was kept of a try at site with key that failed.
+func (p *Pool) noteReached(site, key string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.unreached, gateID(site, key))
+	p.answered[site] = true
+}
+
+// Unreached is what the last try to open a session on site with key was
+// told, where it could not sign in or reach it and nothing has gone
+// through since; ok false where none failed.
+func (p *Pool) Unreached(site, key string) (err error, ok bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	u, ok := p.unreached[gateID(site, key)]
+	return u.err, ok
+}
+
+// Auto is ctx without the act it was made for: a call the Studio makes by
+// itself on the way (the counts in the status line), which tries no system
+// that could not be reached.
+func Auto(ctx context.Context) context.Context {
+	return context.WithValue(context.WithValue(ctx, actKey{}, nil), everyKey{}, nil)
+}
+
+// AutoHeader marks a request the page makes by itself (a page read again
+// as the window comes back, a warm-up): every other is for something the
+// person did (ActOfRequest).
+const AutoHeader = "X-Studio-Auto"
+
+// ActOfRequest is ctx marked as made for something a person did, begun
+// now, unless the request says the page made it by itself (AutoHeader).
+func ActOfRequest(ctx context.Context, h interface{ Get(string) string }) context.Context {
+	if h.Get(AutoHeader) != "" {
+		return Auto(ctx)
+	}
+	return Act(ctx, time.Now())
+}

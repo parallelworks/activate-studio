@@ -217,7 +217,9 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
   const activeRef = useRef(active)
   activeRef.current = active
 
-  const reloadLocations = () => transferApi.locations().then(setLocations, () => {})
+  // `auto`: the page's own read (the section shown, the window back), which
+  // tries no library computer that refused the sign-in (AUTO_REQUEST).
+  const reloadLocations = (auto = false) => transferApi.locations(auto).then(setLocations, () => {})
   /** Takes a newer read of the section. With no unsaved edits it replaces
    *  the page's copy; with some, only the lists that save at once. */
   const take = (fresh: TransferSettings) => {
@@ -233,19 +235,19 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
     put({ base: fresh, draft: m.draft })
     return m
   }
-  const reload = async () => {
+  const reload = async (auto = false) => {
     const n = ++reads.current
     try {
-      const fresh = await transferApi.settings()
+      const fresh = await transferApi.settings(auto)
       if (n === reads.current) { take(fresh); setLoadError('') }
     } catch (e) {
       if (!stRef.current) setLoadError((e as Error).message)
     }
-    void reloadLocations()
+    void reloadLocations(auto)
   }
-  useEffect(() => { if (active) void reload() }, [active])
+  useEffect(() => { if (active) void reload(true) }, [active])
   useEffect(() => {
-    const again = () => { if (activeRef.current && document.visibilityState !== 'hidden') void reload() }
+    const again = () => { if (activeRef.current && document.visibilityState !== 'hidden') void reload(true) }
     window.addEventListener('focus', again)
     document.addEventListener('visibilitychange', again)
     window.addEventListener(TRANSFER_SETTINGS_CHANGED, again)

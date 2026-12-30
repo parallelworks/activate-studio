@@ -98,6 +98,9 @@ interface NodeProps {
   tagsTick: number
   /** Bumping re-fetches every open directory without collapsing the tree. */
   refreshTick: number
+  /** Bumped with refreshTick where a person asked (Refresh): the reads it
+   *  makes are theirs. Every other read again is the page's own. */
+  personTick?: number
   tags?: string[]
   /** A folder to open to, with the folders above it, and bring into view. */
   reveal?: { path: string } | null
@@ -246,7 +249,7 @@ function DirNode(props: NodeProps) {
     const mark = lib && libraryMark(lib, signIn)
     return lib && mark && mark.kind !== 'on' ? libraryLabel(lib, signIn) : e.name
   }
-  const { path, name, depth, onOpen, onDirFocus, selected, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, tags, dragKind, dropKind, dragging, onDragging, reveal } = props
+  const { path, name, depth, onOpen, onDirFocus, selected, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, personTick = 0, tags, dragKind, dropKind, dragging, onDragging, reveal } = props
   const [open, setOpen] = useState(depth === 0)
   const [entries, setEntries] = useState<KbEntry[] | null>(null)
   // Why the folder could not be listed, said at the top of the tree: an
@@ -262,13 +265,24 @@ function DirNode(props: NodeProps) {
   // without collapsing the expanded tree.
   // The listing as last shown, to tell a new one from the same again.
   const listed = useRef('')
+  // A folder the person opened (a click, or the keys, which click), Refresh
+  // (personTick) and Show hidden are theirs. The top as the page opens, a
+  // folder opened to show a file, and every read again after a change or a
+  // write are the page's own (AUTO_REQUEST), which try no computer that
+  // refused the sign-in.
+  const opened = useRef(false)
+  const seen = useRef({ personTick, showHidden })
   useEffect(() => {
+    const was = seen.current
+    seen.current = { personTick, showHidden }
+    const person = opened.current || personTick !== was.personTick || showHidden !== was.showHidden
+    opened.current = false
     if (open) {
-      api.tree(path, showHidden)
+      api.tree(path, showHidden, !person)
         .then(r => { listed.current = JSON.stringify(r.entries); setEntries(r.entries); setFailed('') })
         .catch(e => { listed.current = ''; setEntries([]); setFailed(String((e as Error)?.message ?? e)) })
     }
-  }, [open, path, tagsTick, refreshTick, showHidden])
+  }, [open, path, tagsTick, refreshTick, personTick, showHidden])
 
   // The folder that holds the open file (the top one while none is open)
   // follows its listing as the viewer follows the file (live.ts): a file
@@ -343,6 +357,7 @@ function DirNode(props: NodeProps) {
           onClick={e => {
             if (e.shiftKey) { onSelectRange(path); return }
             if (e.ctrlKey || e.metaKey) { onToggleMulti(path); return }
+            opened.current = !open
             setOpen(o => !o)
             onDirFocus(path)
           }}
@@ -364,6 +379,12 @@ function DirNode(props: NodeProps) {
         failed
           ? <p className="tree-empty" role="alert">This library could not be listed: {failed}</p>
           : <p className="tree-empty">{props.emptyHint ?? 'This library is empty.'}</p>
+      )}
+      {/* A folder below the top, a library of All libraries among them,
+          that could not be listed says why where its rows would be: an
+          empty folder there would look like one with nothing in it. */}
+      {depth > 0 && open && failed && (
+        <p className="tree-empty tree-failed" role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14 }}>Not listed: {failed}</p>
       )}
       {missing && (
         <p className="tree-empty tree-missing" role="status" ref={el => el?.scrollIntoView({ block: 'nearest' })} style={{ paddingLeft: 8 + (depth + 1) * 14 }}>
@@ -413,7 +434,7 @@ function DirNode(props: NodeProps) {
   )
 }
 
-export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, dragKind, dropKind, dropWhy, onRefused, reveal }: {
+export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, personTick, dragKind, dropKind, dropWhy, onRefused, reveal }: {
   onOpen: (path: string) => void
   onDirFocus: (path: string) => void
   selected: string | null
@@ -433,6 +454,8 @@ export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, m
   showHidden: boolean
   tagsTick: number
   refreshTick: number
+  /** Bumped with refreshTick by a person's Refresh. */
+  personTick?: number
   dragKind: (path: string) => DragKind
   dropKind: (dir: string, paths: string[]) => DropKind
   dropWhy?: (dir: string, paths: string[] | null) => string | null
@@ -484,7 +507,7 @@ export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, m
         onDropInto={onDropInto} onSelectRange={onSelectRange} onMoveInto={onMoveInto} onCopyInto={onCopyInto}
         dragKind={dragKind} dropKind={dropKind} dropWhy={dropWhy} onRefused={onRefused} dragging={dragging} onDragging={setDragging}
         onLabel={onLabel} onContext={onContext} selectMode={selectMode}
-        showLabels={showLabels} showHidden={showHidden} tagsTick={tagsTick} refreshTick={refreshTick} reveal={reveal}
+        showLabels={showLabels} showHidden={showHidden} tagsTick={tagsTick} refreshTick={refreshTick} personTick={personTick} reveal={reveal}
       />
     </div>
   )

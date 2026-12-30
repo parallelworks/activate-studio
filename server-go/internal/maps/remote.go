@@ -528,7 +528,7 @@ func isoMs(ms float64) string {
 
 func nowMs() float64 { return float64(time.Now().UnixMilli()) }
 
-func (m *Module) remoteOverview(lib *jsonv.Object, t Target, kick bool) *jsonv.Object {
+func (m *Module) remoteOverview(ctx context.Context, lib *jsonv.Object, t Target, kick bool) *jsonv.Object {
 	// Not built yet: its own build says how far it has got.
 	if _, err := m.remoteTarget(t.Remote.Root); err != nil {
 		return jsonv.NewObject("available", false, "reason", "none", "building", false, "library", lib)
@@ -557,14 +557,14 @@ func (m *Module) remoteOverview(lib *jsonv.Object, t Target, kick bool) *jsonv.O
 		st.overview = hit
 		// Looked at: a check, at most hourly, whether its vectors changed there.
 		if kick && due && !busy {
-			m.scheduleRemoteLocked(t, false, 0)
+			m.scheduleRemoteLocked(ctx, t, false, 0)
 		}
 		return hit.data.Clone().Set("building", st.running || st.timer != nil).Set("progress", progressOf(st)).
 			Set("error", errOrNil(st.err)).Set("library", lib).Set("remote", rinfo)
 	}
 	if kick && !busy && (!st.firstTried || (empty && due)) {
 		st.firstTried = true
-		m.scheduleRemoteLocked(t, true, 0)
+		m.scheduleRemoteLocked(ctx, t, true, 0)
 	}
 	now := st.running || st.timer != nil
 	reason := "none"
@@ -592,14 +592,19 @@ func progressOf(st *state) any {
 // scheduleRemote is scheduleRemoteMap: a remote library's map checked
 // (and fetched and made again if its vectors changed there), or with
 // force fetched and made again regardless, in delay. One runs at a time.
-func (m *Module) scheduleRemote(t Target, force bool, delay time.Duration) {
+func (m *Module) scheduleRemote(ctx context.Context, t Target, force bool, delay time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.scheduleRemoteLocked(t, force, delay)
+	m.scheduleRemoteLocked(ctx, t, force, delay)
 }
 
-func (m *Module) scheduleRemoteLocked(t Target, force bool, delay time.Duration) {
+// scheduleRemoteLocked is scheduleRemote with m.mu held; the check keeps
+// the act ctx was made for, if any.
+func (m *Module) scheduleRemoteLocked(ctx context.Context, t Target, force bool, delay time.Duration) {
 	st := m.stateOf(t.Key)
+	if at, ok := remote.ActOf(ctx); ok && at.After(st.act) {
+		st.act = at
+	}
 	tc := t
 	st.target = &tc
 	st.force = st.force || force
@@ -624,9 +629,10 @@ func (m *Module) refreshRemote(key string) {
 	force := st.force
 	st.force = false
 	st.running = true
+	act := st.act
 	st.progress = jsonv.NewObject("phase", "counting")
 	m.mu.Unlock()
-	err := m.refreshRemoteNow(*t, force, st)
+	err := m.refreshRemoteNow(*t, force, st, act)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err != nil && m.stopped {
@@ -643,7 +649,7 @@ func (m *Module) refreshRemote(key string) {
 	st.lastEnd = time.Now()
 	if st.again {
 		st.again = false
-		m.scheduleRemoteLocked(*t, false, 0)
+		m.scheduleRemoteLocked(context.Background(), *t, false, 0)
 	}
 }
 
@@ -661,8 +667,11 @@ func (m *Module) setProgress(st *state, p *jsonv.Object) {
 	m.mu.Unlock()
 }
 
-func (m *Module) refreshRemoteNow(t Target, force bool, st *state) error {
+func (m *Module) refreshRemoteNow(t Target, force bool, st *state, act time.Time) error {
 	ctx := m.workCtx()
+	if !act.IsZero() {
+		ctx = remote.Act(ctx, act)
+	}
 	root, home := t.Remote.Root, t.Remote.Home
 	models, err := m.countRemoteVectors(ctx, root)
 	if err != nil {

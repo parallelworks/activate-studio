@@ -5,6 +5,7 @@ import { useAppConfig } from '../config'
 import { tellLastSearch, type LastSearches } from '../lastSearch'
 import { setSearchOpen, sharedChats } from '../oneColumn'
 import { openLibraryRow, type Omission } from './OmittedLine'
+import { AUTO_REQUEST } from '../ownRequest'
 
 interface Hit { path: string; name?: string; library?: { id: string } }
 interface Row { key: string; label: string; note?: string; icon?: ReactNode; go: () => void }
@@ -24,14 +25,17 @@ export function named<T>(items: readonly T[], name: (t: T) => string, q: string)
 }
 
 /** Files by name, as the index has them, and the libraries left out or
- *  searched in part; nothing while the box is empty. */
+ *  searched in part; nothing while the box is empty. Each pause in typing
+ *  looks again: the page's own look (AUTO_REQUEST), which tries no
+ *  computer that refused the sign-in. Enter on the last row searches the
+ *  contents on the Search page, which is the person's. */
 function useFiles(q: string, on: boolean, library: string): { hits: Hit[]; omitted: Omission[] } {
   const [found, setFound] = useState<{ q: string; hits: Hit[]; omitted: Omission[] }>({ q: '', hits: [], omitted: [] })
   useEffect(() => {
     if (!on || !q) return
     const ctl = new AbortController()
     const t = setTimeout(() => {
-      fetch(`/api/search?name=${encodeURIComponent(q)}&limit=${SHOWN}&library=${library}`, { signal: ctl.signal })
+      fetch(`/api/search?name=${encodeURIComponent(q)}&limit=${SHOWN}&library=${library}`, { signal: ctl.signal, headers: AUTO_REQUEST })
         .then(async r => (r.ok ? (await r.json()) as { hits?: Hit[]; omitted?: Omission[]; lastSearch?: LastSearches } : {}))
         .then(a => { tellLastSearch(a.lastSearch); if (!ctl.signal.aborted) setFound({ q, hits: (a.hits ?? []).slice(0, SHOWN), omitted: a.omitted ?? [] }) }, () => {})
     }, 150)

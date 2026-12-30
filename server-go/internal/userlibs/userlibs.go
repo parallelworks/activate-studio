@@ -259,6 +259,18 @@ type who struct {
 	Auth bool
 	// Own is the viewer's own platform key, "" for none.
 	Own string
+	// acts is what the request may try on a system that refused the
+	// sign-in or did not answer (remote.Carry), nil for none.
+	acts context.Context
+}
+
+// carry is ctx with what w's request may try (remote.Carry): a job a
+// press starts on a context of its own tries as the press would.
+func (w who) carry(ctx context.Context) context.Context {
+	if w.acts == nil {
+		return ctx
+	}
+	return remote.Carry(ctx, w.acts)
 }
 
 func (m *Module) whoOf(r *http.Request) (who, error) {
@@ -275,7 +287,7 @@ func (m *Module) whoOf(r *http.Request) (who, error) {
 		}
 		return who{}, err
 	}
-	w := who{ID: v.UserID(), Auth: v.AuthEnabled, Own: v.PlatformKey()}
+	w := who{ID: v.UserID(), Auth: v.AuthEnabled, Own: v.PlatformKey(), acts: remote.Carry(context.Background(), r.Context())}
 	// keyOf(owner): the key store's, after rehydrating the session from its
 	// cookie as main.ts does on every request, so a build followed later
 	// finds the same key.
@@ -732,6 +744,7 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 	mux.HandleFunc("GET "+base+"/space/folder", h(false, m.spaceDefault))
 	mux.HandleFunc("GET "+base+"/cloud-home", h(false, m.cloudHome))
 	mux.HandleFunc("GET "+base+"/there", h(false, m.there))
+	mux.HandleFunc("POST "+base+"/{id}/check", h(true, m.check))
 	mux.HandleFunc("GET "+base+"/{id}/move", h(false, m.movePlace))
 	mux.HandleFunc("POST "+base+"/{id}/move", h(true, m.moveLibrary))
 	mux.HandleFunc("POST "+base+"/{id}/old-folder", h(true, m.forgetOldFolder))
@@ -1309,6 +1322,11 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 	}
 	if failed == nil {
 		m.searchWorks(owner, d.ID)
+		// The computer answers: so do the others there, where it was why
+		// their last search failed.
+		if site, key, err := m.sessionOf(w, owner, d); err == nil {
+			m.computerWorks(owner, m.onSameComputer(w, owner, d, site, key))
+		}
 	}
 	// Its walk ran long again: the rest is counted in the background.
 	m.countLater(owner, next, key, true)

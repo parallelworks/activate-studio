@@ -211,10 +211,10 @@ the index has, as built: names, text, or text and meaning:
 | Index of a folder on this machine, kept in step with it | `POST /api/libraries/build` | **Rebuild**, **Remove** |
 | Copy of a folder in a Transfers location, kept in step with it | `POST /api/libraries/copy` | **Update now**, how often it looks for changes, **Rebuild**, **Remove** |
 | GUFI index on this machine | `POST /api/libraries` (sign-in off), or `STUDIO_LIBRARIES` (set by the deployment) | **Remove** (sign-in off), except for one the deployment set |
-| Index built on a remote computer over ssh or pw ssh | `POST /api/user-libraries/ssh/build`, `POST /api/user-libraries/pw/build` | **Rebuild**, **Remove** |
+| Index built on a remote computer over ssh or pw ssh | `POST /api/user-libraries/ssh/build`, `POST /api/user-libraries/pw/build` | **Check** (not while it builds), **Rebuild**, **Remove** |
 | GUFI index over ssh | `POST /api/user-libraries/ssh` | **Check**, **Remove** |
 | GUFI index on a remote computer over pw ssh | `POST /api/user-libraries/pw` | **Check**, **Remove** |
-| Index built on a cluster by the platform's workflow | `POST /api/user-libraries` | **Refresh**, **Remove** |
+| Index built on a cluster by the platform's workflow | `POST /api/user-libraries` | **Check** (once it has an index, not while it builds), **Refresh**, **Remove** |
 
 A row of a library whose files may be on another host also has **Originals via**,
 the host its originals are read through when its own location cannot give a
@@ -1027,7 +1027,10 @@ changes the interval. **Rebuild** looks and then builds the whole index
 again. What the last look found is kept in
 `INDEX_BASE/libraries/<id>/copy.json` and shown on the card: when it
 looked, what it last brought or removed with a link to that transfer, and
-why it failed. A location that is gone or cannot be reached leaves the
+why it failed. Where the location's computer refused the sign-in, the
+timed look tries it again at most once an hour, for the computer whichever
+copies come from it, and the card says so and to press Update now; Update
+now and Rebuild try it each time they are pressed. A location that is gone or cannot be reached leaves the
 copy and its index as they were and says why.
 
 *A location folder with no files:* where the location's folder lists no
@@ -1819,7 +1822,8 @@ not changed. The connection is compressed (a semantic map's vectors come
 back as tens of megabytes); a library's own `-o Compression=no` comes
 first and turns it off. When Search or Query opens, the Studio opens that connection
 for each host of the viewer's libraries over ssh
-(`POST /api/user-libraries/warm`, at most once a minute per host), with
+(`POST /api/user-libraries/warm`, at most once a minute per host, and
+never to a host that refused the sign-in or did not answer), with
 `ssh -N -f`, which logs in and runs no command there, so the first search
 after a long gap does not wait for the login. The socket's name is ssh's
 `%C`, a hash of the host, port and user ssh connects to and its jump

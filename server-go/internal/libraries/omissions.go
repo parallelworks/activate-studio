@@ -43,7 +43,13 @@ func (l *Omissions) Add(o Omission) {
 		if w.ID != o.ID {
 			continue
 		}
-		if !contains(strings.Split(w.Reason, "; "), o.Reason) {
+		switch {
+		case w.Partial && !o.Partial:
+			// None of it was searched: what was said of the part that
+			// was (its words, a folder of it) no longer matters.
+			w.Reason = o.Reason
+		case o.Partial && !w.Partial:
+		case !contains(strings.Split(w.Reason, "; "), o.Reason):
 			w.Reason += "; " + o.Reason
 		}
 		w.Partial = w.Partial && o.Partial
@@ -288,6 +294,18 @@ func FailureReason(l Library, err error) string {
 	return "search failed: " + m
 }
 
+// Possessive is name with an apostrophe and s, or an apostrophe alone
+// after an s: Field notes' card, Papers' card, Archive's card.
+func Possessive(name string) string {
+	if strings.HasSuffix(name, "s") || strings.HasSuffix(name, "S") {
+		return name + "'"
+	}
+	return name + "'s"
+}
+
+// SignInRefused says said is ssh refusing the sign-in (signInRefused).
+func SignInRefused(said string) bool { return signInRefused.MatchString(said) }
+
 // signInRefused is ssh refusing the sign-in: "me@host: Permission denied
 // (publickey,gssapi-with-mic)." with the methods it tried, which a key not
 // loaded, an agent gone or a ticket run out all end in, or ssh giving up
@@ -317,7 +335,7 @@ func remoteFailure(l Library, said, m string) string {
 	host := remote.ShortName(site)
 	switch {
 	case signInRefused.MatchString(said):
-		return host + " refused the sign-in over ssh: press Check on " + l.Label + "'s card in Settings, Indexing, Libraries, or run " + strings.Join(remote.ShellFor(site), " ") + " in a terminal to see why"
+		return host + " refused the sign-in over ssh: press Check on " + Possessive(l.Label) + " card in Settings, Indexing, Libraries, or run " + strings.Join(remote.ShellFor(site), " ") + " in a terminal to see why"
 	case deniedText.MatchString(said):
 		if p := index.DeniedPaths(said); len(p) > 0 {
 			return "the account on " + host + " may not open " + p[0]
@@ -368,6 +386,42 @@ func RemoteDeniedReason(l Library, root string, paths []string) (reason string, 
 		what = fmt.Sprintf("%d folders of its index", n)
 	}
 	return on + what + ", such as " + rels[0] + "; the rest was searched", true
+}
+
+// MissingReason is what a library whose index (at root, as the walk named
+// it) has folders that are not there was told, from the paths a walk
+// named as not there: the index itself (deleted or moved, so none of it
+// was searched), or folders of it (the rest was searched).
+func MissingReason(l Library, root string, paths []string) (reason string, partial bool) {
+	where := ""
+	if l.Site != "" {
+		where = " on " + remote.ShortName(typedSite(l))
+	}
+	root = strings.TrimRight(root, "/")
+	var rels []string
+	for _, p := range paths {
+		p = strings.TrimRight(p, "/")
+		// A root under ~ is named there as the home folder makes it.
+		if tail, ok := strings.CutPrefix(root, "~/"); ok {
+			if i := strings.Index(p+"/", "/"+tail+"/"); i >= 0 {
+				p = "~/" + p[i+1:]
+			}
+		}
+		if p == root {
+			return "its index is not there" + where + " (deleted or moved), so none of it was searched", false
+		}
+		if rel, ok := strings.CutPrefix(p, root+"/"); ok {
+			rels = append(rels, rel)
+		}
+	}
+	if len(rels) == 0 {
+		return "", false
+	}
+	what := "a folder of its index is"
+	if n := len(rels); n > 1 {
+		what = fmt.Sprintf("%d folders of its index are", n)
+	}
+	return what + " not there" + where + ", such as " + rels[0] + "; the rest was searched", true
 }
 
 // OmissionsText is omissionsText.

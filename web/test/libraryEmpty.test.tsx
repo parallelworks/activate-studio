@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LibraryView } from '../src/views/LibraryView'
 import { setLibrary } from '../src/api'
@@ -54,6 +54,24 @@ describe('an empty library', () => {
     await open('u-mine')
     expect(await screen.findByRole('alert')).toHaveTextContent('This library could not be listed: the session to cluster-a could not be opened')
     expect(screen.queryByText(/Nothing here yet/)).toBeNull()
+  })
+
+  it('a folder below the top that cannot be listed says why where its rows would be', async () => {
+    serve(() => json({ path: '', entries: [] }))
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const url = String(input)
+      if (url.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Projects', libraries: [lib('kb', 'Projects', true), lib('u-mine', 'My library', true)] })
+      if (url.startsWith('/api/kb/tree')) {
+        return new URL(url, 'http://x').searchParams.get('path')
+          ? json({ error: 'its index is not there on lab (deleted or moved)' }, 404)
+          : json({ path: '', entries: [{ name: 'papers', path: 'papers', type: 'dir', size: 0, mtime: 0 }] })
+      }
+      if (url.startsWith('/api/transfers')) return json({ locations: [] })
+      return json({})
+    }))
+    await open('u-mine')
+    fireEvent.click(await screen.findByText('papers'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not listed: its index is not there on lab (deleted or moved)')
   })
 
   it('shows no hint once there are files', async () => {

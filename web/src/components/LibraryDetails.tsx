@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button, CopyButton, Loader, Meter, RelativeTime, TagList, formatBytes } from '@parallelworks/ui'
 import { api, currentLibrary, onLibraryChange, type EntryDetails, type PublicLibrary } from '../api'
 import { type MachineRef, shortMachine } from '../machines'
@@ -83,14 +83,20 @@ export function useEntryDetails(active = true): DetailsState {
   const all = lib === 'all'
   const path = !active ? null : sel?.path ?? (all ? null : '')
   const key = path === null ? '' : `${lib}|${path}`
+  // Read again after a change (tick) with the same selection: the page's
+  // own read (AUTO_REQUEST), which tries no computer that refused the
+  // sign-in. A selection the person makes is theirs.
+  const lastRead = useRef({ key, tick })
   useEffect(() => {
+    const auto = lastRead.current.key === key && lastRead.current.tick !== tick
+    lastRead.current = { key, tick }
     if (path === null) { setState({ key, details: null, error: '', loading: false }); return }
     const hit = kept.get(key)
     if (hit && Date.now() - hit.at < KEEP_MS) { setState({ key, details: hit.value, error: '', loading: false }); return }
     let live = true
     setState(s => ({ key, details: s.key === key ? s.details : null, error: '', loading: true }))
     const t = window.setTimeout(() => {
-      api.details(path)
+      api.details(path, false, auto)
         .then(d => { kept.set(key, { at: Date.now(), value: d }); if (live) setState({ key, details: d, error: '', loading: false }) })
         .catch(e => { if (live) setState({ key, details: null, error: String((e as Error).message ?? e), loading: false }) })
     }, 120)

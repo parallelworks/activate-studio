@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // run is a running job's handle.
@@ -48,7 +49,7 @@ func (s *Service) Start(ctx context.Context, v Viewer, planID, startedBy, conver
 	s.store.saveActiveLocked(true, s.now())
 	t := r.view(false)
 	s.store.mu.Unlock()
-	s.launch(r)
+	s.launch(ctx, r)
 	return t, nil
 }
 
@@ -100,7 +101,7 @@ func (s *Service) Approve(ctx context.Context, v Viewer, id string) (Transfer, e
 	s.store.saveActiveLocked(true, s.now())
 	t := r.view(false)
 	s.store.mu.Unlock()
-	s.launch(r)
+	s.launch(ctx, r)
 	return t, nil
 }
 
@@ -287,9 +288,11 @@ func (s *Service) Stop() int {
 	return len(s.runs)
 }
 
-// launch runs the job on its own goroutine, after at most two others.
-func (s *Service) launch(r *rec) {
-	ctx, cancel := context.WithCancel(context.Background())
+// launch runs the job on its own goroutine, after at most two others. It
+// tries other computers as from, the request that started it, may
+// (remote.Carry): both ends were asked with from as the plan was confirmed.
+func (s *Service) launch(from context.Context, r *rec) {
+	ctx, cancel := context.WithCancel(remote.Carry(context.Background(), from))
 	h := &run{cancel: cancel}
 	s.mu.Lock()
 	s.runs[r.ID] = h
@@ -417,7 +420,7 @@ func (s *Service) execute(ctx context.Context, r *rec, h *run) {
 		r.event(s.now(), "Started with %s: %s", p.Mover, p.MoverWhy)
 	})
 	cleanup := func() {
-		c, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		if err := dst.RemoveStaging(c, r.Stage); err != nil {
 			s.set(r, func() { r.event(s.now(), "The staging folder %s could not be removed: %s", r.Stage, messageOf(err)) })

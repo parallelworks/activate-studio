@@ -7,6 +7,7 @@ package server
 import (
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 	"github.com/parallelworks/activate-studio/server-go/internal/people"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 	"log/slog"
 	"net/http"
@@ -275,6 +276,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) string {
+	// For something the person did, unless the page says it made the
+	// request by itself: only such a request tries again a system that
+	// refused the sign-in or did not answer (remote.Act).
+	r = r.WithContext(remote.ActOfRequest(r.Context(), r.Header))
 	if _, pattern := s.ported.Handler(r); pattern != "" {
 		var f *foldergate.Refusal
 		if r, f = s.folderGate(r, pattern); f != nil {

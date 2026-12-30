@@ -32,6 +32,9 @@ func TestFailureReasonOfALibraryOnAnotherComputer(t *testing.T) {
 		{pw, "cluster-a: Permission denied (publickey).",
 			"cluster-a refused the sign-in over ssh: press Check on proj's card in Settings, Indexing, Libraries, or run pw ssh pw://jdoe/cluster-a in a terminal to see why"},
 		{Library{ID: "here", Label: "Here", SourceRoot: "/srv/notes"}, "open /srv/notes: permission denied", DeniedReason("/srv/notes")},
+		// A name ending in s takes the apostrophe alone.
+		{Library{ID: "u-q", Label: "Field notes", Site: "me@192.0.2.7", SSHSite: "ssh://me@lab-index"}, "me@lab-index: Permission denied (publickey).",
+			"me@lab-index refused the sign-in over ssh: press Check on Field notes' card in Settings, Indexing, Libraries, or run ssh me@lab-index in a terminal to see why"},
 	} {
 		got := FailureReason(c.l, errors.New(c.err))
 		if got != c.want {
@@ -81,5 +84,18 @@ func TestRemoteDeniedReason(t *testing.T) {
 		if got != c.want || partial != c.partial {
 			t.Errorf("%s %q: %q %v, want %q %v", c.root, c.paths, got, partial, c.want, c.partial)
 		}
+	}
+}
+
+// A library none of which was searched says only why: what was said of
+// the part that would have been searched goes.
+func TestALibraryLeftOutWholeSaysOnlyWhy(t *testing.T) {
+	om := &Omissions{}
+	om.Add(Omission{ID: "u-q", Label: "Field notes", Reason: "words not searched: its index has no text yet", Partial: true})
+	om.Add(Omission{ID: "u-q", Label: "Field notes", Reason: "its index is not there on lab (deleted or moved), so none of it was searched"})
+	om.Add(Omission{ID: "u-q", Label: "Field notes", Reason: "a folder could not be read (x)", Partial: true})
+	got := om.Items()
+	if len(got) != 1 || got[0].Partial || got[0].Reason != "its index is not there on lab (deleted or moved), so none of it was searched" {
+		t.Fatalf("%+v", got)
 	}
 }

@@ -1,0 +1,115 @@
+package userlibs
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+)
+
+// check is POST /api/user-libraries/{id}/check, a Check on the card of a
+// library on another computer: its computer asked again, as the person's
+// act, and nothing changed. A library connected as it is is tested again,
+// as refresh does. For the others the computer is asked whether the
+// folders and indexes of the person's libraries there are there and can
+// be read. One that answers clears what the last search of each library
+// there was told where the computer was the cause (the sign-in refused,
+// no answer), and this library's own where its folders are there; one
+// that does not answers 502 with its card's line.
+func (m *Module) check(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+	owner := w.owner()
+	var d *libraries.UserDef
+	if owner != "" {
+		d = find(m.load(owner), r.PathValue("id"))
+	}
+	if d == nil {
+		return nil, apierr.New(404, "no such library")
+	}
+	if d.Build == nil && (d.IsSSH() || (d.Existing != nil && *d.Existing)) {
+		next, err := m.recheckExisting(r.Context(), w, owner, d)
+		if err != nil {
+			return nil, err
+		}
+		return m.public(owner, next, 0), nil
+	}
+	site, key, err := m.sessionOf(w, owner, d)
+	if err != nil {
+		return nil, err
+	}
+	defs := m.onSameComputer(w, owner, d, site, key)
+	val, failed := m.goneOn(r.Context(), site, key, defs)
+	m.keepThere(owner+"|"+site+"|"+remote.KeyID(key), val, failed)
+	if failed != nil {
+		_, line := unreachedLine(machineOf(d), site, failed)
+		return nil, apierr.New(502, "%s", line)
+	}
+	m.computerWorks(owner, defs)
+	mine := false
+	for _, g := range val {
+		if o, ok := g.(*jsonv.Object); ok {
+			if id, _ := o.Get("id"); id == d.ID {
+				mine = true
+			}
+		}
+	}
+	if !mine {
+		m.searchWorks(owner, d.ID)
+	}
+	return jsonv.NewObject("id", d.ID, "gone", val), nil
+}
+
+// onSameComputer is d and the person's other libraries reached at site
+// with key: the same computer and account.
+func (m *Module) onSameComputer(w who, owner string, d *libraries.UserDef, site, key string) []libraries.UserDef {
+	defs := []libraries.UserDef{*d}
+	for _, x := range m.load(owner) {
+		if x.ID == d.ID || !checked(&x) {
+			continue
+		}
+		s, k, err := m.sessionOf(w, owner, &x)
+		if err == nil && s == site && remote.KeyID(k) == remote.KeyID(key) {
+			defs = append(defs, x)
+		}
+	}
+	return defs
+}
+
+// computerWorks clears what the last search of each of defs was told
+// where the computer was the cause: it answers now.
+func (m *Module) computerWorks(owner string, defs []libraries.UserDef) {
+	if m.eng == nil || m.eng.Reg == nil {
+		return
+	}
+	for _, d := range defs {
+		root := libraries.RemoteRootOf(owner, d.ID)
+		if _, said, ok := m.eng.Reg.SearchHeard(root); ok && said != nil && libraries.Unreached(said.Reason) {
+			m.eng.Reg.SearchWorks(root)
+		}
+	}
+}
+
+// keepThere keeps what a Check found of the system at hk for the next
+// look at the cards, unless an ask of it is under way.
+func (m *Module) keepThere(hk string, val []any, failed error) {
+	thereMu.Lock()
+	defer thereMu.Unlock()
+	h := thereHosts[hk]
+	if h == nil {
+		h = &thereHost{}
+		thereHosts[hk] = h
+	}
+	if h.run == nil {
+		h.at, h.val, h.failed = time.Now(), val, failed
+	}
+}
+
+// machineOf is the computer a card names for d.
+func machineOf(d *libraries.UserDef) string {
+	if d.IsSSH() {
+		return deref(d.Destination)
+	}
+	return remote.ShortName(d.Site)
+}

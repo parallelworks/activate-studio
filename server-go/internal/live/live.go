@@ -17,6 +17,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"net"
 	"net/http"
 	"net/url"
@@ -312,6 +313,9 @@ func (s *Service) get(ctx context.Context, r *http.Request, path string) (a answ
 		in.Header.Del(h)
 	}
 	in.Header.Set("Accept", "application/json")
+	// A read the page did not ask for this moment: it tries no system that
+	// could not be reached (remote.Act).
+	in.Header.Set(remote.AutoHeader, "1")
 	rec := &recorder{header: http.Header{}}
 	func() {
 		// A handler that gives its answer up panics (http.ErrAbortHandler).

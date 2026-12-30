@@ -104,6 +104,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // selected, the primary library's.
   const [targetDir, setTargetDir] = useState(() => (currentLibrary() === ALL_LIBRARIES ? 'kb/uploads' : 'uploads'))
   const [refreshKey, setRefreshKey] = useState(0)
+  // Bumped with refreshKey by the Refresh button alone: the tree's reads
+  // then are the person's, and every other read again the page's own.
+  const [personTick, setPersonTick] = useState(0)
   const [railWidth, setRailWidth] = useState(() => Number(localStorage.getItem('ade-rail-width')) || 320)
   const [railCollapsed, setRailCollapsed] = useState(() => localStorage.getItem('ade-rail-collapsed') === '1')
   const [multiSel, setMultiSel] = useState<Set<string>>(new Set())
@@ -359,7 +362,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   useEffect(() => {
     if (!canCopyOut) return
     let live = true
-    transferApi.locations().then(locs => {
+    transferApi.locations(true).then(locs => {
       if (live) setXferInto(new Set(locs.filter(l => l.kind === 'library' && !destinationWhy(l)).map(l => l.id)))
     }, () => {})
     return () => { live = false }
@@ -880,7 +883,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                     onClick={() => { setSelectMode(m => !m); setMultiSel(new Set()); setTagMenuOpen(false); setConfirmDelete(false) }}
                     icon={<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="8" height="8" rx="2"/><path d="M4.5 6l1.6 1.6L9 4.7"/><path d="M12.5 6.5v5a1.5 1.5 0 0 1-1.5 1.5H6"/></svg>}
                   />
-                  <RefreshButton iconOnly size="sm" onRefresh={() => setRefreshKey(k => k + 1)} />
+                  <RefreshButton iconOnly size="sm" onRefresh={() => { setRefreshKey(k => k + 1); setPersonTick(k => k + 1) }} />
                   <LibraryAddMenu
                     openFiles={openFiles}
                     onAddLibrary={libOffer.allowed ? () => setAddingLibrary(true) : undefined}
@@ -945,6 +948,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
               )}
               <Explorer
                 refreshTick={refreshKey}
+                personTick={personTick}
                 onOpen={p => { anchor.current = p; onDisplay({ kind: 'file', target: p }) }}
                 onDirFocus={dir => { anchor.current = dir; setRevealed(null); setTargetDir(dir || uploadsDir); selectLibraryEntry({ path: dir, isDir: true }) }}
                 selected={selectedFile}

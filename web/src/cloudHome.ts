@@ -146,8 +146,8 @@ const LOOK_AGAIN_MS = 5_000
  * changes, after `again(id)` (a Check that passed on its card), after a
  * search of one of them that went through or failed, and when the window
  * is looked at again while the page is shown. Never on a timer. A system
- * that could not be asked is tried again only for the first two and for
- * the page being shown (see ask). A search of a library that went
+ * that could not be asked (the sign-in refused, no answer) is tried again
+ * only for what the person did (see ask). A search of a library that went
  * through read its index, so whatever said its index is gone or cannot
  * be read goes at once, before the answer.
  */
@@ -164,11 +164,11 @@ export function useLibrariesGone(libs: readonly { id: string; builtAt?: string |
   const lastAt = useRef(0)
   // A system that could not be asked (its sign-in refused, no answer) is
   // asked again only for what the person did: try names libraries whose
-  // Check passed or whose search went through, and shown is Settings just
-  // opened. Every other ask leaves such a system alone (the server keeps
-  // which they are), as each try to sign in there may count against the
-  // account.
-  const ask = useCallback((also: { shown?: boolean; try?: readonly string[] } = {}) => {
+  // Check passed or whose search went through. Every other ask, Settings
+  // opened among them, leaves such a system alone and says so on its cards
+  // (the server keeps which they are), as each try to sign in there may
+  // count against the account.
+  const ask = useCallback((also: { try?: readonly string[] } = {}) => {
     if (!ids.current.size) { asks.current++; setGone({}); return }
     const n = ++asks.current
     lastAt.current = Date.now()
@@ -176,11 +176,8 @@ export function useLibrariesGone(libs: readonly { id: string; builtAt?: string |
       if (n === asks.current) setGone(Object.fromEntries((d.gone ?? []).map(g => [g.id, g])))
     }, () => {})
   }, [])
-  const wasShown = useRef(false)
   useEffect(() => {
-    const opened = active && !wasShown.current
-    wasShown.current = active
-    if (active) ask(opened ? { shown: true } : {})
+    if (active) ask({})
   }, [key, active, ask])
   useEffect(() => () => { asks.current++ }, [])
   useEffect(() => {
@@ -203,11 +200,13 @@ export function useLibrariesGone(libs: readonly { id: string; builtAt?: string |
 }
 
 /** gone without what it said of the indexes of the libraries in read, which
- *  a search has just read: one left with only that goes. */
+ *  a search has just read, nor that their computer could not be reached:
+ *  one left with only that goes. */
 function indexRead(gone: Record<string, LibraryGone>, read: Set<string>): Record<string, LibraryGone> {
   const out: Record<string, LibraryGone> = {}
   for (const [id, g] of Object.entries(gone)) {
     if (!read.has(id)) out[id] = g
+    else if (g.unreached) continue
     else if (g.folderGone || g.folderUnread) out[id] = { ...g, indexGone: false, indexUnread: false }
   }
   return out
