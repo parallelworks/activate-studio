@@ -502,6 +502,11 @@ export function TerminalPanel({ page = false, onPlace, lead, tail }: {
       return h
     })
   }
+  const onGripTwice = () => {
+    const h = Math.min(DEFAULT_HEIGHT, Math.max(180, Math.round(window.innerHeight * 0.8)))
+    setHeight(h)
+    try { localStorage.setItem(HEIGHT_KEY, String(h)) } catch { /* private mode */ }
+  }
   const onGripKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
     e.preventDefault()
@@ -581,6 +586,7 @@ export function TerminalPanel({ page = false, onPlace, lead, tail }: {
         onPointerMove={onGripMove}
         onPointerUp={onGripUp}
         onPointerCancel={onGripUp}
+        onDoubleClick={onGripTwice}
         onKeyDown={onGripKey}
       />}
       <div

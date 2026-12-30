@@ -951,7 +951,7 @@ Without ACTIVATE, run workflow files of your own with [Meridian](https://github.
 
 The terminal is a page of its own, **Terminal** in the sidebar after **Assistant** (on a phone, under **More**). It is also a drawer over the foot of any other page: open it with the terminal button at the top of the sidebar, or Ctrl+`. Both are one terminal, with the same tabs, shells and output.
 
-The drawer stays open as you move between pages; drag its top edge to resize it.
+The drawer stays open as you move between pages. Drag its top edge to resize it, with a finger too; a double click or double tap there gives it its usual height.
 
 - **+** opens a shell. The arrow beside it picks where: **This computer**, **Your workspace** on ACTIVATE, a library's folder, a host the Studio reaches over ssh, or a cluster that is up.
 - **piko**, on the same list, opens piko on this computer with its list of chats. A chat's terminal button, **Open in the Studio's terminal** beside **Send**, opens that chat in a tab named after it. When piko ends, the tab says so, with **Open piko again**; the chat goes on in the Studio.
@@ -1016,6 +1016,7 @@ Subscriptions through ACTIVATE, models an organization shares, and the rest of e
 
 - The pages are under **Knowledge** and **Run**. Click a group's name to fold it.
 - **Search**, or Ctrl+K (⌘K on a Mac), opens Search from any page. While you type in the terminal those keys are the terminal's: Ctrl+K cuts to the end of the line, and ⌘K clears the screen. Search is then a click away in the sidebar.
+- Drag the sidebar's edge to size it, and the edge between the Library's tree and a file to size the tree. A double click or double tap gives the sidebar its usual width, and fits the tree to its names. On a touch screen a mark on each edge shows where to take hold.
 - The foot of the sidebar shows who you are signed in as, whether models can be reached, the library's file count and the last background sync. Click any of them for more.
 
 ### Notices

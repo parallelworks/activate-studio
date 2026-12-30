@@ -430,8 +430,9 @@ main.content { min-height: 0; min-width: 0; background: var(--pw-content-bg); }
 .sidenav-resize:hover::before, .sidenav-resize.dragging::before, .sidenav-resize:focus-visible:not(.pressed)::before {
   background: linear-gradient(to right, transparent 2px, var(--pw-border-strong) 2px, var(--pw-border-strong) 5px, transparent 5px);
 }
+.sidenav-resize.pressed { outline: none; }
 /* Also while the Library's tree is resized. */
-html.nav-resizing, html.nav-resizing * { cursor: col-resize !important; user-select: none; }
+html.nav-resizing, html.nav-resizing * { cursor: col-resize !important; -webkit-user-select: none; user-select: none; }
 @media (max-width: 760px) { .sidenav-resize { display: none; } }
 .sidenav-brand { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 26px; }
 .brand-icon { width: 26px; height: 26px; flex-shrink: 0; object-fit: contain; }
@@ -4405,7 +4406,40 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
   border-radius: 2px; background: var(--pw-muted); opacity: 0; transition: opacity 0.12s;
 }
 .terminal-panel-grip:hover::after, .terminal-panel-grip.dragging::after, .terminal-panel-grip:focus-visible::after { opacity: 0.7; }
-body.terminal-resizing { cursor: row-resize; user-select: none; }
+body.terminal-resizing { cursor: row-resize; -webkit-user-select: none; user-select: none; }
+/* The edges a person drags, on a device with a touch screen (edgeTouch.ts;
+   data-finger). The target is 24px along the whole edge, 12 on each side of
+   the line, and 44 by 44 at the mark, where the rest lies on the page's
+   side: the rows and their buttons are on the other. It takes the touch,
+   and nothing beside it does. While a mouse moves (data-by-mouse) it is as
+   narrow as without a touch screen. The mark always shows. */
+:root[data-finger] :is(.sidenav-resize, .library .divider, .terminal-panel-grip, [role='separator'].cursor-col-resize) {
+  touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+}
+:root[data-finger] { --edge-target: polygon(0 0, 24px 0, 24px calc(50% - 22px), 44px calc(50% - 22px), 44px calc(50% + 22px), 24px calc(50% + 22px), 24px 100%, 0 100%); }
+:root[data-finger]:not([data-by-mouse]) :is(.sidenav-resize, .library .divider, [role='separator'].cursor-col-resize)::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: auto; right: -32px; width: 44px; background: none; clip-path: var(--edge-target);
+}
+:root[data-finger]:not([data-by-mouse]) [role='separator'].cursor-col-resize::before { right: -29px; }
+:root[data-finger]:not([data-by-mouse]) .terminal-panel-grip::before {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -7px; height: 44px;
+  clip-path: polygon(0 20px, calc(50% - 22px) 20px, calc(50% - 22px) 0, calc(50% + 22px) 0, calc(50% + 22px) 20px, 100% 20px, 100% 100%, 0 100%);
+}
+:root[data-finger] :is(.sidenav-resize, .library .divider, [role='separator'].cursor-col-resize)::after {
+  content: ''; position: absolute; top: 50%; left: auto; right: -3px; width: 6px; height: 48px; margin: -24px 0 0; border-radius: 3px;
+  background: var(--pw-muted); box-shadow: 0 0 0 1px var(--pw-panel); opacity: 1; pointer-events: none;
+}
+:root[data-finger] [role='separator'].cursor-col-resize::after { right: 0; }
+:root[data-finger] .terminal-panel-grip::after { top: 1px; width: 56px; height: 6px; margin-left: -28px; border-radius: 3px; box-shadow: 0 0 0 1px var(--pw-panel); opacity: 1; }
+:root[data-finger] :is(.sidenav-resize, .library .divider, [role='separator'].cursor-col-resize)[data-held]::after { width: 8px; height: 64px; margin: -32px -1px 0 0; background: var(--pw-link); }
+:root[data-finger] .terminal-panel-grip[data-held]::after { top: 0; width: 72px; height: 8px; margin-left: -36px; background: var(--pw-link); }
+/* The room for it: a scroll bar beside an edge stops short of the target,
+   in the margin the rows already leave. */
+:root[data-finger] .library .divider { width: 13px; }
+:root[data-finger] .column:has(+ .sidenav-resize) > .column-scroll { margin-right: 8px; padding-right: 0; }
+/* The chat list cuts off at its own edge, where its target lies half outside. */
+:root[data-finger] aside:has(> [role='separator'].cursor-col-resize) { overflow: visible; }
+:root[data-finger] aside:has(> [role='separator'].cursor-col-resize) > .overflow-y-auto { margin-right: 8px; padding-right: 0; }
 /* ACTIVATE's toolbar: the terminal's own background, a title at the left,
    and the controls at the right. */
 .terminal-panel-head {
