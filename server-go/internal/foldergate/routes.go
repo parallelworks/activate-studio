@@ -301,6 +301,7 @@ var Routes = map[string]Entry{
 	"POST /api/user-libraries/{id}/move":                  {},
 	"POST /api/user-libraries/{id}/old-folder":            {},
 	"POST /api/user-libraries/{id}/refresh":               {},
+	"POST /api/user-libraries/{id}/check":                 {},
 	"POST /api/user-libraries/{id}/shares":                {},
 	"PUT /api/user-libraries/{id}/ssh-options":            {},
 

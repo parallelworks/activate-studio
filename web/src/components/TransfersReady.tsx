@@ -12,7 +12,7 @@ export function useTransfersReady(enabled = true): PlacesReady | null {
     if (!enabled) return
     let live = true
     Promise.all([
-      transferApi.locations().catch(() => [] as TransferLocation[]),
+      transferApi.locations(true).catch(() => [] as TransferLocation[]),
       transferApi.settings().catch(() => null as TransferSettings | null),
     ]).then(([locs, st]) => { if (live) setReady(placesReady(locs, st)) })
     return () => { live = false }

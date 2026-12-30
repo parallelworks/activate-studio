@@ -614,6 +614,29 @@ func DeniedPaths(stderr string) []string {
 	return out
 }
 
+var missingLineRe = regexp.MustCompile(`(?i)No such file or directory|ENOENT`)
+
+// MissingPaths are the absolute paths named in "not there" errors a tool
+// printed (GUFI's Could not stat directory "...": No such file or
+// directory), one per line.
+func MissingPaths(stderr string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(stderr, "\n") {
+		if !missingLineRe.MatchString(line) {
+			continue
+		}
+		if m := deniedPathRe.FindStringSubmatch(line); m != nil {
+			p := strings.TrimRight(m[1], "/")
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
 // OnlyDenied reports whether a tool's failure was only folders or files it
 // may not read.
 func OnlyDenied(stderr string) bool {

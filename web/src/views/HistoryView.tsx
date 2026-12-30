@@ -168,7 +168,7 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
       </p>
 
       <StatTileGroup className="hist-tiles">
-        <StatTile value={snaps.length} label={`snapshots · ${bytes(stored)} on disk`} />
+        <StatTile value={snaps.length} label={`${snaps.length === 1 ? 'snapshot' : 'snapshots'} · ${bytes(stored)} on disk`} />
         <StatTile value={current!.files} label="files at this point" />
         <StatTile value={bytes(current!.bytes)} label="corpus size then" />
         <StatTile value={idx === 0 ? '—' : diff?.counts ? changed : '…'} label="changes in this pass" />

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -447,6 +448,9 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			if members[0].Remote() && !e.personRoot(members[0].IndexRoot) {
 				wctx, denied = withDeniedSink(wctx)
 			}
+			// A root (or a folder of one) the walk found not there: its
+			// library was not searched, or only in part.
+			wctx, missing := withMissingSink(wctx)
 			// A walk here too long for this computer to start runs
 			// with names and words only, and says so.
 			var meaning *meaningSink
@@ -495,6 +499,20 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 								continue
 							}
 							if why, partial := libraries.RemoteDeniedReason(l, root, paths); why != "" {
+								o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: partial})
+							}
+						}
+					}
+					if paths := missing.list(); len(paths) > 0 {
+						for _, l := range members {
+							root, _ := filepath.Abs(l.IndexRoot)
+							if l.Remote() {
+								var err error
+								if root, err = e.RemoteIndexRoot(l.IndexRoot); err != nil {
+									continue
+								}
+							}
+							if why, partial := libraries.MissingReason(l, root, paths); why != "" {
 								o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: partial})
 							}
 						}

@@ -2,6 +2,8 @@ package userlibs
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -22,8 +24,9 @@ import (
 // the list is one the Studio knew, so a folder is gone only where the
 // folder above it can be read and does not have it; one that cannot be
 // looked at, for its permissions or a mount that does not open, is not
-// gone, and each card says which in one line. A system that cannot be
-// asked (ssh refused, a time limit) says nothing of its libraries.
+// gone, and each card says which in one line. Each library of a system
+// that cannot be asked (the sign-in refused, no answer, a time limit) is
+// said to be out of reach, with why (unreached).
 //
 // Each ask of a system where no session is open is a try to sign in, and
 // some places lock an account or an address after a few refused ones. So
@@ -31,27 +34,26 @@ import (
 // reach for that reason, is not asked again, fresh or not, until the
 // person does what says to: ?try= names libraries of theirs whose Check
 // was pressed or whose search went through (a search noted as going
-// through, or a Check that passed, counts the same), and ?shown=1, the
-// page being shown, tries again once thereRetry has passed. The systems
-// are asked side by side, at most thereAtOnce at a time, and an ask of a
-// system while one is under way waits for that one's answer.
+// through, or a Check that passed, counts the same). Only such an ask is
+// a person's act to the pool (remote.Act), which otherwise tries no system
+// that could not be reached. The systems are asked side by side, at most
+// thereAtOnce at a time, and an ask of a system while one is under way
+// waits for that one's answer.
 
-// thereKept is how long what was found is kept; thereRetry how long after
-// a system could not be asked the page being shown tries it again; and
-// thereAtOnce how many systems are asked at once.
+// thereKept is how long what was found is kept, and thereAtOnce how many
+// systems are asked at once.
 const (
 	thereKept   = 2 * time.Minute
-	thereRetry  = 10 * time.Minute
 	thereAtOnce = 4
 )
 
 // thereHost is what is known of one system, as one person's key reaches
-// it: its last answer (val, at) or that it could not be asked (failed,
+// it: its last answer (val, at) or why it could not be asked (failed,
 // since at), and the ask under way, if one is.
 type thereHost struct {
 	at     time.Time
 	val    []any
-	failed bool
+	failed error
 	run    *thereRun
 }
 
@@ -60,7 +62,7 @@ type thereHost struct {
 type thereRun struct {
 	done   chan struct{}
 	val    []any
-	failed bool
+	failed error
 }
 
 // thereHosts is what is known of each system, under thereMu, shared by
@@ -160,7 +162,7 @@ func (m *Module) there(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 		return jsonv.NewObject("gone", []any{}), nil
 	}
 	q := r.URL.Query()
-	fresh, shown := q.Get("fresh") != "", q.Get("shown") != ""
+	fresh := q.Get("fresh") != ""
 	try := map[string]bool{}
 	for _, id := range strings.Split(q.Get("try"), ",") {
 		try[id] = id != ""
@@ -209,9 +211,15 @@ func (m *Module) there(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 				refused = later(refused, at)
 			}
 		}
-		run, val := m.thereFor(owner+"|"+k, fresh, shown, tried, reached, refused, a.site, a.key, a.defs)
+		// Only an ask for a library whose Check was pressed or whose
+		// search went through is the person's act.
+		var act time.Time
+		if at, ok := remote.ActOf(r.Context()); ok && tried {
+			act = at
+		}
+		run, val, failed := m.thereFor(owner+"|"+k, fresh, tried, act, reached, refused, a.site, a.key, a.defs)
 		if run == nil {
-			vals[n] = val
+			vals[n] = m.thereSaid(a.site, a.key, a.defs, val, failed)
 			continue
 		}
 		wg.Add(1)
@@ -222,7 +230,7 @@ func (m *Module) there(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 			case <-r.Context().Done():
 				return
 			}
-			vals[n] = run.val
+			vals[n] = m.thereSaid(a.site, a.key, a.defs, run.val, run.failed)
 		}()
 	}
 	wg.Wait()
@@ -244,14 +252,14 @@ func later(a, b time.Time) time.Time {
 var thereSlots = make(chan struct{}, thereAtOnce)
 
 // thereFor is what is said of the system at hk (owner|site|key id) now:
-// its last answer, nothing where it could not be asked and nothing says
-// to try it again, or the ask of it under way (run), started here where
+// its last answer, why it could not be asked where nothing says to try it
+// again (failed), or the ask of it under way (run), started here where
 // none was. fresh asks again where it was asked; tried, a library of it
-// whose Check was pressed or whose search went through, and shown after
-// thereRetry, try a system that could not be asked. reached and refused
-// are the last searches of its libraries that reached it and that failed
-// to sign in there.
-func (m *Module) thereFor(hk string, fresh, shown, tried bool, reached, refused time.Time, site, key string, defs []libraries.UserDef) (*thereRun, []any) {
+// whose Check was pressed or whose search went through, tries a system
+// that could not be asked, as the person's act begun at act (zero for
+// none). reached and refused are the last searches of its libraries that
+// reached it and that failed to sign in there.
+func (m *Module) thereFor(hk string, fresh, tried bool, act, reached, refused time.Time, site, key string, defs []libraries.UserDef) (*thereRun, []any, error) {
 	thereMu.Lock()
 	defer thereMu.Unlock()
 	h := thereHosts[hk]
@@ -260,28 +268,35 @@ func (m *Module) thereFor(hk string, fresh, shown, tried bool, reached, refused 
 		thereHosts[hk] = h
 	}
 	if h.run != nil {
-		return h.run, nil
+		return h.run, nil, nil
 	}
 	// A search that failed to sign in since the last ask was a try.
 	if refused.After(h.at) {
-		h.at, h.val, h.failed = refused, nil, true
+		why, _ := m.Pool.Unreached(site, key)
+		if why == nil {
+			why = errNotReached
+		}
+		h.at, h.val, h.failed = refused, nil, why
 	}
-	if h.failed {
-		again := tried || reached.After(h.at) || (shown && time.Since(h.at) >= thereRetry)
-		if !again {
-			return nil, nil
+	if h.failed != nil {
+		if !tried && !reached.After(h.at) {
+			return nil, nil, h.failed
 		}
 	} else if !fresh && !h.at.IsZero() && time.Since(h.at) < thereKept {
-		return nil, h.val
+		return nil, h.val, nil
 	}
 	run := &thereRun{done: make(chan struct{})}
 	h.run = run
 	// The ask goes on if the request that started it ends: another may
 	// be waiting for it, and its answer is kept. It reads only its own
 	// copies of site, key and defs, and the pool, which outlives it.
+	ctx := context.Background()
+	if !act.IsZero() {
+		ctx = remote.Act(ctx, act)
+	}
 	go func() {
 		thereSlots <- struct{}{}
-		val, failed := m.goneOn(context.Background(), site, key, defs)
+		val, failed := m.goneOn(ctx, site, key, defs)
 		<-thereSlots
 		thereMu.Lock()
 		run.val, run.failed = val, failed
@@ -289,14 +304,47 @@ func (m *Module) thereFor(hk string, fresh, shown, tried bool, reached, refused 
 		thereMu.Unlock()
 		close(run.done)
 	}()
-	return run, nil
+	return run, nil, nil
+}
+
+// errNotReached is why a system could not be asked where nothing more is
+// known.
+var errNotReached = errors.New("it could not be reached")
+
+// thereSaid is what the cards of defs, all on site with key, are told:
+// val, what the system said, or each one out of reach, where it could not
+// be asked (failed).
+func (m *Module) thereSaid(site, key string, defs []libraries.UserDef, val []any, failed error) []any {
+	if failed == nil {
+		return val
+	}
+	out := make([]any, 0, len(defs))
+	for _, d := range defs {
+		machine := remote.ShortName(d.Site)
+		if d.IsSSH() {
+			machine = deref(d.Destination)
+		}
+		kind, line := unreachedLine(machine, site, failed)
+		out = append(out, jsonv.NewObject("id", d.ID, "folderGone", false, "indexGone", false, "unreached", kind, "line", line))
+	}
+	return out
+}
+
+// unreachedLine is a card's kind ("sign-in" or "answer") and line for a
+// system that could not be asked, with why.
+func unreachedLine(machine, site string, why error) (kind, line string) {
+	said := strings.TrimSpace(why.Error())
+	if libraries.SignInRefused(said) {
+		return "sign-in", machine + " refused the sign-in over ssh (" + strings.TrimSuffix(said, ".") + "). The Studio does not sign in there again by itself: press Check once the sign-in works, or run " + strings.Join(remote.ShellFor(site), " ") + " in a terminal to see why."
+	}
+	return "answer", machine + " could not be reached (" + strings.TrimSuffix(said, ".") + "). Press Check once it is up."
 }
 
 // goneOn asks site, over a session of key's, for the folders of defs, and
-// says of each library that lost one which, in one line; failed where the
-// system could not be asked (the sign-in refused, no answer, the time
-// limit), as against one that answered something else.
-func (m *Module) goneOn(ctx context.Context, site, key string, defs []libraries.UserDef) (gone []any, failed bool) {
+// says of each library that lost one which, in one line; failed is why
+// the system could not be asked (the sign-in refused, no answer, the time
+// limit), nil for one that answered, whatever it said.
+func (m *Module) goneOn(ctx context.Context, site, key string, defs []libraries.UserDef) (gone []any, failed error) {
 	args := []string{"sh", "-c", thereSh, "_"}
 	for _, d := range defs {
 		f, i := libFolders(&d)
@@ -305,12 +353,19 @@ func (m *Module) goneOn(ctx context.Context, site, key string, defs []libraries.
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	res, err := m.Pool.Run(ctx, site, key, args, 30*time.Second)
-	if err != nil || res.Code != 0 {
-		return nil, true
+	if err != nil {
+		return nil, err
+	}
+	if res.Code != 0 {
+		why := lastLine(res.Stderr)
+		if why == "" {
+			why = fmt.Sprintf("the check ended with code %d", res.Code)
+		}
+		return nil, errors.New(why)
 	}
 	account, seen, ok := parseThere(res.Stdout, 2*len(defs))
 	if !ok {
-		return nil, false
+		return nil, nil
 	}
 	var where *cloudhome.Where
 	out := []any{}
@@ -338,7 +393,7 @@ func (m *Module) goneOn(ctx context.Context, site, key string, defs []libraries.
 			"folderUnread", f.unread(), "indexUnread", i.unread(),
 			"line", thereLine(&d, machine, account, folder, index, f, i, where)))
 	}
-	return out, false
+	return out, nil
 }
 
 // thereLine is a library card's line for its folder (f) and its index (i)

@@ -298,9 +298,17 @@ type Pool struct {
 	// refused counts, for a person's account on a system, its logins in
 	// a row that ended before their ready line; one that starts ends it.
 	refused map[string]refusals
-	closes  int
-	closed  bool
-	freed   chan struct{}
+	// unreached: what the last try to open a session on a system (by
+	// gateID) was told, where it could not sign in or reach it
+	// (unreached.go).
+	unreached map[string]unreached
+	// tries are the logins under way to systems not answered since they
+	// were last tried, and answered the systems that have (by site).
+	tries    map[string]chan struct{}
+	answered map[string]bool
+	closes   int
+	closed   bool
+	freed    chan struct{}
 	// warms are the warm-ups under way, which Shutdown waits for.
 	warms sync.WaitGroup
 }
@@ -340,7 +348,7 @@ func New(o Options) *Pool {
 	if err != nil || n == 0 {
 		n = 3
 	}
-	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, freed: make(chan struct{}),
+	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, freed: make(chan struct{}),
 		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
 	p.loadDirect()
 	go p.sweep()
@@ -385,7 +393,7 @@ func (p *Pool) Close() {
 	// Readings that wait for a session end, and open none. The rests and
 	// counts of refused logins go with what was learned of the systems.
 	p.closes++
-	p.rests, p.refused = map[string]rest{}, map[string]refusals{}
+	p.rests, p.refused, p.unreached, p.answered = map[string]rest{}, map[string]refusals{}, map[string]unreached{}, map[string]bool{}
 	for _, pool := range p.channels {
 		for _, c := range pool {
 			c.kill()
@@ -961,6 +969,11 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 			login = newLogin()
 		}
 	}
+	t, err := p.startTry(ctx, site, key)
+	if err != nil {
+		return Result{}, err
+	}
+	defer t.done()
 	cmd, err := p.spawnLogin(site, key, DirectCommand(argv), login)
 	if err != nil {
 		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
@@ -998,7 +1011,14 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 		if last == "" {
 			last = "the ssh connection failed"
 		}
-		return Result{}, apierr.New(502, "%s", siteSaid(site, last))
+		err := apierr.New(502, "%s", siteSaid(site, last))
+		p.noteUnreached(site, key, err)
+		return Result{}, err
+	}
+	if !IsSSH(site) && code != 0 && unreachedSaid(site, code, stderr) {
+		p.noteUnreached(site, key, apierr.New(502, "%s", siteSaid(site, lastLine(stderr))))
+	} else {
+		p.noteReached(site, key)
 	}
 	return Result{Code: code, Stderr: stderr, StderrCut: errb.total > len(errb.b)}, nil
 }
@@ -1073,6 +1093,10 @@ func deliver(pd *pending, r pendingResult) {
 type channel struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
+	// site and key it was opened for, which an answer says are reached,
+	// and the try it is there (tryLocked), ended as it starts or ends.
+	site, key string
+	try       *try
 	// wlock, held by whoever writes, keeps the queue's order and the order
 	// requests are written in the same: answers are matched to the queue
 	// first in, first out. Its wait can be given up on (lockWrite).
@@ -1231,7 +1255,7 @@ func (p *Pool) dropLocked(id string, ch *channel) {
 
 var answerRe = regexp.MustCompile(`^(\d+) o(\S*) e(\S*)$`)
 
-func (p *Pool) open(id, site, key string) (*channel, error) {
+func (p *Pool) open(id, site, key string, t *try) (*channel, error) {
 	boot := BootstrapCommand(site)
 	person := strings.HasSuffix(id, personChannel)
 	login := ""
@@ -1250,7 +1274,7 @@ func (p *Pool) open(id, site, key string) (*channel, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
-	ch := &channel{cmd: cmd, stdin: stdin, last: time.Now(), ready: make(chan struct{}), wlock: make(chan struct{}, 1), login: login, born: born, heard: born}
+	ch := &channel{cmd: cmd, stdin: stdin, site: site, key: key, try: t, last: time.Now(), ready: make(chan struct{}), wlock: make(chan struct{}, 1), login: login, born: born, heard: born}
 	if person {
 		ch.freed = p.signalFree
 		ch.rest = id
@@ -1499,6 +1523,8 @@ func (p *Pool) answer(ch *channel, line string) bool {
 		ch.mu.Lock()
 		ch.started = true
 		ch.mu.Unlock()
+		p.noteReached(ch.site, ch.key)
+		ch.try.done()
 		if ch.rest != "" {
 			// A login begun since the first refusal of the run ends it;
 			// an older one says nothing of whether a login is taken now.
@@ -1516,8 +1542,13 @@ func (p *Pool) answer(ch *channel, line string) bool {
 		return false // a login banner or motd before the loop starts
 	}
 	ch.mu.Lock()
+	first := !ch.started
 	ch.started = true
 	defer ch.markReady()
+	if first {
+		defer ch.try.done()
+		defer p.noteReached(ch.site, ch.key)
+	}
 	if len(ch.queue) == 0 {
 		ch.mu.Unlock()
 		return false
@@ -1572,6 +1603,8 @@ func (p *Pool) answer(ch *channel, line string) bool {
 var endHeld atomic.Pointer[func(*Pool)]
 
 func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
+	// Last, once what the end means is set (noteUnreached), without ch.mu.
+	defer ch.try.done()
 	ch.mu.Lock()
 	if ch.dead {
 		ch.mu.Unlock()
@@ -1644,6 +1677,10 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		}
 	}
 	loginErr := apierr.New(502, "%s", siteSaid(site, said))
+	if !started && !killed && !loud && !gone && unreachedSaid(site, code, stderr) {
+		// Set before the session's waiters look again (markReady).
+		p.noteUnreached(site, key, loginErr)
+	}
 	if strings.HasSuffix(id, personChannel) && !started && !killed && !loud && !gone {
 		// A login that ended on its own before its ready line (refused,
 		// or failing): from the second in a row, the account rests on
@@ -1703,7 +1740,7 @@ func (p *Pool) pick(ctx context.Context, id, site, key string, limit <-chan time
 		return p.pickForPerson(ctx, id, site, key, limit)
 	}
 	for {
-		c, wait, err := p.pickNow(id, site, key)
+		c, wait, err := p.pickNow(ctx, id, site, key)
 		if wait == nil {
 			return c, err
 		}
@@ -1753,7 +1790,7 @@ func (p *Pool) pickForPerson(ctx context.Context, id, site, key string, limit <-
 	look := time.NewTicker(50 * time.Millisecond)
 	defer look.Stop()
 	for {
-		c, wait, err := p.pickPerson(id, site, key, me)
+		c, wait, err := p.pickPerson(ctx, id, site, key, me)
 		if wait == nil {
 			return c, err
 		}
@@ -1865,7 +1902,7 @@ var errLimit = errors.New("the time limit was reached")
 // pickNow is pick's choice, or a session still opening to wait for: until
 // one session to a host has said it runs, no other is opened, so a login
 // that runs only gufi_query refuses one session, not one per request.
-func (p *Pool) pickNow(id, site, key string) (*channel, <-chan struct{}, error) {
+func (p *Pool) pickNow(ctx context.Context, id, site, key string) (*channel, <-chan struct{}, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var live []*channel
@@ -1900,8 +1937,22 @@ func (p *Pool) pickNow(id, site, key string) (*channel, <-chan struct{}, error) 
 		return nil, opening.ready, nil
 	}
 	if len(live) < p.poolMax {
-		ch, err := p.open(id, site, key)
+		if err := p.mayTryLocked(ctx, gateID(site, key)); err != nil {
+			if len(live) > 0 {
+				return take(live[0]), nil, nil
+			}
+			return nil, nil, err
+		}
+		t, wait := p.tryLocked(site)
+		if wait != nil {
+			if len(live) > 0 {
+				return take(live[0]), nil, nil
+			}
+			return nil, wait, nil
+		}
+		ch, err := p.open(id, site, key, t)
 		if err != nil {
+			t.doneLocked()
 			return nil, nil, err
 		}
 		p.channels[id] = append(live, ch)
@@ -1924,7 +1975,7 @@ func (p *Pool) pickNow(id, site, key string) (*channel, <-chan struct{}, error) 
 // answered. Past four fifths of it, the next login is opened beside it,
 // and readings go to the new one once it is ready, so none waits for a
 // login at the change.
-func (p *Pool) pickPerson(id, site, key string, me *turn) (*channel, <-chan struct{}, error) {
+func (p *Pool) pickPerson(ctx context.Context, id, site, key string, me *turn) (*channel, <-chan struct{}, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || p.closes != me.closes {
@@ -2021,9 +2072,27 @@ func (p *Pool) pickPerson(id, site, key string, me *turn) (*channel, <-chan stru
 		}
 		p.channels[id] = append(all, ch)
 	}
-	if opening == nil && young < p.poolMax && !ending {
-		ch, err := p.open(id, site, key)
+	gate := p.mayTryLocked(ctx, gateID(site, key))
+	if gate != nil && opening == nil && len(fresh)+len(stale) == 0 {
+		return nil, nil, gate
+	}
+	var t *try
+	mayOpen := gate == nil && opening == nil && young < p.poolMax && !ending
+	if mayOpen {
+		var wait <-chan struct{}
+		if t, wait = p.tryLocked(site); wait != nil {
+			// Another login there is the try: a session of theirs takes
+			// the reading meanwhile, or it waits for the try.
+			if len(fresh)+len(stale) == 0 {
+				return nil, wait, nil
+			}
+			mayOpen = false
+		}
+	}
+	if mayOpen {
+		ch, err := p.open(id, site, key, t)
 		if err != nil {
+			t.doneLocked()
 			if len(fresh)+len(stale) == 0 {
 				return nil, nil, err
 			}
@@ -2539,6 +2608,13 @@ func (p *Pool) Warm(site string) (wait func() string) {
 		p.mu.Unlock()
 		return func() string { <-e.done; return e.v }
 	}
+	// A warm-up is the Studio's own: a system that refused the sign-in is
+	// left alone until a person does something there, and one that did not
+	// answer for a rest (unreached.go).
+	if p.mayTryLocked(Auto(context.Background()), gateID(site, "")) != nil {
+		p.mu.Unlock()
+		return func() string { return "unreached" }
+	}
 	e := &warmEntry{at: time.Now(), done: make(chan struct{})}
 	p.warming[site] = e
 	// Added under mu, as Shutdown sets closed: none is added once it waits.
@@ -2557,11 +2633,26 @@ func (p *Pool) Warm(site string) (wait func() string) {
 			e.v = "off"
 			return
 		}
+		// A try there under way is waited for: one that failed leaves the
+		// system alone.
+		t, err := p.startTry(Auto(context.Background()), site, "")
+		if err != nil {
+			e.v = "unreached"
+			return
+		}
+		defer t.done()
 		up, _ := p.sshBase(site, "-N", "-f")
-		if p.o.SSHLocal(up, 30*time.Second).Code == 0 {
+		if r := p.o.SSHLocal(up, 30*time.Second); r.Code == 0 {
 			e.v = "opened"
+			p.noteReached(site, "")
 		} else {
 			e.v = "failed"
+			// Only where ssh says the sign-in was refused or the host not
+			// reached: a shared connection also fails on its own (its
+			// socket's folder), where a session would still go through.
+			if r.Code == 255 && UnreachedText(r.Stderr) {
+				p.noteUnreached(site, "", apierr.New(502, "%s", siteSaid(site, lastLine(QuietStderr(r.Stderr)))))
+			}
 		}
 	}()
 	return func() string { <-e.done; return e.v }

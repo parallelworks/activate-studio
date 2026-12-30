@@ -175,6 +175,8 @@ When you leave the Search page and open it again, the line starts with the time 
 
 For a library on another computer, the line says what that computer refused. If it refused the sign-in over ssh, press **Check** on the library's card, or connect to it with ssh in a terminal, to see why. A folder its account there may not open is left out, and the rest is searched.
 
+If its index was deleted or moved there, the line says so, and none of it is searched.
+
 The card itself says what the last search was told, until a search or a **Check** goes through.
 
 On Windows, if a library's search by meaning cannot be started, the library is searched by names and words, and the line says that meaning was left out and why.
@@ -880,6 +882,16 @@ A cloud cluster's home is on its own disks, and can be lost when its nodes are r
 - Where the cluster has a `/shared`, **Move to /shared** copies the index, and the folder when it is under home, to your folder there. Search goes on meanwhile. The old folder stays until you delete it.
 - A library whose folder or index is gone says so on its card, with **Rebuild** and **Remove**.
 - One that is there but that your account cannot read, for its permissions or a mount that does not open, says **Cannot be read**, with the folder that keeps your account out. Fix that on the computer, then press **Check**.
+
+### A computer that refuses the sign-in
+
+Every card of a library on another computer has **Check**. It asks that computer again whether the library's folder and index are there, and changes nothing.
+
+When the computer refuses the sign-in, its cards say **Sign-in refused**; when it does not answer, **Not reachable**. In the Library tree, its folders say **Not listed:** and why.
+
+After a refused sign-in the Studio does not sign in there by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, search, or open a file there. A computer that does not answer is tried again at most once a minute.
+
+Fix the sign-in or start the computer, then press **Check**. A **Check** that goes through clears **Last search failed** on the other cards for that computer.
 
 ### Export and import
 

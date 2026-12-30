@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { shownInterval } from '../live'
+import { AUTO_REQUEST, OWN_REQUEST } from '../ownRequest'
 import { Callout, Loader, RefreshButton, StatTile, StatTileGroup, Table } from '@parallelworks/ui'
 import { api, type FormatReadiness } from '../api'
 import { useLabelVocabulary } from '../labelVocabulary'
@@ -84,6 +85,11 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
   // The library the page shows, which the maps follow and which decides
   // whether the main library's index runs belong here.
   const [pageLib, setPageLib] = useState(currentLibrary)
+  // Whether the next load is for Refresh pressed: only such a load may
+  // sign in again to a computer that refused it. Opening the page, the
+  // library set (which the Studio also does as it starts), or a change
+  // elsewhere reads by itself (AUTO_REQUEST).
+  const byPerson = useRef(false)
   useEffect(() => {
     const bump = () => setEpoch(e => e + 1)
     const off = onLibraryChange(() => { setPageLib(currentLibrary()); bump() })
@@ -124,8 +130,10 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
       for (const done of waiters.current.splice(0)) done()
     })
     api.extractors().then(r => { if (live) setMissing(r.missing ?? []) }).catch(() => {})
+    const asked = byPerson.current
+    byPerson.current = false
     const q = (body: unknown, set: (r: QueryResult) => void) =>
-      fetch('/api/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(body as object), ...(currentLibrary() !== 'kb' ? { library: currentLibrary() } : {}) }) })
+      fetch('/api/query', { method: 'POST', headers: { ...(asked ? OWN_REQUEST : AUTO_REQUEST), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(body as object), ...(currentLibrary() !== 'kb' ? { library: currentLibrary() } : {}) }) })
         // An error payload parses as JSON too; only a shape with rows is a result.
         .then(async r => {
           const body = await r.json()
@@ -178,7 +186,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
     }, 5000)
   }, [running, active])
   // Resolves once the counts are back, so the button spins until then.
-  const refresh = () => new Promise<void>(resolve => { waiters.current.push(resolve); setEpoch(e => e + 1) })
+  const refresh = () => new Promise<void>(resolve => { waiters.current.push(resolve); byPerson.current = true; setEpoch(e => e + 1) })
   const ix = indexSummary(idx, stats?.files)
 
   const byExt = [...(stats?.byExt ?? [])].filter(e => e.ext !== "(none)").sort((a, b) => b.bytes - a.bytes).slice(0, 12)

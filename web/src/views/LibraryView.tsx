@@ -359,7 +359,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   useEffect(() => {
     if (!canCopyOut) return
     let live = true
-    transferApi.locations().then(locs => {
+    transferApi.locations(true).then(locs => {
       if (live) setXferInto(new Set(locs.filter(l => l.kind === 'library' && !destinationWhy(l)).map(l => l.id)))
     }, () => {})
     return () => { live = false }

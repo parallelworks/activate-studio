@@ -1,4 +1,4 @@
-import { OWN_REQUEST } from './ownRequest'
+import { AUTO_REQUEST, OWN_REQUEST } from './ownRequest'
 import { readAnswer, sharesReads } from './sharedRead'
 import { TextConflict } from './textFiles'
 import type { GufiCommand } from './components/GufiCommands'
@@ -505,7 +505,13 @@ export interface MovePlan { index: string | null; folder: string | null; why: st
 /** A library of the viewer's whose folder or index is gone from its system, or is there and
  *  cannot be read now (Unread: its permissions, or a mount that does not
  *  open), with its card's line (GET /api/user-libraries/there). */
-export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; folderUnread?: boolean; indexUnread?: boolean; line: string }
+export interface LibraryGone {
+  id: string; folderGone: boolean; indexGone: boolean; folderUnread?: boolean; indexUnread?: boolean
+  /** Its computer could not be asked: it refused the sign-in, or did not
+   *  answer. The cards do not ask it again by themselves; Check does. */
+  unreached?: 'sign-in' | 'answer'
+  line: string
+}
 export interface SpaceStatus {
   available: boolean; why: string; cluster: string; suggested: string; spaces: string[]
   /** What reaches the cluster as the person: their ACTIVATE sign-in, a key they pasted, or nothing yet. */
@@ -1548,9 +1554,19 @@ export const api = {
   /** The viewer knows the folder a library moved from can be deleted. */
   forgetOldFolder: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/old-folder`, {}),
   refreshUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/refresh`, {}),
+  /** Check on the card of a library on another computer: its computer is
+   *  asked again, as something the person did, and nothing changes. A 502
+   *  says why it could not be asked, in the card's words. */
+  checkUserLibrary: (id: string) => postJson<{ id: string; gone?: LibraryGone[] }>(`/api/user-libraries/${encodeURIComponent(id)}/check`, {}),
   /** Opens the ssh connections to the hosts of the viewer's libraries, so a
    *  search or query that follows does not wait for the login. */
-  warmUserLibraries: () => postJson<{ hosts: number }>('/api/user-libraries/warm', {}),
+  /** By itself, as the Library opens: it tries no computer that refused
+   *  the sign-in (AUTO_REQUEST). */
+  warmUserLibraries: async (): Promise<{ hosts: number }> => {
+    const res = await fetch('/api/user-libraries/warm', { method: 'POST', headers: { ...AUTO_REQUEST, 'Content-Type': 'application/json' }, body: '{}' })
+    if (!res.ok) throw new Error(`warm ${res.status}`)
+    return await res.json() as { hosts: number }
+  },
   /** Takes a library off the list; with deleteIndex, deletes the index the
    *  Studio built there first, and says what became of its folder. */
   removeUserLibrary: async (id: string, deleteIndex = false): Promise<{ index?: 'deleted' | 'kept' | 'gone' }> => {
@@ -1566,8 +1582,8 @@ export const api = {
    *  system that could not be asked is not asked again for that, only for
    *  try (libraries whose Check passed or whose search went through) or
    *  shown (Settings just opened) once a while has passed. */
-  libraryGone: (fresh = false, also: { shown?: boolean; try?: readonly string[] } = {}) => {
-    const q = [fresh && 'fresh=1', also.shown && 'shown=1', also.try?.length && `try=${also.try.map(encodeURIComponent).join(',')}`].filter(Boolean)
+  libraryGone: (fresh = false, also: { try?: readonly string[] } = {}) => {
+    const q = [fresh && 'fresh=1', also.try?.length && `try=${also.try.map(encodeURIComponent).join(',')}`].filter(Boolean)
     return getJson<{ gone: LibraryGone[] }>(`/api/user-libraries/there${q.length ? `?${q.join('&')}` : ''}`)
   },
   agentSites: () => getJson<{ sites: { name: string; kind: 'local' | 'cluster'; type?: string }[] }>('/api/agent-sites'),

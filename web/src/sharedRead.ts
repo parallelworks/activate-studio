@@ -1,4 +1,4 @@
-import { OWN_REQUEST } from './ownRequest'
+import { AUTO_REQUEST } from './ownRequest'
 
 /** Reads of the same address under way at once share one request and its
  *  answer. Many parts of the page ask for the counts, the labels and the
@@ -35,7 +35,8 @@ export const sharesReads = (path: string): boolean => SHARED_ROUTES.has(path.spl
 export interface Answer { status: number; ok: boolean; text: string }
 export function readAnswer(path: string): Promise<Answer> {
   return sharedRead(path, async () => {
-    const res = await fetch(path, { headers: OWN_REQUEST })
+    // The counts and the labels, read as parts mount: never a person's act.
+    const res = await fetch(path, { headers: AUTO_REQUEST })
     return { status: res.status, ok: res.ok, text: await res.text() }
   })
 }

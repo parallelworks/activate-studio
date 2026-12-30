@@ -1,6 +1,7 @@
 package userlibs
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
@@ -235,54 +237,67 @@ func withRegistry(t *testing.T, h *harness) *libraries.Registry {
 }
 
 // A system that refuses the sign-in is tried once, however often the
-// window is looked at again: again only for a Check on one of its cards,
-// a search of one of its libraries that went through, or the page shown
-// once thereRetry has passed.
+// window is looked at again or Settings opened: again only for a Check on
+// one of its cards or a search of one of its libraries that went through.
+// Meanwhile each of its cards says the sign-in was refused.
 func TestASystemThatRefusesIsTriedOnceForTwentyLooks(t *testing.T) {
 	forgetThere(t)
 	h, tries, _, _ := thereHarness(t, "me@shut-box", "u-a", "u-b")
 	reg := withRegistry(t, h)
 	h.failing["me@shut-box"] = "me@shut-box: Permission denied (publickey)."
-	look := func(q string) {
+	look := func(q string, want string) {
 		t.Helper()
 		r := h.do(http.MethodGet, "/api/user-libraries/there?fresh=1"+q, nil)
-		if g := r.Body["gone"].([]any); r.Status != 200 || len(g) != 0 {
+		g, _ := r.Body["gone"].([]any)
+		if r.Status != 200 {
 			t.Fatalf("%s: %d %v", q, r.Status, r.Body)
+		}
+		if want == "" {
+			if len(g) != 0 {
+				t.Fatalf("%s: %v", q, g)
+			}
+			return
+		}
+		if len(g) != 2 {
+			t.Fatalf("%s: %v", q, g)
+		}
+		for _, e := range g {
+			o := e.(map[string]any)
+			line, _ := o["line"].(string)
+			if o["unreached"] != want || o["indexGone"] != false || !strings.Contains(line, "me@shut-box refused the sign-in over ssh") || !strings.Contains(line, "press Check") {
+				t.Fatalf("%s: %v", q, o)
+			}
 		}
 	}
 	for range 20 {
-		look("")
+		look("", "sign-in")
 	}
 	if n := tries(); n != 1 {
 		t.Fatalf("twenty looks tried %d times", n)
 	}
-	ageThere(thereRetry - time.Minute)
-	look("&shown=1")
+	look("&shown=1", "sign-in")
+	look("&try=u-other", "sign-in")
 	if n := tries(); n != 1 {
-		t.Fatalf("shown before thereRetry tried again: %d", n)
+		t.Fatalf("Settings opened, or a Check elsewhere, tried again: %d", n)
 	}
-	ageThere(2 * time.Minute)
-	look("")
-	if n := tries(); n != 1 {
-		t.Fatalf("a look after thereRetry, not shown, tried again: %d", n)
-	}
-	look("&shown=1")
+	look("&try=u-b", "sign-in")
 	if n := tries(); n != 2 {
-		t.Fatalf("shown after thereRetry: %d tries", n)
-	}
-	look("&shown=1")
-	look("&try=u-other")
-	if n := tries(); n != 2 {
-		t.Fatalf("tried again at once: %d", n)
-	}
-	look("&try=u-b")
-	if n := tries(); n != 3 {
 		t.Fatalf("a Check on one of its cards: %d tries", n)
 	}
-	// A search that went through (as a Check that passed notes it).
+	look("", "sign-in")
+	look("&try=u-b", "sign-in")
+	if n := tries(); n != 3 {
+		t.Fatalf("a second Check: %d tries", n)
+	}
+	// It lets the account in again, and a search goes through: the pool
+	// hears it answer, and the search is noted.
+	delete(h.failing, "me@shut-box")
+	site, _ := remote.SSHSite("me@shut-box", 0, nil)
+	if _, err := h.m.Pool.Run(remote.Act(context.Background(), time.Now()), site, "", []string{"true"}, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
 	reg.SearchWorks(libraries.RemoteRootOf(single, "u-a"))
-	look("")
-	look("")
+	look("", "")
 	if n := tries(); n != 4 {
 		t.Fatalf("after a search that went through: %d tries", n)
 	}

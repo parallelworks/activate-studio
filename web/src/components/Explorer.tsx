@@ -365,6 +365,12 @@ function DirNode(props: NodeProps) {
           ? <p className="tree-empty" role="alert">This library could not be listed: {failed}</p>
           : <p className="tree-empty">{props.emptyHint ?? 'This library is empty.'}</p>
       )}
+      {/* A folder below the top, a library of All libraries among them,
+          that could not be listed says why where its rows would be: an
+          empty folder there would look like one with nothing in it. */}
+      {depth > 0 && open && failed && (
+        <p className="tree-empty tree-failed" role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14 }}>Not listed: {failed}</p>
+      )}
       {missing && (
         <p className="tree-empty tree-missing" role="status" ref={el => el?.scrollIntoView({ block: 'nearest' })} style={{ paddingLeft: 8 + (depth + 1) * 14 }}>
           The folder the link leads to is not listed here. It may not be in the library's index yet.

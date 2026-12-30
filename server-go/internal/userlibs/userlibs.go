@@ -732,6 +732,7 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 	mux.HandleFunc("GET "+base+"/space/folder", h(false, m.spaceDefault))
 	mux.HandleFunc("GET "+base+"/cloud-home", h(false, m.cloudHome))
 	mux.HandleFunc("GET "+base+"/there", h(false, m.there))
+	mux.HandleFunc("POST "+base+"/{id}/check", h(true, m.check))
 	mux.HandleFunc("GET "+base+"/{id}/move", h(false, m.movePlace))
 	mux.HandleFunc("POST "+base+"/{id}/move", h(true, m.moveLibrary))
 	mux.HandleFunc("POST "+base+"/{id}/old-folder", h(true, m.forgetOldFolder))
@@ -1309,6 +1310,11 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 	}
 	if failed == nil {
 		m.searchWorks(owner, d.ID)
+		// The computer answers: so do the others there, where it was why
+		// their last search failed.
+		if site, key, err := m.sessionOf(w, owner, d); err == nil {
+			m.computerWorks(owner, m.onSameComputer(w, owner, d, site, key))
+		}
 	}
 	// Its walk ran long again: the rest is counted in the background.
 	m.countLater(owner, next, key, true)
