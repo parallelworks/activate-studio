@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"html"
 	"image"
 	"image/jpeg"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // page is the head of web/index.html as the build writes it.
@@ -219,6 +221,68 @@ func TestAppleTouchIconFollowsTheBrand(t *testing.T) {
 	}
 	if r, _, _, _ := img.At(90, 90).RGBA(); r > 0x1000 {
 		t.Errorf("image: %v", r)
+	}
+}
+
+// Safari asks for a Home Screen icon without the person's cookies, so
+// behind a proxy that signs people in it gets the sign-in page and no icon.
+// It, and every browser on an iPhone or iPad, is given the same image in
+// the page as well, larger by its sizes, so it is the one taken; other
+// browsers' page is as it was.
+func TestSafariIsGivenTheHomeScreenIconInThePage(t *testing.T) {
+	const (
+		ipad    = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15"
+		iphone  = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/140.0 Mobile/15E148 Safari/604.1"
+		chrome  = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+		android = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+		firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0"
+	)
+	inPage := regexp.MustCompile(`<link rel="apple-touch-icon" href="/apple-touch-icon\.png\?v=[0-9a-z]+" />\n    <link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,([A-Za-z0-9+/=]+)" />`)
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.png")
+	os.WriteFile(big, pngOf(t, 512, 512), 0o644)
+	gone := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow.png" {
+			<-gone
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(pngOf(t, 256, 256))
+	}))
+	defer slow.Close()
+	defer close(gone)
+	get := func(e *env, ua string) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("User-Agent", ua)
+		return string(e.a.PageFilter(r, []byte(page)))
+	}
+	for _, icon := range []string{"", big, slow.URL + "/i.png", filepath.Join(dir, "missing.png")} {
+		e := newEnv(t, map[string]string{"STUDIO_WEB_DIST": pageDist(t), "APP_ICON": icon})
+		served := e.do("GET", "/apple-touch-icon.png", nil).raw
+		for _, ua := range []string{ipad, iphone} {
+			m := inPage.FindStringSubmatch(get(e, ua))
+			if m == nil {
+				t.Errorf("%q: no icon in the page for %s", icon, ua)
+				continue
+			}
+			if b, err := base64.StdEncoding.DecodeString(m[1]); err != nil || !bytes.Equal(b, served) {
+				t.Errorf("%q: the page's icon is not the one its address serves (%v)", icon, err)
+			}
+		}
+		for _, ua := range []string{chrome, android, firefox, ""} {
+			if out := get(e, ua); strings.Contains(out, "data:") || strings.Count(out, "apple-touch-icon\"") != 1 {
+				t.Errorf("%q: the page changed for %q", icon, ua)
+			}
+		}
+	}
+	// An image still loading holds no page back: its address alone is given.
+	e := newEnv(t, map[string]string{"STUDIO_WEB_DIST": pageDist(t), "APP_ICON": slow.URL + "/slow.png"})
+	began := time.Now()
+	if out := get(e, ipad); strings.Contains(out, "data:") || !strings.Contains(out, `rel="apple-touch-icon"`) {
+		t.Errorf("loading: %s", out)
+	}
+	if d := time.Since(began); d > 2*time.Second {
+		t.Errorf("the page waited %v for its icon", d)
 	}
 }
 

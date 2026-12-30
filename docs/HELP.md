@@ -1042,6 +1042,7 @@ A blue pulsing lamp is work under way, green is done or ready, red a failure, am
 - In the desktop app, Ctrl+= and Ctrl+- (⌘ on a Mac) zoom, and Ctrl+0 goes back.
 - **Install app**, in the sidebar, installs the Studio as an app in its own window. It has no address bar, so its sidebar has **Reload**.
 - On a window 760 pixels wide or narrower, as on a phone, the sidebar is a bar along the bottom, with the rest under **More**, which scrolls where the window is short.
+- On an iPad or iPhone, Safari's **Share**, **Add to Home Screen** puts the Studio there with its icon, and it opens without the address bar. The icon is kept as it was when you added it: to change it, remove it and add it again.
 
 ### Offline and behind a proxy
 
