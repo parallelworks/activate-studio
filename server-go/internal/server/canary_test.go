@@ -33,7 +33,7 @@ const canaryMark = "zqcanary"
 // open page (internal/live).
 var canaryLivePaths = []string{"/healthz", "/api/ai/health", "/api/chat/pwcode/here", "/api/chat/pwcode/names", "/api/delegated", "/api/fleet",
 	"/api/index/status", "/api/kb/stat", "/api/kb/stats", "/api/kb/tree", "/api/libraries", "/api/me/platform-sign-in", "/api/notices", "/api/runs",
-	"/api/sessions", "/api/settings/mcp-servers", "/api/transfers", "/api/transfers/summary", "/api/user-libraries", "/api/version", "/api/whoami",
+	"/api/sessions", "/api/settings/mcp-servers", "/api/transfers", "/api/transfers/summary", "/api/user-libraries", "/api/user-libraries/known", "/api/version", "/api/whoami",
 	"/api/workflows/runs", "/api/workflows/collection"}
 
 // TestCanaryWithFolderPermissions: marked names and text in the shared

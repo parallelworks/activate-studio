@@ -552,6 +552,26 @@ describe('Settings, Transfers: rclone', () => {
     expect(screen.getByText(/never changes them/)).toBeInTheDocument()
   })
 
+  it('names the places that cannot be used now, with why, beside what is ready', async () => {
+    const why = 'ada@storage-lab1: Permission denied (publickey).'
+    const lab = { detail: 'ada@storage-lab1, /home/ada' }
+    const place = (id: string, kind: string, label: string, over: object = {}) => ({ id, kind, label, detail: '', writable: true, indexed: false, browsable: true, available: true, ...over }) as NonNullable<MockOptions['locations']>[number]
+    serve({ locations: [
+      place('library:kb', 'library', 'Projects'), place('library:u-lab', 'library', 'Lab index', lab), place('library:old', 'library', 'Old index', { available: false, why: 'its files are not reachable' }),
+      place('saved:a', 'saved', 'Lab results', { ...lab, available: false, why }), place('host:lab', 'host', 'Lab home', { detail: 'ada@lab, ada@storage-lab1, /home/ada' }),
+      place('saved:b', 'saved', 'Archive', { detail: 'ada@archive, /data', available: false, why: 'ada@archive did not answer' }),
+    ] })
+    const base = fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn(async (u: string, i?: RequestInit) => (u === '/api/user-libraries/known'
+      ? new Response(JSON.stringify({ gone: [{ id: 'u-lab', folderGone: false, indexGone: false, unreached: 'sign-in', line: 'Press Check.' }], unasked: [] })) : base(u, i))))
+    render(<TransfersSettingsSection />)
+    const box = (await screen.findByText('Ready to use')).closest('.xfer-ready') as HTMLElement
+    await waitFor(() => expect(box).toHaveTextContent("Not usable now: Lab index, Lab results, Lab home. ada@storage-lab1 refused the sign-in. Check on its library's card in Settings, Indexing asks it again."))
+    expect(box).toHaveTextContent('Not usable now: Archive. ada@archive did not answer')
+    expect(box).toHaveTextContent('1 place ready')
+    expect(box).not.toHaveTextContent('Old index')
+  })
+
   it('says plainly when rclone is missing or has no remotes', async () => {
     withRclone({ enabled: true, found: false, remotes: [], why: 'rclone is not installed on this computer (looked for rclone)' })
     const { unmount } = render(<TransfersSettingsSection />)

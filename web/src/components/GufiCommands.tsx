@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react'
 import { CopyCodeBlock, Disclosure, formatBytes, useStrings } from '@parallelworks/ui'
-import { shownResult, toolSummary, useChatConfig, type ToolCallPart, type ToolPresentation, type ToolRendererProps } from '@parallelworks/ui/ai'
+import { shownResult, toolSummary, useChatConfig, type ChatMessage, type ToolCallPart, type ToolPresentation, type ToolRendererProps } from '@parallelworks/ui/ai'
 import { useAppConfig } from '../config'
 import { labelOfId } from '../libraryLabel'
 import { buildOpenHash } from '../nav'
@@ -430,22 +430,26 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 /** How each GUFI tool's calls read, one and folded together. A call still
  *  running reads in the present ("Searching for ..."), one finished in the
  *  past. */
-const WORDS: Record<string, { label: (a: Record<string, unknown>, running: boolean) => string; rollup: (n: number) => string }> = {
+const WORDS: Record<string, { label: (a: Record<string, unknown>, running: boolean) => string; rollup: (n: number) => string; tried: (n: number) => string }> = {
   search_kb: {
     label: (a, running) => { const q = a.query || a.text || a.name; const verb = running ? 'Searching' : 'Searched'; return q ? `${verb} for ${String(q)}` : verb },
     rollup: n => `ran ${count(n, 'search', 'searches')}`,
+    tried: n => `tried ${count(n, 'search', 'searches')}`,
   },
   query_corpus: {
     label: (a, running) => { const verb = running ? 'Querying the index' : 'Queried the index'; return a.canned ? `${verb}: ${String(a.canned)}` : verb },
     rollup: n => `ran ${count(n, 'index query', 'index queries')}`,
+    tried: n => `tried ${count(n, 'index query', 'index queries')}`,
   },
   list_kb_dir: {
     label: (a, running) => `${running ? 'Listing' : 'Listed'} ${a.path ? String(a.path) : 'the top folder'}`,
     rollup: n => `listed ${count(n, 'folder', 'folders')}`,
+    tried: n => `tried to list ${count(n, 'folder', 'folders')}`,
   },
   read_kb_file: {
     label: (a, running) => (a.path ? `${running ? 'Reading' : 'Read'} ${String(a.path)}` : running ? 'Reading a file' : 'Read a file'),
     rollup: n => `read ${count(n, 'file', 'files')}`,
+    tried: n => `tried to read ${count(n, 'file', 'files')}`,
   },
   // Its own words, so a running call is not its raw arguments.
   show_in_viewer: {
@@ -456,6 +460,7 @@ const WORDS: Record<string, { label: (a: Record<string, unknown>, running: boole
       return `${running ? 'Opening' : 'Opened'} ${name || 'a file'}`
     },
     rollup: n => `opened ${count(n, 'file', 'files')}`,
+    tried: n => `looked for ${count(n, 'file', 'files')}`,
   },
 }
 
@@ -495,6 +500,15 @@ function argsOf(json: string): Record<string, unknown> {
   try { const v = JSON.parse(json) as unknown; return v && typeof v === 'object' ? v as Record<string, unknown> : {} } catch { return {} }
 }
 
+/** The n calls of one tool a folded row counts, from its first on. The row
+ *  gives only that call, its message and n. */
+function callsFrom(part: ToolCallPart, message: ChatMessage | undefined, n: number): ToolCallPart[] {
+  const parts = message?.parts ?? []
+  const at = parts.findIndex(p => p.kind === 'tool_call' && p.id === part.id)
+  if (at < 0) return [part]
+  return parts.slice(at).filter((p): p is ToolCallPart => p.kind === 'tool_call' && p.name === part.name).slice(0, n)
+}
+
 /**
  * A GUFI tool's call in the transcript. With a presentation the package keeps
  * the drawing above inside the call's row, so a finished call folds into the
@@ -502,7 +516,7 @@ function argsOf(json: string): Record<string, unknown> {
  * and a reply's calls made a long list. Only a finished call folds: a running
  * one and a failed one keep their own rows.
  */
-export function gufiToolPresentation(part: ToolCallPart): ToolPresentation | undefined {
+export function gufiToolPresentation(part: ToolCallPart, message?: ChatMessage): ToolPresentation | undefined {
   // piko's calls of the Studio's tools are named for their server, and
   // read as the Studio's own ("Searched for pdf", not "Called studio 1
   // time"); another server's tool of the same name keeps piko's row.
@@ -513,7 +527,6 @@ export function gufiToolPresentation(part: ToolCallPart): ToolPresentation | und
   if (!words) return undefined
   const running = part.status === 'running'
   let label = words.label(argsOf(part.args), running)
-  let rollup = words.rollup
   // A piko call's row has the Studio's summary where its answer has the
   // block.
   const block = name !== part.name && !running ? studioBlock(part.name, part.result ?? '')?.block : undefined
@@ -523,8 +536,13 @@ export function gufiToolPresentation(part: ToolCallPart): ToolPresentation | und
     summary = viewer.summary
     if (!viewer.shown) {
       label = label.replace(/^Opened /, 'Looked for ')
-      rollup = n => `looked for ${count(n, 'file', 'files')}`
     }
+  }
+  // A row of n calls says what was done of them; how many failed is said
+  // after it. Where none went through, it says only what was tried.
+  const rollup = (n: number) => {
+    const failed = callsFrom(part, message, n).filter(p => name === 'show_in_viewer' ? p.status !== 'running' && !viewerOutcome(p).shown : p.status === 'error').length
+    return failed >= n ? words.tried(n) : words.rollup(n - failed)
   }
   return {
     label,

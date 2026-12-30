@@ -998,6 +998,7 @@ textarea.field { line-height: 1.5; }
 .ov-row:last-child { border-bottom: none; }
 .ov-row:hover .ov-row-path { text-decoration: underline; }
 .ov-row-path { font-family: ui-monospace, monospace; font-size: var(--t-dense-sm); color: var(--pw-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-row-library { flex: 0 1 auto; max-width: 40%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-dense-sm); color: var(--pw-muted); }
 .ov-row-meta { font-size: var(--t-dense-sm); color: var(--pw-muted); white-space: nowrap; }
 .ov-tags { margin: 0; }
 /* The page's refresh at the end of its top line, the running job across
@@ -3316,10 +3317,10 @@ button.status-row:hover { background: var(--pw-hover-row); }
 .status-row-sub.wraps { white-space: normal; }
 /* A machine's name is read whole: what follows it goes to the next line
    where both do not fit, and a name wider than the row wraps. */
-.status-row:has(> .status-row-name > .machine-label) { flex-wrap: wrap; row-gap: 0; }
+.status-row:has(.machine-label) { flex-wrap: wrap; row-gap: 0; }
 .status-row:has(> .status-row-name > .machine-label) .status-row-dot { align-self: flex-start; margin-top: calc((max(18px, 1.35em) - 7px) / 2); }
-.status-row-name:has(> .machine-label) { max-width: calc(100% - 15px); }
-.status-row-name:has(> .machine-label) + .status-row-meta { margin-left: auto; }
+.status-row > :has(.machine-label) { max-width: calc(100% - 15px); }
+.status-row > :has(.machine-label) + .status-row-meta { margin-left: auto; }
 .status-row :is(.status-row-name, .status-row-sub):has(> .machine-label), .status-row .machine-label { white-space: normal; overflow-wrap: anywhere; }
 .status-row:has(.status-row-sub.wraps) .status-row-meta { align-self: flex-start; }
 .status-row:has(.status-row-sub) .status-row-dot { align-self: flex-start; margin-top: 6px; }

@@ -192,25 +192,11 @@ func (m *Module) there(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 	var wg sync.WaitGroup
 	for n, k := range order {
 		a := by[k]
-		// The searches noted of its libraries: one that went through (a
-		// folder left out or not), or a Check that passed, reached it; one
-		// that failed to reach it tried to sign in there.
-		var reached, refused time.Time
 		tried := false
 		for _, d := range a.defs {
 			tried = tried || try[d.ID]
-			if m.eng == nil || m.eng.Reg == nil {
-				continue
-			}
-			at, said, ok := m.eng.Reg.SearchHeard(libraries.RemoteRootOf(owner, d.ID))
-			switch {
-			case !ok:
-			case said == nil || said.Partial:
-				reached = later(reached, at)
-			case !said.Partial && libraries.Unreached(said.Reason):
-				refused = later(refused, at)
-			}
 		}
+		reached, refused := m.searchesHeard(owner, a.defs)
 		// Only an ask for a library whose Check was pressed or whose
 		// search went through is the person's act.
 		var act time.Time
@@ -239,6 +225,27 @@ func (m *Module) there(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 		gone = append(gone, v...)
 	}
 	return jsonv.NewObject("gone", gone), nil
+}
+
+// searchesHeard are the last searches noted of defs, one person's
+// libraries on one system: one that went through (a folder left out or
+// not), or a Check that passed, reached it; one that failed to reach it
+// tried to sign in there. Zero where none was.
+func (m *Module) searchesHeard(owner string, defs []libraries.UserDef) (reached, refused time.Time) {
+	if m.eng == nil || m.eng.Reg == nil {
+		return
+	}
+	for _, d := range defs {
+		at, said, ok := m.eng.Reg.SearchHeard(libraries.RemoteRootOf(owner, d.ID))
+		switch {
+		case !ok:
+		case said == nil || said.Partial:
+			reached = later(reached, at)
+		case libraries.Unreached(said.Reason):
+			refused = later(refused, at)
+		}
+	}
+	return
 }
 
 func later(a, b time.Time) time.Time {

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { api } from '../api'
+import type { LibrariesKnown } from '../libraryState'
 import { NumberEntry, unreadableLine, useUnreadableNumbers } from '../numberEntry'
 import {
   Button, Callout, Checkbox, ConfirmModal, Input, Loader, Select, StatusLabel, Switch, toast, type SelectItem,
@@ -219,7 +221,11 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
 
   // `auto`: the page's own read (the section shown, the window back), which
   // tries no library computer that refused the sign-in (AUTO_REQUEST).
+  const [known, setKnown] = useState<LibrariesKnown | null>(null)
+  // What the Studio knows of the libraries' computers is read after the
+  // list, which may have just been refused by one.
   const reloadLocations = (auto = false) => transferApi.locations(auto).then(setLocations, () => {})
+    .then(() => api.librariesKnown()).then(setKnown, () => {})
   /** Takes a newer read of the section. With no unsaved edits it replaces
    *  the page's copy; with some, only the lists that save at once. */
   const take = (fresh: TransferSettings) => {
@@ -405,7 +411,7 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
     { value: 'conduit', label: 'CONDUIT', disabled: !s.movers.conduit.enabled },
   ]
   const serverItems: SelectItem<string>[] = s.mcpServers.map(m => ({ value: m.id, label: m.label, description: m.connected ? 'Connected' : 'Not connected' }))
-  const ready = placesReady(locations, s)
+  const ready = placesReady(locations, s, known)
 
   return (
     <div className="xfer-settings">

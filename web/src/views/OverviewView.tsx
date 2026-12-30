@@ -279,8 +279,9 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
         <section className="card ov-list">
           <h3>Largest files</h3>
           {largest ? fileRows(largest).map(f => (
-            <div className="ov-row" key={f.key} onClick={() => onOpen(f.open)} title={f.library ?? undefined}>
+            <div className="ov-row" key={f.key} onClick={() => onOpen(f.open)} title={f.library ? `${f.library}: ${f.path}` : undefined}>
               <span className="ov-row-path">{f.path}</span>
+              {f.library && <span className="ov-row-library">{f.library}</span>}
               <span className="ov-row-meta">{fmtBytes(f.bytes)}</span>
             </div>
           )) : refused ? <p className="muted pad">Not available.</p> : <Loader size={24} />}
@@ -290,8 +291,9 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
           <h3>Changed in the last 7 days</h3>
           {recent?.rows.length === 0 && <p className="muted pad">No changes recorded.</p>}
           {recent ? fileRows(recent).map(f => (
-            <div className="ov-row" key={f.key} onClick={() => onOpen(f.open)} title={f.library ?? undefined}>
+            <div className="ov-row" key={f.key} onClick={() => onOpen(f.open)} title={f.library ? `${f.library}: ${f.path}` : undefined}>
               <span className="ov-row-path">{f.path}</span>
+              {f.library && <span className="ov-row-library">{f.library}</span>}
               <span className="ov-row-meta">{f.modified.slice(0, 10)}</span>
             </div>
           )) : refused ? <p className="muted pad">Not available.</p> : <Loader size={24} />}

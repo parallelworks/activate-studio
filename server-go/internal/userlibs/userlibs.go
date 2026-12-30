@@ -744,6 +744,7 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 	mux.HandleFunc("GET "+base+"/space/folder", h(false, m.spaceDefault))
 	mux.HandleFunc("GET "+base+"/cloud-home", h(false, m.cloudHome))
 	mux.HandleFunc("GET "+base+"/there", h(false, m.there))
+	mux.HandleFunc("GET "+base+"/known", h(false, m.known))
 	mux.HandleFunc("POST "+base+"/{id}/check", h(true, m.check))
 	mux.HandleFunc("GET "+base+"/{id}/move", h(false, m.movePlace))
 	mux.HandleFunc("POST "+base+"/{id}/move", h(true, m.moveLibrary))
