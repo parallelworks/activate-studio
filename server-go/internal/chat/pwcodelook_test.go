@@ -111,9 +111,19 @@ func TestAChatThatWentOnElsewhereTakesItsPlaceWhenTheListIsRead(t *testing.T) {
 	time.Sleep(60 * time.Millisecond)
 	ended := time.Now().Add(-20 * time.Millisecond).UTC().Truncate(time.Millisecond)
 	l.set(ended.Add(3*time.Millisecond), ended)
+	// The read is held until names has answered: names starts the look
+	// and then answers, so an unheld read could end first.
+	hold := make(chan struct{})
+	l.mu.Lock()
+	l.hold = hold
+	l.mu.Unlock()
 	if n := l.names(t); n != 0 {
 		t.Errorf("turned %v before any read moved a chat", n)
 	}
+	l.mu.Lock()
+	l.hold = nil
+	l.mu.Unlock()
+	close(hold)
 	if !eventually(func() bool { return l.lastTurnOf(t).Equal(ended) }) {
 		t.Fatalf("last turn %s; want the end of the session's last turn %s (made %s)", l.lastTurnOf(t), ended, made)
 	}
