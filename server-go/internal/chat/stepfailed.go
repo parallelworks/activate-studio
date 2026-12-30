@@ -16,7 +16,10 @@ import (
 //     or read-only file system.
 //   - "Error: <why>" where piko did not run it: an edit whose old text is not
 //     in the file, a refusal, an unknown tool.
-//   - Bash: a last line "Exit code: N" for a command that ended with an error.
+//   - Bash: a line "Exit code: N" for a command that ended with an error, the
+//     last one, or followed only by the notice piko puts after a result it
+//     cut to its limit (50 KB: its head, "... N bytes omitted ...", its tail,
+//     then "... output truncated to 50KB ..." and where the whole is saved).
 //   - WebFetch: "Error fetching URL: ..." or "HTTP 404: ...".
 //   - GrepSearch: "ripgrep error (exit N): ...".
 //
@@ -54,6 +57,6 @@ func stepFailed(name, result string) bool {
 
 var (
 	errorExecuting = regexp.MustCompile(`^Error executing \S+: `)
-	bashExitCode   = regexp.MustCompile(`(?:^|\n)Exit code: -?\d+$`)
+	bashExitCode   = regexp.MustCompile(`(?:^|\n)Exit code: -?\d+(?:\n\n\.\.\. output truncated to \d+KB \.\.\.\n\n(?:Full output saved to: [^\n]*\nUse ReadFile with offset/limit to inspect it\.|Use a narrower tool call to inspect the omitted content\.))?$`)
 	httpStatus     = regexp.MustCompile(`^HTTP (\d+)`)
 )

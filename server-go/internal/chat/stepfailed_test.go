@@ -123,3 +123,58 @@ func TestAKeptTurnsStepIsFailedByItsWords(t *testing.T) {
 		t.Errorf("kept: %s", status)
 	}
 }
+
+// cutByPiko is a command's result as piko gives one over its 50 KB limit
+// (pw v8.6.0 and piko's source, for 100 KB of output): its head, what was
+// left out, its tail with the exit code, and piko's notice after it.
+func cutByPiko(first, last, notice string) string {
+	lines := strings.Repeat("x\n", 12000)
+	return first + "\n" + lines + "\n\n... 48931 bytes omitted ...\n\n" + lines + last + "\n\n... output truncated to 50KB ...\n\n" + notice
+}
+
+const savedTo = "Full output saved to: /home/alex/.local/state/pw/code-tool-output/tool-2948216665.txt\nUse ReadFile with offset/limit to inspect it."
+
+// A command with more output than piko gives whole is failed by its exit
+// code, which piko keeps before its notice, while it streams, in the
+// chat's record though the record keeps only its first 4,000 characters,
+// and read back from piko's history.
+func TestACommandPikoCutIsFailedByItsExitCode(t *testing.T) {
+	failed := cutByPiko("Error: build failed", "\n\nExit code: 2", savedTo)
+	for _, r := range []string{failed, cutByPiko("compiling", "\n\nExit code: 2", savedTo), cutByPiko("compiling", "\n\nExit code: 1", "Use a narrower tool call to inspect the omitted content.")} {
+		if !stepFailed("Bash", r) {
+			t.Errorf("%q is not failed", r[len(r)-200:])
+		}
+	}
+	if done := cutByPiko("Error: build log follows", "done\n", savedTo); stepFailed("Bash", done) {
+		t.Error("a command that went through is failed")
+	}
+
+	f := &fakePW{script: []map[string]any{
+		{"type": "tool_start", "name": "Bash", "args": `{"command":"make"}`, "callId": "c1"},
+		{"type": "tool_end", "name": "Bash", "result": failed, "callId": "c1"},
+		{"type": "done", "content": "It failed.", "turn": map[string]any{"model": "m1"}},
+	}}
+	m, base := pwModule(t, f, nil)
+	c := m.Conv.Create(nil, "")
+	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1",
+		"messages": []any{map[string]any{"role": "user", "content": "build it"}}})
+	if !strings.Contains(sse, `"phase":"result","id":"c1","name":"Bash","summary":"Error: build failed","error":true`) {
+		t.Errorf("streamed:\n%s", sse)
+	}
+	got := m.Conv.Get(c.ID)
+	p := got.Messages[len(got.Messages)-1].Parts[0]
+	if p.Status != "error" || p.Result == nil || strings.Contains(*p.Result, "Exit code") {
+		t.Errorf("recorded: %s, exit code kept: %v", p.Status, p.Result != nil && strings.Contains(*p.Result, "Exit code"))
+	}
+
+	history := historyOf(t,
+		userItem("msg_A", "build it"),
+		map[string]any{"kind": "tool_call", "toolName": "Bash", "toolArgs": `{"command":"make"}`, "callId": "call_1", "replyId": "msg_A"},
+		map[string]any{"kind": "tool_result", "text": failed, "callId": "call_1", "replyId": "msg_A"},
+		lostItemText("msg_A", "It failed."),
+		turnEnd("msg_A"),
+	)
+	if ts := pikoEndedTurns(history, ""); len(ts) != 1 || ts[0].tools[0].Status != "error" {
+		t.Errorf("kept: %+v", ts)
+	}
+}

@@ -12,7 +12,10 @@ import './stepFailed.css'
  *   or read-only file system.
  * - "Error: <why>" where piko did not run it: an edit whose old text is not
  *   in the file, a refusal, an unknown tool.
- * - Bash: a last line "Exit code: N" for a command that ended with an error.
+ * - Bash: a line "Exit code: N" for a command that ended with an error, the
+ *   last one, or followed only by the notice piko puts after a result it
+ *   cut to its limit (50 KB: its head, "... N bytes omitted ...", its tail,
+ *   then "... output truncated to 50KB ..." and where the whole is saved).
  * - WebFetch: "Error fetching URL: ..." or "HTTP 404: ...".
  * - GrepSearch: "ripgrep error (exit N): ...".
  *
@@ -26,7 +29,12 @@ import './stepFailed.css'
  * server-go chat, stepfailed.go, reads the same words.
  */
 const EXECUTING = /^Error executing \S+: /
-const EXIT_CODE = /(?:^|\n)Exit code: -?\d+$/
+const EXIT_CODE = /(?:^|\n)Exit code: -?\d+(?:\n\n\.\.\. output truncated to \d+KB \.\.\.\n\n(?:Full output saved to: [^\n]*\nUse ReadFile with offset\/limit to inspect it\.|Use a narrower tool call to inspect the omitted content\.))?$/
+
+/** The Studio keeps the first 4,000 characters of a step's result in a
+ *  chat (server-go chat, sliceRunes(result, 4000)), so a shell command's
+ *  exit code, its last line, may not be in what was kept. */
+const KEPT = 4000
 
 export function pikoStepFailed(name: string, result: string): boolean {
   switch (name) {
@@ -54,13 +62,15 @@ interface Step { kind?: string; name?: string; status?: string; result?: string 
  * The status piko's words give a finished step, where it differs from the
  * one it has: a step piko's words say failed is failed, and a Bash step
  * whose command printed a line beginning with Error, and went through, is
- * done. Words that stand for something else (a call the person declined, a
- * stop) keep the status they have. null where nothing changes.
+ * done, unless the result may have been cut, which can leave out its exit
+ * code: the status it has was given from the whole. Words that stand for
+ * something else (a call the person declined, a stop) keep the status they
+ * have. null where nothing changes.
  */
 export function stepOutcome(p: Step): 'ok' | 'error' | null {
   if (p.kind !== 'tool_call' || !p.name || typeof p.result !== 'string' || resultNotRun(p.result)) return null
   if (p.status === 'ok' && (PIKO_TOOLS.has(p.name) || EXECUTING.test(p.result)) && pikoStepFailed(p.name, p.result)) return 'error'
-  if (p.status === 'error' && p.name === 'Bash' && p.result.startsWith('Error') && !pikoStepFailed('Bash', p.result)) return 'ok'
+  if (p.status === 'error' && p.name === 'Bash' && p.result.startsWith('Error') && Array.from(p.result).length < KEPT && !pikoStepFailed('Bash', p.result)) return 'ok'
   return null
 }
 

@@ -64,9 +64,36 @@ const WENT_THROUGH: [string, string][] = [
   ['GlobSearch', 'No files matched the pattern.'],
 ]
 
+// A command's result as piko gives one over its 50 KB limit (pw v8.6.0 and
+// piko's source, for 100 KB of output): its head, what was left out, its
+// tail with the exit code, and piko's notice after it.
+const cutByPiko = (first: string, last: string, notice = 'Full output saved to: /home/alex/.local/state/pw/code-tool-output/tool-2948216665.txt\nUse ReadFile with offset/limit to inspect it.') => {
+  const lines = 'x\n'.repeat(12000)
+  return `${first}\n${lines}\n\n... 48931 bytes omitted ...\n\n${lines}${last}\n\n... output truncated to 50KB ...\n\n${notice}`
+}
+const BUILD_FAILED = cutByPiko('Error: build failed', '\n\nExit code: 2')
+/** What the Studio keeps of a step's result in a chat: its first 4,000 characters. */
+const kept = (result: string) => Array.from(result).slice(0, 4000).join('')
+
 describe("piko's words for a step", () => {
   it.each(FAILED)('%s %j failed', (name, result) => { expect(pikoStepFailed(name, result)).toBe(true) })
   it.each(WENT_THROUGH)('%s %j went through', (name, result) => { expect(pikoStepFailed(name, result)).toBe(false) })
+
+  it('reads the exit code piko keeps before its notice on a result it cut', () => {
+    expect(pikoStepFailed('Bash', BUILD_FAILED)).toBe(true)
+    expect(pikoStepFailed('Bash', cutByPiko('compiling', '\n\nExit code: 1', 'Use a narrower tool call to inspect the omitted content.'))).toBe(true)
+    expect(pikoStepFailed('Bash', cutByPiko('Error: build log follows', 'done\n'))).toBe(false)
+  })
+
+  it('never takes the red from a command whose result may have been cut', () => {
+    const step = (result: string, status = 'error') => ({ kind: 'tool_call', name: 'Bash', status, result })
+    expect(stepOutcome(step(BUILD_FAILED))).toBeNull()
+    expect(stepOutcome(step(kept(BUILD_FAILED)))).toBeNull()
+    const short = 'Error: build failed\n' + 'x\n'.repeat(5000) + '\nExit code: 2'
+    expect(stepOutcome(step(kept(short)))).toBeNull()
+    expect(stepOutcome(step(BUILD_FAILED, 'ok'))).toBe('error')
+    expect(stepOutcome(step('Error: printed by a command that succeeded\n'))).toBe('ok')
+  })
 
   it('leaves a call that did not run as it is drawn: declined, or stopped', () => {
     for (const result of ['Error: user denied WriteFile: not now', 'Error: user denied Bash: not now\nuse the other folder',
@@ -108,6 +135,15 @@ function rows() {
   }))
 }
 
+/** How the one command is drawn: on a row of its own, or folded into a
+ *  run's line, which counts the commands that failed. */
+function command() {
+  const row = rows().find(r => r.tool === 'Bash')
+  if (row) return row.dot === 'Failed' ? 'failed' : 'done'
+  const run = screen.queryByTestId('tool-rollup')?.textContent ?? ''
+  return /Ran 1 shell command/.test(run) ? (/1 failed/.test(run) ? 'failed' : 'done') : null
+}
+
 /** The failed write is red with piko's words, without "Wrote" or its
  *  content drawn as written; the command that printed Error is done, on a
  *  row of its own or folded with the steps that went through. */
@@ -144,6 +180,24 @@ describe('the Studio chat, opened again', () => {
         { kind: 'tool_call', id: 'call_2', name: 'Bash', args: ECHO_ARGS, status: 'error', result: ECHOED },
       ] },
     ],
+  })
+
+  it('keeps a failed command red whose result the Studio kept only the start of', async () => {
+    render(
+      <ChatProvider adapter={adapterWith(markNotes({
+        id: 'c1', title: 'notes', activeBranchId: 'pwc-1', createdAt: at, isOwner: true, canCollaborate: true,
+        messages: [
+          { id: 'u1', role: 'user', content: 'build it', parentId: null, timestamp: at },
+          { id: 'pwc-1', role: 'assistant', content: 'It failed.', parentId: 'u1', timestamp: at, model: 'piko · m', parts: [
+            { kind: 'tool_call', id: 'call_1', name: 'Bash', args: '{"command":"make"}', status: 'error', result: kept(BUILD_FAILED) },
+          ] },
+        ],
+      }))} currentUser={{ id: 'u', username: 'alex', name: 'Alex' } as never}
+        navigation={{ toConversation: () => {}, toNewChat: () => {} }} activeConversationId="c1">
+        <ChatThread conversationId="c1" />
+      </ChatProvider>,
+    )
+    await waitFor(() => expect(command()).toBe('failed'), { timeout: 5000 })
   })
 
   it('draws the failed write as failed and the command that printed Error as done', async () => {
@@ -257,5 +311,35 @@ describe('the Code page', () => {
     await say({ type: 'tool_end', name: 'Bash', result: ECHOED, callId: 'call_2' })
     await expectDrawnRight()
     expect(within(document.body).queryByText('Hello from the model.')).toBeInTheDocument()
+  }, 20000)
+
+  const BUILD = [
+    { kind: 'user', text: 'build it', messageId: 'm2', turnId: 't2' },
+    { kind: 'tool_call', toolName: 'Bash', toolArgs: '{"command":"make"}', callId: 'call_1', replyId: 'm2', turnId: 't2' },
+    { kind: 'tool_result', text: BUILD_FAILED, callId: 'call_1', replyId: 'm2', turnId: 't2' },
+    { kind: 'assistant', text: 'The build failed.', replyId: 'm2', turnId: 't2' },
+    { kind: 'turn_end', turnId: 't2', turnEnd: { durationMs: 1000, endedAt: at } },
+  ]
+
+  it('keeps a failed command red whose output piko cut, opened again', async () => {
+    detail = detailOf([...HELLO, ...BUILD])
+    render(view())
+    await screen.findByText('The build failed.', {}, { timeout: 5000 })
+    await waitFor(() => expect(command()).toBe('failed'), { timeout: 5000 })
+  }, 20000)
+
+  it('keeps a failed command red whose output piko cut, while the turn runs', async () => {
+    detail = detailOf(HELLO)
+    render(view())
+    await screen.findByText('Hello from the model.', {}, { timeout: 5000 })
+    await waitFor(() => expect(feeds.some(f => f.readyState === 1 && f.url.includes(`/sessions/${sid}`))).toBe(true), { timeout: 5000 })
+    const feed = feeds.filter(f => f.url.includes(`/sessions/${sid}`)).at(-1)!
+    let seq = 3
+    const say = (ev: Record<string, unknown>) => act(async () => { feed.say({ seq: ++seq, turnId: 't2', ...ev }); await new Promise(r => setTimeout(r, 40)) })
+    await say({ type: 'turn_start' })
+    await say({ type: 'user_message', content: 'build it', messageId: 'm2' })
+    await say({ type: 'tool_start', name: 'Bash', args: '{"command":"make"}', callId: 'call_1' })
+    await say({ type: 'tool_end', name: 'Bash', result: BUILD_FAILED, callId: 'call_1' })
+    await waitFor(() => expect(command()).toBe('failed'), { timeout: 5000 })
   }, 20000)
 })
