@@ -1,0 +1,4 @@
+/* A file edit or write that failed shows piko's words in place of what it
+   did, and not the change it asked for, as if it had been made: the change
+   drawn after the step's failed outcome line is left out (stepFailed.ts). */
+[data-testid='edit-outcome'][class~='text-(--theme-error-text)'] ~ * { display: none; }
