@@ -826,6 +826,9 @@ func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Libra
 	found := []conversations.Hit{}
 	with := map[string]bool{}
 	short, marked := false, false
+	// byWords: libraries whose passages came from the places with the
+	// words searched, not searched by meaning.
+	byWords := map[string]bool{}
 	for i, h := range hits {
 		l := byID[h.Library.ID]
 		if i > 0 {
@@ -849,7 +852,7 @@ func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Libra
 		}
 		ps := h.Passages
 		if len(ps) == 0 && h.Snippet != "" {
-			ps = []string{strings.Join(strings.Fields(h.Snippet), " ")}
+			ps = []string{gufi.QuoteOfSnippet(h.Snippet)}
 		}
 		if len(ps) == 0 {
 			b.WriteString("  (filename match)\n")
@@ -857,7 +860,18 @@ func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Libra
 		for j, p := range ps {
 			b.WriteString(fmt.Sprintf("  %d. %s\n", j+1, p))
 		}
-		if len(ps) < asked && meaning && eng.Reg.MeaningSearched(l) {
+		// What the index holds of the file, where it is not all of it.
+		byMeaning := meaning && eng.Reg.MeaningSearched(l)
+		switch {
+		case h.PassagesTextPart:
+			b.WriteString("  (the index holds only the first part of this file's text)\n")
+		case h.PassagesMeaningPart && byMeaning:
+			b.WriteString("  (the index has the meaning of only the first part of this file; the rest was looked at for the words searched)\n")
+		}
+		if h.PassagesLooked && !byMeaning {
+			byWords[h.Library.ID] = true
+		}
+		if len(ps) < asked && (byMeaning || h.PassagesLooked) {
 			if h.PassagesAll && len(ps) > 0 {
 				short = true
 			} else {
@@ -882,7 +896,11 @@ func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Libra
 		notes = append(notes, fmt.Sprintf("A file with fewer than %d passages%s has no more distinct ones near the search.", asked, other))
 	}
 	for _, l := range libs {
-		if with[l.ID] && (!meaning || !eng.Reg.MeaningSearched(l)) {
+		switch {
+		case !with[l.ID] || meaning && eng.Reg.MeaningSearched(l):
+		case byWords[l.ID]:
+			notes = append(notes, l.Label+" was not searched by meaning, so its passages are the places in its files that hold the words searched.")
+		default:
 			notes = append(notes, l.Label+" was not searched by meaning, so its files give one passage each, from the text around the best match.")
 		}
 	}

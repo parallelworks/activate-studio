@@ -19,7 +19,16 @@ import (
 )
 
 // passagePapers are the papers of one folder, 30 passages each.
-var passagePapers = []string{"alder", "birch", "cedar", "hazel", "larch", "maple", "rowan"}
+var passagePapers = []string{"alder", "birch", "cedar", "hazel", "larch", "maple", "rowan", "yew"}
+
+// chunksOf is how many of a paper's passages have their meaning in the
+// index: all, but for yew, whose meaning is of its first part.
+func chunksOf(p string) int {
+	if p == "yew" {
+		return 3
+	}
+	return 30
+}
 
 // passageText is passage c of paper p.
 func passageText(p string, c int) string {
@@ -72,7 +81,7 @@ func passagesExtTree(t *testing.T, bin string) string {
 			all = append(all, passageText(p, c))
 		}
 		stmts = append(stmts, fmt.Sprintf("INSERT INTO words SELECT inode, name, %s FROM entries WHERE name = %s;", quote(strings.Join(all, " ")), name))
-		for c := 0; c < 30; c++ {
+		for c := 0; c < chunksOf(p); c++ {
 			stmts = append(stmts,
 				fmt.Sprintf("INSERT INTO gchunks (tinode, fname, seq, ctext, h) SELECT inode, name, %d, %s, %s FROM entries WHERE name = %s;", c, quote(passageText(p, c)), quote(fmt.Sprintf("%s-%d", p, c)), name),
 				fmt.Sprintf("INSERT INTO gvec (cid, fp384) VALUES ((SELECT max(cid) FROM gchunks), X'%s');", hex.EncodeToString(planeVec(float64(c)*3+float64(i)*0.4))))
@@ -94,8 +103,10 @@ func passagesExtTree(t *testing.T, bin string) string {
 }
 
 // In an index in GUFI's format, here and over ssh, five passages of each
-// paper are each paper's own, nearest first, though the folder's nearest
-// three are of three papers; the papers found and their order are as with
+// paper are quotes of its own text, its nearest first, though the
+// folder's nearest three are of three papers; a paper with the meaning of
+// its first part only gives the places past it with the words searched
+// next, and says so; the papers found and their order are as with
 // one, and one is the search as without, statements and hits alike. Its
 // ext_vectors declared cosine, or at a size vec0 cannot search, gives the
 // same.
@@ -150,19 +161,24 @@ func TestExtIndexGivesFivePassagesOfEachFile(t *testing.T) {
 					t.Errorf("%s: %d passages: %q", p, len(h.Passages), h.Passages)
 					continue
 				}
-				// The words' snippet first, then the paper's nearest parts.
-				words := strings.Trim(strings.NewReplacer("[", "", "]", "").Replace(h.Passages[0]), "… ")
+				// The paper's nearest parts, whole, as quotes; yew's three,
+				// then the places past them with the words searched, in
+				// order, each grown to about 200 characters within the text
+				// sent round its words.
 				var want []string
-				for part := 0; len(want) < 4; part++ {
-					if text := passageText(p, part); !strings.Contains(text, words) {
-						want = append(want, text)
-					}
+				for part := 0; part < min(5, chunksOf(p)); part++ {
+					want = append(want, passageText(p, part))
 				}
-				if !reflect.DeepEqual(h.Passages[1:], want) {
-					t.Errorf("%s passages:\n%q\nwant after the words %q\n%q", p, h.Passages[1:], h.Passages[0], want)
+				if len(want) == 3 {
+					want = append(want, passageText(p, 3)+" "+passageText(p, 4)+" "+passageText(p, 5), passageText(p, 6)+" "+passageText(p, 7))
 				}
-				if h.PassagesAll {
-					t.Errorf("%s: 30 passages taken as all sent", p)
+				if !reflect.DeepEqual(h.Passages, want) {
+					t.Errorf("%s passages:\n%q\nwant\n%q", p, h.Passages, want)
+				}
+				// Yew's three chunks and its places with the words were all
+				// sent; of the others, 10 of 30 chunks.
+				if h.PassagesAll != (chunksOf(p) < 30) || h.PassagesTextPart || h.PassagesMeaningPart != (chunksOf(p) < 30) {
+					t.Errorf("%s: all %v, text a part %v, meaning a part %v", p, h.PassagesAll, h.PassagesTextPart, h.PassagesMeaningPart)
 				}
 			}
 			if c.name == "here" {

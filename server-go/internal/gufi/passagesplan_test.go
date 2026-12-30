@@ -66,14 +66,13 @@ func TestAWalkWithoutPassagesIsAsBefore(t *testing.T) {
 			t.Errorf("passages %s: the statements differ from before", name)
 		}
 	}
-	// And five asks for more, only where there is meaning to give it.
+	// And five asks for more: the places with the words searched where
+	// there is no meaning, and its chunks too where there is.
 	five := plan(`, "passages": 5`)
-	g, _ := json.Marshal(five[0])
-	w, _ := json.Marshal(want[0])
-	if string(g) != string(w) {
-		t.Errorf("passages 5 with no meaning: the statements changed")
+	if j, _ := json.Marshal(five[0]); !strings.Contains(string(j), "SELECT 'q'") || !strings.Contains(string(j), "FROM "+stretchView) || strings.Contains(string(j), "gvec") {
+		t.Errorf("passages 5 with no meaning sends no places with the words, or reads meaning")
 	}
-	if j, _ := json.Marshal(five[1]); !strings.Contains(string(j), "SELECT 'q'") {
+	if j, _ := json.Marshal(five[1]); !strings.Contains(string(j), "SELECT 'q'") || !strings.Contains(string(j), "FROM "+factsView) {
 		t.Errorf("passages 5 with meaning sends no passages")
 	}
 }

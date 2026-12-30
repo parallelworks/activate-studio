@@ -99,6 +99,37 @@ A file with fewer than 3 passages, unless marked so, has no more distinct ones n
 	if marked.Result != wantMarked {
 		t.Fatalf("answer:\n%s\n\nwant:\n%s", marked.Result, wantMarked)
 	}
+	// What the index holds of a file, where it is not all of it, is said
+	// under it; a library searched by its words alone gives the places
+	// with them, and a file of it with all sent is one with no more.
+	long := all(hit("u-lab", "survey/long.md", "The lynx crossed the ridge.", "Three sightings near the creek."))
+	long.PassagesMeaningPart = true
+	big := hit("u-far", "big.md", "A puma track by the tank.", "The puma came back in spring.", "No puma since.")
+	big.PassagesTextPart = true
+	fox := all(hit("words", "fox.md", "The fox ran far."))
+	fox.PassagesLooked = true
+	parts := m.passagesOutcome([]search.ScopedHit{long, big, fox}, libs, 3, true, "")
+	wantParts := `[library u-lab: Lab notes] survey/long.md
+  full path on me@lab-index: /data/notes/survey/long.md
+  1. The lynx crossed the ridge.
+  2. Three sightings near the creek.
+  (the index has the meaning of only the first part of this file; the rest was looked at for the words searched)
+
+[library u-far: Far notes] big.md
+  full path on me@files-host: /srv/originals/notes/big.md
+  1. A puma track by the tank.
+  2. The puma came back in spring.
+  3. No puma since.
+  (the index holds only the first part of this file's text)
+
+[library words: Word notes] fox.md
+  full path: /home/me/words/fox.md
+  1. The fox ran far.
+Read a hit with read_kb_file and its library id.
+A file with fewer than 3 passages has no more distinct ones near the search. Word notes was not searched by meaning, so its passages are the places in its files that hold the words searched.`
+	if parts.Result != wantParts {
+		t.Fatalf("answer:\n%s\n\nwant:\n%s", parts.Result, wantParts)
+	}
 	if out.Hits == nil || len(out.Hits.Entries) != 3 || out.Hits.Entries[0].Library != "u-lab" || out.Hits.Entries[0].Path != "survey/lynx.md" {
 		t.Fatalf("rows %+v", out.Hits)
 	}

@@ -716,13 +716,13 @@ type WalkLimits struct {
 	// so the walk sends nothing for the Studio's earlier one
 	// (ext_bm25_by_file, ext_vectors_by_file).
 	CommonOnly bool `json:"commonOnly,omitempty"`
-	// Passages: above 1, the walk also sends up to that many of each kept
-	// file's nearest passages by meaning, distinct, nearest first, as
-	// rows of kind 'q' (KindPassage) that rank nothing. With the Studio's
-	// own passages (gvec) each folder reads them for each file it found
-	// (rows of kind 'w', in the walk alone); else they are the folder's
-	// nearest passages that rank. The files found and their order are as
-	// without. 0 or 1: the walk is as it was.
+	// Passages: above 1, the walk also sends what the Studio chooses up
+	// to that many quotes of each kept file from (quotesql.go): its
+	// nearest chunks by meaning, the stretches of its text with the words
+	// searched, and what is known of its text, as rows of kind 'q'
+	// (KindPassage) that rank nothing. Each folder reads them for each
+	// file it found (rows of kind 'w', in the walk alone). The files found
+	// and their order are as without. 0 or 1: the walk is as it was.
 	Passages int `json:"passages,omitempty"`
 	// PassageFiles: with Passages, only the files this many places from
 	// the top by the walk's fused score bring passages; 0 is all.
@@ -875,7 +875,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// row of it that ranks does, whatever their distance, so a file the
 	// walk keeps keeps them all.
 	wh := 0
-	if lim.Passages > 1 && (studioVecs || studioModels || (lim.External != nil && *lim.External != "" && len(vecs) > 0)) {
+	if lim.Passages > 1 && (studioVecs || studioModels || studioWords || (lim.External != nil && *lim.External != "" && (len(vecs) > 0 || expr != ""))) {
 		wh = 2 * lim.Passages * keep
 		ranks := "(SELECT rowid, k, p, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t WHERE k <> 'w')"
 		trimmed = fmt.Sprintf("SELECT rowid FROM %[1]s WHERE rn > %[2]s UNION ALL SELECT rowid FROM t WHERE k = 'w' AND p NOT IN (SELECT p FROM %[1]s WHERE rn <= %[2]s)", ranks, held)
@@ -920,6 +920,14 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	if studioWords {
 		own(HasWordsSQL, bestWords("words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, lim.WordsPerDir, and, entries))
+		if wh > 0 {
+			// Passages: the facts of each file's text found here so far, and
+			// the stretches of it that hold the words searched, so its
+			// passages reach past its chunks and come from files with none
+			// (quotesql.go). Before the statements that fail in a folder
+			// with no chunks.
+			own(HasWordsSQL, "INSERT INTO t SELECT * FROM "+stretchView+";")
+		}
 	}
 	var ext []string
 	if external != "" && expr != "" && !lim.CommonOnly {
@@ -980,9 +988,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			// passages, measured as vec0 measures the nearest above, as
 			// rows of kind 'w' that rank nothing. Each file's chunks are
 			// read by their ids, not searched.
-			own(HasGvecSQL, filePassages("SELECT vec_distance_l2(v.fp384, "+qe+") AS d, "+filePath+" AS p, e.name AS n, "+chunkSnippet+" AS x, g.tinode AS f, g.seq AS o "+
+			own(HasGvecSQL, studioPassages("SELECT vec_distance_l2(v.fp384, "+qe+") AS d, "+filePath+" AS p, e.name AS n, "+studioChunkText+" AS x, g.tinode AS f, g.seq AS o "+
 				"FROM "+entries+" e CROSS JOIN gchunks g ON g.tinode = e.inode CROSS JOIN gvec v ON v.cid = g.cid "+
-				"WHERE "+qe+" IS NOT NULL AND "+foundHere, 0, lim.Passages))
+				"WHERE "+qe+" IS NOT NULL AND "+foundHere, lim.StudioText, 0, lim.Passages))
 		}
 	}
 	if studioModels {
@@ -1008,11 +1016,20 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			// Studio's own passages do above.
 			for i, m := range per {
 				w := len(m.qv.Hex) / 2
-				own(HasStudioVectorsSQL, filePassages(fmt.Sprintf("SELECT min(sqrt(2.0 * vec_distance_cosine(substr(s.v, 1, %d), %s))) AS d, ", w, perVec(m))+filePath+" AS p, e.name AS n, "+chunkSnippet+" AS x, g.tinode AS f, g.seq AS o "+
+				own(HasStudioVectorsSQL, studioPassages(fmt.Sprintf("SELECT min(sqrt(2.0 * vec_distance_cosine(substr(s.v, 1, %d), %s))) AS d, ", w, perVec(m))+filePath+" AS p, e.name AS n, "+studioChunkText+" AS x, g.tinode AS f, g.seq AS o "+
 					"FROM "+entries+" e CROSS JOIN gchunks g ON g.tinode = e.inode CROSS JOIN studio_vectors s ON s.cid = g.cid "+
-					fmt.Sprintf("WHERE s.model = %s AND s.dims * 4 = %d AND ", q(m.qv.Pattern), w)+foundHere+" GROUP BY g.cid", i+1, lim.Passages))
+					fmt.Sprintf("WHERE s.model = %s AND s.dims * 4 = %d AND ", q(m.qv.Pattern), w)+foundHere+" GROUP BY g.cid", lim.StudioText, i+1, lim.Passages))
 			}
 		}
+	}
+	if wh > 0 && studioWords && (studioVecs || studioModels) {
+		// After the chunks: whether each file's meaning is whole, and
+		// the stretches of a file found by meaning alone (quotesql.go).
+		test := HasGvecSQL
+		if !studioVecs {
+			test = HasStudioVectorsSQL
+		}
+		own(test, "INSERT INTO t SELECT * FROM "+factsView+";")
 	}
 	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END",
 		lim.Names, lim.Paths, lim.Words, lim.Vectors, capCases(per), lim.Vectors)
@@ -1026,8 +1043,12 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
 	}
+	if wh > 0 && lim.StudioText {
+		I = append(I, studioViews(entries, expr != "", studioWords && (studioVecs || studioModels), lim.Passages))
+	}
 	if wh > 0 && external != "" {
-		I = append(I, "CREATE TABLE kn (d REAL, i TEXT, t INT64, r INTEGER, x TEXT); CREATE INDEX kn_i ON kn (i, t);")
+		I = append(I, "CREATE TABLE kn (d REAL, i TEXT, t INT64, r INTEGER, x TEXT, a TEXT, c INTEGER); CREATE INDEX kn_i ON kn (i, t);",
+			"CREATE TEMP VIEW "+extFactsView+" AS "+extStretches(entries, expr != "", lim.Passages)+";")
 	}
 	if len(combined) > 0 {
 		// Deduplicate the shared offline vector to stay under Cygwin's per-argument limit.
@@ -1075,11 +1096,14 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if lim.PassageFiles > 0 {
 		passageFiles = fmt.Sprintf("(SELECT * FROM fused ORDER BY score DESC, fp LIMIT %d)", lim.PassageFiles)
 	}
-	if lim.Passages > 1 && (studioVecs || studioModels || (external != "" && len(vecs) > 0)) {
-		// Each kept file's nearest passages by meaning, of any model, a
-		// passage that repeats once, after the rows that rank: twice as
-		// many as asked, as one that overlaps another is dropped here
-		// (distinctPassages) and the rest still fill the count.
+	if wh > 0 {
+		// Each kept file's passages rows (quotesql.go), after the rows that
+		// rank: its nearest chunks by meaning, of any model, a chunk two
+		// models found once, twice as many as asked, as the Studio takes
+		// one at a place or with words another has once (Quotes) and the
+		// rest still fill the count; the stretches of its text that hold
+		// the words searched, as many as stretchesFor; and the facts of
+		// its text.
 		// A file whose chunks were all measured and sent, none dropped
 		// since (each model's rows, 'w', as many as its chunks: their s),
 		// is marked 'all' in the name column: one with fewer distinct
@@ -1088,10 +1112,12 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		// Both are worked out once (MATERIALIZED): asked for each row,
 		// agg was read whole for every passage.
 		finalSelect = fmt.Sprintf(", pf AS MATERIALIZED (SELECT * FROM %s), ", passageFiles) +
-			fmt.Sprintf("allf AS MATERIALIZED (SELECT p AS ap, min(c >= w AND w <= %d) AS a FROM (SELECT p, count(*) AS c, max(s) AS w FROM agg WHERE k = 'w' AND p IN (SELECT fp FROM pf) GROUP BY p, m) GROUP BY p) ", 2*lim.Passages) +
+			fmt.Sprintf("allf AS MATERIALIZED (SELECT p AS ap, min(c >= w AND w <= %d) AS a FROM (SELECT p, count(*) AS c, max(s) AS w FROM agg WHERE k = 'w' AND m < %d AND p IN (SELECT fp FROM pf) GROUP BY p, m) GROUP BY p) ", 2*lim.Passages, stretchTag) +
 			"SELECT k, r, p, n, s, m, x FROM (SELECT k, r, p, n, s, m, x, score AS o, 0 AS q FROM kept JOIN fused ON p = fp UNION ALL " +
-			"SELECT 'q', r, p, CASE WHEN (SELECT a FROM allf WHERE ap = z.p) THEN 'all' ELSE '' END, s, m, x, o, 1 FROM (SELECT min(a.r) AS r, a.p AS p, a.s AS s, a.m AS m, a.x AS x, f.score AS o, row_number() OVER (PARTITION BY a.p ORDER BY min(a.r), a.x) AS rn " +
-			fmt.Sprintf("FROM agg a JOIN pf f ON a.p = f.fp WHERE (a.k IN ('v', 'w') OR a.k GLOB 'v[0-9]*') AND a.x <> '' GROUP BY a.p, a.x) z WHERE rn <= %d) ORDER BY o DESC, p, q, k, r;", 2*lim.Passages)
+			"SELECT 'q', r, p, CASE WHEN (SELECT a FROM allf WHERE ap = z.p) THEN 'all' ELSE '' END, s, m, x, o, 1 FROM (SELECT r, p, s, m, x, o, g, row_number() OVER (PARTITION BY p, g ORDER BY r, x) AS rn FROM " +
+			fmt.Sprintf("(SELECT min(a.r) AS r, a.p AS p, a.s AS s, min(a.m) AS m, a.x AS x, f.score AS o, CASE WHEN min(a.m) >= %d THEN min(a.m) ELSE 0 END AS g ", stretchTag) +
+			"FROM agg a JOIN pf f ON a.p = f.fp WHERE a.k = 'w' AND a.x <> '' GROUP BY a.p, a.x)) z " +
+			fmt.Sprintf("WHERE rn <= CASE g WHEN 0 THEN %d WHEN %d THEN %d ELSE 1000 END) ORDER BY o DESC, p, q, k, r;", 2*lim.Passages, stretchTag, stretchesFor(lim.Passages))
 	}
 	return append(out,
 		"-E", strings.Join(E, " "),
@@ -1243,6 +1269,9 @@ func commonExternal(external, expr string, combined []QueryVector, per []modelVe
 	for _, m := range per {
 		out = append(out, nearestExternal(m.kind, "(SELECT "+perVec(m)+" AS qe)", "c.vector_model_name = "+q(m.qv.Pattern), len(m.qv.Hex)/2, m.k, and, entries, lim.Passages, 100+len(out))...)
 	}
+	if lim.Passages > 1 && (len(order)+len(per) > 0 || expr != "") {
+		out = append(out, "INSERT INTO t SELECT * FROM "+extFactsView+";")
+	}
 	return out
 }
 
@@ -1305,27 +1334,30 @@ func nearestExternal(kind, query, model string, width, k int, and func(string) s
 		rank := k
 		joined := " CROSS JOIN " + entries + " e ON " + InodeIs("e.inode", "x.i") + " AND x.t = e.mtime "
 		fill := func(d, nearest string) string {
-			return "DELETE FROM kn; INSERT INTO kn SELECT " + d + " AS d, CAST(" + InodeText("x.inode") + " AS TEXT) AS i, CAST(x.mtime AS INT64) AS t, x.rowid AS r, " +
-				fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') AS x FROM ", PassageChars) + query + " v CROSS JOIN extdb.ext_vectors x WHERE " + nearest + "; " +
+			return "INSERT INTO kn SELECT " + d + " AS d, CAST(" + InodeText("x.inode") + " AS TEXT) AS i, CAST(x.mtime AS INT64) AS t, x.rowid AS r, " +
+				flatSQL(fmt.Sprintf("substr(x.chunk_content, 1, %d)", quoteChunk)) + " AS x, x.asset_id AS a, CAST(x.chunk_id AS INTEGER) AS c FROM " + query + " v CROSS JOIN extdb.ext_vectors x WHERE " + nearest + "; "
+		}
+		cosine := "(SELECT sql FROM extdb.sqlite_master WHERE name = 'ext_vectors') LIKE '%distance_metric=cosine%'"
+		// kn is filled by one of the two searches: vec0's where the table
+		// is as GUFI declares it, else each row measured (the other gives
+		// nothing, or fails: vec0's at a size it cannot search, alone in
+		// its statement). It is read once, and kept for extStretches.
+		return []string{"DELETE FROM kn; " +
+			fill("CASE WHEN "+cosine+" THEN sqrt(2.0 * x.distance) ELSE x.distance END",
+				fmt.Sprintf("x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(%d)))) AND x.k = %d ", max(0, extVectorBytes-width), knnMax)+
+					"AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE "+count+")"),
+			fill(fmt.Sprintf("sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), v.qe))", width),
+				"x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT "+standardVectors+" AND "+count+
+					fmt.Sprintf(" ORDER BY vec_distance_cosine(substr(c.embedding, 1, %d), %s), c.rowid LIMIT %d)", width, query, knnMax)) +
 				fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(y.embedding, 1, %d), v.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(kind), width) +
 				fmt.Sprintf("replace(replace(substr(y.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars) +
 				fmt.Sprintf("FROM (SELECT * FROM kn ORDER BY d, r LIMIT %d) x CROSS JOIN extdb.ext_vectors y ON y.rowid = x.r CROSS JOIN %s v", rank, query) + joined +
 				fmt.Sprintf("WHERE 1%s ORDER BY 2, 3 LIMIT %d; ", and("e."), rank) +
 				// The files found are read from the folder's entries once,
 				// then matched to kn by inode (its index).
-				filePassagesCounted("SELECT x.d AS d, e.p AS p, e.n AS n, x.x AS x, e.ie AS f, x.r AS o FROM (SELECT CAST(e.inode AS TEXT) AS ie, "+InodeText("e.inode")+" AS iu, e.mtime AS mt, "+filePath+" AS p, e.name AS n FROM "+entries+" e WHERE "+foundHere+" LIMIT -1) e "+
+				extPassages("SELECT x.d AS d, e.p AS p, e.n AS n, x.x AS x, x.a AS a, x.c AS ck, e.ie AS f, x.r AS o FROM (SELECT CAST(e.inode AS TEXT) AS ie, "+InodeText("e.inode")+" AS iu, e.mtime AS mt, "+filePath+" AS p, e.name AS n FROM "+entries+" e WHERE "+foundHere+" LIMIT -1) e "+
 					"CROSS JOIN kn x ON x.i IN (e.ie, e.iu) AND x.t = e.mt",
-					fmt.Sprintf("CASE WHEN (SELECT count(*) FROM kn) >= %d THEN %d ELSE count(*) OVER (PARTITION BY f) END", knnMax, knnMax), tag, passages)
-		}
-		cosine := "(SELECT sql FROM extdb.sqlite_master WHERE name = 'ext_vectors') LIKE '%distance_metric=cosine%'"
-		return []string{
-			fill("CASE WHEN "+cosine+" THEN sqrt(2.0 * x.distance) ELSE x.distance END",
-				fmt.Sprintf("x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(%d)))) AND x.k = %d ", max(0, extVectorBytes-width), knnMax)+
-					"AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE "+count+")"),
-			fill(fmt.Sprintf("sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), v.qe))", width),
-				"x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT "+standardVectors+" AND "+count+
-					fmt.Sprintf(" ORDER BY vec_distance_cosine(substr(c.embedding, 1, %d), %s), c.rowid LIMIT %d)", width, query, knnMax)),
-		}
+					fmt.Sprintf("CASE WHEN (SELECT count(*) FROM kn) >= %d THEN %d ELSE count(*) OVER (PARTITION BY f) END", knnMax, knnMax), tag, passages)}
 	}
 	return []string{
 		insert(fmt.Sprintf("x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(%d)))) AND x.k = %d ", max(0, extVectorBytes-width), k) +

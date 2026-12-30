@@ -136,7 +136,8 @@ func WalkRows(stdout string, printed, roots []string) []WalkRow {
 			continue
 		}
 		snippet := r[6]
-		if kind == KindVector || kind == KindPassage || modelKind(kind) {
+		// A passages row is read whole (quotes.go).
+		if kind == KindVector || modelKind(kind) {
 			snippet = PassageSnippet(snippet)
 		}
 		rel := ""
@@ -163,15 +164,36 @@ type SearchHit struct {
 	Kinds   []string `json:"kinds,omitempty"`
 	Rank    *float64 `json:"rank,omitempty"`
 	// Passages are the file's passages where several were asked for
-	// (WalkLimits.Passages): its words' snippet first where it has one,
-	// then its passages by meaning, nearest first, each once and none
-	// that overlaps one before it. Nil where they were not asked for.
+	// (WalkLimits.Passages): quotes of its text (Quotes), set by
+	// QuotePassages. Nil where they were not asked for.
 	Passages []string `json:"passages,omitempty"`
-	// PassagesAll: every chunk of the file was measured and its passages
-	// sent, so it has no distinct passage near the search beyond them.
-	// False where the walk may not have brought them all (a file with more
-	// chunks than it sends, rows dropped, a file it brought none of).
+	// PassagesAll: the whole text was looked at and every passage near
+	// the search sent, so it has no distinct passage near the search
+	// beyond them. False where the walk may not have brought them all.
 	PassagesAll bool `json:"-"`
+	// PassagesTextPart: the index holds only the first part of the
+	// file's text. PassagesMeaningPart: it has the meaning of only its
+	// first part; the rest was searched by its words.
+	PassagesTextPart    bool `json:"-"`
+	PassagesMeaningPart bool `json:"-"`
+	// PassagesLooked: the walk sent what it knew of the file's text, and
+	// the places in it with the words searched where there were words.
+	PassagesLooked bool `json:"-"`
+	// passageRows are the walk's passages rows of the file, and passagesSent
+	// whether it marked all of its chunks as sent.
+	passageRows  []WalkRow
+	passagesSent bool
+}
+
+// QuotePassages sets the hit's passages: at most n quotes of its text
+// round terms (QuoteTerms), from the walk's rows of it (Quotes). A hit
+// the walk sent no rows of is left as it is.
+func (h *SearchHit) QuotePassages(terms []string, n int) {
+	if h.passageRows == nil {
+		return
+	}
+	q := Quotes(h.passageRows, terms, n, h.passagesSent)
+	h.Passages, h.PassagesAll, h.PassagesTextPart, h.PassagesMeaningPart, h.PassagesLooked = q.Passages, q.All, q.TextPart, q.MeaningPart, q.Looked
 }
 
 // jsLess is JavaScript's < on two strings: UTF-16 code unit order.
@@ -306,9 +328,9 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 		rank := main.R
 		hit := SearchHit{Path: p, Name: main.Name, Size: sized.Size, Mtime: sized.Mtime, Snippet: snippet, Score: f.score, Mode: shown, Kinds: kinds, Rank: &rank}
 		if q, ok := passages[p]; ok {
-			hit.Passages = distinctPassages(f.rows[KindFTS].Snippet, q)
+			hit.passageRows = q
 			// The walk marks a file all of whose chunks it sent ('all').
-			hit.PassagesAll = slices.ContainsFunc(q, func(r WalkRow) bool { return r.Name == "all" })
+			hit.passagesSent = slices.ContainsFunc(q, func(r WalkRow) bool { return r.Name == "all" })
 		}
 		hits = append(hits, hit)
 	}
@@ -401,65 +423,4 @@ func RawError(stdout, stderr string) error {
 		first = utf16String(u[:300])
 	}
 	return newBadRequest(first)
-}
-
-// distinctPassages is a file's passages: its words' snippet first where
-// it has one, then the passages by meaning nearest first, each once, and
-// none that overlaps one before it (passageOverlaps).
-func distinctPassages(words string, rows []WalkRow) []string {
-	sort.SliceStable(rows, func(a, b int) bool { return rows[a].R < rows[b].R })
-	var out []string
-	add := func(t string) {
-		t = strings.Join(strings.Fields(t), " ")
-		if t == "" {
-			return
-		}
-		for _, o := range out {
-			if passageOverlaps(o, t) {
-				return
-			}
-		}
-		out = append(out, t)
-	}
-	add(words)
-	for _, r := range rows {
-		add(r.Snippet)
-	}
-	return out
-}
-
-// passageOverlaps is whether two passages show the same text: one holds
-// the other, a fragment of a words snippet ("… a [match] here …") of 40
-// characters or more is in the other, or they share a seam, as passages of
-// neighbouring chunks do: the one's first 40 characters are in the other,
-// or its last 40 are in the other's first 120. Two passages that share a
-// sentence elsewhere are two. Case, spacing and a snippet's brackets do
-// not count.
-func passageOverlaps(a, b string) bool {
-	plain := func(s string) string {
-		s = strings.NewReplacer("[", "", "]", "").Replace(strings.ToLower(s))
-		return strings.Join(strings.Fields(s), " ")
-	}
-	const seam = 40
-	pa, pb := plain(strings.ReplaceAll(a, "…", " ")), plain(strings.ReplaceAll(b, "…", " "))
-	if pa == "" || pb == "" {
-		return pa == pb
-	}
-	if strings.Contains(pa, pb) || strings.Contains(pb, pa) {
-		return true
-	}
-	for _, x := range [][2]string{{a, pb}, {b, pa}} {
-		for _, frag := range strings.Split(x[0], "…") {
-			f := []rune(plain(frag))
-			if len(f) < seam {
-				continue
-			}
-			head := []rune(x[1])
-			head = head[:min(len(head), 3*seam)]
-			if strings.Contains(x[1], string(f)) || strings.Contains(x[1], string(f[:seam])) || strings.Contains(string(head), string(f[len(f)-seam:])) {
-				return true
-			}
-		}
-	}
-	return false
 }

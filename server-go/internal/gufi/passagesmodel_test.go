@@ -13,8 +13,7 @@ import (
 
 // An endpoint model's vectors (studio_vectors) give each file found its
 // own nearest passages too, each passage once though it has two windows,
-// while the folder's nearest two are of two files; a file of 8 passages,
-// all sent, is marked so.
+// while the folder's nearest two are of two files.
 func TestEndpointModelGivesEachFilesPassages(t *testing.T) {
 	bin := gufiBin(t)
 	if out, err := exec.Command(filepath.Join(bin, "gufi_sqlite3"), ":memory:", "SELECT vec_version();").CombinedOutput(); err != nil || strings.Contains(string(out), "Error") {
@@ -71,8 +70,11 @@ func TestEndpointModelGivesEachFilesPassages(t *testing.T) {
 		if h.Path != one[i].Path {
 			t.Errorf("hit %d: %s, with one %s", i, h.Path, one[i].Path)
 		}
-		// All 8, nearest first (the search keeps the first 5); a passage
-		// after a file's first is shown from its second word.
+		// All 8, nearest first. With no words row a chunk's place in the
+		// text is not known: one after the file's first may start within
+		// a word, and is shown from its second. The file's whole text was
+		// not looked at: it is not one with no more.
+		h.QuotePassages(nil, 8)
 		var want []string
 		for c := 0; c < 8; c++ {
 			w := text(h.Name, c)
@@ -81,7 +83,7 @@ func TestEndpointModelGivesEachFilesPassages(t *testing.T) {
 			}
 			want = append(want, w)
 		}
-		if !reflect.DeepEqual(h.Passages, want) || !h.PassagesAll {
+		if !reflect.DeepEqual(h.Passages, want) || h.PassagesAll {
 			t.Errorf("%s: %q (all %v)\nwant %q", h.Name, h.Passages, h.PassagesAll, want)
 		}
 	}
