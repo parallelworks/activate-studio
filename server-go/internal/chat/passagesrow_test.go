@@ -31,3 +31,19 @@ func TestPassagesRowKeepsEachPassageWhole(t *testing.T) {
 		t.Errorf("a plain snippet is %d characters: %q", len(r), plain.Snippet)
 	}
 }
+
+// A short file's one passage is its row's snippet, as the model was given
+// it: the row does not show the file's heading where the passage has
+// none.
+func TestAFilesOnePassageIsItsRowsSnippet(t *testing.T) {
+	quote := "- Margin agreed at 4.2 m. - Next test in January."
+	hit := search.ScopedHit{SearchHit: gufi.SearchHit{Path: "meetings/review.md", Snippet: "# Review of the rig - Margin agreed at 4.2 m. - Next test in January.", Passages: []string{quote}}}
+	if row := passagesHit(hit, hit.Passages); row.Snippet != quote || len(row.Passages) != 0 {
+		t.Errorf("row %+v", row)
+	}
+	// No passage sent: the snippet as before.
+	hit.Passages = nil
+	if row := passagesHit(hit, []string{gufi.QuoteOfSnippet(hit.Snippet)}); row.Snippet != hit.Snippet {
+		t.Errorf("row %+v", row)
+	}
+}

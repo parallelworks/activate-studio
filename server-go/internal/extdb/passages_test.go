@@ -170,14 +170,14 @@ func TestExtIndexGivesFivePassagesOfEachFile(t *testing.T) {
 					want = append(want, passageText(p, part))
 				}
 				if len(want) == 3 {
-					want = append(want, passageText(p, 3)+" "+passageText(p, 4)+" "+passageText(p, 5), passageText(p, 6)+" "+passageText(p, 7))
+					want = append(want, passageText(p, 3)+" "+passageText(p, 4)+" "+passageText(p, 5), passageText(p, 6)+" "+passageText(p, 7)+" "+passageText(p, 8))
 				}
 				if !reflect.DeepEqual(h.Passages, want) {
 					t.Errorf("%s passages:\n%q\nwant\n%q", p, h.Passages, want)
 				}
-				// Yew's three chunks and its places with the words were all
-				// sent; of the others, 10 of 30 chunks.
-				if h.PassagesAll != (chunksOf(p) < 30) || h.PassagesTextPart || h.PassagesMeaningPart != (chunksOf(p) < 30) {
+				// Each has more than five: yew more places with the words, the
+				// others more chunks (10 of 30 were sent).
+				if h.PassagesAll || h.PassagesTextPart || h.PassagesMeaningPart != (chunksOf(p) < 30) {
 					t.Errorf("%s: all %v, text a part %v, meaning a part %v", p, h.PassagesAll, h.PassagesTextPart, h.PassagesMeaningPart)
 				}
 			}
