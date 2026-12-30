@@ -18,7 +18,8 @@ import (
 )
 
 // onLabIndex is vtEngine with a GUFI index over ssh on another computer
-// (ssh://me@lab-index, connected as it is), whose ssh runs here; refuse
+// (me@lab-index, port 2222, a name of ~/.ssh/config that ssh reaches as
+// me@192.0.2.7), connected as it is, whose ssh runs here; refuse
 // is the shared connection ended, and the next sign-in refused as ssh
 // refuses it with no key loaded, an agent gone or a ticket run out.
 func onLabIndex(t *testing.T) (e *Engine, idx string, refuse func()) {
@@ -40,12 +41,14 @@ func onLabIndex(t *testing.T) (e *Engine, idx string, refuse func()) {
 	idx = filepath.Join(out, "src")
 	h := sha256.Sum256([]byte("single"))
 	ud := filepath.Join(e.IndexBase, "users", hex.EncodeToString(h[:])[:16])
-	b, _ := json.Marshal([]any{map[string]any{"id": "u-lab", "label": "Lab index", "transport": "ssh", "site": "ssh://me@lab-index", "destination": "me@lab-index",
+	b, _ := json.Marshal([]any{map[string]any{"id": "u-lab", "label": "Lab index", "transport": "ssh", "site": "me@lab-index", "destination": "me@lab-index", "port": 2222,
 		"existing": true, "resource": "", "sourceDir": "", "sourceRoot": nil, "indexRoot": idx, "gufiBin": realGufi, "state": "ready",
 		"run": nil, "error": nil, "builtAt": nil, "directories": 3, "files": 2, "scheduler": nil}})
 	if err := os.WriteFile(filepath.Join(ud, "libraries.json"), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	e.Reg = libraries.New(libraries.Options{KBRoot: e.KBRoot, IndexBase: e.IndexBase, GufiIndex: e.GufiIndex, GufiBin: realGufi, Getenv: e.Getenv, SSHSite: remote.SSHSite, Runner: e.Local,
+		ReachedLabel: func(string) string { return "me@192.0.2.7" }})
 	refused := &atomic.Bool{}
 	use := func() {
 		pool := remote.New(remote.Options{Getenv: e.Getenv, IndexBase: e.IndexBase, Spawn: func(site, key, command string) *exec.Cmd {
@@ -97,7 +100,7 @@ func TestALibraryOverSSHSaysWhatItsHostRefused(t *testing.T) {
 	if !slices.Equal(got, []string{"open/lynx-open.md"}) {
 		t.Fatalf("a folder shut: %q", got)
 	}
-	if len(om) != 1 || !om[0].Partial || om[0].Reason != "the account on me@lab-index may not open a folder of its index, such as shut; the rest was searched" {
+	if len(om) != 1 || !om[0].Partial || om[0].Reason != "the account on me@lab-index:2222 may not open a folder of its index, such as shut; the rest was searched" {
 		t.Fatalf("a folder shut: %+v", om)
 	}
 
@@ -105,14 +108,14 @@ func TestALibraryOverSSHSaysWhatItsHostRefused(t *testing.T) {
 	os.Chmod(idx, 0)
 	t.Cleanup(func() { os.Chmod(idx, 0o755) })
 	got, om = labSearch(t, e, "lynx")
-	if len(got) != 0 || len(om) != 1 || om[0].Partial || om[0].Reason != "the account on me@lab-index may not open its index" {
+	if len(got) != 0 || len(om) != 1 || om[0].Partial || om[0].Reason != "the account on me@lab-index:2222 may not open its index" {
 		t.Fatalf("the index shut: %q %+v", got, om)
 	}
 	os.Chmod(idx, 0o755)
 
 	refuse()
 	got, om = labSearch(t, e, "lynx")
-	want := "me@lab-index refused the sign-in over ssh: press Check on Lab index's card in Settings, Indexing, Libraries, or run ssh me@lab-index in a terminal to see why"
+	want := "me@lab-index:2222 refused the sign-in over ssh: press Check on Lab index's card in Settings, Indexing, Libraries, or run ssh -p 2222 me@lab-index in a terminal to see why"
 	if len(got) != 0 || len(om) != 1 || om[0].Reason != want {
 		t.Fatalf("sign-in refused: %q %+v", got, om)
 	}

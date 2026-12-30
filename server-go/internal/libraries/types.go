@@ -375,8 +375,15 @@ type Library struct {
 	// the Studio's tables where a folder has them, and never taken to lack
 	// text or vectors.
 	ExtCounting bool
-	// Site is the system a user's own library lives on.
-	Site        string
+	// Site is the system a user's own library lives on. Over plain ssh it
+	// is user@host as ssh reaches it once that is known, with no port, and
+	// no ssh:// in front.
+	Site string
+	// SSHSite is the site of a user's library over plain ssh as its owner
+	// typed it (remote.SSHSite), with its port and options: what a person
+	// is told, and what a command for a terminal is made from. "" for a
+	// cluster.
+	SSHSite     string
 	Format      *FormatRecord
 	ReadThrough *ReadThrough
 	// CopyOf is set for a copy library: SourceRoot is its copy here.

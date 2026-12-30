@@ -12,7 +12,8 @@ import (
 // another computer, what that computer or its ssh refused, with the host;
 // of a library here, this computer's permissions as before.
 func TestFailureReasonOfALibraryOnAnotherComputer(t *testing.T) {
-	ssh := Library{ID: "u-lab", Label: "Lab index", Site: "ssh://me@lab-index", SourceRoot: "/data/src"}
+	// As the registry gives it: Site is where ssh goes, SSHSite what was typed.
+	ssh := Library{ID: "u-lab", Label: "Lab index", Site: "me@192.0.2.7", SSHSite: "ssh://me@lab-index", SourceRoot: "/data/src"}
 	pw := Library{ID: "u-proj", Label: "proj", Site: "pw://jdoe/cluster-a"}
 	for _, c := range []struct {
 		l    Library
@@ -47,9 +48,9 @@ func TestFailureReasonOfALibraryOnAnotherComputer(t *testing.T) {
 // gufi_query on that host passes it on: still a refused sign-in.
 func TestALongRefusedSignInIsStillOne(t *testing.T) {
 	host := "me@index-node-00042.storage-cluster.research-lab.example.org"
-	l := Library{ID: "u-lab", Label: "Lab index", Site: "ssh://" + host}
+	l := Library{ID: "u-lab", Label: "Lab index", Site: host, SSHSite: "ssh://" + host}
 	said := host + ": Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password,keyboard-interactive,hostbased)."
-	want := remote.ShortName(l.Site) + " refused the sign-in over ssh: "
+	want := remote.ShortName(l.SSHSite) + " refused the sign-in over ssh: "
 	for _, m := range []string{said, "gufi_query on " + host + " failed: " + said} {
 		if len(m) <= 160 {
 			t.Fatalf("not longer than what is shown: %d %q", len(m), m)
@@ -62,7 +63,7 @@ func TestALongRefusedSignInIsStillOne(t *testing.T) {
 }
 
 func TestRemoteDeniedReason(t *testing.T) {
-	l := Library{ID: "u-lab", Label: "Lab index", Site: "ssh://me@lab-index"}
+	l := Library{ID: "u-lab", Label: "Lab index", Site: "me@192.0.2.7", SSHSite: "ssh://me@lab-index"}
 	for _, c := range []struct {
 		root    string
 		paths   []string

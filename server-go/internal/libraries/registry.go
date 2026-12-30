@@ -1091,7 +1091,7 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		}
 		l := Library{ID: d.ID, Label: d.ShownLabel(u.AuthEnabled), DefaultLabel: d.ShownLabel(u.AuthEnabled), IndexRoot: RemoteRootOf(owner, d.ID),
 			Caps: Caps{Index: true, FullText: d.FullText != nil && *d.FullText, Vectors: d.Vectors != nil && *d.Vectors},
-			Site: d.Site, Format: d.IndexFormat, ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log)}
+			Site: d.Site, SSHSite: r.SSHSiteOf(d), Format: d.IndexFormat, ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log)}
 		if lbl := r.ReachedLabelOf(d); lbl != "" {
 			l.Site = lbl
 		}
