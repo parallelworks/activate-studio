@@ -16,7 +16,8 @@ import { installClipboardFallback, installPastedPictures } from './clipboard'
 import { installDownloadNotices } from './downloadNotice'
 import { guardApiLinks } from './libraryDownload'
 import { guardDrops } from './dropGuard'
-import { followDevice } from './textSize'
+import { followEdges } from './edgeTouch'
+import { followDevice, isTouchDevice } from './textSize'
 import { registerShellWorker } from './shellWorker'
 import { catchPartLoads } from './partLoad'
 import { PartBoundary } from './components/PartBoundary'
@@ -36,6 +37,7 @@ import './column.css'
 installRandomUUID()
 // The text size and the touch sizes, after the first frame.
 followDevice()
+followEdges(isTouchDevice)
 keepShellInPlace()
 settleAfterKeyboard()
 // The app keeps to what is visible above an on-screen keyboard.
