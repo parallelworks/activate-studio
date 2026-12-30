@@ -104,6 +104,8 @@ var keptPlaces = map[string]string{
 	"kb/office.go:xmlEntities":                     whyTable,
 	"kb/preview.go:MIME":                           whyTable,
 	"libapi/libapi.go:buildsOf":                    whyPerApp,
+	"libapi/libapi.go:searchAnswer.LastSearch":     "one answer's own: what the asker's libraries said of this search, gone with the answer",
+	"search/lastsearch.go:heard.ok":                "one search's own: which of its libraries answered, gone with the search",
 	"search/of.go:ofs":                             whyPerApp,
 	"search/gufivt.go:vtTokens":                    "gufi_vt's places for one statement; a person's reading never goes through gufi_vt (search scope.go)",
 }

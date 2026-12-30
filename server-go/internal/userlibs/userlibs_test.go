@@ -368,7 +368,7 @@ func TestSSHConnectionTestStepByStep(t *testing.T) {
 func TestSSHFailingStepsSayWhatToChange(t *testing.T) {
 	h, home, index := sshHarness(t)
 	for dest, re := range map[string]string{
-		"me@nokey":   `asked for a password.*Set up key access \(for example ssh-copy-id me@nokey\)`,
+		"me@nokey":   `^me@nokey refused the sign-in with the methods it offers \(publickey, password\)\. The Studio cannot answer a password.*set up key access \(for example ssh-copy-id me@nokey\)`,
 		"me@nohost":  `does not resolve`,
 		"me@newhost": `host key of me@newhost is not known here yet`,
 		"me@closed":  `Nothing accepted the connection on port 22`,

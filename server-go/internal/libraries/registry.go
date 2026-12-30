@@ -119,6 +119,7 @@ type Registry struct {
 	names         namesStore
 	sharedOutFn   func(owner, id string) bool
 	sharingFn     func(owner, id string) Sharing
+	searches      lastSearches
 }
 
 // SetMapScheduler sets what makes a library's semantic map again after a

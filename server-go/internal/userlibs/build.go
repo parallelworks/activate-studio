@@ -735,6 +735,7 @@ func (m *Module) finishBuild(owner string, d *libraries.UserDef, st buildStatus)
 			x.BuiltDepth = ptr(b.Depth)
 		}
 	})
+	m.searchWorks(owner, d.ID)
 	m.tellBuilt(owner, d.ID)
 	return true
 }

@@ -275,7 +275,10 @@ export function clampNavWidth(v: unknown): number {
 
 /** Set the navigation's width: the --nav-w variable the sidebar's CSS reads. */
 export function applyNavWidth(px: number): void {
-  document.documentElement.style.setProperty('--nav-w', `${clampNavWidth(px)}px`)
+  const w = clampNavWidth(px)
+  document.documentElement.style.setProperty('--nav-w', `${w}px`)
+  // The one sidebar's default grows with the text (column.css).
+  document.documentElement.toggleAttribute('data-nav-default', w === NAV_WIDTHS.default)
 }
 
 /** The width from the previous visit, before React renders, so the sidebar

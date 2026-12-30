@@ -7,6 +7,7 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -877,7 +878,7 @@ func sshAdvice(message, dest string, port int) string {
 	case strings.Contains(said, "ENOENT"):
 		return "There is no ssh client on the machine the Studio runs on."
 	case regexp.MustCompile(`(?i)Permission denied`).MatchString(said):
-		return fmt.Sprintf("%s did not accept a key and asked for a password or another prompt, which the Studio cannot answer. Set up key access (for example ssh-copy-id %s), load the key into your ssh agent or name it in ~/.ssh/config, or get a new Kerberos ticket (kinit) where the host signs in with one, then test again.", dest, dest)
+		return refusedAdvice(said, dest)
 	case regexp.MustCompile(`(?i)Host key verification failed|IDENTIFICATION HAS CHANGED`).MatchString(said):
 		return fmt.Sprintf("The host key of %s is not known here yet, or has changed. Connect once from a terminal (ssh %s) and check and accept the key, then test again.", dest, dest)
 	case regexp.MustCompile(`(?i)Could not resolve hostname|not known|nodename nor servname`).MatchString(said):
@@ -893,6 +894,61 @@ func sshAdvice(message, dest string, port int) string {
 		return queryOnlyHere(dest)
 	}
 	return "The ssh connection failed: " + said
+}
+
+var signInMethods = regexp.MustCompile(`(?i)Permission denied \(([a-z][a-z0-9,-]*)\)`)
+
+// refusedAdvice is sshAdvice for a refused sign-in: ssh ends such a one
+// with the methods the host offered, "Permission denied
+// (publickey,password).", and only those are named. A prompt, which the
+// Studio cannot answer, is one of them only where the host offers a
+// password or keyboard-interactive.
+func refusedAdvice(said, dest string) string {
+	var methods []string
+	if m := signInMethods.FindStringSubmatch(said); m != nil {
+		methods = strings.Split(m[1], ",")
+	}
+	offers := func(names ...string) bool {
+		return slices.ContainsFunc(methods, func(m string) bool {
+			return slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(strings.ToLower(m), n) })
+		})
+	}
+	key, prompt, ticket := offers("publickey"), offers("password", "keyboard-interactive"), offers("gssapi")
+	what := dest + " refused the sign-in"
+	if len(methods) > 0 {
+		what += " with the methods it offers (" + strings.Join(methods, ", ") + ")"
+	}
+	what += "."
+	if prompt {
+		what += " The Studio cannot answer a password or another prompt."
+	}
+	// With none named, each is worth trying.
+	unknown := len(methods) == 0
+	var try []string
+	if key || unknown {
+		try = append(try, "load the key it accepts into your ssh agent or name it in ~/.ssh/config")
+	}
+	switch {
+	case unknown, key && prompt:
+		// Copying a key there needs a password once.
+		try = append(try, "set up key access (for example ssh-copy-id "+dest+")")
+	case key:
+		try = append(try, "have your public key added to your account there")
+	}
+	switch {
+	case ticket:
+		try = append(try, "get a new Kerberos ticket (kinit)")
+	case unknown:
+		try = append(try, "get a new Kerberos ticket (kinit) where the host signs in with one")
+	}
+	if len(try) == 0 {
+		return what + " Ask those who run it to allow a key for your account, then test again."
+	}
+	list := try[0]
+	if n := len(try); n > 1 {
+		list = strings.Join(try[:n-1], ", ") + ", or " + try[n-1]
+	}
+	return what + " " + strings.ToUpper(list[:1]) + list[1:] + ", then test again."
 }
 
 // pwAdvice is what a failed pw ssh session means.

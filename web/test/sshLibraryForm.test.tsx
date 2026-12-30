@@ -13,7 +13,7 @@ const passing = {
 }
 const failing = {
   ok: false,
-  steps: [{ name: 'ssh', ok: false, detail: 'me@box did not accept a key and asked for a password or another prompt.' }],
+  steps: [{ name: 'ssh', ok: false, detail: 'me@box refused the sign-in with the methods it offers (publickey).' }],
 }
 
 function stubFetch(answers: unknown[]) {
@@ -74,7 +74,7 @@ describe('adding a library over ssh', () => {
     fill('Host', 'me@box')
     fill('Index directory', '/data/index')
     fireEvent.click(button('Test connection'))
-    await screen.findByText(/asked for a password/)
+    await screen.findByText(/refused the sign-in with the methods it offers/)
     expect(button('Add library')).toBeDisabled()
     expect(screen.getByText('Fix the failing step and test again.')).toBeInTheDocument()
   })

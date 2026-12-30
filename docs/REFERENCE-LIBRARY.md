@@ -244,6 +244,8 @@ No library drops out silently (`server-go/internal/libraries/omissions.go`). `GE
 
 Query names a library with no extracted text when the query reads the `words` table (`its index has no extracted text, so text conditions match nothing there`). A library with nothing to answer from is not asked: across libraries it is in `omitted` and in Query's `failed`; asked alone, Query answers 409 `<label> cannot be queried: <reason>`.
 
+What the last search of a library on another computer came to is kept while the Studio runs (`server-go/internal/libraries/lastsearch.go`), for its card. `GET /api/user-libraries` has it as `lastSearch: { at, reason, partial }`, and `GET /api/search` answers `lastSearch` by id for those in scope, `null` for one that went through, which the card follows with no request of its own. The Search page's, the Search box's and the chat's searches set it; Query does not. A refusal or a time limit makes the card **Last search failed** in place of **Ready**; with a folder left out (`partial`) it stays Ready. A search that goes through, a Check that passes or a finished build clears it. A search stopped, or begun before the last one noted, changes nothing, and a library its own state leaves out was not asked.
+
 The Search and Query pages show one line above the results, each name opening its row in Settings, Indexing, Libraries, and `search_kb` ends its answer with the same list. An index connected as it is, without text, is searched by name and metadata and not named.
 
 ### One walk per library

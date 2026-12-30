@@ -363,7 +363,7 @@
  ],
  "advice": [
   "There is no ssh client on the machine the Studio runs on.",
-  "me@box did not accept a key and asked for a password or another prompt, which the Studio cannot answer. Set up key access (for example ssh-copy-id me@box), load the key into your ssh agent or name it in ~/.ssh/config, or get a new Kerberos ticket (kinit) where the host signs in with one, then test again.",
+  "me@box refused the sign-in with the methods it offers (publickey, password). The Studio cannot answer a password or another prompt. Load the key it accepts into your ssh agent or name it in ~/.ssh/config, or set up key access (for example ssh-copy-id me@box), then test again.",
   "The host key of me@box is not known here yet, or has changed. Connect once from a terminal (ssh me@box) and check and accept the key, then test again.",
   "The host name in me@box does not resolve. Check the spelling, or the Host entry in ~/.ssh/config.",
   "Nothing accepted the connection on port 2222. Check the port, and that the ssh server runs on me@box.",
@@ -371,7 +371,12 @@
   "me@box did not answer. Check the address, and that this machine can reach it (a VPN, for example).",
   "bash is not installed on me@box, so the Studio can run only gufi_query there: connect an existing index read only.",
   "The ssh connection failed: something else",
-  "The ssh connection failed: exit 1"
+  "The ssh connection failed: exit 1",
+  "me@box refused the sign-in with the methods it offers (publickey). Load the key it accepts into your ssh agent or name it in ~/.ssh/config, or have your public key added to your account there, then test again.",
+  "me@box refused the sign-in with the methods it offers (publickey, gssapi-keyex, gssapi-with-mic). Load the key it accepts into your ssh agent or name it in ~/.ssh/config, have your public key added to your account there, or get a new Kerberos ticket (kinit), then test again.",
+  "me@box refused the sign-in with the methods it offers (gssapi-with-mic, keyboard-interactive). The Studio cannot answer a password or another prompt. Get a new Kerberos ticket (kinit), then test again.",
+  "me@box refused the sign-in with the methods it offers (hostbased). Ask those who run it to allow a key for your account, then test again.",
+  "me@box refused the sign-in. Load the key it accepts into your ssh agent or name it in ~/.ssh/config, set up key access (for example ssh-copy-id me@box), or get a new Kerberos ticket (kinit) where the host signs in with one, then test again."
  ],
  "indexDirs": [
   "/home/me/.activate-studio/indexes/proj-4c3b4937",

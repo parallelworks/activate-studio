@@ -23,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/delegation"
 	"github.com/parallelworks/activate-studio/server-go/internal/fleet"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
@@ -141,6 +142,9 @@ type Sources struct {
 type Library struct {
 	ID, Label, Error string
 	Built            bool
+	// Connected: an index that was there already, which the Studio checks
+	// and never updates.
+	Connected bool
 }
 
 // build is the answer for the person r is from, whose record is st. It
@@ -309,7 +313,9 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 	}
 	for _, l := range src.Libraries(r) {
 		did := "could not be built"
-		if l.Built {
+		if l.Connected {
+			did = "could not be checked"
+		} else if l.Built {
 			did = "could not be updated"
 		}
 		items = append(items, Item{ID: "library:" + l.ID + ":" + sum(l.Error), Kind: "library", What: "failed", Title: first(l.Label, l.ID),
@@ -525,6 +531,13 @@ func parse(s string) time.Time {
 
 // after: time a is later than b.
 func after(a, b string) bool { return parse(a).After(parse(b)) }
+
+// failedUser is failed for a library a person added on another computer.
+func failedUser(d *libraries.UserDef) (Library, bool) {
+	l, ok := failed(d.ID, d.Label, d.State, d.Error)
+	l.Connected = d.Build == nil && (d.IsSSH() || (d.Existing != nil && *d.Existing))
+	return l, ok
+}
 
 // failed is a library whose build failed, or ok false.
 func failed(id, label, state string, err *string) (Library, bool) {

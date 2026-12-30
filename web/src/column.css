@@ -9,6 +9,10 @@
   display: flex; flex-direction: column;
   background: var(--pw-nav-bg); color: var(--pw-text); border-right: 1px solid var(--pw-border);
 }
+/* At its default width (Settings, General, Sidebar) it grows with larger
+   text, so a chat's name keeps its length, as far as the window has room
+   for it beside the page. A width a person chose stays. */
+:where(:root[data-nav-default]) .column { width: clamp(240px, calc(16 * var(--t-ui)), min(300px, 22vw)); }
 .column:focus { outline: none; }
 .column.away { display: none; }
 .column-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 8px 0 16px; }
@@ -166,6 +170,14 @@ html.shell-inset .app.one-column.column-away:not(:has(> .cls-banner)) .terminal-
 .find-box-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .find-box-note { flex: 1 1 0; min-width: 4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta); color: var(--pw-muted); }
 .find-box-none { margin: 0; padding: 12px 8px; font-size: var(--t-ui); }
+.find-box-omitted {
+  all: unset; box-sizing: border-box; display: block; width: 100%; padding: 8px 16px; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta);
+  color: var(--theme-warning-text); background: var(--theme-warning-muted); border-top: 1px solid var(--pw-border);
+}
+.find-box-omitted:hover { text-decoration: underline; }
+.find-box-omitted:focus-visible { outline: 2px solid var(--theme-warning); outline-offset: -2px; }
+:root[data-touch] .find-box-omitted { min-height: 44px; padding-block: 12px; }
 
 /* The page's header says Library. */
 .one-column .rail-title { visibility: hidden; }

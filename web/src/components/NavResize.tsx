@@ -13,12 +13,13 @@ export function NavResize({ width }: { width: number }) {
   const [dragging, setDragging] = useState(false)
   const [pressed, setPressed] = useState(false)
   const start = useRef<{ x: number; w: number; last: number } | null>(null)
+  // As wide as it is drawn: the one sidebar's default is wider with larger text.
+  const drawn = (edge: HTMLElement) => edge.previousElementSibling?.getBoundingClientRect().width || width
   const save = (w: number) => { void saveNavWidth(w).catch(() => applyNavWidth(width)) }
 
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
-    const nav = e.currentTarget.previousElementSibling as HTMLElement | null
-    const w = nav?.getBoundingClientRect().width || width
+    const w = drawn(e.currentTarget)
     start.current = { x: e.clientX, w, last: w }
     e.currentTarget.setPointerCapture?.(e.pointerId)
     // preventDefault below also stops the press from focusing the edge, so
@@ -47,12 +48,15 @@ export function NavResize({ width }: { width: number }) {
     start.current = null
     setDragging(false)
     document.documentElement.classList.remove('nav-resizing')
-    if (s && Math.round(s.last) !== Math.round(width)) save(s.last)
+    if (!s) return
+    if (Math.round(s.last) !== Math.round(s.w)) save(s.last)
+    else applyNavWidth(width)
   }
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     setPressed(false)
     const step = e.shiftKey ? 40 : 10
-    const next = e.key === 'ArrowLeft' ? width - step : e.key === 'ArrowRight' ? width + step
+    const now = Math.round(drawn(e.currentTarget))
+    const next = e.key === 'ArrowLeft' ? now - step : e.key === 'ArrowRight' ? now + step
       : e.key === 'Home' ? NAV_WIDTH_MIN : e.key === 'End' ? NAV_WIDTH_MAX : null
     if (next === null) return
     e.preventDefault()

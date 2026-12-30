@@ -1,5 +1,5 @@
 import { checked, chooseComputer, chooseFolder, closeMenu, computers, folderRoute, nameComputer, pickOption } from './addLibraryHelpers'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { addChoices } from '../src/components/addLibraryTarget'
 import { addedMessage } from '../src/components/LibraryAddDialogs'
@@ -579,6 +579,30 @@ describe('Settings, Indexing, Libraries', () => {
     fireEvent.click(within(ask).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(screen.queryByText('Site index', { selector: '.lib-name' })).toBeNull())
     expect(s.calls.some(c => c.method === 'DELETE' && c.url === '/api/libraries/site')).toBe(true)
+  })
+
+  it('a library elsewhere says what its last search was told, until one goes through', async () => {
+    const lastSearch = { at: '2026-12-30T10:00:00Z', reason: 'me@box refused the sign-in over ssh: press Check, or run ssh me@box in a terminal to see why', partial: false }
+    const s = server({ user: [{ ...SSH, lastSearch }] })
+    await renderPage(s)
+    await screen.findByText('index on box', { selector: '.lib-name' })
+    const card = () => within(rowOf('index on box'))
+    expect(card().getByText('Last search failed')).toBeInTheDocument()
+    expect(card().queryByText('Ready')).toBeNull()
+    expect(card().getByText(`Last search: ${lastSearch.reason} (${new Date(lastSearch.at).toLocaleString()})`)).toBeInTheDocument()
+
+    // Searches on other pages say it, with no request of this one's.
+    const asked = s.calls.length
+    const { tellLastSearch } = await import('../src/lastSearch')
+    act(() => tellLastSearch({ [SSH.id]: null, other: lastSearch }))
+    expect(card().getByText('Ready')).toBeInTheDocument()
+    expect(card().queryByText(/Last search/)).toBeNull()
+
+    // A folder left out: the rest is searched, and it is Ready.
+    act(() => tellLastSearch({ [SSH.id]: { ...lastSearch, reason: 'the account on me@box may not open a folder of its index, such as shut; the rest was searched', partial: true } }))
+    expect(card().getByText('Ready')).toBeInTheDocument()
+    expect(card().getByText(/^Last search: the account on me@box may not open a folder of its index, such as shut; the rest was searched \(/)).toBeInTheDocument()
+    expect(s.calls).toHaveLength(asked)
   })
 
   it('an ssh library shows the account ssh reaches, on one line cut in the middle, whole on hover and in Copy', async () => {

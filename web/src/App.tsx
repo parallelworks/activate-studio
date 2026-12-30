@@ -242,6 +242,8 @@ export default function App() {
   // terminal has the focus: there those keys are the terminal's.
   const [navQuery, setNavQuery] = useState('')
   const navSearchRef = useRef<HTMLInputElement>(null)
+  // What had the focus before that box took it, which Escape gives it back to.
+  const navSearchFrom = useRef<HTMLElement | null>(null)
   const navListRef = useRef<HTMLDivElement>(null)
   useNavScroll(navListRef, view)
   const column = useColumn()
@@ -835,10 +837,12 @@ export default function App() {
           </div>
         </div>
         {allowed('search') && (
-          <form className="sidenav-search" role="search" onSubmit={e => { e.preventDefault(); submitNavSearch() }}>
+          <form className="sidenav-search" role="search" onSubmit={e => { e.preventDefault(); submitNavSearch() }}
+            onFocus={e => { const from = e.relatedTarget as HTMLElement | null; if (from && !e.currentTarget.contains(from)) navSearchFrom.current = from }}
+            onBlur={e => { const form = e.currentTarget; if (!form.contains(e.relatedTarget) && !form.contains(document.activeElement)) navSearchFrom.current = null }}>
             <SearchInput ref={navSearchRef} className="sidenav-search-box" value={navQuery} onValueChange={setNavQuery}
               label="Search the knowledge base" placeholder="Search"
-              onKeyDown={e => { if (e.key === 'Escape') { setNavQuery(''); e.currentTarget.blur() } }} />
+              onKeyDown={e => { if (e.key === 'Escape') { setNavQuery(''); const from = navSearchFrom.current; e.currentTarget.blur(); if (from?.isConnected) from.focus({ preventScroll: true }) } }} />
             <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
           </form>
         )}

@@ -335,7 +335,7 @@ func failedLibraries(a *app.App, r *http.Request) []Library {
 	}
 	if owner := reg.Users().OwnerOf(id); owner != "" {
 		for _, d := range reg.Users().Load(owner) {
-			add(failed(d.ID, d.Label, d.State, d.Error))
+			add(failedUser(&d))
 		}
 		for _, d := range reg.Owned(owner) {
 			if d.Build != nil {

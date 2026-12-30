@@ -76,7 +76,7 @@ func BlendHits(fts, names, vec []gufi.SearchHit, limit int) []gufi.SearchHit {
 // one gufi_vt statement each, meaning per library, blended by BlendHits.
 func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q string, limit int, o ScopeOpts) []ScopedHit {
 	failed := func(l libraries.Library, err error, partial bool, what string) {
-		o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + e.failureReason(ctx, l, err), Partial: partial})
+		o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + e.failureReason(ctx, l, err), Partial: partial})
 	}
 	const sep = "\x01"
 	nameLimit := o.NameLimit
@@ -186,6 +186,7 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 							}
 							return
 						}
+						o.heard.answered(l)
 						k.fts, k.names = tag(l, f), tag(l, n)
 					}()
 				}
@@ -221,7 +222,7 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 					*o.Slow = append(*o.Slow, l.Label)
 					slowMu.Unlock()
 				}
-				o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: "did not answer within " + deadlineText(deadline), TimeLimit: true})
+				o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: "did not answer within " + deadlineText(deadline), TimeLimit: true})
 				stop()
 			case <-ctx.Done():
 			}
