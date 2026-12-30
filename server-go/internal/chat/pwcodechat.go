@@ -2079,8 +2079,9 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 		if t.mine(ev) {
 			id, result := str("callId"), str("result")
 			name, _ := studioTool(str("name"))
-			// pw code marks a failed call by its result's first word.
-			bad := jsonv.Truthy(jsonv.Path(ev, "isError")) || failedResult(result)
+			// piko marks a failed call of its own tools by its words
+			// alone (stepfailed.go).
+			bad := jsonv.Truthy(jsonv.Path(ev, "isError")) || stepFailed(str("name"), result)
 			for i := range t.parts {
 				if t.parts[i].ID == id {
 					status := "ok"

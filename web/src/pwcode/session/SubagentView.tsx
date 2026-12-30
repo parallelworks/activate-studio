@@ -23,6 +23,7 @@ import { ComposerImages } from './ComposerImages'
 import { type KeptImages, useComposerImages } from './useComposerImages'
 import { useTakeHandedBack } from './useTakeHandedBack'
 import { withoutTurnEnds } from '../turnEnd'
+import { messagesWithStepOutcomes, messageWithStepOutcomes } from '../stepFailed'
 import { useSendNowProps } from './sendNow'
 import './SubagentView.css'
 
@@ -97,7 +98,9 @@ export function SubagentView({
     onSent,
   })
   const { transcript, messages, composer, activity, historyId } = view
-  const shownMessages = useMemo(() => withoutTurnEnds(messages), [messages])
+  // Each step's status as piko's words give it (stepFailed.ts).
+  const shownMessages = useMemo(() => messagesWithStepOutcomes(withoutTurnEnds(messages)), [messages])
+  const shownStreaming = useMemo(() => messageWithStepOutcomes(view.streaming), [view.streaming])
   const sendNow = useSendNowProps(view.sendNow, machine)
   const history = useMemo(
     () => promptHistory(username, { id: historyId, messages: transcript?.messages }),
@@ -112,7 +115,7 @@ export function SubagentView({
       sessionKey={view.draftKey}
       foldEveryRun
       messages={shownMessages}
-      streamingMessage={view.streaming}
+      streamingMessage={shownStreaming}
       queuedMessages={view.queued}
       canRemoveQueued={view.canRemoveQueued}
       queueDelivery={view.queueDelivery}

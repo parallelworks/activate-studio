@@ -406,6 +406,8 @@ The line under a piko chat's message box says what piko may do without asking yo
 
 A step piko did not run because of this line, such as writing a file in **Reads only**, says so under the step. **Change what piko may do** there opens the same list; nothing changes until you pick. For a shell command, open its line to see it.
 
+Each step piko takes has a dot: green when it went through, red when it failed, with piko's own words for why. A file write or edit that failed shows those words, not the change, which was not made. A command whose output begins with Error is green when it went through.
+
 The widest mode offered on this computer is set under [Permissions](#view=help:piko-on-your-computer).
 
 ## Sign piko in on a machine

@@ -89,6 +89,7 @@ import { endpointOf, EndpointStopNotice, fixedOf, saidByStop, sessionKey, useEnd
 import { goneReplyOf, ModelGoneNotice } from './ModelGoneNotice'
 import { replyModelsOf } from './modelGone'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
+import { messagesWithStepOutcomes, messageWithStepOutcomes } from './stepFailed'
 import { withoutTurnEnds } from './turnEnd'
 import { useNewestState } from './newestState'
 import { useKeptWords, withKeptWords } from './keptWords'
@@ -138,7 +139,7 @@ export function PWCodeSession(props: PWCodeSessionProps) {
 function GonePane({ conversationId, sessionId, notes, settingsExtra, first, offer, asking }: PWCodeSessionProps & { offer: PikoOffer | null; asking: boolean }) {
   const { record } = useChatMessages(conversationId)
   const kept = useKeptWhileGone(sessionId)
-  const messages = useMemo(() => withoutCarried(record ?? (first ? [{ id: 'pw-first', role: 'user' as const, content: first }] as ChatMessage[] : [])) ?? [], [record, first])
+  const messages = useMemo(() => messagesWithStepOutcomes(withoutCarried(record ?? (first ? [{ id: 'pw-first', role: 'user' as const, content: first }] as ChatMessage[] : [])) ?? []), [record, first])
   return (
     <div className="pwcode-session pwcode-session-gone" data-session={sessionId} data-conversation={conversationId}>
       <div className="pwcode-main">
@@ -706,9 +707,11 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const shownMessages = useMemo(() => {
     const list = withoutCarried(stored ?? withStopped(withEarlier(withoutClaimed(messages, claimed), record, owed), stopped))
     const withKept = keptReply && list ? list.map(m => (m.id === keptReply.id ? withKeptWords(m, keptReply.text) : m)) : list
-    return withoutTurnEnds(drawnMessages(withKept, owner, endTold))
+    // A step's status as piko's words give it (stepFailed.ts): the
+    // package reads only "Error:" and the exit code.
+    return messagesWithStepOutcomes(withoutTurnEnds(drawnMessages(withKept, owner, endTold)))
   }, [stored, messages, claimed, record, owed, stopped, owner, keptReply, endTold])
-  const shownStreaming = useMemo(() => shownMessage(withKeptWords(streaming, kept), owner, LIVE), [streaming, kept, owner])
+  const shownStreaming = useMemo(() => messageWithStepOutcomes(shownMessage(withKeptWords(streaming, kept), owner, LIVE)), [streaming, kept, owner])
   useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
   // Voice mode's way into this chat (voice/answer.ts): the person's words
   // go out as this composer sends a message, and the reply is read from
