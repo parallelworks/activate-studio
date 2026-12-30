@@ -35,7 +35,7 @@ let watching = false
  *  of libraries read theirs, and the views that read an index (the
  *  Library's tree, whose All libraries folders leave out a library until
  *  its index is built) read it again. */
-function builtNow(): void {
+export function builtNow(): void {
   reloadAppConfig()
   librariesChanged()
   window.dispatchEvent(new Event('ade-kb-changed'))

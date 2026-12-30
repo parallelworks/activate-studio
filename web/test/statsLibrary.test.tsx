@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLibrary } from '../src/api'
 import { reloadAppConfig } from '../src/config'
@@ -181,5 +181,35 @@ describe('Stats tiles follow the counts alone', () => {
     const storage = screen.getByRole('heading', { name: 'Storage by file type' }).closest('section')!
     expect(storage.textContent).toContain('Not available.')
     expect(screen.queryAllByRole('status', { name: 'Loading…' })).toEqual([])
+  }, 20_000)
+})
+
+// Across libraries the same path can be in more than one: three lines read
+// alike, with the library only in their titles.
+describe('the file lists on Stats', () => {
+  afterEach(() => { vi.unstubAllGlobals(); setLibrary('kb') })
+  it('name each file\'s library across libraries, and none for one library', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Projects', libraries: [lib('kb', 'Projects'), lib('field', 'Field')] })
+      if (url.startsWith('/api/tags')) return json({ tags: [] })
+      if (url.startsWith('/api/semantic-maps')) return json({ maps: [] })
+      if (url.startsWith('/api/query')) {
+        return json(JSON.parse(String(init?.body)).library === 'all'
+          ? { columns: ['library', 'path', 'bytes', 'modified'], rows: [['Projects', 'long/a.md', '2048', '2026-12-01'], ['Field', 'long/a.md', '2048', '2026-12-01']], rowLibraries: ['kb', 'field'] }
+          : { columns: ['path', 'bytes', 'modified'], rows: [['long/a.md', '2048', '2026-12-01']] })
+      }
+      return json({})
+    }))
+    setLibrary('all')
+    const { OverviewView } = await import('../src/views/OverviewView')
+    render(<OverviewView onOpen={() => {}} />)
+    const rows = (title: string) => [...(screen.getByText(title).closest('section') as HTMLElement).querySelectorAll('.ov-row')].map(r => [...r.children].map(c => c.textContent).join(' | '))
+    await waitFor(() => expect(rows('Largest files')).toEqual(['long/a.md | Projects | 2.0 KB', 'long/a.md | Field | 2.0 KB']), { timeout: 10_000 })
+    expect(rows('Changed in the last 7 days')).toEqual(['long/a.md | Projects | 2026-12-01', 'long/a.md | Field | 2026-12-01'])
+    act(() => setLibrary('kb'))
+    await waitFor(() => expect(rows('Largest files')).toEqual(['long/a.md | 2.0 KB']))
   }, 20_000)
 })

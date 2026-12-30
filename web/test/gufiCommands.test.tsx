@@ -224,6 +224,25 @@ describe('in the chat', () => {
     await waitFor(() => expect(screen.getByText('gufi_query /failed')).toBeInTheDocument())
   })
 
+  it('a row of calls says what was done, and only what was tried where all of them failed', async () => {
+    const bad = (id: string, name = 'list_kb_dir') => call(id, name, `{"path":"no/${id}"}`, { status: 'error', result: `no/${id} is not in Projects.` })
+    const ok = (id: string, name = 'list_kb_dir') => call(id, name, `{"path":"${id}"}`)
+    const text = async (parts: unknown[]) => {
+      const { unmount } = thread(stored(parts))
+      const row = await screen.findByTestId('tool-call-group', undefined, { timeout: 5000 })
+      const said = row.querySelector('button')?.textContent?.replace(/^●?(?:Failed|Done)?/, '')
+      unmount()
+      return said
+    }
+    expect(await text([bad('a'), bad('b')])).toBe('Tried to list 2 folders · 2 failed')
+    expect(await text([ok('a'), bad('b'), ok('c')])).toBe('Listed 2 folders · 1 failed')
+    expect(await text([bad('a', 'read_kb_file'), bad('b', 'read_kb_file')])).toBe('Tried to read 2 files · 2 failed')
+    expect(await text([bad('a', 'search_kb'), bad('b', 'search_kb')])).toBe('Tried 2 searches · 2 failed')
+    expect(await text([bad('a', 'query_corpus'), bad('b', 'query_corpus')])).toBe('Tried 2 index queries · 2 failed')
+    // The same in a piko chat, whose calls are named for the Studio's server.
+    expect(await text([bad('a', 'mcp__studio__list_kb_dir'), bad('b', 'mcp__studio__list_kb_dir')])).toBe('Tried to list 2 folders · 2 failed')
+  })
+
   it('names the GUFI tools only, and copes with arguments still streaming', () => {
     const part = (name: string, args: string, status: 'running' | 'ok' = 'running') => ({ kind: 'tool_call' as const, id: 'x', name, args, status })
     // A call still running is not in the past tense.

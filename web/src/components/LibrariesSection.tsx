@@ -10,7 +10,8 @@ import { knownLibraries, reloadAppConfig, useAppConfig } from '../config'
 import { onIndexSynced } from '../indexSynced'
 import { LibraryMark } from '../libraryLabel'
 import { onLastSearch } from '../lastSearch'
-import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
+import { builtNow, onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
+import { LAST_SEARCH_FAILED, lastSearchFailed, lostText } from '../libraryState'
 import { AccessText, emptyFolderText, heldFoldersText, libraryAccess, MAIN_FOLDER_OTHER, missingFolderText } from './LibraryScope'
 import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { LibraryWriteChoice } from './LibraryWrite'
@@ -386,6 +387,18 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     window.addEventListener(FOCUS_LIBRARY_EVENT, on)
     return () => { window.removeEventListener(FOCUS_LIBRARY_EVENT, on); window.clearTimeout(timer) }
   }, [loaded])
+  // A build that ended with a new index: Status, the footer and what else
+  // shows its counts read them now, not at their next timed reading.
+  const built = useRef(new Map<string, string>())
+  useEffect(() => {
+    let ended = false
+    for (const [id, at] of [...(libs ?? []).map(l => [l.id, l.build?.builtAt] as const), ...user.libraries.map(l => [l.id, l.builtAt] as const)]) {
+      const was = built.current.get(id)
+      built.current.set(id, at ?? '')
+      if (was !== undefined && at && at !== was) ended = true
+    }
+    if (ended) builtNow()
+  }, [libs, user.libraries])
   // Follow running builds: every few seconds for those the Studio runs
   // itself (here, or on a remote system over the session), every 15 s for
   // the platform's workflow runs.
@@ -832,7 +845,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     const homeFolder = (!!l.space || (!!l.built && !l.shared)) && underCloudHome(cloud, l.sourceRoot ?? l.sourceDir)
     const homeIndex = underCloudHome(cloud, l.indexFolder ?? l.indexRoot)
     const lost = gone[l.id]
-    const goneState = lost ? { tone: 'warning' as const, text: lost.unreached === 'sign-in' ? 'Sign-in refused' : lost.unreached ? 'Not reachable' : lost.folderGone ? 'Folder gone' : lost.indexGone ? 'Index gone' : 'Cannot be read' } : null
+    const goneState = lost ? { tone: 'warning' as const, text: lostText(lost) } : null
     // Check asks its computer again, as you, and changes nothing; one it
     // could not ask leaves the card saying why, without asking again.
     const check = (on: string) => (
@@ -999,10 +1012,11 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     if (note) r.state.notes.push(note)
     // What its last search was told. Refused, it is not Ready, whatever its
     // last Check said; with a folder left out it is.
-    const last = user.libraries.find(l => l.id === r.key)?.lastSearch
-    if (!last) continue
+    const of = user.libraries.find(l => l.id === r.key)
+    const last = of?.lastSearch
+    if (!of || !last) continue
     r.state.notes.push(`Last search: ${last.reason} (${when(last.at)})`)
-    if (!last.partial && r.state.tone === 'success') { r.state.tone = 'warning'; r.state.text = 'Last search failed' }
+    if (lastSearchFailed(of) && r.state.tone === 'success') { r.state.tone = 'warning'; r.state.text = LAST_SEARCH_FAILED }
   }
 
   const primary = libs?.find(l => l.primary)

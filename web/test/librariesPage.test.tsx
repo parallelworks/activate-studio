@@ -618,6 +618,27 @@ describe('Settings, Indexing, Libraries', () => {
     expect(s.calls.slice(asked).map(c => c.url)).toEqual([`/api/user-libraries/there?fresh=1&try=${SSH.id}`, `/api/user-libraries/there?fresh=1&try=${SSH.id}`])
   })
 
+  // Status kept "24 files" after a rebuild to 5: a quick build was over
+  // before anything saw it run, so nothing read the counts again.
+  it('a build that ended has the counts read again, here and on another computer, though it was never seen running', async () => {
+    const here = { ...BUILT_HERE, build: { ...BUILT_HERE.build, state: 'ready', builtAt: '2026-12-01T00:00:00Z', files: 24, dirs: 1, progress: null } }
+    const s = server({ libs: [PRIMARY, here], user: [{ ...SSH }], canBuild: true })
+    const changed = vi.fn()
+    window.addEventListener('ade-kb-changed', changed)
+    try {
+      await renderPage(s)
+      const card = await waitFor(() => rowOf('Papers'))
+      await waitFor(() => rowOf('index on box'))
+      expect(changed).not.toHaveBeenCalled()
+      s.libs = [PRIMARY, { ...here, build: { ...here.build, builtAt: '2026-12-02T00:00:00Z', files: 5 } }]
+      fireEvent.click(within(card).getByRole('button', { name: 'Rebuild' }))
+      await waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+      s.user = [{ ...SSH, builtAt: '2026-12-02T00:00:00Z', files: 5 }]
+      fireEvent.click(within(rowOf('index on box')).getByRole('button', { name: 'Check' }))
+      await waitFor(() => expect(changed).toHaveBeenCalledTimes(2))
+    } finally { window.removeEventListener('ade-kb-changed', changed) }
+  })
+
   it('an ssh library shows the account ssh reaches, on one line cut in the middle, whole on hover and in Copy', async () => {
     const lib = { ...SSH, id: 'u-alias', label: 'alias index', site: 'box', destination: 'box', port: null, reached: 'me@a-long-host-name.example.org', indexRoot: '/data/groups/me/projects/archive' }
     await renderPage(server({ user: [lib] }))
