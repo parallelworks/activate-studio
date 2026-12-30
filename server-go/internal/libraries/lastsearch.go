@@ -65,6 +65,22 @@ func (r *Registry) LastSearch(root string) *LastSearch {
 	return r.searches.list[root].said
 }
 
+// SearchHeard is when the last search noted of the library at root began
+// and what it came to (nil: it went through); ok false where none was.
+func (r *Registry) SearchHeard(root string) (started time.Time, said *LastSearch, ok bool) {
+	r.searches.mu.Lock()
+	defer r.searches.mu.Unlock()
+	h, ok := r.searches.list[root]
+	return h.started, h.said, ok
+}
+
+// Unreached says a search failed for the reason given because its computer
+// was not reached: it refused the sign-in or did not answer
+// (remoteFailure), so the search was itself a try to sign in there.
+func Unreached(reason string) bool {
+	return strings.Contains(reason, " refused the sign-in over ssh") || strings.HasPrefix(reason, "not reachable over ssh: ")
+}
+
 // ForgetSearch forgets it, for a library removed: another may take its id.
 func (r *Registry) ForgetSearch(root string) {
 	r.searches.mu.Lock()

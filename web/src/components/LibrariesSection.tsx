@@ -227,8 +227,11 @@ const counts = (dirs: number | null, files: number | null) =>
  * files the person's account can write. Builds show their progress under
  * their row.
  */
-export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
+export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, active = true }: {
   pollMs?: number
+  /** Whether the page it is on is shown: it stays mounted while hidden, and
+   *  what is gone or cannot be read is looked at again as it is shown. */
+  active?: boolean
   /** Who may change files in the main library, for those who may set it. */
   mainFiles?: MainFiles
   /** Off where the page around it already names it, as a tab of Settings, Indexing does. */
@@ -477,9 +480,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
   // cluster's home is deleted with it, which their cards say.
   const clouds = useCloudHomes(user.libraries.filter(l => l.transport !== 'ssh' && l.site).map(l => l.site))
   // The viewer's libraries whose folder or index is gone from their system
-  // (a cloud cluster destroyed and started again, say), asked again when
-  // the list changes.
-  const gone = useLibrariesGone(user.libraries.map(l => `${l.id}:${l.builtAt ?? ''}`).join(','))
+  // (a cloud cluster destroyed and started again, say), or there and not
+  // readable now, asked again as useLibrariesGone says.
+  const { gone, again: lookAgain } = useLibrariesGone(user.libraries, active)
   // A built library whose index or folder can be lost with home can be moved.
   const plans = useMovePlans(user.libraries.filter(l => l.built && l.transport !== 'ssh' && !isBuilding(l.state)
     && (underCloudHome(clouds[l.site], l.indexFolder) || (!l.shared && underCloudHome(clouds[l.site], l.sourceRoot)))).map(l => l.id))
@@ -805,7 +808,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     const homeFolder = (!!l.space || (!!l.built && !l.shared)) && underCloudHome(cloud, l.sourceRoot ?? l.sourceDir)
     const homeIndex = underCloudHome(cloud, l.indexFolder ?? l.indexRoot)
     const lost = gone[l.id]
-    const goneState = lost ? { tone: 'warning' as const, text: lost.folderGone ? 'Folder gone' : 'Index gone' } : null
+    const goneState = lost ? { tone: 'warning' as const, text: lost.folderGone ? 'Folder gone' : lost.indexGone ? 'Index gone' : 'Cannot be read' } : null
     const cloudNote = lost ? lost.line : l.moving ? null : (homeFolder || homeIndex) && cloud
       ? `${homeFolder && homeIndex ? 'Its folder and its index are' : homeFolder ? 'Its folder is' : 'Its index is'} under home on ${cloud.cluster}. ${cloudHomeFate(cloud.cluster)}${homeFolder ? '' : ' Rebuild makes the index again from the folder.'} ${attachedStorage(cloud)}`.trim()
       : null
@@ -898,7 +901,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
         fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
-            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${dest}.`)}>Check</Button>
+            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); lookAgain(l.id) }, `Checked the index on ${dest}.`)}>Check</Button>
         ),
         more: remove,
       })
@@ -918,7 +921,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
         fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
           <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
-            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, `Checked the index on ${l.site}.`)}>Check</Button>
+            onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); lookAgain(l.id) }, `Checked the index on ${l.site}.`)}>Check</Button>
         ),
         more: remove,
       })
@@ -943,7 +946,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       fullText: !!caps?.fullText, meaning: meaningIn(caps),
       actions: (
         <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || building}
-          onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser() }, 'Updating the index on the cluster.')}>Refresh</Button>
+          onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); lookAgain(l.id) }, 'Updating the index on the cluster.')}>Refresh</Button>
       ),
       more: remove,
     })

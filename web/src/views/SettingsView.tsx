@@ -954,7 +954,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <Tabs label="Indexing settings" items={INDEXING_TABS.filter(t => t.value !== 'embedding' || savedEmbedPreview)}
                 value={tab === 'embedding' && !savedEmbedPreview ? INDEXING_TABS[0].value : tab} onValueChange={v => goSection(v)} className="settings-tabs">
                 <TabPanel value="libraries">
-                  <LibrariesSection heading={false}
+                  <LibrariesSection heading={false} active={active}
                     mainFiles={me?.authEnabled && !locked ? { value: mainLibraryAccess(form), save: saveMainFiles } : undefined} />
                   {me?.authEnabled && !locked && <div className="ix-cards"><LibraryLinks main={main} /></div>}
                   {me?.authEnabled && (

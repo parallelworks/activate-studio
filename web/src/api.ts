@@ -502,8 +502,10 @@ export interface CloudHome {
 /** Where a library would move to: its index, and its folder where that moves
  *  too; or why it cannot now. */
 export interface MovePlan { index: string | null; folder: string | null; why: string | null }
-/** A library of the viewer's whose folder or index is gone from its system. */
-export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; line: string }
+/** A library of the viewer's whose folder or index is gone from its system, or is there and
+ *  cannot be read now (Unread: its permissions, or a mount that does not
+ *  open), with its card's line (GET /api/user-libraries/there). */
+export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; folderUnread?: boolean; indexUnread?: boolean; line: string }
 export interface SpaceStatus {
   available: boolean; why: string; cluster: string; suggested: string; spaces: string[]
   /** What reaches the cluster as the person: their ACTIVATE sign-in, a key they pasted, or nothing yet. */
@@ -1560,7 +1562,14 @@ export const api = {
   /** Whether a cluster (the Studio's own where none is named) is a cloud
    *  cluster, where home is deleted with it, and the storage that outlives it. */
   cloudHome: (cluster?: string) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`),
-  libraryGone: () => getJson<{ gone: LibraryGone[] }>('/api/user-libraries/there'),
+  /** fresh: looked at again, not the server's copy of a moment ago. A
+   *  system that could not be asked is not asked again for that, only for
+   *  try (libraries whose Check passed or whose search went through) or
+   *  shown (Settings just opened) once a while has passed. */
+  libraryGone: (fresh = false, also: { shown?: boolean; try?: readonly string[] } = {}) => {
+    const q = [fresh && 'fresh=1', also.shown && 'shown=1', also.try?.length && `try=${also.try.map(encodeURIComponent).join(',')}`].filter(Boolean)
+    return getJson<{ gone: LibraryGone[] }>(`/api/user-libraries/there${q.length ? `?${q.join('&')}` : ''}`)
+  },
   agentSites: () => getJson<{ sites: { name: string; kind: 'local' | 'cluster'; type?: string }[] }>('/api/agent-sites'),
   /** The systems pw ssh reaches, running first; or why it cannot be used,
    *  or why the list could not be had. */

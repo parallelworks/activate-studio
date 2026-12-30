@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { addChoices } from '../src/components/addLibraryTarget'
 import { addedMessage } from '../src/components/LibraryAddDialogs'
+import { tellLastSearch } from '../src/lastSearch'
 
 const caps = (fullText: boolean, vectors = false) => ({ index: true, fullText, vectors })
 
@@ -98,7 +99,9 @@ interface Server {
   /** Where each library would move to. */
   plans?: Record<string, { index: string | null; folder: string | null; why: string | null }>
   /** What /api/user-libraries/there says is gone. */
-  gone?: { id: string; folderGone: boolean; indexGone: boolean; line: string }[]
+  gone?: { id: string; folderGone: boolean; indexGone: boolean; folderUnread?: boolean; indexUnread?: boolean; line: string }[]
+  /** Held until it settles: what /api/user-libraries/there answers waits for it. */
+  thereHold?: Promise<void>
   fail?: Record<string, string>
   /** Answered 409 with this text, as the server refuses a change to a
    *  library whose folder is not there. */
@@ -264,7 +267,7 @@ function stubServer(s: Server) {
       return reply(method === 'POST' ? s.user.find(l => path.includes(String(l.id))) ?? {} : s.plans?.[path.split('/')[3]] ?? { index: null, folder: null, why: null })
     }
     if (/^\/api\/user-libraries\/[^/]+\/old-folder$/.test(path)) return reply({})
-    if (path === '/api/user-libraries/there') return reply({ gone: s.gone ?? [] })
+    if (path === '/api/user-libraries/there') { await s.thereHold; return reply({ gone: s.gone ?? [] }) }
     if (path === '/api/user-libraries/cloud-home') {
       const c = new URL(url, 'http://x').searchParams.get('cluster') ?? ''
       return reply(s.cloud?.[c] ?? { cluster: c, cloud: false })
@@ -320,12 +323,13 @@ function stubServer(s: Server) {
 
 // The app's configuration is kept per module, so each test renders the page
 // from fresh modules and sees its own server's platform flag.
-async function renderPage(s: Server) {
+async function renderPage(s: Server, active?: boolean) {
   stubServer(s)
   vi.resetModules()
   ;(await import('../src/indexActivity')).setIndexPollingForTests(10, 10)
   const { LibrariesSection } = await import('../src/components/LibrariesSection')
-  return render(<LibrariesSection pollMs={5} />)
+  const r = render(<LibrariesSection pollMs={5} active={active} />)
+  return { ...r, shown: (on: boolean) => r.rerender(<LibrariesSection pollMs={5} active={on} />) }
 }
 
 /** A library's card. */
@@ -591,7 +595,8 @@ describe('Settings, Indexing, Libraries', () => {
     expect(card().queryByText('Ready')).toBeNull()
     expect(card().getByText(`Last search: ${lastSearch.reason} (${new Date(lastSearch.at).toLocaleString()})`)).toBeInTheDocument()
 
-    // Searches on other pages say it, with no request of this one's.
+    // Searches on other pages say it; the only request of this one's is
+    // whether its folders are there, looked at again after each.
     const asked = s.calls.length
     const { tellLastSearch } = await import('../src/lastSearch')
     act(() => tellLastSearch({ [SSH.id]: null, other: lastSearch }))
@@ -602,7 +607,8 @@ describe('Settings, Indexing, Libraries', () => {
     act(() => tellLastSearch({ [SSH.id]: { ...lastSearch, reason: 'the account on me@box may not open a folder of its index, such as shut; the rest was searched', partial: true } }))
     expect(card().getByText('Ready')).toBeInTheDocument()
     expect(card().getByText(/^Last search: the account on me@box may not open a folder of its index, such as shut; the rest was searched \(/)).toBeInTheDocument()
-    expect(s.calls).toHaveLength(asked)
+    // Each went through, so each may try its system again.
+    expect(s.calls.slice(asked).map(c => c.url)).toEqual([`/api/user-libraries/there?fresh=1&try=${SSH.id}`, `/api/user-libraries/there?fresh=1&try=${SSH.id}`])
   })
 
   it('an ssh library shows the account ssh reaches, on one line cut in the middle, whole on hover and in Copy', async () => {
@@ -1405,6 +1411,86 @@ describe('a library whose folder or index is gone', () => {
     await renderPage(s)
     await waitFor(() => expect(rowOf('data on box').textContent).toContain(line))
     expect(rowOf('data on box').textContent).toContain('Index gone')
+  })
+
+  // An index connected over ssh, and what the server says of it.
+  const CONNECTED = { ...SSH, id: 'u-lab', label: 'lab index', existing: true, indexRoot: '/home/me/labidx/lab' }
+  const GONE = { id: 'u-lab', folderGone: false, indexGone: true, line: 'Its index /home/me/labidx/lab on me@box is gone. Remove it from the list, or connect the index again where it is now.' }
+  const thereAsks = (s: Server) => s.calls.filter(c => c.url.startsWith('/api/user-libraries/there')).length
+  const lastThere = (s: Server) => s.calls.filter(c => c.url.startsWith('/api/user-libraries/there')).at(-1)?.url
+
+  it('an index that cannot be read says so, with no Index gone', async () => {
+    const line = 'Its index /home/me/labidx/lab on me@box cannot be read as me: /home/me/labidx does not let that account in. It is not gone; give the account access again, then press Check.'
+    await renderPage(server({ user: [CONNECTED], gone: [{ id: 'u-lab', folderGone: false, indexGone: false, indexUnread: true, line }] }))
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain(line))
+    expect(rowOf('lab index').textContent).toContain('Cannot be read')
+    expect(rowOf('lab index').textContent).not.toContain('Index gone')
+  })
+
+  it('is looked at again, not kept: after a Check, as Settings is shown and as the window is looked at again', async () => {
+    const s = server({ user: [CONNECTED], gone: [GONE] })
+    const page = await renderPage(s, false)
+    // Hidden Settings, its list read, asks nothing.
+    await waitFor(() => rowOf('lab index'))
+    expect(thereAsks(s)).toBe(0)
+    // Shown: asked, looked at afresh.
+    page.shown(true)
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain('Index gone'))
+    // shown: a system that could not be asked may be tried again, after a while.
+    expect(s.calls.find(c => c.url.startsWith('/api/user-libraries/there'))?.url).toBe('/api/user-libraries/there?fresh=1&shown=1')
+    // Hidden and shown again, as Settings opened again: asked again.
+    s.gone = []
+    page.shown(false)
+    page.shown(true)
+    await waitFor(() => expect(rowOf('lab index').textContent).not.toContain('Index gone'))
+    expect(thereAsks(s)).toBe(2)
+    // Gone again behind its back: Check asks.
+    s.gone = [GONE]
+    fireEvent.click(within(rowOf('lab index')).getByRole('button', { name: 'Check' }))
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain('Index gone'))
+    // A Check that passed tries its system again, even one that refused before.
+    expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1&try=u-lab')
+    // Back, and the window looked at again: asked, a few seconds after the last ask.
+    s.gone = []
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 6_000)
+      act(() => { window.dispatchEvent(new Event('focus')) })
+      await waitFor(() => expect(rowOf('lab index').textContent).not.toContain('Index gone'))
+      // Only looked at: a system that could not be asked is left alone.
+      expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1')
+      // At once again: not asked.
+      const n = thereAsks(s)
+      act(() => { window.dispatchEvent(new Event('focus')) })
+      expect(thereAsks(s)).toBe(n)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('a search of it that went through takes Index gone off at once, and one that failed asks again', async () => {
+    const s = server({ user: [CONNECTED], gone: [GONE] })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain('Index gone'))
+    // The answer to the ask the search starts is held: the card does not wait for it.
+    let release = () => {}
+    s.thereHold = new Promise<void>(r => { release = r })
+    s.gone = []
+    const before = thereAsks(s)
+    act(() => tellLastSearch({ 'u-lab': null }))
+    expect(rowOf('lab index').textContent).not.toContain('Index gone')
+    await waitFor(() => expect(thereAsks(s)).toBe(before + 1))
+    expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1&try=u-lab')
+    release()
+    s.thereHold = undefined
+    // A failed search asks again, and shows what the answer says.
+    s.gone = [GONE]
+    act(() => tellLastSearch({ 'u-lab': { at: new Date().toISOString(), reason: 'me@box did not answer', partial: false } }))
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain('Index gone'))
+    // It may have just tried to sign in there: the server does not again.
+    expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1')
+    // A search of another library asks nothing.
+    const n = thereAsks(s)
+    act(() => tellLastSearch({ other: null }))
+    expect(thereAsks(s)).toBe(n)
   })
 
   const READY_HERE = { ...BUILT_HERE, writable: true, writeChoice: { on: true }, build: { ...BUILT_HERE.build, state: 'ready', builtAt: '2026-10-01T00:00:00Z', files: 100, dirs: 3, progress: null } }
