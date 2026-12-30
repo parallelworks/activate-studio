@@ -134,6 +134,7 @@ The page (`index.html`, at every address the app routes) is written as it is ser
 
 - Its `<link rel="icon">` is the configured tab icon's address (`BrandURL("favicon")`, the dark variant when the `ade_ground` cookie is dark or, without one, the default theme is dark) where it can be shown, else `/favicon.svg`.
 - Its `<link rel="apple-touch-icon">` is `/apple-touch-icon.png?v=` with the version of what that serves.
+- Safari, and every browser on an iPhone or iPad (`homeScreenBrowser`), get the same image in the page as well, as a second `apple-touch-icon` with `sizes="180x180"` and a `data:` address. WebKit asks for a Home Screen icon without the person's cookies, so behind the ACTIVATE session proxy its request is answered with the sign-in page, and the Home Screen showed the first letter of the name. Safari takes an icon from the page from version 26 on, and takes the larger; an older one asks for the address, which works where no proxy signs people in. An image at an address that is not loaded yet is left out until it is.
 - `GET /apple-touch-icon.png` is the configured `APP_ICON` (or `iconUrl`) as a 180 pixel PNG: as it is when it is one, else fitted on white, or on the dark ground for a light logo (`touchIcon`), else the build's mark; `Cache-Control: no-cache`.
 
 ### Text size and touch devices
