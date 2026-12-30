@@ -1,0 +1,5 @@
+.pwcode-mode-refused {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  margin: 4px 0 0; font-size: var(--t-ui); color: var(--theme-muted-text-color);
+}
+.pwcode-mode-refused strong { font-weight: 600; }

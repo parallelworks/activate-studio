@@ -67,8 +67,7 @@ import { PWCodeSession } from '../pwcode/PWCodeSession'
 import { CarryOnLeave } from '../pwcode/session/carryComposer'
 import { forgetSentStartDraft } from '../chat/startDraft'
 import { useNames } from '../pwcode/chatNames'
-import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
-import { BACKGROUND_TOOL } from '@parallelworks/piko'
+import { PWCODE_TOOL_FOOTERS } from '../pwcode/session/toolFooters'
 
 import { type ChatLink, useChatLink } from '../pwcode/useChatLink'
 import { CitedPaths } from '../citedPaths'
@@ -80,8 +79,6 @@ import { NEW_CHAT_EVENT, setDrawer, useOneColumn } from '../oneColumn'
 import { chatListPlacement, TOUCH_QUERY, useMediaQuery } from '../phoneLayout'
 import { PWCodeToolsNote } from '../pwcode/ToolsNote'
 import { leavePage } from '../unsaved'
-
-const PWCODE_TOOL_FOOTERS = { [BACKGROUND_TOOL]: BackgroundCommandHint }
 
 /** The held empty state's button while pw code is not signed in: it goes to
  *  the step over the message box. */
