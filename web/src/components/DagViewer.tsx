@@ -4,6 +4,7 @@ import { Editor } from '@parallelworks/ui/editor'
 import { DependencyGraphPreview } from '@parallelworks/ui/graph'
 import { ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
 import { PartBoundary } from './PartBoundary'
+import { AUTO_REQUEST } from '../ownRequest'
 
 interface DagData {
   name: string
@@ -84,7 +85,9 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
     const url = path
       ? `/api/kb/dag?path=${encodeURIComponent(path)}`
       : `/api/workflows/${encodeURIComponent(workflow ?? '')}`
-    fetch(url)
+    // Drawn after the file's own read (the person's try), and in a chat
+    // reply's embed each time the chat is shown: the page's own read.
+    fetch(url, { headers: AUTO_REQUEST })
       .then(r => (r.ok ? r.json() : r.json().then((b: { error?: string }) => Promise.reject(new Error(b?.error ?? `${r.status}`)), () => Promise.reject(new Error(`${r.status}`)))))
       .then(setDag)
       .catch(e => setError(String(e?.message ?? e)))

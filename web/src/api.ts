@@ -4,7 +4,7 @@ import { readAnswer, sharesReads } from './sharedRead'
 import { TextConflict } from './textFiles'
 import type { GufiCommand } from './components/GufiCommands'
 import type { Omission } from './components/OmittedLine'
-import { tellLastSearch, type LastSearch, type LastSearches } from './lastSearch'
+import { tellAnswered, tellLastSearch, type LastSearch, type LastSearches } from './lastSearch'
 import type { GridSheetData } from './components/SheetGrid'
 import type { MachineRef } from './machines'
 
@@ -741,6 +741,7 @@ export function splitLibraryPath(p: string): { id: string; rel: string } | null 
   const parts = String(p ?? '').replace(/^\/+/, '').split('/')
   return parts[0] && parts[0] !== ALL ? { id: parts[0], rel: parts.slice(1).join('/') } : null
 }
+
 /** The library a write on `path` goes to: in All mode the one its prefix
  *  names (All itself for the top level), else the library selected. */
 export function libraryOf(p: string): string {
@@ -1192,9 +1193,12 @@ export const api = {
   },
   /** `auto` for a read the page makes by itself (a folder read again after
    *  a change), not one a person asked for. */
-  tree: (path: string, hidden = false, auto = false) => getJson<{ entries: KbEntry[] }>(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`, undefined, auto),
+  /** A listing or a file read says its library answered (tellAnswered). */
+  tree: (path: string, hidden = false, auto = false) => getJson<{ entries: KbEntry[] }>(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`, undefined, auto)
+    .then(r => { tellAnswered([libraryOf(path)]); return r }),
   /** `auto` for a look the page makes by itself (the window back, a change). */
-  file: (path: string, auto = false) => getJson<FileContent>(`/api/kb/file?path=${encodeURIComponent(path)}`, undefined, auto),
+  file: (path: string, auto = false) => getJson<FileContent>(`/api/kb/file?path=${encodeURIComponent(path)}`, undefined, auto)
+    .then(r => { tellAnswered([libraryOf(path)]); return r }),
   downloadUrl: (path: string) => withLibrary(`/api/kb/download?path=${encodeURIComponent(path)}`),
   /** Lists several picked items for one download (POST
    *  /api/kb/download-items); the answer is read by libraryDownload.ts. */
@@ -1540,7 +1544,7 @@ export const api = {
    *  cannot be used yet; `workflow`: building on a cluster through the
    *  platform's index workflow. */
   userLibraries: () => getJson<{ libraries: UserLibrary[]; available: boolean; ssh?: boolean; pw?: boolean; pwOffered?: boolean; pwWhy?: string | null; workflow?: boolean }>('/api/user-libraries'),
-  rebuildLibrary: (id: string) => postJson<{ library: SettingsLibrary }>(`/api/libraries/${encodeURIComponent(id)}/rebuild`, {}),
+  rebuildLibrary: (id: string) => postJson<{ library: SettingsLibrary; job?: IndexJob | null }>(`/api/libraries/${encodeURIComponent(id)}/rebuild`, {}),
   /** Whether a library of a folder here downloads and reads its online only files; on, it is built again. */
   setLibraryDownload: (id: string, download: boolean) =>
     sendJson<{ library: SettingsLibrary }>('PUT', `/api/libraries/${encodeURIComponent(id)}/download`, { download }),

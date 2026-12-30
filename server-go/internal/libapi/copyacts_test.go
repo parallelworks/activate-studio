@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -110,10 +111,11 @@ func TestRebuildOfACopyTriesAsThePress(t *testing.T) {
 	f.waitReady("share")
 }
 
-// The timed looks of two copy libraries of the same computer try it, once
-// it refused the sign-in, once in all within the hour; its card says the
+// The timed looks of two copy libraries of the same computer that just
+// refused the sign-in make no login: the hour counts from the last try of
+// any kind (the hourly try itself is in remote's tests). Its card says the
 // sign-in was refused and what to press.
-func TestTimedLooksOfCopiesTryARefusedComputerHourly(t *testing.T) {
+func TestTimedLooksOfCopiesWaitAnHourAfterARefusal(t *testing.T) {
 	f := copyFixture(t, "share", "notes")
 	logins := refusedComputer(t)
 	got := make(chan context.Context, 4)
@@ -129,12 +131,60 @@ func TestTimedLooksOfCopiesTryARefusedComputerHourly(t *testing.T) {
 			t.Fatal("a due look did not start")
 		}
 	}
-	if n != 1 {
-		t.Fatalf("two timed looks of the same refused computer: %d logins, want 1", n)
+	if n != 0 {
+		t.Fatalf("two timed looks of a computer that just refused: %d logins, want 0", n)
 	}
 	err := errors.New("Far cannot be reached: ada@far.example.com: Permission denied (publickey).")
 	said := copyError(&libraries.CopyOf{Location: "saved:far", Label: "Far"}, err)
 	if want := "Far refused the sign-in (ada@far.example.com: Permission denied (publickey)). The timed look tries it again at most once an hour; press Update now once the sign-in is put right."; said != want {
 		t.Errorf("the card says %q", said)
 	}
+}
+
+// A Rebuild that failed at the copy (the computer refused the sign-in)
+// leaves the index before it, and the card says the last pass failed. An
+// Update now that then reaches the location, though it brings nothing,
+// ends that: the card says Ready again, without a Rebuild.
+func TestUpdateNowThatGoesThroughEndsAFailedCopyOfARebuild(t *testing.T) {
+	f := copyFixture(t, "share")
+	copyPull = func(b *builds, ctx context.Context, id string, wait, accept bool, look string, progress progressFn) (transfers.PullResult, bool, error) {
+		return transfers.PullResult{}, true, errors.New("share cannot be reached: ada@far.example.com: Permission denied (publickey).")
+	}
+	t.Cleanup(func() { copyPull = (*builds).pull })
+	if code := f.press("POST", "/api/libraries/share/rebuild"); code != 200 {
+		t.Fatalf("rebuild: %d", code)
+	}
+	l := f.waitReady("share")
+	b, _ := l["build"].(map[string]any)
+	if e, _ := b["error"].(string); b["state"] != "ready" || !strings.HasPrefix(e, copyStepFailed) {
+		t.Fatalf("the rebuild refused at the copy: %v", b)
+	}
+	copyPull = (*builds).pull
+	checked := f.s.Reg.CopyState("share").CheckedAt
+	if code := f.press("POST", "/api/libraries/share/update"); code != 200 {
+		t.Fatalf("update now: %d", code)
+	}
+	end := time.Now().Add(20 * time.Second)
+	for {
+		st := f.s.Reg.CopyState("share")
+		if st.CheckedAt != nil && (checked == nil || *st.CheckedAt != *checked) && !lookingNow(f, "share") {
+			if st.Error != nil {
+				t.Fatalf("Update now failed: %s", *st.Error)
+			}
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("Update now did not look")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	b, _ = f.library("share")["build"].(map[string]any)
+	if b["state"] != "ready" || b["error"] != nil {
+		t.Fatalf("after Update now went through, the build says %v %v", b["state"], b["error"])
+	}
+}
+
+func lookingNow(f *buildFixture, id string) bool {
+	on, _ := f.s.builds.copies.runningOf(id)
+	return on
 }

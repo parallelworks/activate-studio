@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type CloudHome, type LibraryGone, type MovePlan } from './api'
-import { onLastSearch } from './lastSearch'
+import { onLastSearch, tellAnswered } from './lastSearch'
 import { tellLibrariesLooked } from './libraryState'
 
 // Folders under home on a cloud cluster (docs/MULTI-USER.md, Home folders
@@ -154,6 +154,7 @@ const LOOK_AGAIN_MS = 5_000
  */
 export function useLibrariesGone(libs: readonly { id: string; builtAt?: string | null }[], active = true): { gone: Record<string, LibraryGone>; again: (id?: string) => void } {
   const [gone, setGone] = useState<Record<string, LibraryGone>>({})
+  const goneNow = useRef<Record<string, LibraryGone>>({})
   const key = libs.map(l => `${l.id}\n${l.builtAt ?? ''}`).join('\n\n')
   const ids = useRef(new Set<string>())
   ids.current = new Set(libs.map(l => l.id))
@@ -174,7 +175,15 @@ export function useLibrariesGone(libs: readonly { id: string; builtAt?: string |
     const n = ++asks.current
     lastAt.current = Date.now()
     void api.libraryGone(true, also).then(d => {
-      if (n === asks.current) setGone(Object.fromEntries((d.gone ?? []).map(g => [g.id, g])))
+      if (n === asks.current) {
+        const next: Record<string, LibraryGone> = Object.fromEntries((d.gone ?? []).map(g => [g.id, g]))
+        // A card that said its computer could not be asked, or its index was
+        // gone, and now does not (a Check that passed, an index put back):
+        // the Library tree lists again what it could not list there.
+        tellAnswered(Object.keys(goneNow.current).filter(id => !next[id]))
+        goneNow.current = next
+        setGone(next)
+      }
       tellLibrariesLooked()
     }, () => {})
   }, [])

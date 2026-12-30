@@ -221,6 +221,21 @@ func TestARequestIsAnActUnlessThePageMadeItByItself(t *testing.T) {
 	}
 }
 
+// A picture drawn in the page (a chat reply's, each time the chat is
+// shown) cannot carry the header; the browser's Sec-Fetch-Dest says what
+// it is, and it is the page's own. A frame, and a fetch, stay acts.
+func TestAPictureInThePageIsNoAct(t *testing.T) {
+	for dest, act := range map[string]bool{"image": false, "video": false, "audio": false, "track": false, "iframe": true, "empty": true, "document": true, "": true} {
+		h := http.Header{}
+		if dest != "" {
+			h.Set("Sec-Fetch-Dest", dest)
+		}
+		if _, ok := ActOf(ActOfRequest(context.Background(), h)); ok != act {
+			t.Errorf("Sec-Fetch-Dest %q: an act %v, want %v", dest, ok, act)
+		}
+	}
+}
+
 // A system that did not answer (no login was tried there) is tried by the
 // Studio itself again once a rest has passed; one that refused the sign-in
 // is not, however long.

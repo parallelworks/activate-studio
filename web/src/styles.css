@@ -1945,6 +1945,7 @@ a.identity-btn { text-decoration: none; }
 }
 .name-tip-detail { color: var(--theme-muted-text-color); }
 .mention-empty { padding: 8px 10px; font-size: var(--t-meta); }
+.mention-left { padding: 4px 10px 6px; font-size: var(--t-meta); overflow-wrap: anywhere; }
 /* @[path] in a sent message: a link to the file, drawn without touching
    the message's DOM (components/MentionLinks.tsx). */
 ::highlight(studio-mention) { color: var(--pw-link); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }

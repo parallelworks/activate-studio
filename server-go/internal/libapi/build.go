@@ -1192,7 +1192,7 @@ func (b *builds) fullBuild(ctx context.Context, id string, own *index.OwnJob) (i
 		if d.CopyOf != nil {
 			progress("Copying from "+copyWhere(d.CopyOf), 0, nil)
 			if _, _, err := copyPull(b, ctx, id, true, false, "", progress); err != nil {
-				return fmt.Errorf("copying from %s: %w", copyWhere(d.CopyOf), err)
+				return fmt.Errorf("%s%s: %w", copyStepFailed, copyWhere(d.CopyOf), err)
 			}
 		}
 		if !isDir(src) {

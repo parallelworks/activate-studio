@@ -14,7 +14,7 @@ export function useTransfersReady(enabled = true): PlacesReady | null {
     let live = true
     Promise.all([
       transferApi.locations(true).catch(() => [] as TransferLocation[]),
-      transferApi.settings().catch(() => null as TransferSettings | null),
+      transferApi.settings(true).catch(() => null as TransferSettings | null),
     ]).then(async ([locs, st]) => {
       // After the list, which may have just been refused somewhere.
       const known = await api.librariesKnown().catch(() => null)

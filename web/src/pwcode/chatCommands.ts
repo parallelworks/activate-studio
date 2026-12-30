@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { paletteOptions, type PwCodePalette } from '@parallelworks/piko'
 import { onPick, pickedModel } from './newChatPick'
 import { onStart, startOf, STUDIO_MACHINE } from './newChatStart'
+import { AUTO_REQUEST } from '../ownRequest'
 
 /** What "/" lists in a pw code chat whose session is not shown: one row. */
 export interface ChatCommand { name: string; description: string; hint?: string; kind: 'command' | 'skill' | 'prompt' }
@@ -36,7 +37,10 @@ let viewer = 0
  *  sign-in changed (viewerCache.ts). */
 export function forgetCommands(): void { kept.clear(); viewer++ }
 
-const read = (url: string) => fetch(url).then(r => (r.ok ? r.json() as Promise<ListedPalette> : null), () => null)
+// Read as "/" is typed: the page's own (AUTO_REQUEST), as the search as you
+// type is, so a machine that refused the sign-in is not tried by it; piko's
+// own commands, which the Studio knows without asking, show meanwhile.
+const read = (url: string) => fetch(url, { headers: AUTO_REQUEST }).then(r => (r.ok ? r.json() as Promise<ListedPalette> : null), () => null)
 
 /**
  * The commands a pw code chat takes: its session's own where it has one,

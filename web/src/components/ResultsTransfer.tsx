@@ -156,12 +156,15 @@ export function ResultsTransferDialog({
       setDest(d => {
         if (d.locationId) return d
         const asked = destination && locs.find(l => l.id === destination.location)
-        if (asked && !destinationWhy(asked)) return { locationId: asked.id, path: destination.path, selected: [] }
-        return { locationId: defaultDestination(locs, items, prefer)?.id ?? null, path: '', selected: [] }
+        // The page's pick (picked): its first listing is its own read, so
+        // the press that opened the dialog tries a computer once, with the
+        // locations.
+        if (asked && !destinationWhy(asked)) return { locationId: asked.id, path: destination.path, selected: [], picked: true }
+        return { locationId: defaultDestination(locs, items, prefer)?.id ?? null, path: '', selected: [], picked: true }
       })
     }, e => { setLocError((e as Error).message); setLocations([]) })
     // A transfer starts from the defaults in Settings, Transfers, as on the Transfers page.
-    transferApi.settings().then(st => setDefaults({ mover: st.defaults.mover, checksum: st.defaults.checksum, preserveTimes: st.defaults.preserveTimes }), () => {})
+    transferApi.settings(true).then(st => setDefaults({ mover: st.defaults.mover, checksum: st.defaults.checksum, preserveTimes: st.defaults.preserveTimes }), () => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

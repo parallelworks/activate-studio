@@ -56,6 +56,10 @@ type everyKey struct{}
 type every struct {
 	kind string
 	rest time.Duration
+	// sinceAny: the rest counts from the system's last try of any kind
+	// (a press, a search), so the first call of the kind after a refusal
+	// waits too; otherwise from the last call of the kind that tried.
+	sinceAny bool
 }
 
 // Every is ctx for a call of kind that may try a system that refused the
@@ -63,7 +67,7 @@ type every struct {
 // whatever library or caller asks: in between it is told what the last
 // try was told. ctx carries no act.
 func Every(ctx context.Context, kind string, rest time.Duration) context.Context {
-	return context.WithValue(Auto(ctx), everyKey{}, every{kind, rest})
+	return context.WithValue(Auto(ctx), everyKey{}, every{kind: kind, rest: rest})
 }
 
 // TimedRest is how often a timed look the person set up (a copy
@@ -73,8 +77,12 @@ var TimedRest = time.Hour
 // ToolRest is how often an assistant's tool call may try one.
 var ToolRest = 10 * time.Minute
 
-// Timed is ctx for a look the person set up to run on a timer (Every).
-func Timed(ctx context.Context) context.Context { return Every(ctx, "timed", TimedRest) }
+// Timed is ctx for a look the person set up to run on a timer (Every),
+// with the hour counted from the system's last try of any kind: a timed
+// look within the hour of a refused Check or search makes no login.
+func Timed(ctx context.Context) context.Context {
+	return context.WithValue(Auto(ctx), everyKey{}, every{kind: "timed", rest: TimedRest, sinceAny: true})
+}
 
 // ToolCall is ctx for an assistant's tool call (Every): a turn of many
 // searches tries a system that refused at most once in ToolRest, over the
@@ -147,7 +155,8 @@ func (p *Pool) mayTryLocked(ctx context.Context, gid string) error {
 	}
 	if e, ok := ctx.Value(everyKey{}).(every); ok {
 		k := gid + "\x00" + e.kind
-		if last, seen := p.allowed[k]; !seen || time.Since(last) >= e.rest {
+		due := !e.sinceAny || time.Since(u.at) >= e.rest
+		if last, seen := p.allowed[k]; due && (!seen || time.Since(last) >= e.rest) {
 			p.allowed[k] = time.Now()
 			return nil
 		}
@@ -279,9 +288,17 @@ func Auto(ctx context.Context) context.Context {
 const AutoHeader = "X-Studio-Auto"
 
 // ActOfRequest is ctx marked as made for something a person did, begun
-// now, unless the request says the page made it by itself (AutoHeader).
+// now, unless the request says the page made it by itself (AutoHeader), or
+// the browser says it is a picture, a sound or a film drawn in the page
+// (Sec-Fetch-Dest), which cannot carry the header: those of a chat's
+// replies are drawn each time the chat is shown, and a file the person
+// opens has made its try with its own read before them.
 func ActOfRequest(ctx context.Context, h interface{ Get(string) string }) context.Context {
 	if h.Get(AutoHeader) != "" {
+		return Auto(ctx)
+	}
+	switch h.Get("Sec-Fetch-Dest") {
+	case "image", "audio", "video", "track":
 		return Auto(ctx)
 	}
 	return Act(ctx, time.Now())
