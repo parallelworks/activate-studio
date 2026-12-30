@@ -1,5 +1,5 @@
 import { useChat } from '@parallelworks/ui/ai'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { currentLibrary, setLibrary } from '../api'
 import { buildOpenHash } from '../nav'
 import { leaveUnsaved } from '../unsaved'
@@ -64,6 +64,7 @@ export function NextUp({ canvas }: { canvas: React.RefObject<HTMLDivElement | nu
   const [items, setItems] = useState<Suggestion[]>([])
   const [empty, setEmpty] = useState(true)
   const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null)
+  const rowRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement | null>(null)
   const originalPlaceholder = useRef<string | null>(null)
   const seen = useRef<string | null>(null)
@@ -156,9 +157,28 @@ export function NextUp({ canvas }: { canvas: React.RefObject<HTMLDivElement | nu
     else if (originalPlaceholder.current !== null) ta.setAttribute('placeholder', originalPlaceholder.current)
   }, [placeholder, empty])
 
-  if (!items.length || !empty || !pos || isStreaming) return null
+  // The end of the thread leaves them their room (styles.css, --next-up-h), as
+  // tall as they are at this width and text size. It stays while they are
+  // out of sight (something typed, scrolled up), so the thread does not move.
+  const some = items.length > 0
+  const drawn = some && empty && !!pos && !isStreaming
+  useLayoutEffect(() => {
+    const c = canvas.current, row = rowRef.current
+    if (!drawn || !c || !row) return
+    const size = () => { if (row.offsetHeight) c.style.setProperty('--next-up-h', `${row.offsetHeight}px`) }
+    size()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(size)
+    ro?.observe(row)
+    return () => ro?.disconnect()
+  }, [canvas, drawn])
+  useLayoutEffect(() => {
+    const c = canvas.current
+    if (some) return () => { c?.style.removeProperty('--next-up-h') }
+  }, [canvas, some])
+
+  if (!drawn || !pos) return null
   return (
-    <div className="next-up" style={{ left: pos.left, bottom: pos.bottom, width: pos.width }} role="group" aria-label="Suggested next messages">
+    <div ref={rowRef} className="next-up" style={{ left: pos.left, bottom: pos.bottom, width: pos.width }} role="group" aria-label="Suggested next messages">
       {said.map(s => (
         <button key={s.text} className="next-up-chip" title={`Because ${s.why}`} onMouseDown={e => { e.preventDefault(); fill(s.text) }}>{s.text}</button>
       ))}

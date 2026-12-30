@@ -219,4 +219,8 @@ describe('the target of an edge on a touch screen', () => {
     expect(px(held, 'height')).toBeGreaterThan(px(mark, 'height'))
     expect(rule(':root[data-finger] .terminal-panel-grip::after')).toMatch(/opacity: 1/)
   })
+
+  it('is the line itself for a mouse too: the chat list does not cut off half of its edge', () => {
+    expect(rule("aside:has(> [role='separator'].cursor-col-resize)")).toMatch(/overflow: visible/)
+  })
 })

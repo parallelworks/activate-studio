@@ -21,6 +21,21 @@ describe('a search across libraries with one stopped at the time limit', () => {
     expect(location.hash).toBe('#view=settings:sync-search')
   })
 
+  it('says when that was once the page was left and opened again, until the next search', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => json(String(input).startsWith('/api/search')
+      ? { hits: [], omitted: [{ id: 'remote-a', label: 'Remote A', reason: 'its index is missing', partial: false }] }
+      : { tags: [] })))
+    const search = () => act(async () => { window.dispatchEvent(new CustomEvent('ade:search', { detail: { q: 'notes' } })) })
+    const { rerender } = render(<SearchView active onOpen={() => {}} />)
+    await search()
+    expect(await screen.findByRole('status')).toHaveTextContent(/^Left out: Remote A/)
+    rerender(<SearchView active={false} onOpen={() => {}} />)
+    rerender(<SearchView active onOpen={() => {}} />)
+    expect(screen.getByRole('status')).toHaveTextContent(/^Last search, \d.*: Left out: Remote A \(its index is missing\)\.$/)
+    await search()
+    expect(await screen.findByRole('status')).toHaveTextContent(/^Left out: Remote A/)
+  })
+
   it('has no link to the setting when nothing passed the limit', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: string) => json(String(input).startsWith('/api/search')
       ? { hits: [], omitted: [{ id: 'remote-a', label: 'Remote A', reason: 'its index is missing', partial: false }] }
