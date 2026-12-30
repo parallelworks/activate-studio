@@ -350,6 +350,9 @@ type searchAnswer struct {
 	// library asked for, the main library alone, as on every route; a caller
 	// asks for library=all to search every library it can read.
 	Searched []string `json:"searched"`
+	// LastSearch is, for each library on another computer in scope, what
+	// its card in Settings says of its last search; null for nothing.
+	LastSearch map[string]*libraries.LastSearch `json:"lastSearch,omitempty"`
 }
 
 func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
@@ -423,7 +426,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	if cmds == nil {
 		cmds = []gufitrace.Command{}
 	}
-	apierr.JSON(w, 200, searchAnswer{Hits: hits, Gufi: cmds, Slow: slow, Omitted: om.Items(), Searched: searchedOf(libs, om.Items())})
+	apierr.JSON(w, 200, searchAnswer{Hits: hits, Gufi: cmds, Slow: slow, Omitted: om.Items(), Searched: searchedOf(libs, om.Items()), LastSearch: s.lastSearches(libs)})
 	return nil
 }
 
@@ -516,6 +519,18 @@ func (s *Service) authEnabled(r *http.Request) bool {
 		return v.AuthEnabled
 	}
 	return s.a.Cfg.AuthEnabled()
+}
+
+// lastSearches is what the last search of each library on another computer
+// came to, so a page that shows its card need not ask.
+func (s *Service) lastSearches(libs []libraries.Library) map[string]*libraries.LastSearch {
+	out := map[string]*libraries.LastSearch{}
+	for _, l := range libs {
+		if l.Remote() {
+			out[l.ID] = s.Reg.LastSearch(l.IndexRoot)
+		}
+	}
+	return out
 }
 
 // searchedOf is the libraries a search covered: those in scope, less one

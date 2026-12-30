@@ -3,6 +3,7 @@ import { readAnswer, sharesReads } from './sharedRead'
 import { TextConflict } from './textFiles'
 import type { GufiCommand } from './components/GufiCommands'
 import type { Omission } from './components/OmittedLine'
+import { tellLastSearch, type LastSearch, type LastSearches } from './lastSearch'
 import type { GridSheetData } from './components/SheetGrid'
 
 /** An answer's JSON when it is OK; otherwise an Error carrying the server's
@@ -417,6 +418,8 @@ export interface UserLibrary {
    *  its whole index is still being counted, and until then it is searched
    *  both ways and never taken to have no text. */
   counting?: boolean
+  /** Why its last search was refused, or what it left out; absent once one, or a Check, goes through. */
+  lastSearch?: LastSearch | null
   /** Its level of search by meaning, for one the Studio builds; null otherwise. */
   meaning?: MeaningLevel | null
   /** How deep it is indexed, for one the Studio builds; null otherwise. */
@@ -1216,7 +1219,8 @@ export const api = {
     if (opts.match && (opts.name || opts.text)) params.set('match', opts.match)
     if (tags?.length) params.set('tags', tags.join(','))
     if (opts.library) params.set('library', opts.library)
-    return getJson<{ hits: SearchHit[]; error?: string; gufi?: GufiCommand[]; slow?: string[]; omitted?: Omission[]; searched?: string[] }>(`/api/search?${params}`, opts.signal)
+    return getJson<{ hits: SearchHit[]; error?: string; gufi?: GufiCommand[]; slow?: string[]; omitted?: Omission[]; searched?: string[]; lastSearch?: LastSearches }>(`/api/search?${params}`, opts.signal)
+      .then(r => { tellLastSearch(r.lastSearch); return r })
   },
   health: () => getJson<{ ok: boolean; gufi: boolean }>(`/healthz`),
   /** A text file's whole text, to edit, with its version. */

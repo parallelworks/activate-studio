@@ -2,7 +2,9 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import { Modal } from '@parallelworks/ui'
 import { FileIcon, SearchIcon } from '@parallelworks/ui/icons'
 import { useAppConfig } from '../config'
+import { tellLastSearch, type LastSearches } from '../lastSearch'
 import { setSearchOpen, sharedChats } from '../oneColumn'
+import { openLibraryRow, type Omission } from './OmittedLine'
 
 interface Hit { path: string; name?: string; library?: { id: string } }
 interface Row { key: string; label: string; note?: string; icon?: ReactNode; go: () => void }
@@ -21,21 +23,30 @@ export function named<T>(items: readonly T[], name: (t: T) => string, q: string)
   return items.filter(t => at(t) >= 0).sort((a, b) => Number(at(a) > 0) - Number(at(b) > 0))
 }
 
-/** Files by name, as the index has them; nothing while the box is empty. */
-function useFiles(q: string, on: boolean, library: string): Hit[] {
-  const [hits, setHits] = useState<{ q: string; hits: Hit[] }>({ q: '', hits: [] })
+/** Files by name, as the index has them, and the libraries left out or
+ *  searched in part; nothing while the box is empty. */
+function useFiles(q: string, on: boolean, library: string): { hits: Hit[]; omitted: Omission[] } {
+  const [found, setFound] = useState<{ q: string; hits: Hit[]; omitted: Omission[] }>({ q: '', hits: [], omitted: [] })
   useEffect(() => {
     if (!on || !q) return
     const ctl = new AbortController()
     const t = setTimeout(() => {
       fetch(`/api/search?name=${encodeURIComponent(q)}&limit=${SHOWN}&library=${library}`, { signal: ctl.signal })
-        .then(async r => (r.ok ? ((await r.json()) as { hits?: Hit[] }).hits ?? [] : []))
-        .then(found => { if (!ctl.signal.aborted) setHits({ q, hits: found.slice(0, SHOWN) }) }, () => {})
+        .then(async r => (r.ok ? (await r.json()) as { hits?: Hit[]; omitted?: Omission[]; lastSearch?: LastSearches } : {}))
+        .then(a => { tellLastSearch(a.lastSearch); if (!ctl.signal.aborted) setFound({ q, hits: (a.hits ?? []).slice(0, SHOWN), omitted: a.omitted ?? [] }) }, () => {})
     }, 150)
     return () => { clearTimeout(t); ctl.abort() }
   }, [q, on, library])
   // The last answer stays while the next is on its way, as far as it fits.
-  return q && on ? (hits.q === q ? hits.hits : hits.hits.filter(h => (h.name ?? h.path).toLowerCase().includes(q.toLowerCase()))) : []
+  if (!q || !on) return NOTHING
+  return found.q === q ? found : { ...found, hits: found.hits.filter(h => (h.name ?? h.path).toLowerCase().includes(q.toLowerCase())) }
+}
+const NOTHING: { hits: Hit[]; omitted: Omission[] } = { hits: [], omitted: [] }
+
+/** "Left out: Lab index (why). Searched in part: Archive (why)." */
+function omittedText(omitted: Omission[]): string {
+  const said = (head: string, os: Omission[]) => (os.length ? [`${head}: ${os.map(o => `${o.label} (${o.reason})`).join('; ')}.`] : [])
+  return [...said('Left out', omitted.filter(o => !o.partial)), ...said('Searched in part', omitted.filter(o => o.partial))].join(' ')
 }
 
 /**
@@ -65,7 +76,7 @@ export function SearchBox({ pages, files, contents, onPage, onFile, onContents }
   const q = text.trim()
   const libs = useAppConfig().libraries ?? []
   const [chats] = useState(sharedChats)
-  const hits = useFiles(q, files, libs.length > 1 ? 'all' : 'kb')
+  const { hits, omitted } = useFiles(q, files, libs.length > 1 ? 'all' : 'kb')
   const list = useRef<HTMLDivElement>(null)
   const groups = useMemo((): Group[] => {
     // The chats come newest first, and stay so within the two ranks.
@@ -127,6 +138,14 @@ export function SearchBox({ pages, files, contents, onPage, onFile, onContents }
           </div>
         })}
         {!rows.length && <p className="muted find-box-none">{q ? 'Nothing by that name' : 'Type a name'}</p>}
+      </div>
+      {/* One line, cut where it is long: the Search page says the whole for
+          the same words, or, without that page, the library's card. */}
+      <div role="status">
+        {omitted.length > 0 && (
+          <button type="button" className="find-box-omitted" title={omittedText(omitted)}
+            onClick={() => { setSearchOpen(false); if (contents) onContents(q); else openLibraryRow(omitted[0].id) }}>{omittedText(omitted)}</button>
+        )}
       </div>
     </Modal>
   )

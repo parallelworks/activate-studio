@@ -373,3 +373,79 @@ it('gives the focus back to the terminal, whose input no dialog finds, when Sear
     await waitFor(() => expect(document.activeElement).toBe(input))
   } finally { terminal.remove() }
 })
+
+describe('what Search over the page left out', () => {
+  const left = [
+    { id: 'u-lab', label: 'Lab index', reason: 'me@lab refused the sign-in over ssh', partial: false },
+    { id: 'shelf', label: 'Shelf', reason: '2 folders could not be read', partial: true },
+  ]
+  const said = 'Left out: Lab index (me@lab refused the sign-in over ssh). Searched in part: Shelf (2 folders could not be read).'
+  const find = async (word: string) => {
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Search chats, files and pages' }), { target: { value: word } })
+  }
+  beforeEach(() => {
+    const was = fetch
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => (String(input).startsWith('/api/search?name=')
+      ? (asked.push(String(input)), json({ hits: [], omitted: String(input).includes('name=lift') ? left : undefined })) : was(input))))
+  })
+
+  it('is one line under the results, from the same answer, that opens the Search page with the words typed', async () => {
+    await show('#view=query')
+    await find('lift')
+    const line = await screen.findByRole('button', { name: said })
+    expect(line.closest('[role=status]')).not.toBeNull()
+    expect(asked.filter(u => u.startsWith('/api/search'))).toHaveLength(1)
+    const searched = vi.fn()
+    window.addEventListener('ade:search', e => searched((e as CustomEvent).detail.q), { once: true })
+    fireEvent.click(line)
+    expect(searched).toHaveBeenCalledWith('lift')
+    expect(location.hash).toBe('#view=search')
+    expect(screen.queryByRole('combobox', { name: 'Search chats, files and pages' })).toBeNull()
+  })
+
+  it('goes once nothing is left out, and with the box empty', async () => {
+    await show('#view=query')
+    await find('lift')
+    await screen.findByRole('button', { name: said })
+    const box = screen.getByRole('combobox', { name: 'Search chats, files and pages' })
+    fireEvent.change(box, { target: { value: 'fan' } })
+    await waitFor(() => expect(screen.queryByRole('button', { name: said })).toBeNull())
+    fireEvent.change(box, { target: { value: 'lift' } })
+    await screen.findByRole('button', { name: said })
+    fireEvent.change(box, { target: { value: '' } })
+    expect(screen.queryByRole('button', { name: said })).toBeNull()
+  })
+
+  it('opens the library\'s card where the Studio shows no Search page', async () => {
+    config = { ...config, sections: ['library', 'query'] }
+    await show('#view=query')
+    await find('lift')
+    fireEvent.click(await screen.findByRole('button', { name: said }))
+    expect(location.hash).toBe('#view=settings:libraries')
+  })
+})
+
+describe('Escape in the search field of the two-column sidebar', () => {
+  it('empties it and gives the focus back where it was, the terminal too', async () => {
+    setOneColumn(false)
+    const input = document.createElement('textarea')
+    document.body.append(input)
+    try {
+      render(<UIProvider><App /></UIProvider>)
+      await act(() => reloadAppConfig())
+      const field = await screen.findByLabelText('Search the knowledge base')
+      act(() => input.focus())
+      act(() => field.focus())
+      fireEvent.change(field, { target: { value: 'lift' } })
+      fireEvent.keyDown(field, { key: 'Escape' })
+      expect(field).toHaveValue('')
+      expect(document.activeElement).toBe(input)
+      // Reached with nothing in focus before, it only lets go.
+      act(() => input.blur())
+      act(() => field.focus())
+      fireEvent.keyDown(field, { key: 'Escape' })
+      expect(document.activeElement).toBe(document.body)
+    } finally { input.remove() }
+  })
+})

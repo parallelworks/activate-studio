@@ -334,6 +334,31 @@
    "message": "exit 1",
    "destination": "me@box",
    "port": null
+  },
+  {
+   "message": "me@box: me@box: Permission denied (publickey).",
+   "destination": "me@box",
+   "port": null
+  },
+  {
+   "message": "me@box: me@box: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).",
+   "destination": "me@box",
+   "port": null
+  },
+  {
+   "message": "me@box: me@box: Permission denied (gssapi-with-mic,keyboard-interactive).",
+   "destination": "me@box",
+   "port": null
+  },
+  {
+   "message": "me@box: me@box: Permission denied (hostbased).",
+   "destination": "me@box",
+   "port": null
+  },
+  {
+   "message": "me@box: Permission denied, please try again.",
+   "destination": "me@box",
+   "port": null
   }
  ],
  "indexDirs": [

@@ -9,6 +9,7 @@ import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './
 import { knownLibraries, reloadAppConfig, useAppConfig } from '../config'
 import { onIndexSynced } from '../indexSynced'
 import { LibraryMark } from '../libraryLabel'
+import { onLastSearch } from '../lastSearch'
 import { onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
 import { AccessText, emptyFolderText, heldFoldersText, libraryAccess, MAIN_FOLDER_OTHER, missingFolderText } from './LibraryScope'
 import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
@@ -354,7 +355,10 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
     // status shows): a folder in it it held, or found back, is on its card.
     // Such a sync is no index job, so the job's end below does not see it.
     const synced = onIndexSynced(() => { void loadLibs() })
-    return () => { changed(); synced() }
+    // A search made on another page, while this one stays mounted.
+    const searched = onLastSearch(last => setUser(u => u.libraries.some(l => l.id in last)
+      ? { ...u, libraries: u.libraries.map(l => (l.id in last ? { ...l, lastSearch: last[l.id] } : l)) } : u))
+    return () => { changed(); synced(); searched() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // A library named in a search's or a query's "left out" line: its row is
@@ -949,6 +953,12 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
   for (const r of rows) {
     const note = formatNotes.get(r.key)
     if (note) r.state.notes.push(note)
+    // What its last search was told. Refused, it is not Ready, whatever its
+    // last Check said; with a folder left out it is.
+    const last = user.libraries.find(l => l.id === r.key)?.lastSearch
+    if (!last) continue
+    r.state.notes.push(`Last search: ${last.reason} (${when(last.at)})`)
+    if (!last.partial && r.state.tone === 'success') { r.state.tone = 'warning'; r.state.text = 'Last search failed' }
   }
 
   const primary = libs?.find(l => l.primary)

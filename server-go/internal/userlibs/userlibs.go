@@ -913,6 +913,12 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	if d.Mine() && writable {
 		o.Set("mine", true)
 	}
+	// What its last search was told, where it was refused or left part out.
+	if m.eng != nil && m.eng.Reg != nil {
+		if s := m.eng.Reg.LastSearch(libraries.RemoteRootOf(owner, d.ID)); s != nil {
+			o.Set("lastSearch", jsonv.NewObject("at", s.At, "reason", s.Reason, "partial", s.Partial))
+		}
+	}
 	// Its whole index is still being counted (countLater).
 	if d.ExtFound.Counting() {
 		o.Set("counting", true)
@@ -1300,6 +1306,9 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 	if next == nil {
 		return nil, apierr.New(404, "no such library")
 	}
+	if failed == nil {
+		m.searchWorks(owner, d.ID)
+	}
 	// Its walk ran long again: the rest is counted in the background.
 	m.countLater(owner, next, key, true)
 	// The index there was made again since the last test.
@@ -1307,6 +1316,14 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 		m.tellBuilt(owner, d.ID)
 	}
 	return next, nil
+}
+
+// searchWorks clears what the last search of a library was told, once a
+// Check or a build of it went through.
+func (m *Module) searchWorks(owner, id string) {
+	if m.eng != nil && m.eng.Reg != nil {
+		m.eng.Reg.SearchWorks(libraries.RemoteRootOf(owner, id))
+	}
 }
 
 func (m *Module) remove(w who, id string) error {
@@ -1357,6 +1374,9 @@ func (m *Module) remove(w who, id string) error {
 		os.RemoveAll(home)
 	}
 	m.forgetKept(owner, id)
+	if m.eng != nil && m.eng.Reg != nil {
+		m.eng.Reg.ForgetSearch(root)
+	}
 	m.Users.TellRemoved(root)
 	m.Notify("removed", root)
 	return nil
@@ -1406,6 +1426,7 @@ func (m *Module) setSSHOptions(ctx context.Context, w who, id string, text any) 
 	if next == nil {
 		return nil, apierr.New(404, "no such library")
 	}
+	m.searchWorks(owner, id)
 	return next, nil
 }
 

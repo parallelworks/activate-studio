@@ -76,7 +76,7 @@ func TestRemoteFolders(t *testing.T) {
 		h.do(http.MethodGet, "/api/user-libraries/folders?destination=me@shut-box&path=~", nil),
 		h.post("/api/user-libraries/space/test", map[string]any{"destination": "me@shut-box", "sourceRoot": "~/data"}),
 	} {
-		match(t, r.Body["error"], `^me@shut-box did not accept a key .*Set up key access`, "what to do")
+		match(t, r.Body["error"], `^me@shut-box refused the sign-in with the methods it offers \(publickey\)\. Load the key it accepts`, "what to do")
 	}
 }
 

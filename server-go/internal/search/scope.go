@@ -69,6 +69,8 @@ type ScopeOpts struct {
 	// filter some out (search_kb asks for 5 more); 0 is the limit. The
 	// files that bring passages are counted from it.
 	Shown int
+	// heard is what the libraries of this search answered (noteLast).
+	heard *heard
 }
 
 // TimeLimitMs is how long each library's search runs before it is
@@ -249,6 +251,9 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	}
 	refine := o.Refine
 	libs = e.withoutGaps(libs, o)
+	o.heard = &heard{}
+	started, asked, h := time.Now(), libs, o.heard
+	defer func() { e.noteLast(asked, h, started) }()
 	// The shared library read as the person, while it follows its folders'
 	// permissions, is never in GUFI's common format (the writer refuses
 	// it): its text and vectors are in its folders' own tables, and no
@@ -295,7 +300,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		phrase = MeaningPhrase(refine.Text)
 	}
 	failed := func(l libraries.Library, err error, partial bool, what string) {
-		o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + e.failureReason(ctx, l, err), Partial: partial})
+		o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + e.failureReason(ctx, l, err), Partial: partial})
 	}
 	wantVec := func(l libraries.Library) bool { return o.Semantic && e.Reg.MeaningSearched(l) }
 	// ownVec: the walk reads the Studio's own vectors (gvec) too, except
@@ -422,7 +427,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				*o.Slow = append(*o.Slow, l.Label)
 				slowMu.Unlock()
 			}
-			o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: "did not answer within " + deadlineText(deadline), TimeLimit: true})
+			o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: "did not answer within " + deadlineText(deadline), TimeLimit: true})
 		}
 	}
 	results := make([][]gufi.WalkRow, len(order))
@@ -472,6 +477,11 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 							rows = append(rows, c)
 						}
 					}
+					if denied.wasAsked() {
+						for _, l := range members {
+							o.heard.answered(l)
+						}
+					}
 					if paths := denied.list(); len(paths) > 0 {
 						for _, l := range members {
 							root, err := e.RemoteIndexRoot(l.IndexRoot)
@@ -479,7 +489,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 								continue
 							}
 							if why, partial := libraries.RemoteDeniedReason(l, root, paths); why != "" {
-								o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: partial})
+								o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: partial})
 							}
 						}
 					}

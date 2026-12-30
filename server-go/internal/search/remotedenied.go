@@ -14,6 +14,8 @@ import (
 type deniedSink struct {
 	mu    sync.Mutex
 	paths []string
+	// asked: gufi_query answered there, with or without them.
+	asked bool
 }
 
 type deniedSinkKey struct{}
@@ -28,14 +30,25 @@ func withDeniedSink(ctx context.Context) (context.Context, *deniedSink) {
 // has a sink.
 func noteRemoteDenied(ctx context.Context, stderr string) {
 	d, _ := ctx.Value(deniedSinkKey{}).(*deniedSink)
-	if d == nil || stderr == "" {
+	if d == nil {
 		return
 	}
-	if p := index.DeniedPaths(stderr); len(p) > 0 {
-		d.mu.Lock()
-		d.paths = append(d.paths, p...)
-		d.mu.Unlock()
+	var p []string
+	if stderr != "" {
+		p = index.DeniedPaths(stderr)
 	}
+	d.mu.Lock()
+	d.asked, d.paths = true, append(d.paths, p...)
+	d.mu.Unlock()
+}
+
+func (d *deniedSink) wasAsked() bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.asked
 }
 
 func (d *deniedSink) list() []string {
