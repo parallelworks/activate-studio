@@ -175,6 +175,8 @@ For a library on another computer, the line says what that computer refused. If 
 
 The card itself says what the last search was told, until a search or a **Check** goes through.
 
+On Windows, if a library's search by meaning cannot be started, the library is searched by names and words, and the line says that meaning was left out and why.
+
 Each library has 20 seconds to answer by default. **Settings**, **Indexing**, **Sync and search** sets 10 seconds to an hour, or **No limit**. **Stop**, beside **Search**, ends a search.
 
 ## Query

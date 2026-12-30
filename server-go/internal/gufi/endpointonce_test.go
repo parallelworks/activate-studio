@@ -53,12 +53,13 @@ func windowsLine(prog string, args []string) string {
 // windowsMax is the most characters CreateProcess takes for a command line.
 const windowsMax = 32767
 
-// A walk with five passages a file never makes gufi_query's command line
-// longer than Windows takes where the walk with one fits, for a Studio
-// index, GUFI's tables, and both in one walk, with MiniLM alone and with
-// an endpoint model beside it: an endpoint model's vector is written once
-// in such a walk (qm), not in each statement that measures with it.
-func TestPassagesKeepTheCommandLineWindowsTakes(t *testing.T) {
+// An endpoint model's vector is written once in a walk (qm), with one
+// passage or five, for a Studio index, GUFI's tables, and both in one
+// walk, not in each statement that measures with it; with MiniLM alone,
+// five passages keep gufi_query's command line within what Windows takes.
+// A walk that is longer still has its values read from a file there
+// (search.Engine, walkOnce).
+func TestAnEndpointVectorIsWrittenOnce(t *testing.T) {
 	hexOf := func(n, seed int) string {
 		var b strings.Builder
 		for i := 0; i < n; i++ {
@@ -93,18 +94,14 @@ func TestPassagesKeepTheCommandLineWindowsTakes(t *testing.T) {
 				StudioText: k.words, StudioVectors: k.vec, External: &ext, Guard: k.guard, CommonOnly: k.common}
 			one, five := line(lim, vecs, 1), line(lim, vecs, 5)
 			t.Logf("%s, endpoint model of %d dimensions: %d characters with one passage, %d with five", k.name, dims, len(one), len(five))
-			if len(one) <= windowsMax && len(five) > windowsMax {
-				t.Errorf("%s, endpoint %d: five passages take the command to %d characters, past Windows' %d; one takes %d", k.name, dims, len(five), windowsMax, len(one))
-			}
 			if dims == 0 && len(five) > windowsMax {
 				t.Errorf("%s with MiniLM alone: %d characters with five passages", k.name, len(five))
 			}
 			if dims > 0 {
-				if n := strings.Count(five, endpoint); n != 1 {
-					t.Errorf("%s, endpoint %d: its vector %d times with five passages", k.name, dims, n)
-				}
-				if len(five) > len(one) {
-					t.Errorf("%s, endpoint %d: %d characters with five passages, %d with one", k.name, dims, len(five), len(one))
+				for p, l := range map[int]string{1: one, 5: five} {
+					if n := strings.Count(l, endpoint); n != 1 {
+						t.Errorf("%s, endpoint %d: its vector %d times with %d passages", k.name, dims, n, p)
+					}
 				}
 			}
 		}

@@ -155,7 +155,33 @@ func passagesEngine(t *testing.T) (*Engine, string) {
 	e.Pool, e.Remote = pool, &remote.Runners{Pool: pool}
 	e.Embed = alongAxis{}
 	e.SearchEngine = func() string { return "parallel" }
+	// A library listed with no probe of its own probes in the background,
+	// and what that probe learns (the index's format, then its count)
+	// changes the statements a search sends: it is done before any search.
+	e.Reg.Probe(context.Background(), idx)
+	e.Reg.CountedForTests()
 	return e, idx
+}
+
+// whereTheyPart is the first place two runs' commands differ, with some
+// of each around it.
+func whereTheyPart(a, b []string) string {
+	for i := range max(len(a), len(b)) {
+		if i >= len(a) || i >= len(b) {
+			return fmt.Sprintf("command %d is in one run only", i)
+		}
+		if a[i] == b[i] {
+			continue
+		}
+		x, y := a[i], b[i]
+		n := 0
+		for n < len(x) && n < len(y) && x[n] == y[n] {
+			n++
+		}
+		from := max(0, n-300)
+		return fmt.Sprintf("command %d parts at byte %d (%d and %d bytes):\n...%s\n<<<\n%s\n>>>\n%s", i, n, len(x), len(y), x[from:n], x[n:min(len(x), n+300)], y[n:min(len(y), n+300)])
+	}
+	return "the same"
 }
 
 type passageRun struct {
@@ -194,12 +220,13 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 	}
 	for _, lib := range []string{"here", "u-lab"} {
 		t.Run(lib, func(t *testing.T) {
-			// The first search learns how the index is read; the rest read it so.
+			// The first search learns how the session reads the index (over
+			// ssh); the rest read it so.
 			passageSearch(t, e, lib, "wildcat", 0)
 			before := passageSearch(t, e, lib, "wildcat", 0)
 			one := passageSearch(t, e, lib, "wildcat", 1)
 			if !reflect.DeepEqual(before.commands, one.commands) {
-				t.Errorf("one passage sends other statements (%d and %d)", len(before.commands), len(one.commands))
+				t.Errorf("one passage sends other statements (%d and %d): %s", len(before.commands), len(one.commands), whereTheyPart(before.commands, one.commands))
 			}
 			for _, h := range append(before.hits, one.hits...) {
 				if h.Passages != nil {
