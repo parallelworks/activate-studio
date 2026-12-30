@@ -52,16 +52,14 @@ func atSentence(flat, p string) bool {
 }
 
 // A long file whose words searched are only past its chunks gives the
-// places that hold them, not chunks that hold none: its nearest chunk,
-// then those places, each begun at its sentence; searched by words alone,
-// those places and not its header, which holds one word of four. One
-// passage is the search as before. Here and over ssh.
+// places that hold them, each begun at its sentence, not chunks that hold
+// none, not even its nearest; searched by words alone, those places and
+// not its header, which holds one word of four. One passage is the search
+// as before. Here and over ssh.
 func TestALongFilesLaterPlacesWithTheWordsAreGiven(t *testing.T) {
 	e, _ := passagesEngineOf(t, choiceFiles)
 	flat := strings.Join(strings.Fields(valveLate), " ")
 	late := strings.Index(flat, "B-13.")
-	chunks := chunksOf(choiceFiles["logs/valve-late.md"])
-	nearest := strings.Join(strings.Fields(chunks[1]), " ")
 	if coveredTo(choiceFiles["logs/valve-late.md"]) >= late {
 		t.Fatalf("the chunks reach the late paragraphs")
 	}
@@ -91,14 +89,7 @@ func TestALongFilesLaterPlacesWithTheWordsAreGiven(t *testing.T) {
 						continue
 					}
 					isQuote(t, h.Path, valveLate, h.Passages)
-					rest := h.Passages
-					if !words {
-						if !strings.Contains(nearest, h.Passages[0]) {
-							t.Errorf("%d passages: the first is not of the nearest chunk: %q", n, h.Passages[0])
-						}
-						rest = rest[1:]
-					}
-					for _, p := range rest {
+					for _, p := range h.Passages {
 						if strings.Index(flat, p) < late || !strings.Contains(p, "stem") || !atSentence(flat, p) {
 							t.Errorf("words %v, %d passages: not a late place begun at its sentence: %q", words, n, p)
 						}

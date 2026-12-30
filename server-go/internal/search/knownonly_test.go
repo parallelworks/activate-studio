@@ -39,9 +39,12 @@ func TestAWalkTooLongWithTheMarksKeepsItsMeaning(t *testing.T) {
 			lo = m + 1
 		}
 	}
-	commandLineMax = lo
+	// The name of the file the vectors are read from has a random number in
+	// it, so one walk is a few characters longer than the next. The marks
+	// are thousands.
+	commandLineMax = lo + 100
 	hits, left, walk := lineSearch(t, e, q)
 	if len(left) != 0 || !strings.Contains(foundBy(hits), "vector") || strings.Contains(walk, "NEAR(") {
-		t.Errorf("at %d: left out %+v, found %q, marks sent %v", lo, left, foundBy(hits), strings.Contains(walk, "NEAR("))
+		t.Errorf("at %d: left out %+v, found %q, marks sent %v", commandLineMax, left, foundBy(hits), strings.Contains(walk, "NEAR("))
 	}
 }
