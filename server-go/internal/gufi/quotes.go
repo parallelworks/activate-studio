@@ -41,8 +41,24 @@ const (
 )
 
 // QuoteTerms is the words of a search, lower case, that a quote is chosen
-// round: its words and numbers, without the operators of a words query.
+// round: its words and numbers, without the operators of a words query
+// and the words it excludes ("-pump", "NOT pump").
 func QuoteTerms(q string) []string {
+	var neg, pos []string
+	for _, g := range ParseSearchQuery(q).Groups {
+		for _, i := range g.Negatives {
+			neg = append(neg, quoteWords(i.Text)...)
+		}
+		for _, i := range g.Items {
+			pos = append(pos, quoteWords(i.Text)...)
+		}
+	}
+	return slices.DeleteFunc(quoteWords(q), func(w string) bool { return slices.Contains(neg, w) && !slices.Contains(pos, w) })
+}
+
+// quoteWords is the words and numbers of q, lower case, each once,
+// without the operators of a words query.
+func quoteWords(q string) []string {
 	var out []string
 	for _, w := range strings.FieldsFunc(q, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if w == "AND" || w == "OR" || w == "NOT" || w == "NEAR" {

@@ -375,3 +375,20 @@ func TestAHeadingWithOneWordIsNotAChunksQuote(t *testing.T) {
 		t.Errorf("%q", q.Passages)
 	}
 }
+
+// A word the search excludes is not a word to have: a place that holds
+// it is not weighed up by it, nor a quote chosen round it.
+func TestAWordTheSearchExcludesIsNotWeighed(t *testing.T) {
+	for q, want := range map[string]string{
+		"leak -pump":               "leak",
+		"seal leak NOT pump":       "seal leak",
+		`gland leak -"pump shaft"`: "gland leak",
+		"pump leak -pump":          "pump leak",
+		"leak-proof seal":          "leak proof seal",
+		"pump OR leak -pump":       "pump leak",
+	} {
+		if got := strings.Join(StretchTerms(q), " "); got != want {
+			t.Errorf("%q weighs %q, want %q", q, got, want)
+		}
+	}
+}

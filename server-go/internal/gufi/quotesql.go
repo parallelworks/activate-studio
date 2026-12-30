@@ -43,6 +43,9 @@ const (
 	// or longer than a quote (quoteMost), which is cut round its match.
 	stretchChars  = 1300
 	stretchMargin = 400
+	// stretchBlock is the blocks a text is cut in before its parts
+	// (stretchParts): a whole number of parts.
+	stretchBlock = 20 * stretchChars
 	// quoteChunk is the most of a chunk by meaning that is sent: the
 	// Studio's are 1,000 characters, GUFI's passages about 800.
 	quoteChunk = 1200
@@ -133,15 +136,28 @@ func anyWordsInit(e string, terms []string) string {
 	return s
 }
 
-// stretchParts is the WITH clauses that cut each text of hl (one row per
-// text, keyed by key, its text with the words marked in col) into parts
-// of stretchChars and keep those with a match as pk: each with its score
-// (sc), its rank in its file (rn, by score, then place) and how many parts
-// of its file hold a match (qn), and where its stretch starts (s0).
-func stretchParts(hl, key, col, file string) string {
-	return fmt.Sprintf("sg (sk, i, L) AS (SELECT %[2]s, 0, length(%[3]s) FROM %[1]s UNION ALL SELECT sk, i + 1, L FROM sg WHERE (i + 1) * %[5]d < L), ", hl, key, col, file, stretchChars) +
-		fmt.Sprintf("pk AS (SELECT *, row_number() OVER (PARTITION BY %[4]s ORDER BY sc DESC, %[2]s, i) AS rn, count(*) OVER (PARTITION BY %[4]s) AS qn FROM (SELECT x.*, %[7]s AS sc FROM (SELECT %[1]s.*, i, max(1, i * %[5]d + 1 - %[6]d) AS s0, lower(substr(%[3]s, i * %[5]d + 1, %[5]d)) AS lo FROM sg JOIN %[1]s ON %[1]s.%[2]s = sg.sk) x WHERE instr(lo, char(2))))",
-			hl, key, col, file, stretchChars, stretchMargin, stretchScore("lo"))
+// stretchParts is the WITH clauses that cut each text of src (one row
+// per text, keyed by key, of the file file, its text with the words
+// marked in col) into parts of stretchChars and keep those with a match
+// as pk: each with its text (sk) and file (sf), its number in the text
+// (i), its score (sc), its rank in its file (rn, by score, then place),
+// how many parts of its file hold a match (qn), and where its stretch
+// starts (s0). pk holds no text: join src on sk for the parts kept.
+//
+// A text of 500,000 characters has about 385 parts. substr counts the
+// characters from the start of the text, so a part cut from the whole
+// text costs its place: the text is cut in blocks of stretchBlock first
+// (sb, those with a match), then each block into its parts (sl), each
+// part's text in lower case read once, and only the numbers and scores
+// are ranked.
+func stretchParts(src, key, col, file string) string {
+	per := stretchBlock / stretchChars
+	return fmt.Sprintf("sg (sk, sf, j, L) AS (SELECT %[2]s, %[4]s, 0, length(%[3]s) FROM %[1]s UNION ALL SELECT sk, sf, j + 1, L FROM sg WHERE (j + 1) * %[5]d < L), ", src, key, col, file, stretchBlock) +
+		fmt.Sprintf("sb AS MATERIALIZED (SELECT sk, sf, j, min(%[5]d, L - j * %[5]d) AS bl, substr(%[3]s, j * %[5]d + 1, %[5]d) AS b FROM sg JOIN %[1]s ON %[1]s.%[2]s = sg.sk), ", src, key, col, file, stretchBlock) +
+		fmt.Sprintf("sn (k) AS (SELECT 0 UNION ALL SELECT k + 1 FROM sn WHERE k < %d), ", per-1) +
+		fmt.Sprintf("sl AS MATERIALIZED (SELECT sk, sf, j * %[1]d + k AS i, lower(substr(b, k * %[2]d + 1, %[2]d)) AS lo FROM sb JOIN sn ON k * %[2]d < bl WHERE instr(b, char(2))), ", per, stretchChars) +
+		fmt.Sprintf("pk AS (SELECT *, row_number() OVER (PARTITION BY sf ORDER BY sc DESC, sk, i) AS rn, count(*) OVER (PARTITION BY sf) AS qn FROM (SELECT sk, sf, i, max(1, i * %[1]d + 1 - %[2]d) AS s0, %[3]s AS sc FROM sl WHERE instr(lo, char(2))))",
+			stretchChars, stretchMargin, stretchScore("lo"))
 }
 
 // stretchText is a pk row's stretch as passages rows send it: its place
@@ -243,7 +259,7 @@ func studioStretchRows(passages int) string {
 		"hl AS MATERIALIZED (SELECT fe.*, " + flatSQL("highlight(words, 2, char(2), '')") + " AS h FROM fe JOIN words w ON CAST(w.tinode AS TEXT) = fe.ti WHERE words MATCH (SELECT e FROM " + anyView + ")), " +
 		stretchParts("hl", "ti", "h", "ti") +
 		// A stretch's place is 1 and the text before it, markers aside.
-		fmt.Sprintf(" SELECT ti, p, n, rn, qn, %s AS x FROM pk WHERE rn <= %d", stretchText("h"), stretchesFor(passages))
+		fmt.Sprintf(" SELECT ti, p, n, rn, qn, %s AS x FROM pk JOIN hl ON hl.ti = pk.sk WHERE rn <= %d", stretchText("h"), stretchesFor(passages))
 }
 
 // extText is the text of each asset of GUFI's tables, from its ext_bm25
@@ -291,7 +307,13 @@ func extStretches(entries string, words bool, passages int) string {
 		col = "coalesce(h, c)"
 		hb = "hb AS MATERIALIZED (SELECT asset_id AS ha, CAST(chunk_sequence AS INTEGER) AS hs, " + flatSQL("highlight(ext_bm25, 13, char(2), '')") + " AS h FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM " + anyView + ") AND " + inFound + "), "
 	}
-	rows := "SELECT bq.*" + map[bool]string{true: ", hb.h FROM bq LEFT JOIN hb ON hb.ha = bq.a AND hb.hs = bq.cs", false: " FROM bq"}[words]
+	// rows: each chunk, with its text marked where hb has it. A join of
+	// bq to hb found no index and read hb for each chunk: with long files
+	// that is the square of their chunks. Both are put together by a sort.
+	rows := "SELECT bq.* FROM bq"
+	if words {
+		rows = "SELECT a, cs, max(st) AS st, max(en) AS en, max(c) AS c, max(h) AS h FROM (SELECT a, cs, st, en, c, NULL AS h FROM bq UNION ALL SELECT ha, hs, NULL, NULL, NULL, h FROM hb) GROUP BY a, cs HAVING max(c) IS NOT NULL"
+	}
 	// ft: each asset's file, length, text, and text with the words marked.
 	ft := "ft AS MATERIALIZED (SELECT b.bi, b.bt, b.a, b.len, replace(m.W, char(2), '') AS plain, m.W AS marked FROM (SELECT bi, bt, a, max(en) AS len FROM bq GROUP BY bi, bt, a) b " +
 		"JOIN (" + extText(rows, col) + ") m ON m.a = b.a), "
@@ -301,8 +323,8 @@ func extStretches(entries string, words bool, passages int) string {
 	found, stretches := "0", ""
 	if words {
 		with = "WITH RECURSIVE" + with[4:] + ", " + stretchParts("fi", "a", "marked", "p")
-		stretches = fmt.Sprintf("SELECT 'w', 1000 + rn, p, n, 0, %d, 's|' || a || '|' || %s FROM pk WHERE rn <= %d UNION ALL ", stretchTag, stretchText("marked"), k)
-		found = "coalesce((SELECT max(qn) FROM pk WHERE pk.p = fi.p), 0)"
+		stretches = fmt.Sprintf("SELECT 'w', 1000 + rn, p, n, 0, %d, 's|' || a || '|' || %s FROM pk JOIN fi ON fi.a = pk.sk WHERE rn <= %d UNION ALL ", stretchTag, stretchText("marked"), k)
+		found = "coalesce((SELECT max(qn) FROM pk WHERE pk.sf = fi.p), 0)"
 	}
 	return fmt.Sprintf("%s %sSELECT 'w', 0, p, n, 0, %d, 'i|' || a || '|' || len || '|' || CASE WHEN le IS NULL THEN -1 ELSE le >= len END || '|' || %s || '|%d|0|' || coalesce(le, -1) FROM fi",
 		with, stretches, infoTag, found, k)
