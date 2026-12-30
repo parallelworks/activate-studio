@@ -29,6 +29,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/nodeproc"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/server"
 	"github.com/parallelworks/activate-studio/server-go/internal/state"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
@@ -107,6 +108,9 @@ func run() int {
 		log.Warn("memory limit: " + err.Error() + "; the Studio runs without one")
 	}
 	memlimit.KeepTemp(cfg.IndexBase, log)
+	// The values files of walks too long for a command line here that a
+	// stop left behind (internal/search, commandline.go).
+	search.SweepWalkValues(cfg.IndexBase)
 	// On macOS, the index's programs a Studio of this data folder that was
 	// killed left running, before this one takes the index lock.
 	memlimit.EndLeftIndexWriters(log, cfg.IndexBase, false)

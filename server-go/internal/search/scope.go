@@ -447,6 +447,12 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			if members[0].Remote() && !e.personRoot(members[0].IndexRoot) {
 				wctx, denied = withDeniedSink(wctx)
 			}
+			// A walk here too long for this computer to start runs
+			// with names and words only, and says so.
+			var meaning *meaningSink
+			if !members[0].Remote() {
+				wctx, meaning = withMeaningSink(wctx)
+			}
 			go func() {
 				var roots []string
 				byRoot := map[string][]libraries.Library{}
@@ -494,11 +500,17 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 						}
 					}
 				}
+				leftOut := meaning.reason()
+				if leftOut != "" {
+					for _, l := range members {
+						o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: leftOut, Partial: true})
+					}
+				}
 				// Meaning for a library whose walk could not carry it.
 				for _, l := range members {
 					// gvec only: none to read where the vectors are in
 					// external databases alone.
-					if !wantVec(l) || l.Remote() || !ownVec(l) {
+					if !wantVec(l) || l.Remote() || !ownVec(l) || leftOut != "" {
 						continue
 					}
 					if vec {

@@ -881,16 +881,12 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		trimmed = fmt.Sprintf("SELECT rowid FROM %[1]s WHERE rn > %[2]s UNION ALL SELECT rowid FROM t WHERE k = 'w' AND p NOT IN (SELECT p FROM %[1]s WHERE rn <= %[2]s)", ranks, held)
 	}
 	E := []string{fmt.Sprintf("DELETE FROM t WHERE rowid IN (%s LIMIT CASE WHEN (SELECT count(*) FROM t) > %d THEN -1 ELSE 0 END);", trimmed, 4*(keep+wh))}
-	// perVec is a model's query vector in a statement: written out, or in
-	// a walk with passages, which measures with it more often, read from
-	// the table qm, where it is written once. Windows starts gufi_query
-	// with a command line of at most 32,767 characters, and a vector of
-	// 1,536 dimensions is 12,288 of them.
+	// perVec is a model's query vector in a statement, read from the table
+	// qm, where it is written once: several statements measure with it, and
+	// Windows starts gufi_query with a command line of at most 32,767
+	// characters, of which a vector of 1,536 dimensions is 12,288.
 	perVec := func(m modelVector) string {
-		if wh > 0 {
-			return "(SELECT qe FROM qm WHERE k = " + q(m.kind) + ")"
-		}
-		return "X'" + m.qv.Hex + "'"
+		return "(SELECT qe FROM qm WHERE k = " + q(m.kind) + ")"
 	}
 	names, paths := "", ""
 	if nWhere != "0" {
@@ -1048,7 +1044,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			I = append(I, "INSERT INTO qv SELECT column1, X'"+h+"' FROM (VALUES "+strings.Join(pats[h], ", ")+");")
 		}
 	}
-	if wh > 0 && len(per) > 0 {
+	if len(per) > 0 {
 		I = append(I, "CREATE TABLE qm (k TEXT, qe BLOB);")
 		for _, m := range per {
 			I = append(I, "INSERT INTO qm VALUES ("+q(m.kind)+", X'"+m.qv.Hex+"');")
