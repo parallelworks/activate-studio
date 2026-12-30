@@ -112,6 +112,7 @@ var noRequestSites = map[string]string{
 	"folder chat/kbedit.go:Module.libraryText":                 "called only by place.text, which asks mainGate first",
 	"folder chat/kbedit.go:Module.writeLibraryFile":            "called by place.write after ResolveShared, which asks the gate",
 	"folder chat/kbedit.go:Module.writeNewLibraryFile":         "called by place.writeNew after ResolveShared, which asks the gate",
+	"folder chat/computerpath.go:Module.localRoots":            whyPathOnComputer,
 	"folder chat/kbfileops.go:Module.ensureFolder":             "ResolveShared asks the gate of the request first",
 	"folder chat/kbfileops.go:prepareKBArgs":                   "called by Prepare, which asks the gate first (gateCall), and after mainLibraryWritable",
 	"folder chat/kbtools.go:Module.headText":                   "asks mainGate of the label target's request first",
@@ -314,6 +315,9 @@ var noRequestSites = map[string]string{
 	"record chat/kbfileops.go:mainLibraryWritable":        whyGated,
 	"record fleet/wake.go:Fleet.folder":                   whyGated,
 	"root libapi/citedpaths.go:Service.citing":            whyGated,
+	"root chat/computerpath.go:Module.localRoots":         whyPathOnComputer,
+	"root chat/computerpath.go:Module.atLibraryTop":       whyTopOther,
+	"root chat/computerpath.go:placeTopHas":               whyTopOther,
 	"root chat/kbtools.go:Module.labelCandidates":         whyLooked,
 	"root chat/readtools.go:Module.indexTextForTool":      whyLooked,
 	"root chat/readtools.go:noFilesHere":                  whyLooked,
@@ -417,12 +421,17 @@ var noRequestSites = map[string]string{
 
 // Reasons shared by the places a library record's folder is reached.
 const (
-	whyGated    = "asks Require (the gate of its request) before it uses the folder"
-	whyLooked   = "acts on a library its caller looked up for the request (kb libByID or allLibs, Registry.Get, Find or Scope, namedLibrary, transfers resolve), each of which asks Require for the shared library; the person's reading of it has no SourceRoot"
-	whyAsPerson = "the shared library read as the person: its folder is on their system, reached with their own key"
-	whyRecord   = "copies, compares or shows the path in a library's record; opens nothing in the folder"
-	whyConfig   = "reads or writes the library settings (start, import check, export of the list); opens nothing in a folder"
-	whyBuild    = "builds, probes or copies a library's index as the Studio, for an administrator (Manages routes) or on the Studio's own schedule; no person's reading"
+	whyGated = "asks Require (the gate of its request) before it uses the folder"
+	// whyPathOnComputer: a library tool's path on the computer, compared
+	// with the folders of the person's libraries to name it in its library
+	// (chat/computerpath.go).
+	whyPathOnComputer = "compares a path a tool call gave with the configured folders of the person's libraries (the main library's, and the others found on a request closed to the shared library), to name it as a path in its library before the gate decides on the call; follows the links in a folder's own path (EvalSymlinks) and opens nothing in it"
+	whyTopOther       = "looks whether one name is a folder at the top of a library other than the shared one (the shared library's top is looked at through place.folderAt, which asks the gate of the marked request); lists nothing"
+	whyLooked         = "acts on a library its caller looked up for the request (kb libByID or allLibs, Registry.Get, Find or Scope, namedLibrary, transfers resolve), each of which asks Require for the shared library; the person's reading of it has no SourceRoot"
+	whyAsPerson       = "the shared library read as the person: its folder is on their system, reached with their own key"
+	whyRecord         = "copies, compares or shows the path in a library's record; opens nothing in the folder"
+	whyConfig         = "reads or writes the library settings (start, import check, export of the list); opens nothing in a folder"
+	whyBuild          = "builds, probes or copies a library's index as the Studio, for an administrator (Manages routes) or on the Studio's own schedule; no person's reading"
 	// whyLocalWrite: a library of a folder on this computer that the person
 	// writes in (kb.LocalFiles), only on a Studio nobody signs in to, where
 	// the shared library follows no folder's permissions.

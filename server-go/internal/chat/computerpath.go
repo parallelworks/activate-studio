@@ -1,0 +1,485 @@
+package chat
+
+import (
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+)
+
+// Paths on the computer in a library tool's call. The library tools work
+// in libraries, and a path in a library is written from its top
+// ("notes/a.md", or "/notes/a.md"). A model asked for a file "in
+// /home/person/out" or "on my desktop" passes a path on the computer, and
+// taking its front slash off made a chain of new folders in the library.
+// The one rule, for every library tool and the folder gate alike:
+//
+//   - a path inside a library's own folder on this computer is that
+//     library's path (libraryPaths, before the gate looks at the call);
+//   - a path that names a place on the computer outside every library (~, a
+//     home folder, a drive letter, a share, a folder at the computer's root
+//     that is not at the library's top) is refused before anything is read
+//     or written (outsidePaths), saying so and what can be done;
+//   - every other path is the library's, as before.
+//
+// The Studio may run on another computer than the person's, so a place
+// named the way another system names it (/Users/... on a Linux Studio) is
+// outside too.
+
+// pathKeys are the arguments of each library tool that hold a path in a
+// library.
+var pathKeys = map[string][]string{
+	"write_kb_file":   {"path", "source"},
+	"edit_kb_file":    {"path"},
+	"read_kb_file":    {"path", "paths"},
+	"read_original":   {"path", "paths"},
+	"list_kb_dir":     {"path"},
+	"show_in_viewer":  {"target", "path", "paths"},
+	"copy_kb_files":   {"paths", "dest"},
+	"move_kb_files":   {"paths", "dest"},
+	"rename_kb_file":  {"path"},
+	"delete_kb_files": {"paths"},
+	"apply_labels":    {"paths"},
+}
+
+// noLibraryArg are the library tools that take no library argument: they
+// work in the main library (a delete; a bucket's files by its name at the
+// front of each path).
+var noLibraryArg = map[string]bool{"delete_kb_files": true}
+
+// computerTops are folders at a computer's root on the systems a person's
+// computer may be, which a library tool's path names a place on the
+// computer by, where the library has no folder of that name at its top.
+// Folders at this computer's own root count too (rootHas).
+var computerTops = map[string]bool{
+	"home": true, "users": true, "root": true, "tmp": true, "var": true, "etc": true, "opt": true, "mnt": true,
+	"volumes": true, "private": true, "usr": true, "srv": true, "cygdrive": true,
+}
+
+var (
+	drivePath = regexp.MustCompile(`^[A-Za-z]:([\\/]|$)`)
+	homeVar   = regexp.MustCompile(`(?i)^(\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|%HOMEDRIVE%)([\\/]|$)`)
+	tildeUser = regexp.MustCompile(`^~[A-Za-z0-9._-]*([\\/]|$)`)
+)
+
+// pathKind is how a path in a call names a place.
+type pathKind int
+
+const (
+	inLibrary  pathKind = iota // a path in a library, from its top
+	fromRoot                   // "/a/b": the library's top, or the computer's root
+	onComputer                 // ~, $HOME, a drive letter, a share: the computer
+)
+
+// computerPath reads raw as a path on the computer: its kind, and where it
+// is on this computer ("" where it cannot be there: another system's
+// drive, or a home folder this computer does not have).
+func computerPath(raw string) (pathKind, string) {
+	s := jsTrim(raw)
+	if rest, ok := strings.CutPrefix(s, "file://"); ok {
+		s = strings.TrimPrefix(rest, "localhost")
+	}
+	switch {
+	case s == "":
+		return inLibrary, ""
+	case tildeUser.MatchString(s) || homeVar.MatchString(s):
+		i := strings.IndexAny(s, `/\`)
+		if i < 0 || (s[0] == '~' && i > 1) {
+			// ~ alone, or another person's home folder.
+			if s == "~" || strings.EqualFold(s, "$HOME") {
+				if home, err := os.UserHomeDir(); err == nil {
+					return onComputer, filepath.Clean(home)
+				}
+			}
+			return onComputer, ""
+		}
+		home, err := os.UserHomeDir()
+		if err != nil || (s[0] == '%' && runtime.GOOS != "windows") {
+			return onComputer, ""
+		}
+		return onComputer, filepath.Join(home, filepath.FromSlash(strings.ReplaceAll(s[i+1:], `\`, "/")))
+	case drivePath.MatchString(s) || strings.HasPrefix(s, `\`):
+		if runtime.GOOS == "windows" {
+			return onComputer, filepath.Clean(s)
+		}
+		return onComputer, ""
+	case strings.HasPrefix(s, "/"):
+		return fromRoot, path.Clean(s)
+	}
+	return inLibrary, ""
+}
+
+// localRoot is a library whose folder is on this computer.
+type localRoot struct {
+	id, label, root string
+}
+
+// localRoots are the libraries the person in r has whose folders are on
+// this computer, the main library's first: their folders as configured, and
+// where those are links, where the links go. Nothing is read in a library.
+func (m *Module) localRoots(r *http.Request, ctx ToolCtx) []localRoot {
+	var out []localRoot
+	seen := map[string]bool{}
+	add := func(id, label, root string) {
+		if root == "" || !filepath.IsAbs(root) {
+			return
+		}
+		for _, d := range []string{filepath.Clean(root), resolvedLink(root)} {
+			if d != "" && !seen[id+"\x00"+d] {
+				seen[id+"\x00"+d] = true
+				out = append(out, localRoot{id, label, d})
+			}
+		}
+	}
+	add(kb.PrimaryID, m.primaryLabel(), m.A.Cfg.KBRoot)
+	if kb.LibraryResolver != nil && r != nil {
+		libs, _ := kb.LibraryResolver.All(r)
+		for _, l := range libs {
+			if !l.Primary && !l.Elsewhere() {
+				add(l.ID, l.Label, l.SourceRoot)
+			}
+		}
+	}
+	if m.Corpus != nil && m.Corpus.Reg != nil {
+		for _, l := range m.Corpus.Reg.List(m.primaryLabel(), viewerOfCtx(ctx)) {
+			if !l.Primary && l.Site == "" && l.Bucket == nil && l.ReadThrough == nil {
+				add(l.ID, l.Label, l.SourceRoot)
+			}
+		}
+	}
+	// The deepest folder first: a library inside another's folder is its
+	// own.
+	sort.SliceStable(out, func(i, j int) bool { return len(out[i].root) > len(out[j].root) })
+	return out
+}
+
+func resolvedLink(p string) string {
+	d, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return ""
+	}
+	return d
+}
+
+// inFolder is abs's path in the folder root, with forward slashes; ok is
+// false where abs is not in it.
+func inFolder(root, abs string) (string, bool) {
+	rel, err := filepath.Rel(root, abs)
+	if err != nil {
+		return "", false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	if rel == "." {
+		return "", true
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// rootOf is the library whose folder on this computer holds abs, and
+// abs's path in it.
+func rootOf(roots []localRoot, abs string) (localRoot, string, bool) {
+	if abs == "" {
+		return localRoot{}, "", false
+	}
+	for _, l := range roots {
+		if rel, ok := inFolder(l.root, abs); ok {
+			return l, rel, true
+		}
+	}
+	return localRoot{}, "", false
+}
+
+// eachPath calls f for each path in args[key] (a string, a list, or a
+// list in one string, as pathArgs reads it), and puts back what f gives.
+func eachPath(args map[string]any, key string, f func(string) string) {
+	switch v := args[key].(type) {
+	case string:
+		if key == "paths" {
+			sep := ","
+			if strings.Contains(v, "\n") {
+				sep = "\n"
+			}
+			parts := strings.Split(v, sep)
+			for i, p := range parts {
+				parts[i] = f(p)
+			}
+			args[key] = strings.Join(parts, sep)
+			return
+		}
+		args[key] = f(v)
+	case []any:
+		next := make([]any, len(v))
+		for i, e := range v {
+			if s, ok := e.(string); ok {
+				next[i] = f(s)
+			} else {
+				next[i] = e
+			}
+		}
+		args[key] = next
+	}
+}
+
+// pathArgsOf is name's arguments that hold paths, none for a workflow's
+// diagram.
+func pathArgsOf(name string, args map[string]any) []string {
+	if name == "show_in_viewer" && args["kind"] == "workflow_dag" {
+		return nil
+	}
+	return pathKeys[name]
+}
+
+// libraryPaths is args with each path inside a library's folder on this
+// computer made that library's path, and the call's library set to it: the
+// folder gate and the tool then see one and the same path. A call whose
+// paths are in two libraries' folders, or in another library than the one
+// it names, is answered with why.
+func (m *Module) libraryPaths(r *http.Request, name string, args map[string]any, ctx ToolCtx) (map[string]any, *Outcome) {
+	keys := pathArgsOf(name, args)
+	if len(keys) == 0 {
+		return args, nil
+	}
+	var roots []localRoot
+	found := false
+	for _, k := range keys {
+		eachPath(args, k, func(p string) string {
+			if kind, abs := computerPath(p); kind != inLibrary && abs != "" {
+				found = true
+			}
+			return p
+		})
+	}
+	if !found {
+		return args, nil
+	}
+	// Found before the gate decides on the call, on a request closed to
+	// the shared library, as placeOfCall finds its place: nothing is read
+	// there. The main library's folder is the configured one.
+	if r != nil {
+		r = r.WithContext(foldergate.Close(r.Context(), foldergate.NotKnownRefusal()))
+	}
+	roots = m.localRoots(r, ctx)
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		out[k] = v
+	}
+	var in *localRoot
+	var clash string
+	for _, k := range keys {
+		eachPath(out, k, func(p string) string {
+			kind, abs := computerPath(p)
+			if kind == inLibrary {
+				return p
+			}
+			l, rel, ok := rootOf(roots, abs)
+			if !ok {
+				return p
+			}
+			if in != nil && in.id != l.id {
+				clash = p
+				return p
+			}
+			in = &l
+			if rel == "" {
+				return "/"
+			}
+			return rel
+		})
+	}
+	if in == nil {
+		return args, nil
+	}
+	if clash != "" {
+		return args, &Outcome{Result: "One call works in one library: " + clash + " is in the folder of another library than " + in.label + ". Nothing was done. To move or copy between libraries, use transfer_files.", Summary: "two libraries", Failed: true}
+	}
+	if noLibraryArg[name] {
+		// A tool that works in the main library alone: a path in its folder
+		// is its path; one in another library's folder is not done there.
+		if in.id != kb.PrimaryID {
+			return args, &Outcome{Result: name + " works in " + m.primaryLabel() + " only, and the path given is in the folder of " + in.label + ". Nothing was done.", Summary: "another library", Failed: true}
+		}
+		return out, nil
+	}
+	if named := jsTrim(argString(args, "library")); named != "" && !m.sameLibrary(r, ctx, named, in.id) {
+		return args, &Outcome{Result: "The path given is in the folder of " + in.label + ", and the call names " + named + ". Nothing was done. Name " + in.label + " as the library, with the path in it.", Summary: "two libraries", Failed: true}
+	}
+	out["library"] = in.id
+	return out, nil
+}
+
+// sameLibrary says whether named (an id or a name) is the library id.
+func (m *Module) sameLibrary(r *http.Request, ctx ToolCtx, named, id string) bool {
+	if strings.EqualFold(named, id) {
+		return true
+	}
+	if p, ok := m.placeNamed(r, named); ok {
+		return p.id() == id
+	}
+	if m.Corpus != nil {
+		if l, err := m.namedLibrary(named, ctx); err == nil {
+			return l.ID == id
+		}
+	}
+	return false
+}
+
+// outsidePaths is the answer to a call one of whose paths names a place on
+// the computer outside every library, nil where none does. It runs after
+// libraryPaths, on the request the folder gate marked, so a path inside a
+// library's folder is already that library's, and a look at the shared
+// library's top goes no further than the person may.
+func (m *Module) outsidePaths(r *http.Request, name string, args map[string]any, ctx ToolCtx) *Outcome {
+	var place string
+	for _, k := range pathArgsOf(name, args) {
+		eachPath(args, k, func(p string) string {
+			if place == "" && m.outside(r, args, ctx, p) {
+				place = jsTrim(p)
+			}
+			return p
+		})
+	}
+	if place == "" {
+		return nil
+	}
+	return outsideAnswer(name, place)
+}
+
+// outside says whether p names a place on the computer outside every
+// library.
+func (m *Module) outside(r *http.Request, args map[string]any, ctx ToolCtx, p string) bool {
+	kind, abs := computerPath(p)
+	switch kind {
+	case inLibrary:
+		return false
+	case onComputer:
+		return true
+	}
+	first, _, _ := strings.Cut(strings.TrimLeft(abs, "/"), "/")
+	if first == "" {
+		return false
+	}
+	if !computerTops[strings.ToLower(first)] && !rootHas(first) {
+		return false
+	}
+	// A library named at the front of the path ("/My library/a.md") is
+	// that library's.
+	if _, _, ok := m.splitNamed(r, abs); ok {
+		return false
+	}
+	return !m.atLibraryTop(r, args, ctx, first)
+}
+
+// rootHas says whether this computer has a folder named first at its root.
+func rootHas(first string) bool {
+	if runtime.GOOS == "windows" || strings.ContainsAny(first, `\`) {
+		return false
+	}
+	st, err := os.Stat("/" + first)
+	return err == nil && st.IsDir()
+}
+
+// atLibraryTop says whether first is a folder at the top of the library
+// the call works in: the one it names, else the main library, the
+// person's own and the chat's libraries on this computer. A library whose
+// top cannot be looked at here (on another computer) counts as having it,
+// so a call naming one works as before.
+func (m *Module) atLibraryTop(r *http.Request, args map[string]any, ctx ToolCtx, first string) bool {
+	if named := jsTrim(argString(args, "library")); named != "" {
+		if p, ok := m.placeNamed(r, named); ok {
+			if has, known := placeTopHas(p, first); known {
+				return has
+			}
+		}
+		if m.Corpus != nil {
+			if l, err := m.namedLibrary(named, ctx); err == nil {
+				if l.Primary {
+					has, _ := placeTopHas(m.mainPlace(r), first)
+					return has
+				}
+				if l.Site == "" && l.SourceRoot != "" && l.Bucket == nil {
+					return folderIn(l.SourceRoot, first)
+				}
+			}
+		}
+		return true
+	}
+	if has, _ := placeTopHas(m.mainPlace(r), first); has {
+		return true
+	}
+	if own, ok := ownSpaceLib(r); ok {
+		if has, _ := placeTopHas(place{m: m, r: r, lib: own, space: true}, first); has {
+			return true
+		}
+	}
+	if m.Corpus != nil && m.Corpus.Reg != nil {
+		for _, l := range m.viewerLibraries(ctx) {
+			if !l.Primary && l.Site == "" && l.SourceRoot != "" && l.Bucket == nil && folderIn(l.SourceRoot, first) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// placeTopHas says whether p has a folder named first at its top; known is
+// false where that cannot be seen from here.
+func placeTopHas(p place, first string) (has, known bool) {
+	switch {
+	case p.lib.Primary:
+		return p.folderAt(first), true
+	case p.space && kb.FilesOf(p.lib) != nil:
+		return p.isFolder(first), true
+	case p.lib.SourceRoot != "" && !p.lib.Elsewhere():
+		return folderIn(p.lib.SourceRoot, first), true
+	}
+	return false, false
+}
+
+// folderIn says whether root has a folder named first.
+func folderIn(root, first string) bool {
+	abs, err := kb.Resolve(first, root)
+	if err != nil {
+		return false
+	}
+	st, err := os.Stat(abs)
+	return err == nil && st.IsDir()
+}
+
+// outsideAnswer is a tool's answer to a path that names place, a place on
+// the computer outside every library: what the tool does, that nothing was
+// done, and what can be.
+func outsideAnswer(name, place string) *Outcome {
+	where := place + " is a place on the computer, outside every library"
+	top := " A path in a library is written from its top, such as notes/a.md."
+	var says string
+	switch name {
+	case "write_kb_file", "edit_kb_file":
+		base := strings.TrimSpace(place[strings.LastIndexAny(place, `/\`)+1:])
+		if base == "" || base == "~" {
+			base = "the file's name"
+		}
+		says = "Not written: " + where + ", and " + name + " writes in libraries only. Nothing was made. Tell the user so, then save the file in a library instead (such as " + base +
+			" at its top) and give them its link, from which they can download it, or tell them piko can write it there after asking them. Either way, tell them where the file is."
+	case "copy_kb_files", "move_kb_files", "rename_kb_file", "delete_kb_files", "apply_labels":
+		says = "Nothing was done: " + where + ", and " + name + " works in libraries only. To put a library's files there, the user can download them from the Library, or piko can copy them there after asking them."
+	default:
+		says = where + ": " + name + " reads libraries only, so it was not read. piko can read it there after asking the user." + top
+	}
+	return &Outcome{Result: says, Summary: "outside the libraries: " + jsTrimTo(place, 80), Failed: true}
+}
+
+func jsTrimTo(s string, n int) string {
+	if len([]rune(s)) <= n {
+		return s
+	}
+	return string([]rune(s)[:n]) + "…"
+}

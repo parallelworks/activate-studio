@@ -1,0 +1,268 @@
+package chat
+
+import (
+	"encoding/json"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
+)
+
+// filesUnder is every file under dir, by its path there.
+func filesUnder(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && p != dir {
+			rel, _ := filepath.Rel(dir, p)
+			out = append(out, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	return out
+}
+
+func callJSON(v map[string]any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// A path that names a place on the computer outside every library (a home
+// folder, ~, a drive letter, a folder at the computer's root) is refused
+// before anything is written: the answer names the place, says the tool
+// works in libraries only and what can be done, and no folder is made in
+// the library. A read of one says it is outside the libraries, not that it
+// is not found.
+func TestAPathOnTheComputerIsNotWrittenInALibrary(t *testing.T) {
+	m, kb := listingStudio(t)
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	places := []string{
+		"/home/person/out/top5.csv",
+		"~/Desktop/top5.csv",
+		"~",
+		`C:\Users\person\Desktop\top5.csv`,
+		"C:/Users/person/Desktop/top5.csv",
+		`\\fileserver\share\top5.csv`,
+		"/Users/person/Desktop/top5.csv",
+		"$HOME/out/top5.csv",
+		"%USERPROFILE%\\Desktop\\top5.csv",
+		"/tmp/top5.csv",
+	}
+	for _, p := range places {
+		out, ok := m.executeInGo(r, "write_kb_file", callJSON(map[string]any{"path": p, "content": "a,b\n1,2\n"}), ToolCtx{})
+		if !ok || out == nil || !out.Failed {
+			t.Errorf("write %q: not refused: %+v", p, out)
+			continue
+		}
+		for _, want := range []string{p, "outside every library", "libraries only", "link", "piko"} {
+			if !strings.Contains(out.Result, want) {
+				t.Errorf("write %q: %q does not say %q", p, out.Result, want)
+			}
+		}
+		if got := filesUnder(t, kb); len(got) != 0 {
+			t.Fatalf("write %q made %v in the library", p, got)
+		}
+	}
+	// The others that take a path in a library: none reads or changes
+	// anything there, and each says why.
+	os.WriteFile(filepath.Join(kb, "a.md"), []byte("A\n"), 0o644)
+	for _, c := range []struct{ tool, args string }{
+		{"read_kb_file", `{"path":"/home/person/out/top5.csv"}`},
+		{"read_original", `{"path":"~/Desktop/top5.csv"}`},
+		{"list_kb_dir", `{"path":"/Users/person/Desktop"}`},
+		{"show_in_viewer", `{"target":"C:\\Users\\person\\Desktop\\top5.csv"}`},
+		{"edit_kb_file", `{"path":"/home/person/out/top5.csv","edits":[{"find":"a","replace":"b"}]}`},
+		{"copy_kb_files", `{"paths":["a.md"],"dest":"/home/person/out"}`},
+		{"move_kb_files", `{"paths":["a.md"],"dest":"~/Desktop"}`},
+		{"move_kb_files", `{"paths":["/home/person/out/top5.csv"],"dest":"notes"}`},
+		{"rename_kb_file", `{"path":"/home/person/out/top5.csv","name":"b.csv"}`},
+		{"write_kb_file", `{"path":"report.pdf","source":"/home/person/out/report.md"}`},
+	} {
+		out, ok := m.executeInGo(r, c.tool, c.args, ToolCtx{})
+		if !ok || out == nil || !out.Failed || !strings.Contains(out.Result, "outside every library") || strings.Contains(out.Result, "not found") {
+			t.Errorf("%s %s: %+v", c.tool, c.args, out)
+		}
+		if got := filesUnder(t, kb); len(got) != 1 || got[0] != "a.md" {
+			t.Fatalf("%s %s changed the library: %v", c.tool, c.args, got)
+		}
+	}
+}
+
+// "/notes/a.md", where a model means the library's top, is written there
+// as before; so is a path from the root whose first folder is at the
+// library's top, even where the computer has a folder of that name.
+func TestAPathFromTheLibrarysTopIsStillTheLibrarys(t *testing.T) {
+	m, kb := listingStudio(t)
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	os.MkdirAll(filepath.Join(kb, "home"), 0o755)
+	for _, c := range []struct{ path, at string }{
+		{"/notes/a.md", "notes/a.md"},
+		{"/home/b.md", "home/b.md"},
+		{"/top.md", "top.md"},
+	} {
+		out, ok := m.executeInGo(r, "write_kb_file", callJSON(map[string]any{"path": c.path, "content": "x\n"}), ToolCtx{})
+		if !ok || out == nil || out.Failed {
+			t.Errorf("%q: %+v", c.path, out)
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(kb, c.at)); err != nil {
+			t.Errorf("%q: not written at %s: %v", c.path, c.at, err)
+		}
+	}
+	if out, _ := m.executeInGo(r, "list_kb_dir", `{"path":"/notes"}`, ToolCtx{}); out == nil || out.Failed || !strings.Contains(out.Result, "notes/a.md") {
+		t.Errorf("list /notes: %+v", out)
+	}
+}
+
+// A path inside a library's own folder on this computer is that
+// library's path: written, read and listed there, not as a chain of
+// folders in another library.
+func TestAPathInALibrarysFolderIsThatLibrarysPath(t *testing.T) {
+	dir := t.TempDir()
+	kb, src := filepath.Join(dir, "kb"), filepath.Join(dir, "lib")
+	os.MkdirAll(kb, 0o755)
+	os.MkdirAll(filepath.Join(src, "notes"), 0o755)
+	os.WriteFile(filepath.Join(src, "notes", "keep.md"), []byte("keep\n"), 0o644)
+	t.Setenv("PW_CLI", filepath.Join(dir, "no-pw"))
+	cfg, _ := config.Load(func(k string) string {
+		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
+	})
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	mux := http.NewServeMux()
+	kbpkg.Register(mux, a)
+	Register(mux, a)
+	other := &spaceFake{files: map[string]string{}, dirs: map[string]bool{}, libs: []kbpkg.Library{
+		{ID: kbpkg.PrimaryID, Label: "kb", Writable: true, Primary: true},
+		{ID: "lib", Label: "Lab notes", Local: true, Writable: true, SourceRoot: src, IndexRoot: filepath.Join(dir, "ix", "lib")},
+	}}
+	prevR, prevS := kbpkg.LibraryResolver, kbpkg.SpaceFiles
+	kbpkg.LibraryResolver, kbpkg.SpaceFiles = other, other
+	kbpkg.SetLocalHooks(&kbpkg.LocalHooks{Allowed: func() bool { return true }})
+	t.Cleanup(func() {
+		kbpkg.LibraryResolver, kbpkg.SpaceFiles = prevR, prevS
+		kbpkg.SetLocalHooks(nil)
+	})
+	m := Default
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+
+	out, _ := m.executeInGo(r, "write_kb_file", callJSON(map[string]any{"path": filepath.Join(src, "out", "top5.csv"), "content": "a,b\n"}), ToolCtx{})
+	if out == nil || out.Failed {
+		t.Fatalf("write into the library's folder: %+v", out)
+	}
+	if _, err := os.Stat(filepath.Join(src, "out", "top5.csv")); err != nil {
+		t.Errorf("not written in the library's folder: %v; library has %v, main has %v", err, filesUnder(t, src), filesUnder(t, kb))
+	}
+	if got := filesUnder(t, kb); len(got) != 0 {
+		t.Errorf("the main library got %v", got)
+	}
+	if strings.Contains(out.Result, strings.TrimPrefix(src, "/")) {
+		t.Errorf("the answer names the computer's path as the library's: %s", out.Result)
+	}
+	// The main library's own folder, by its path on the computer.
+	out, _ = m.executeInGo(r, "write_kb_file", callJSON(map[string]any{"path": filepath.Join(kb, "reports", "a.md"), "content": "x\n"}), ToolCtx{})
+	if out == nil || out.Failed {
+		t.Fatalf("write into the main library's folder: %+v", out)
+	}
+	if got := filesUnder(t, kb); strings.Join(got, ",") != "reports,reports/a.md" {
+		t.Errorf("main library: %v", got)
+	}
+	out, _ = m.executeInGo(r, "list_kb_dir", callJSON(map[string]any{"path": filepath.Join(kb, "reports")}), ToolCtx{})
+	if out == nil || out.Failed || !strings.Contains(out.Result, "reports/a.md") {
+		t.Errorf("list the main library's folder by its path: %+v", out)
+	}
+	out, _ = m.executeInGo(r, "read_kb_file", callJSON(map[string]any{"path": filepath.Join(kb, "reports", "a.md")}), ToolCtx{})
+	if out == nil || out.Failed || strings.Contains(out.Result, "not found") {
+		t.Errorf("read a file of the main library by its path: %+v", out)
+	}
+	// A copy whose destination is the library's folder on the computer
+	// stays in it.
+	out, _ = m.executeInGo(r, "copy_kb_files", callJSON(map[string]any{"paths": []string{filepath.Join(src, "notes", "keep.md")}, "dest": filepath.Join(src, "kept")}), ToolCtx{})
+	if out == nil || out.Failed {
+		t.Fatalf("copy by the folder's paths: %+v", out)
+	}
+	if _, err := os.Stat(filepath.Join(src, "kept", "keep.md")); err != nil {
+		t.Errorf("copy: %v; library has %v", err, filesUnder(t, src))
+	}
+}
+
+// The folder gate sees the path the tool will take: one inside another
+// library's folder is that library's, not the shared library's, and one
+// outside every library is refused either by the gate, where the call is
+// the shared library's, or by the tool, with nothing written.
+func TestComputerPathsThroughTheFolderGate(t *testing.T) {
+	m := twoLibraries(t)
+	m.A.SetFolderState(app.FoldersOn)
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	kb := m.A.Cfg.KBRoot
+	src := filepath.Join(filepath.Dir(kb), "src", "desktop")
+	os.MkdirAll(src, 0o755)
+	in := callJSON(map[string]any{"path": filepath.Join(src, "out", "a.csv"), "content": "a\n"})
+	args, wrong := m.libraryPaths(r, "write_kb_file", callArgs(in), ToolCtx{})
+	if wrong != nil || args["library"] != "desktop" || args["path"] != "out/a.csv" {
+		t.Fatalf("the path in Desktop's folder: %v %+v", args, wrong)
+	}
+	if o := m.folderRefusal(r, "write_kb_file", args, ToolCtx{}, false, false); o != nil {
+		t.Errorf("the gate took the path in Desktop's folder for the shared library's: %s", o.Result)
+	}
+	if o, _ := m.executeInGo(r, "write_kb_file", in, ToolCtx{}); o == nil || !o.Failed || o.Summary == "folder permissions" || !strings.Contains(strings.ToLower(o.Result), "desktop") {
+		t.Errorf("write in Desktop's folder: %+v", o)
+	}
+	if _, _, o := m.gateCall(r, "write_kb_file", in, ToolCtx{}); o != nil {
+		t.Errorf("gateCall: %+v", o)
+	}
+	for _, c := range []struct {
+		args    map[string]any
+		gate    bool // refused by the gate: the call is the shared library's
+		outside bool
+	}{
+		{map[string]any{"path": "/home/person/out/a.csv", "content": "a\n"}, true, false},
+		{map[string]any{"path": "/home/person/out/a.csv", "content": "a\n", "library": "desktop"}, false, true},
+		{map[string]any{"path": "~/Desktop/a.csv", "content": "a\n", "library": "Desktop"}, false, true},
+	} {
+		o, _ := m.executeInGo(r, "write_kb_file", callJSON(c.args), ToolCtx{})
+		switch {
+		case o == nil || !o.Failed:
+			t.Errorf("%v: not refused: %+v", c.args, o)
+		case c.gate && o.Summary != "folder permissions":
+			t.Errorf("%v: the gate let it through: %+v", c.args, o)
+		case c.outside && !strings.Contains(o.Result, "outside every library"):
+			t.Errorf("%v: %+v", c.args, o)
+		}
+		if _, _, g := m.gateCall(r, "write_kb_file", callJSON(c.args), ToolCtx{}); g == nil {
+			t.Errorf("%v: gateCall let it run", c.args)
+		}
+		if got := append(filesUnder(t, kb), filesUnder(t, src)...); len(got) != 0 {
+			t.Fatalf("%v: wrote %v", c.args, got)
+		}
+	}
+}
+
+// A delete, which works in the main library, takes a path in the main
+// library's folder as its path, and does not take one in another library's
+// folder for the main library's file of the same name.
+func TestADeleteByAPathOnTheComputer(t *testing.T) {
+	m, kb := listingStudio(t)
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	args, wrong := m.libraryPaths(r, "delete_kb_files", map[string]any{"paths": []any{filepath.Join(kb, "old", "a.md")}}, ToolCtx{})
+	if wrong != nil || args["library"] != nil {
+		t.Fatalf("the main library's folder: %v %+v", args, wrong)
+	}
+	if p, _ := args["paths"].([]any); len(p) != 1 || p[0] != "old/a.md" {
+		t.Errorf("paths: %v", args["paths"])
+	}
+	roots := []localRoot{{id: "lab", label: "Lab notes", root: filepath.Join(filepath.Dir(kb), "lab")}}
+	if l, rel, ok := rootOf(roots, filepath.Join(filepath.Dir(kb), "lab", "a.md")); !ok || l.id != "lab" || rel != "a.md" {
+		t.Errorf("rootOf: %v %q %v", l, rel, ok)
+	}
+	if _, _, ok := rootOf(roots, filepath.Join(filepath.Dir(kb), "labs", "a.md")); ok {
+		t.Error("a folder whose name starts with the library's is not in it")
+	}
+}
