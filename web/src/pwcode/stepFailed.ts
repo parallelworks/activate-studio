@@ -31,10 +31,11 @@ import './stepFailed.css'
 const EXECUTING = /^Error executing \S+: /
 const EXIT_CODE = /(?:^|\n)Exit code: -?\d+(?:\n\n\.\.\. output truncated to \d+KB \.\.\.\n\n(?:Full output saved to: [^\n]*\nUse ReadFile with offset\/limit to inspect it\.|Use a narrower tool call to inspect the omitted content\.))?$/
 
-/** The Studio keeps the first 4,000 characters of a step's result in a
- *  chat (server-go chat, sliceRunes(result, 4000)), so a shell command's
- *  exit code, its last line, may not be in what was kept. */
-const KEPT = 4000
+/** The Studio keeps 4,000 characters of a step's result in a chat
+ *  (server-go chat, keptResult): of a shell command, its start and its end
+ *  now, and before only its start, so a command saved before may have lost
+ *  its exit code, its last line. */
+export const KEPT = 4000
 
 export function pikoStepFailed(name: string, result: string): boolean {
   switch (name) {

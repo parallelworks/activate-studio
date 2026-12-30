@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -72,8 +73,8 @@ func TestAToolErrorIsAFailedCall(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(sse, "Done.") {
 		t.Fatalf("%d %s", w.Code, sse)
 	}
-	if !strings.Contains(sse, `"phase":"result","id":"ca","name":"move_kb_files","summary":"error","error":true`) {
-		t.Errorf("the refusal's row is not failed while the reply streams: %s", sse)
+	if !strings.Contains(sse, `"phase":"result","id":"ca","name":"move_kb_files","summary":"There is no library named nosuch here.`) || !regexp.MustCompile(`"id":"ca","name":"move_kb_files","summary":"[^"]*","error":true`).MatchString(sse) {
+		t.Errorf("the refusal's row is not failed in the tool's words while the reply streams: %s", sse)
 	}
 	if !strings.Contains(sse, `"phase":"result","id":"cb","name":"list_kb_dir"`) || strings.Contains(sse, `"id":"cb","name":"list_kb_dir","summary":"error"`) {
 		t.Errorf("the call that went through: %s", sse)
@@ -87,13 +88,20 @@ func TestAToolErrorIsAFailedCall(t *testing.T) {
 		t.Fatalf("no reply stored")
 	}
 	status := map[string]string{}
+	said := map[string]string{}
 	for _, p := range reply.Parts {
 		if p.Kind == "tool_call" {
 			status[p.ID] = p.Status
+			if p.Result != nil {
+				said[p.ID] = *p.Result
+			}
 		}
 	}
 	if status["ca"] != "error" || status["cb"] != "ok" {
 		t.Errorf("stored: %v", status)
+	}
+	if !strings.HasPrefix(said["ca"], "There is no library named nosuch here.") || strings.Contains(said["ca"], "\n") {
+		t.Errorf("the refusal's stored row does not say the tool's first line: %q", said["ca"])
 	}
 }
 

@@ -84,7 +84,7 @@ describe('Add a library, a folder on this computer', () => {
     const calls = stub()
     await show()
     fireEvent.click(option('Read only'))
-    expect(screen.getByText(/The Studio does not change them; piko can, when you start it in this folder and allow it\./)).toBeInTheDocument()
+    expect(screen.getByText(/The Studio and its assistant do not change them\. piko works with your own account's rights, in any folder, as its permission mode allows\./)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Index' }))
     await waitFor(() => expect(built(calls)).toBeTruthy())
     expect(built(calls)!.body).toMatchObject({ write: false })

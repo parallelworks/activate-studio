@@ -353,7 +353,7 @@
     "name": "show_in_viewer",
     "args": "{\"kind\":\"workflow_dag\",\"target\":\"nosuch\"}",
     "status": "error",
-    "result": "error"
+    "result": "pw: not here"
    }
   },
   {
