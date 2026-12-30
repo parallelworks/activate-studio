@@ -4,7 +4,7 @@ import { RefreshIcon, ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
 import { Streamdown } from 'streamdown'
 import { markdownRehypePlugins } from '../ownOriginImages'
 import { statusOf } from '../requestErrors'
-import { api, FOLLOW_MS, itemOf, statPath, withLibrary, FileContent, type FileStat, type OfficeBlock, type OfficeOutline, type TextSaved } from '../api'
+import { api, FOLLOW_MS, itemOf, statPath, withLibrary, FileContent, type FileStat, type SourceFolder, type OfficeBlock, type OfficeOutline, type TextSaved } from '../api'
 import { useWatch } from '../live'
 import { saveChecked } from '../libraryDownload'
 import { forgetHash } from '../lastLocation'
@@ -30,6 +30,7 @@ import { indexText, watchDeleted } from '../transfers'
 import { TEXT_MAX, TEXT_TOO_LARGE, TextConflict, toEdit } from '../textFiles'
 import { useShownPath } from '../libraryPath'
 import { PartBoundary } from './PartBoundary'
+import { openLibraryRow } from './OmittedLine'
 
 const OFFICE_SUFFIXES = ['.docx', '.pptx', '.xlsx', '.doc', '.ppt', '.xls', '.odt', '.odp', '.ods']
 /** Office files the server reads without LibreOffice (officePreview.ts). */
@@ -495,6 +496,9 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   const [error, setError] = useState<string | null>(null)
   // The file is not there (404), as against one that cannot be read.
   const [missing, setMissing] = useState(false)
+  // A library whose folder is not known: its card, where the reader may
+  // name it (Originals via), is linked under the reason.
+  const [sourceFolder, setSourceFolder] = useState<SourceFolder | null>(null)
   // The file was open and is no longer there: moved, renamed or deleted
   // by something else (the assistant, another window, the file system).
   const [gone, setGone] = useState(false)
@@ -659,6 +663,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     setTickError('')
     setFile(null)
     setError(null)
+    setSourceFolder(null)
     setConfirming(false)
     setPreviewGone(null)
     setSheetPrint(false)
@@ -677,6 +682,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     }).catch(e => {
       setError(String(e))
       setMissing((e as { status?: number })?.status === 404)
+      setSourceFolder((e as { sourceFolder?: SourceFolder })?.sourceFolder ?? null)
       // A file that cannot be opened should not keep reopening: drop it from
       // the remembered location so the next visit lands on the library.
       forgetHash()
@@ -813,6 +819,12 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
           <p className="viewer-callout-path">{shown(path)}</p>
           <p>{error}</p>
           {missing && <p>It may have been moved, renamed, or deleted since this link was made.</p>}
+          {sourceFolder?.set && (
+            <p>
+              {/* A button: the app takes clicks on #view= links before a handler here would run. */}
+              <Button variant="secondary" size="sm" title="Settings, Indexing, Libraries" onClick={() => openLibraryRow(sourceFolder.library)}>Open the library's card</Button>
+            </p>
+          )}
         </Callout>
       </div>
     )

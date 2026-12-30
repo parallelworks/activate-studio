@@ -229,6 +229,10 @@ Click a file in the **Library**, or a search result, to open it. Tabs above the 
 
 If search does not find text shown here, the library's card in **Settings**, **Indexing**, **Libraries** says why.
 
+### A file that does not open
+
+An index connected without the folder of its files is searched as usual, but its files do not open. On your own computer, name that folder on the library's card, under **Originals via**, **Set**; the message links the card. On a Studio you sign in to, add your library again with its folder, or ask whoever runs the Studio.
+
 `.doc`, `.xls` and `.ppt` files on a Studio people sign in to, and the other limits of each viewer, are in [REFERENCE-LIBRARY.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-LIBRARY.md#viewing-and-editing-files).
 
 ## Labels

@@ -1081,6 +1081,11 @@ export interface IndexSettingsInfo {
  *  (GET /api/kb/sheet). */
 export type WorkbookSheet = GridSheetData & { sheets: { name: string; hidden?: boolean }[]; index: number }
 
+/** A library on another system connected without the folder of its files
+ *  (an error's sourceFolder): its id, and whether the reader may name that
+ *  folder on its card (Settings, Indexing, Libraries, Originals via). */
+export interface SourceFolder { library: string; set: boolean }
+
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const at = withLibrary(url)
   // Reads that many parts ask for as they mount: those under way at once
@@ -1089,11 +1094,12 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   if (!res.ok) {
     // The server's own sentence where it gave one, such as why a search's
     // text cannot be read.
-    const body = await res.json().catch(() => null) as { error?: string; folderPermissions?: boolean; restarted?: boolean; synced?: boolean } | null
+    const body = await res.json().catch(() => null) as { error?: string; folderPermissions?: boolean; restarted?: boolean; synced?: boolean; sourceFolder?: SourceFolder } | null
     // folderPermissions: refused by the shared library's folder permissions.
     // restarted: a job of the Studio's from before it restarted; synced,
     // for an index job's, that the background sync takes up what it left.
-    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status, folderPermissions: body?.folderPermissions === true, restarted: body?.restarted === true, synced: body?.synced === true })
+    // sourceFolder: a library whose folder is not known, whose card names it.
+    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status, folderPermissions: body?.folderPermissions === true, restarted: body?.restarted === true, synced: body?.synced === true, sourceFolder: body?.sourceFolder })
   }
   return res.json() as Promise<T>
 }
