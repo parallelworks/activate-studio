@@ -52,6 +52,12 @@ type Hit struct {
 // HitSnippetMax is the most characters of a hit's snippet the row keeps.
 const HitSnippetMax = 300
 
+// HitPassageMax is the most characters the row keeps of each passage of a
+// file the search gave several of (its snippet too): more than a passage
+// the model is given (a quote of up to 320 characters), so the row shows
+// each whole.
+const HitPassageMax = 400
+
 type fileFields File
 
 var fileKeys = keys("path", "library")
