@@ -263,7 +263,7 @@ func (m *Module) originalTextForTool(c context.Context, lib libraries.Library, r
 	fc := o.File
 	where := o.Where
 	if o.Via == "read-through" {
-		site := lib.Site
+		site := lib.Host()
 		if site == "" {
 			site = "this computer"
 		}

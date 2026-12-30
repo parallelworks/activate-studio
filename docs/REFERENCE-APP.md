@@ -44,7 +44,7 @@ With the panel closed, what needs a person shows elsewhere:
 - an MCP server that does not answer: **Settings**, where it was added.
 
 - The Model card shows only while AI features are on. It names the model the open chat runs on: the one chosen in the message box, or, where piko answers, its session's, marked **piko**. With no chat on screen it is the one chosen in the message box.
-- The Connections card shows only when there is something to list, grouped as the ACTIVATE platform, attached MCP servers, and the machines that hold remote libraries, each machine once by its `machine` name and each library counted once. A machine is named by the account and host ssh reaches, whether its libraries were added as `host`, `user@host` or a Host alias.
+- The Connections card shows only when there is something to list, grouped as the ACTIVATE platform, attached MCP servers, and the machines that hold remote libraries, each machine once by its `machine` name and each library counted once. A host over ssh is named as its libraries were added, by each name where they differ (`host`, `user@host` or a Host alias), with the account and host ssh reaches in the title of its icon.
 
 ### The Tokens card
 

@@ -17,6 +17,7 @@ import { installDownloadNotices } from './downloadNotice'
 import { guardApiLinks } from './libraryDownload'
 import { guardDrops } from './dropGuard'
 import { followEdges } from './edgeTouch'
+import { markThreadBars } from './threadBars'
 import { followDevice, isTouchDevice } from './textSize'
 import { registerShellWorker } from './shellWorker'
 import { catchPartLoads } from './partLoad'
@@ -38,6 +39,8 @@ installRandomUUID()
 // The text size and the touch sizes, after the first frame.
 followDevice()
 followEdges(isTouchDevice)
+// The Linux app's scrollbars in a chat stay under the message box.
+markThreadBars()
 keepShellInPlace()
 settleAfterKeyboard()
 // The app keeps to what is visible above an on-screen keyboard.

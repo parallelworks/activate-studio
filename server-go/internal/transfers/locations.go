@@ -87,9 +87,10 @@ func (s *Service) all(ctx context.Context, v Viewer, kind string) []*loc {
 				Writable: l.Writable && l.FS != nil, AddOnly: l.AddOnly && l.Writable && l.FS != nil, Indexed: l.Indexed || l.Reindexed, Browsable: l.FS != nil, Available: l.FS != nil, Why: l.Why},
 				fs: l.FS, libID: l.ID, refresh: l.Refresh, reindexed: l.Reindexed, space: l.Space, keep: l.Keep, lands: l.Lands}
 			if l.FS != nil {
+				// A host is named as the library was added, as its card names it.
 				where := l.FS.Where()
 				if r, ok := l.FS.(*RemoteFS); ok {
-					where = s.machineName(r.SiteID)
+					where = remote.SiteName(r.SiteID)
 				}
 				x.Detail = where + ", " + l.FS.Root()
 				if !x.Writable {
@@ -177,8 +178,8 @@ func signedInHint(v Viewer) string {
 	return "With sign-in on, saved locations are off. Your clusters, reached with your own key, can be written."
 }
 
-// libHost is one machine libraries' files are on: how it is reached, the
-// name it is shown by, and each site that reaches it.
+// libHost is one machine libraries' files are on: how it is reached, its
+// key (user@host as ssh reaches it), and each site that reaches it.
 type libHost struct {
 	fs    *RemoteFS
 	name  string
@@ -189,7 +190,7 @@ type libHost struct {
 // host, or the host its originals are read through), once each, with the
 // key that reaches it. Sites that land on one account at one host (host,
 // user@host and an ssh config alias, as ssh -G resolves them) are one
-// host, named user@host as the library lists name it.
+// host, whose key is the user@host the library lists have as the machine.
 func (s *Service) libraryHosts(ctx context.Context, v Viewer) []*libHost {
 	if s.d.Libraries == nil {
 		return nil
@@ -238,6 +239,10 @@ func (h *libHost) shown() string {
 	return strings.Join(names, ", ")
 }
 
+// asAdded is one name for the host, that of the first library on it as it
+// was added, where a list of them all does not fit.
+func (h *libHost) asAdded() string { return remote.SiteName(h.sites[0]) }
+
 // hidden is whether the settings hide a host, by its name or by the
 // name one of its sites had before sites were joined by machine.
 func (h *libHost) hidden(hidden map[string]bool) bool {
@@ -261,11 +266,22 @@ func (s *Service) hostLocs(ctx context.Context, v Viewer, set Settings) []*loc {
 	}
 	var out []*loc
 	used := map[string]bool{}
-	for _, h := range s.libraryHosts(ctx, v) {
+	// Two machines added by one name (another account through an ssh
+	// option) are told apart by the address ssh reaches.
+	hosts, named := s.libraryHosts(ctx, v), map[string]int{}
+	for _, h := range hosts {
+		named[h.asAdded()]++
+	}
+	details := map[*loc]string{}
+	for _, h := range hosts {
 		if h.hidden(hidden) {
 			continue
 		}
-		r, name := h.fs, h.name
+		r, name, all := h.fs, h.asAdded(), h.shown()
+		if named[name] > 1 {
+			name += " (" + h.name + ")"
+			all = name
+		}
 		// Its id is from the first site's name, as it was before sites
 		// were joined by machine, so a saved or past transfer still finds it.
 		base := slugID(remote.SiteName(r.SiteID))
@@ -276,6 +292,7 @@ func (s *Service) hostLocs(ctx context.Context, v Viewer, set Settings) []*loc {
 		used[id] = true
 		x := &loc{Location: Location{ID: KindHost + ":" + id, Kind: KindHost, Label: name + " home"}}
 		x.fs = &RemoteFS{R: s.d.Runner, SiteID: r.SiteID, KeyText: r.KeyText, Name: name}
+		details[x] = all
 		out = append(out, x)
 	}
 	var wg sync.WaitGroup
@@ -289,11 +306,11 @@ func (s *Service) hostLocs(ctx context.Context, v Viewer, set Settings) []*loc {
 			h, err := s.homeAbs(c, r.SiteID, r.KeyText)
 			if err != nil {
 				l.Why, l.fs = messageOf(err), nil
-				l.Detail = r.Name + ", home folder"
+				l.Detail = details[l] + ", home folder"
 				return
 			}
 			r.Dir = h
-			l.Detail = r.Name + ", " + h
+			l.Detail = details[l] + ", " + h
 			l.Available, l.Browsable, l.Writable = true, true, true
 		}()
 	}
