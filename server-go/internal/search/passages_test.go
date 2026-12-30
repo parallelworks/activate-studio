@@ -240,13 +240,13 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 				t.Errorf("two passages: %+v", two.hits)
 			}
 
-			// A file looked at with no passage near the search is not
-			// one whose passages were not looked for.
+			// A file with no passages by meaning gives none, and is not one
+			// all of whose passages were sent.
 			byName := 0
 			for _, h := range passageSearch(t, e, lib, "ridge-map", 5).hits {
 				if h.Path == "ridge-map.txt" {
 					byName++
-					if h.PassagesUnsought || len(h.Passages) != 0 {
+					if h.PassagesAll || len(h.Passages) != 0 {
 						t.Errorf("ridge-map: %+v", h)
 					}
 				}
@@ -255,13 +255,13 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 				t.Errorf("ridge-map found %d times", byName)
 			}
 			// Past the files a walk brings passages for, a hit gives its
-			// snippet and says its passages were not looked for.
+			// snippet and is not one all of whose passages were sent.
 			was := passageFilesFor
 			passageFilesFor = func(int) int { return 1 }
 			few := passageSearch(t, e, lib, "wildcat", 5)
 			passageFilesFor = was
 			for i, h := range few.hits {
-				if (i == 0) == h.PassagesUnsought || (i > 0 && !reflect.DeepEqual(h.Passages, []string{h.Snippet})) {
+				if (i == 0) != h.PassagesAll || (i > 0 && !reflect.DeepEqual(h.Passages, []string{h.Snippet})) {
 					t.Errorf("one file with passages, hit %d: %+v", i, h)
 				}
 			}
@@ -272,7 +272,7 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 			// (search_kb asks for 5 more): twice one hit is two files.
 			libs, _, _ := e.Reg.Scope(context.Background(), []string{lib}, libraries.ViewerOf(""), "kb")
 			shown := e.SearchScope(context.Background(), libs, "wildcat", 10, ScopeOpts{Semantic: true, Passages: 5, Shown: 1, Omitted: &libraries.Omissions{}})
-			if len(shown) != 3 || shown[0].PassagesUnsought || shown[1].PassagesUnsought || !shown[2].PassagesUnsought {
+			if len(shown) != 3 || !shown[0].PassagesAll || !shown[1].PassagesAll || shown[2].PassagesAll {
 				t.Errorf("one hit shown: %+v", shown)
 			}
 

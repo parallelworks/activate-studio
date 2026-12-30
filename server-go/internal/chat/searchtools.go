@@ -812,8 +812,9 @@ const (
 // path in the library (what read_kb_file and a citation take), where the
 // file is on its computer when that is known, and its passages numbered.
 // What falls short is said: a library with no meaning in its index gives
-// one passage a file, and a file with fewer distinct passages near the
-// search says how many it has.
+// one passage a file; a file all of whose chunks were measured and sent
+// has no more distinct passages near the search; any other file with
+// fewer than asked may have more, and says so.
 func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Library, asked int, meaning bool, tail string) *Outcome {
 	eng := m.Corpus.Search
 	byID := map[string]libraries.Library{}
@@ -857,11 +858,11 @@ func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Libra
 			b.WriteString(fmt.Sprintf("  %d. %s\n", j+1, p))
 		}
 		if len(ps) < asked && meaning && eng.Reg.MeaningSearched(l) {
-			if h.PassagesUnsought || h.Passages == nil {
-				marked = true
-				b.WriteString("  (more passages of this file were not looked for)\n")
-			} else if len(ps) > 0 {
+			if h.PassagesAll && len(ps) > 0 {
 				short = true
+			} else {
+				marked = true
+				b.WriteString("  (the search did not bring more passages of this file; it may have more)\n")
 			}
 		}
 		files = append(files, fileIn(h.Path, h.Library.ID))

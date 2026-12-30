@@ -55,16 +55,18 @@ func TestSearchKBPassagesAnswer(t *testing.T) {
 		}
 		return search.ScopedHit{SearchHit: gufi.SearchHit{Path: path, Snippet: snippet, Passages: ps}, Library: search.HitLibrary{ID: lib}}
 	}
+	all := func(h search.ScopedHit) search.ScopedHit { h.PassagesAll = true; return h }
 	out := m.passagesOutcome([]search.ScopedHit{
 		hit("u-lab", "survey/lynx.md", "The lynx crossed the ridge.", "Three sightings near the creek.", "A female with two kittens."),
-		hit("u-far", "puma.md", "A puma track by the tank."),
+		all(hit("u-far", "puma.md", "A puma track by the tank.")),
 		hit("words", "hare.md", "the snowshoe [hare] numbers fell"),
 	}, libs, 3, true, "")
-	// A file whose passages were not looked for (past the files a walk
-	// brings passages for) says so, and is not one with no more.
+	// A file the walk may not have brought all of (more chunks than it
+	// sends, or past the files it brings passages for) says it may have
+	// more, and is not one with no more.
 	far := hit("u-lab", "survey/far.md")
-	far.Snippet, far.PassagesUnsought = "A far ridge, seen once.", true
-	marked := m.passagesOutcome([]search.ScopedHit{hit("u-lab", "survey/lynx.md", "The lynx crossed the ridge.", "Three sightings near the creek."), far}, libs, 3, true, "")
+	far.Snippet = "A far ridge, seen once."
+	marked := m.passagesOutcome([]search.ScopedHit{all(hit("u-lab", "survey/lynx.md", "The lynx crossed the ridge.", "Three sightings near the creek.")), far}, libs, 3, true, "")
 	want := `[library u-lab: Lab notes] survey/lynx.md
   full path on me@lab-index: /data/notes/survey/lynx.md
   1. The lynx crossed the ridge.
@@ -91,7 +93,7 @@ A file with fewer than 3 passages has no more distinct ones near the search. Wor
 [library u-lab: Lab notes] survey/far.md
   full path on me@lab-index: /data/notes/survey/far.md
   1. A far ridge, seen once.
-  (more passages of this file were not looked for)
+  (the search did not bring more passages of this file; it may have more)
 Read a hit with read_kb_file and its library id.
 A file with fewer than 3 passages, unless marked so, has no more distinct ones near the search.`
 	if marked.Result != wantMarked {

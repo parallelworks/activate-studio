@@ -3,6 +3,7 @@ package gufi
 import (
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -164,9 +165,13 @@ type SearchHit struct {
 	// Passages are the file's passages where several were asked for
 	// (WalkLimits.Passages): its words' snippet first where it has one,
 	// then its passages by meaning, nearest first, each once and none
-	// that overlaps one before it. Nil where they were not asked for or
-	// not looked for (WalkLimits.PassageFiles).
+	// that overlaps one before it. Nil where they were not asked for.
 	Passages []string `json:"passages,omitempty"`
+	// PassagesAll: every chunk of the file was measured and its passages
+	// sent, so it has no distinct passage near the search beyond them.
+	// False where the walk may not have brought them all (a file with more
+	// chunks than it sends, rows dropped, a file it brought none of).
+	PassagesAll bool `json:"-"`
 }
 
 // jsLess is JavaScript's < on two strings: UTF-16 code unit order.
@@ -301,8 +306,9 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 		rank := main.R
 		hit := SearchHit{Path: p, Name: main.Name, Size: sized.Size, Mtime: sized.Mtime, Snippet: snippet, Score: f.score, Mode: shown, Kinds: kinds, Rank: &rank}
 		if q, ok := passages[p]; ok {
-			// Not nil where they were looked for, even if none is near.
-			hit.Passages = append([]string{}, distinctPassages(f.rows[KindFTS].Snippet, q)...)
+			hit.Passages = distinctPassages(f.rows[KindFTS].Snippet, q)
+			// The walk marks a file all of whose chunks it sent ('all').
+			hit.PassagesAll = slices.ContainsFunc(q, func(r WalkRow) bool { return r.Name == "all" })
 		}
 		hits = append(hits, hit)
 	}

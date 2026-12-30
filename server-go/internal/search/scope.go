@@ -24,10 +24,6 @@ type ScopedHit struct {
 	Library HitLibrary `json:"library"`
 	// Tags are set by Annotate (nil before: searchScope gives none).
 	Tags *[]string `json:"tags,omitempty"`
-	// PassagesUnsought: several passages were asked for, and this file's
-	// were not looked for (gufi.WalkLimits.PassageFiles, or a search that
-	// brings none); it gives its snippet alone.
-	PassagesUnsought bool `json:"-"`
 }
 
 // HitLibrary names a hit's library.
@@ -599,15 +595,13 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		i := strings.Index(h.Path, sep)
 		l := byID[h.Path[:i]]
 		h.Path = h.Path[i+1:]
-		unsought := false
 		if o.Passages > 1 {
-			unsought = h.Passages == nil
 			if len(h.Passages) == 0 && h.Snippet != "" {
 				h.Passages = []string{strings.Join(strings.Fields(h.Snippet), " ")}
 			}
 			h.Passages = h.Passages[:min(len(h.Passages), o.Passages)]
 		}
-		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot), root: l.IndexRoot}, PassagesUnsought: unsought})
+		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot), root: l.IndexRoot}})
 	}
 	return out
 }

@@ -535,7 +535,7 @@ Ask for a note, a script, a PDF or Word report, or a table as an Excel workbook.
 
 Ask for several passages from each file, up to five, such as "the top 5 phrases in each file". Each file comes with its library and its full path where the Studio knows it, ready for a table. With more than one passage a file, the answer holds at most ten files and says so when it leaves files out.
 
-A library searched by words only gives one passage a file.
+A library searched by words only gives one passage a file. Where a file brings fewer passages than asked, the answer says whether the file has no more near the search or may have more.
 
 ### Where it writes
 
