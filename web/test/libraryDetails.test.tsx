@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatBytes } from '@parallelworks/ui'
 import { setLibrary } from '../src/api'
-import type { AppConfig } from '../src/config'
+import { forgetAppConfigForTests, type AppConfig } from '../src/config'
 import { reloadPanelState } from '../src/panelState'
 import { selectLibraryEntry } from '../src/components/LibraryDetails'
 import { StatusPanel, resetStatusPanelForTests } from '../src/components/StatusPanel'
@@ -146,6 +146,22 @@ describe('a remote library\'s whole index', () => {
     expect(await within(card()).findByText(`Box · ${formatBytes(9_000_000)}`)).toBeInTheDocument()
     expect(within(card()).getByText('Largest types')).toBeInTheDocument()
     expect(detailsAsked()).toEqual(['/api/kb/details?path=&library=u-box', '/api/kb/details?path=&count=1&library=u-box'])
+  })
+
+  it('names the host as it was added everywhere, not by the address ssh reaches', async () => {
+    const remote = { ...lib, id: 'u-lab', label: 'Lab', primary: false, writable: false, pinned: false, site: 'me@127.0.0.1',
+      access: { where: 'system', system: 'me@labhost', via: 'ssh', copied: false, liveOriginals: false } } as unknown as NonNullable<AppConfig['libraries']>[number]
+    const own = { ...cfg, libraries: [lib, remote] }
+    const site = { library: { id: 'u-lab', label: 'Lab', kind: 'Built on me@labhost over ssh', site: 'me@127.0.0.1', writable: false }, index: 'me@labhost:/idx/lab', fullText: true, ms: 3 }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/config' ? own : { ...site, path: '', name: 'Lab', type: 'dir', size: 0, files: 15, dirs: 2, mtime: 0, types: [], labels: { own: [], inherited: [], within: [] }, counted: false }), { status: 200 })))
+    setLibrary('u-lab')
+    forgetAppConfigForTests()
+    render(<StatusPanel view="library" cfg={own} />)
+    await waitFor(() => expect(card()).toHaveTextContent('need a pass over the whole index on me@labhost, which'))
+    expect(card()).not.toHaveTextContent('127.0.0.1')
+    // Both lines draw the machine as a machine, with its icon.
+    expect(within(card()).getAllByTestId('machine-label').map(e => e.textContent)).toEqual(['me@labhost', 'me@labhost'])
+    forgetAppConfigForTests()
   })
 
   it('with no count from anywhere, as the shared library read as you, says it is not counted, never 0 files', async () => {

@@ -319,7 +319,7 @@ Every tool in the chat keeps to the libraries ticked.
 
 ### In an answer
 
-- **Copy** and the other actions show under a reply as you point at it. How long it took and when it ended are in its details, after the actions.
+- **Copy** and the other actions show under a reply as you point at it. How long it took and when it ended are in its details, after the actions. In a piko chat the last reply's stay in view.
 - Equations are typeset. A picture, page or 3D model of a library file shows in place.
 - When a reply ends, chips above the box, and above any card over it, suggest what to do next.
 

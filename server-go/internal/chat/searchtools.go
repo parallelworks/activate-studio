@@ -2,9 +2,12 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -17,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/refine"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
@@ -448,6 +452,18 @@ func rowHits(found []conversations.Hit) *conversations.Hits {
 	return &conversations.Hits{Entries: found}
 }
 
+// folderGone says whether rel names a folder that is not in the library at
+// root, which kb.ListDir lists as an empty one. The library's own folder
+// is not asked about: one not made yet has nothing in it.
+func folderGone(rel, root string) bool {
+	abs, err := kb.Resolve(rel, root)
+	if err != nil || abs == filepath.Clean(root) {
+		return false
+	}
+	_, err = reach.Stat(root, abs)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
 func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
 	if m.Corpus == nil {
 		return nil, errNotHere
@@ -474,8 +490,12 @@ func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx
 		}
 	} else {
 		var err error
-		if entries, err = kb.ListDir(jsString(args["path"]), lib.SourceRoot, false); err != nil {
+		rel := jsString(args["path"])
+		if entries, err = kb.ListDir(rel, lib.SourceRoot, false); err != nil {
 			return nil, err
+		}
+		if len(entries) == 0 && folderGone(rel, lib.SourceRoot) {
+			return nil, &toolError{strings.Trim(rel, "/") + " is not in " + lib.Label + "."}
 		}
 	}
 	var b strings.Builder

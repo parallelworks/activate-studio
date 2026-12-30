@@ -16,6 +16,13 @@ const ending = (p: Part): string | null => {
   return tookTime(m[1]!) ? `Worked for ${m[1]}, done ${at}` : `Done ${at}`
 }
 
+/** Whether the list ends on a reply whose turn has ended, with its line:
+ *  that one stays in view (styles.css, data-ended). */
+export const endedLast = (list: readonly ChatMessage[] | undefined): boolean => {
+  const last = list?.at(-1)
+  return !!last && last.role !== 'user' && !!last.parts?.some(p => ending(p))
+}
+
 /** A session's messages without the line under each reply that says how
  *  long it took and when it ended: that goes with the reply's details,
  *  beside its model, which show as the pointer or the focus is on it. The

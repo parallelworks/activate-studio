@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import type { ReactElement } from 'react'
 import { ChatProvider, type ChatAdapter } from '@parallelworks/ui/ai'
 import { CodePage } from '../src/code/CodePage'
@@ -74,5 +75,20 @@ describe("a session's steps", () => {
     expect(screen.getByText(/alpha line/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /b\.txt/ })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText(/beta line/)).toBeNull()
+  })
+})
+
+describe("the last reply's line of how long it took", () => {
+  it('stays in view with no pointer on it, once the turn has ended', async () => {
+    studio()
+    // jsdom has the package's own rule from nowhere: the details are out of
+    // sight, but where the page's rules say otherwise.
+    const css = document.createElement('style')
+    css.textContent = `.chat-meta { opacity: 0 }\n${readFileSync('src/styles.css', 'utf8').split('\n').filter(l => /^\.pwcode-session\[data-ended\]/.test(l)).join('\n')}`
+    document.head.append(css)
+    render(chat)
+    const line = await screen.findByText(/Worked for 3s, done/, {}, { timeout: 5000 })
+    expect(getComputedStyle(line.closest('.chat-meta')!).opacity).toBe('1')
+    css.remove()
   })
 })

@@ -3314,6 +3314,13 @@ button.status-row:hover { background: var(--pw-hover-row); }
 .status-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .status-row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta); line-height: max(16px, 1.35em); color: var(--pw-muted); }
 .status-row-sub.wraps { white-space: normal; }
+/* A machine's name is read whole: what follows it goes to the next line
+   where both do not fit, and a name wider than the row wraps. */
+.status-row:has(> .status-row-name > .machine-label) { flex-wrap: wrap; row-gap: 0; }
+.status-row:has(> .status-row-name > .machine-label) .status-row-dot { align-self: flex-start; margin-top: calc((max(18px, 1.35em) - 7px) / 2); }
+.status-row-name:has(> .machine-label) { max-width: calc(100% - 15px); }
+.status-row-name:has(> .machine-label) + .status-row-meta { margin-left: auto; }
+.status-row :is(.status-row-name, .status-row-sub):has(> .machine-label), .status-row .machine-label { white-space: normal; overflow-wrap: anywhere; }
 .status-row:has(.status-row-sub.wraps) .status-row-meta { align-self: flex-start; }
 .status-row:has(.status-row-sub) .status-row-dot { align-self: flex-start; margin-top: 6px; }
 .status-sync { display: flex; align-items: center; gap: 8px; margin-top: 4px; padding: 6px 6px 2px; border-top: 1px solid color-mix(in srgb, var(--pw-border) 70%, transparent); font-size: var(--t-meta); color: var(--pw-muted); }
@@ -4287,6 +4294,10 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
    in view so the switch reads clearly. */
 .chat-canvas[data-engines-mixed] .chat-meta { opacity: 1; }
 .chat-canvas[data-engines-mixed] .chat-meta [data-engine-label='Studio']::before { content: 'Studio · '; }
+/* The last reply of a piko chat says how long it took once its turn has
+   ended (pwcode/turnEnd.ts), without the pointer on it; the ones before
+   it show their details as the pointer or the focus is on them. */
+.pwcode-session[data-ended] [data-transcript] > [data-row]:not(:has(~ [data-row])) .chat-meta { opacity: 1; }
 /* In a pw code session's view, the chat's turns the session was given as
    carried over (withEarlier, pwcode/carried.ts) are drawn from the chat's
    record, each block headed as earlier in the chat, in the same quiet
