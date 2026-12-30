@@ -17,45 +17,53 @@ import "fmt"
 // was measured keeps what it has: it is far. A file with no passages at
 // all (a type the library does not embed) is not marked.
 
-// fullPassage is a whole passage's characters (embed's chunkChars): the
-// cut makes a file's last passage that long only where its text goes on
-// past it, so the index has the meaning of its first part only.
+// fullPassage is a whole passage's characters (embed's chunkChars, in
+// runes; a byte that is not UTF-8 is one, U+FFFD): the cut makes a file's
+// last passage that long only where its text goes on past it, or ends
+// there by chance, so the index has the meaning of its first part only.
+// SQLite's length() counts the same characters. Vectors written straight
+// into GUFI's tables carry an ext_bm25 chunk of up to 2,000 characters,
+// so it is exactly this long, not at least, that tells.
 const fullPassage = 1000
 
-// unknownView is the files of the folder found by words whose meaning is
-// not known, in the Studio's tables (-I); togetherView holds NearExprFor.
-const (
-	unknownView  = "qu"
-	togetherView = "wn"
-)
-
-// togetherInit makes togetherView with the expression e.
-func togetherInit(e string) string {
-	return "CREATE TEMP TABLE " + togetherView + " (e TEXT); INSERT INTO " + togetherView + " VALUES (" + q(e) + ");"
+// inodeText is InodeText, shorter, for these statements: each is in every
+// walk's command. Its value is the same for every value of col.
+func inodeText(col string) string {
+	return fmt.Sprintf("iif(typeof(%s) = 'integer' AND %s < 0, printf('%%u', %s), CAST(%s AS TEXT))", col, col, col, col)
 }
 
-// studioUnknown is unknownView over the Studio's words and gchunks: of the
-// folder's files with a words row in t, those whose words stand together
-// and whose last passage is whole (their text goes on), or that have
-// passages none of which was measured while the folder holds more than
-// perDir, the most of a folder the meaning side reads.
-func studioUnknown(entries string, perDir int) string {
-	return "CREATE TEMP VIEW " + unknownView + " AS WITH fu AS MATERIALIZED (SELECT CAST(e.inode AS TEXT) AS ti, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + filePath + " IN (SELECT p FROM t WHERE k = 'f') LIMIT -1), " +
+// Each statement is an argument of its own and holds the expression whole:
+// -I, which defines the walk's views once, is near the 8,000 characters an
+// argument reaches GUFI with on Windows.
+
+// studioUnknown inserts into t the files of the folder found by words
+// whose meaning is not known, in the Studio's words and gchunks: of those
+// with a words row in t, those whose words stand together (near, an fts5
+// expression) and whose last passage is whole (their text goes on), or
+// that have passages none of which was measured while the folder holds
+// more than perDir, the most of a folder the meaning side reads.
+// found: the walk defined foundView (with passages), which holds the
+// files found here.
+func studioUnknown(entries, near string, perDir int, found bool) string {
+	fu := "SELECT CAST(e.inode AS TEXT) AS ti, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + filePath + " IN"
+	if found {
+		fu = "SELECT * FROM " + foundView + " WHERE p IN"
+	}
+	return "INSERT INTO t WITH fu AS MATERIALIZED (" + fu + " (SELECT p FROM t WHERE k = 'f') LIMIT -1), " +
 		"lc AS MATERIALIZED (SELECT tinode AS ti, max(seq), length(ctext) AS L FROM gchunks WHERE tinode IN (SELECT ti FROM fu) GROUP BY tinode) " +
-		"SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE ti IN (SELECT CAST(tinode AS TEXT) FROM words WHERE words MATCH (SELECT e FROM " + togetherView + ")) " +
-		fmt.Sprintf("AND (ti IN (SELECT ti FROM lc WHERE L >= %d) OR (ti IN (SELECT ti FROM lc) AND p NOT IN (SELECT p FROM t WHERE k GLOB 'v*') AND (SELECT count(*) FROM gchunks) > %d));", fullPassage, perDir)
+		"SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE ti IN (SELECT CAST(tinode AS TEXT) FROM words WHERE words MATCH " + q(near) + ") " +
+		fmt.Sprintf("AND (ti IN (SELECT ti FROM lc WHERE L = %d) OR (ti IN (SELECT ti FROM lc) AND p NOT IN (SELECT p FROM t WHERE k GLOB 'v*') AND (SELECT count(*) FROM gchunks) > %d));", fullPassage, perDir)
 }
 
 // extUnknown is studioUnknown for GUFI's common tables: words standing
 // together in a chunk of ext_bm25, the last vector of an asset of the
-// file (of the models searched, model on c) a whole passage, or vectors
-// none of which was measured while the folder holds more than perDir.
-// Vectors the Studio writes in these tables cover every chunk, so their
-// last is never whole but by chance.
-func extUnknown(entries, model string, perDir int) string {
-	keys := "(" + InodeText("c.inode") + ", CAST(c.mtime AS INT64))"
-	return "INSERT INTO t WITH fu AS MATERIALIZED (SELECT " + InodeText("e.inode") + " AS ie, e.mtime AS mt, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + filePath + " IN (SELECT p FROM t WHERE k = 'f') LIMIT -1), " +
-		"lv AS MATERIALIZED (SELECT " + InodeText("c.inode") + " AS i, CAST(c.mtime AS INT64) AS m, max(c.chunk_id), length(c.chunk_content) AS L FROM extdb.ext_vectors c WHERE " + model + " AND " + keys + " IN (SELECT ie, mt FROM fu) GROUP BY c.asset_id) " +
-		"SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE (ie, mt) IN (SELECT " + InodeText("inode") + ", CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM " + togetherView + ")) " +
-		fmt.Sprintf("AND ((ie, mt) IN (SELECT i, m FROM lv WHERE L >= %d) OR ((ie, mt) IN (SELECT i, m FROM lv) AND p NOT IN (SELECT p FROM t WHERE k GLOB 'v*') AND (SELECT count(*) FROM extdb.ext_vectors c WHERE %s) > %d));", fullPassage, model, perDir)
+// file (of the models searched, model on c; the last chunk, and of its
+// passages the last written) a whole passage, or vectors none of which
+// was measured while the folder holds more than perDir. The folder's
+// vectors are read once, and only where a file's words stand together.
+func extUnknown(entries, model, near string, perDir int) string {
+	return "INSERT INTO t WITH fu AS MATERIALIZED (SELECT " + inodeText("e.inode") + " AS ie, e.mtime AS mt, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + filePath + " IN (SELECT p FROM t WHERE k = 'f') LIMIT -1), " +
+		"lv AS MATERIALIZED (SELECT " + inodeText("c.inode") + " AS i, CAST(c.mtime AS INT64) AS m, length(c.chunk_content) AS L, row_number() OVER (PARTITION BY c.asset_id ORDER BY c.chunk_id DESC, c.embedding_id DESC) AS rn FROM extdb.ext_vectors c WHERE " + model + ") " +
+		"SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE (ie, mt) IN (SELECT " + inodeText("inode") + ", CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH " + q(near) + ") " +
+		fmt.Sprintf("AND ((ie, mt) IN (SELECT i, m FROM lv WHERE rn = 1 AND L = %d) OR ((ie, mt) IN (SELECT i, m FROM lv) AND p NOT IN (SELECT p FROM t WHERE k GLOB 'v*') AND (SELECT count(*) FROM lv) > %d));", fullPassage, perDir)
 }

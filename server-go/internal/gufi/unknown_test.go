@@ -109,19 +109,44 @@ func TestFuseRowsCountsWordsForUnknownMeaning(t *testing.T) {
 }
 
 // Where no group of the query has two words, the walk sends nothing of
-// the rule: one word in a long file says nothing of a place.
+// the rule: one word in a long file says nothing of a place. Where it
+// sends it, -I is as it was: each statement holds its expression whole.
 func TestOneWordSendsNoUnknownMeaning(t *testing.T) {
 	ext := `\.db$`
 	lim := WalkLimits{Names: 5, Paths: 5, Words: 30, WordsPerDir: 10, Vectors: 10, VectorsPerDir: 10, External: &ext, StudioText: true, StudioVectors: true}
 	vecs := []QueryVector{{Pattern: "m", Hex: "00"}}
 	one := strings.Join(OnePassStages("kiln", lim, []string{"/ix"}, vecs, nil), "\n")
 	two := strings.Join(OnePassStages("kiln drum", lim, []string{"/ix"}, vecs, nil), "\n")
-	for _, s := range []string{togetherView, "'u'", "NEAR("} {
+	for _, s := range []string{"SELECT 'u'", "NEAR("} {
 		if strings.Contains(one, s) {
 			t.Errorf("one word sends %s", s)
 		}
 		if !strings.Contains(two, s) {
 			t.Errorf("two words do not send %s", s)
+		}
+	}
+	for i, a := range OnePassStages("kiln drum", lim, []string{"/ix"}, vecs, nil) {
+		if i > 0 && OnePassStages("kiln drum", lim, []string{"/ix"}, vecs, nil)[i-1] == "-I" && (strings.Contains(a, "NEAR(") || strings.Contains(a, "'u'")) {
+			t.Errorf("-I holds the rule: %.300s", a)
+		}
+	}
+}
+
+// inodeText gives what InodeText gives, for an inode of any sign stored
+// as an integer, as text, as a real, or missing.
+func TestInodeTextIsInodeText(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, v := range []string{"5", "-5", "-9223372036854775808", "9223372036854775807", "'17'", "'-17'", "'18446744073709551611'", "-2.5", "2.5", "NULL", "''"} {
+		var a, b sql.NullString
+		if err := db.QueryRow("SELECT "+InodeText("x")+", "+inodeText("x")+" FROM (SELECT "+v+" AS x)").Scan(&a, &b); err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
+		if a != b {
+			t.Errorf("%s: %v, InodeText %v", v, b, a)
 		}
 	}
 }

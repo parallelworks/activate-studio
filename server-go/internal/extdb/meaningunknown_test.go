@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -246,5 +247,89 @@ func TestShortFilesMeaningIsNeverUnknown(t *testing.T) {
 	}
 	if got := walk(t, bin, tree, kilnQuery, lim, vecs, gufi.KindFTS); len(got) != 2 {
 		t.Errorf("words: %v", got)
+	}
+}
+
+// A library whose vectors were written straight into GUFI's tables, as
+// index-extract writes them: each vector carries its ext_bm25 chunk, of up
+// to ChunkChars characters. Three long logs of two chunks, the last of
+// 1,200 to 1,900 characters, with the words together, and four short
+// notes: ten vectors, all measured, every file wholly indexed. Nothing is
+// marked, so the order is the fusion's as it was. A last chunk of 1,000
+// characters or more was taken for a text that goes on.
+func TestAFileWhollyIndexedInGUFIsTablesIsNotMarked(t *testing.T) {
+	bin := convertBin(t)
+	t.Setenv("STUDIO_EXTERNAL_DB_PATTERN", `^ext_(ur|gr|or|[0-9]+_[0-9]+)\.db$`)
+	var fs []kilnFile
+	for i, n := range []string{"amber", "basil", "cedar"} {
+		var ps []string
+		for k := 1; k <= []int{10, 11, 11}[i]; k++ {
+			ps = append(ps, kilnParagraph(n, k))
+		}
+		ps = append(ps, "At the kiln the drum roller gave a squeal on the second shift.")
+		fs = append(fs, kilnFile{name: "long-" + n + ".md", text: strings.Join(ps, "\n\n") + "\n"})
+	}
+	for i := 0; i < 4; i++ {
+		fs = append(fs, kilnFile{name: fmt.Sprintf("short-%02d.md", i+1), text: fmt.Sprintf("Short note %d on the orchard: the pear trees were pruned.", i+1)})
+	}
+	top := t.TempDir()
+	src := filepath.Join(top, "kiln")
+	os.MkdirAll(filepath.Join(src, "logs"), 0o755)
+	var cases []string
+	for _, f := range fs {
+		os.WriteFile(filepath.Join(src, "logs", f.name), []byte(f.text), 0o644)
+		cases = append(cases, fmt.Sprintf("WHEN %s THEN %s", quote(f.name), quote(f.text)))
+	}
+	idx := filepath.Join(top, "idx")
+	if out, err := exec.Command(filepath.Join(bin, "gufi_dir2index"), "-x", src, idx).CombinedOutput(); err != nil {
+		t.Fatalf("gufi_dir2index: %v %s", err, out)
+	}
+	tree := filepath.Join(idx, "kiln")
+	db := filepath.Join(tree, "logs", "db.db")
+	if out, err := exec.Command(filepath.Join(bin, "gufi_sqlite3"), db, "CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf); INSERT INTO words SELECT inode, name, CASE name "+strings.Join(cases, " ")+" END FROM entries WHERE type = 'f';").CombinedOutput(); err != nil || strings.Contains(string(out), "Error") {
+		t.Fatalf("%v %s", err, out)
+	}
+	if _, err := ConvertTree(context.Background(), tree, ConvertOptions{Dir: filepath.Join(top, ".extdb"), Source: src, GufiBin: bin}); err != nil {
+		t.Fatal(err)
+	}
+	shards, _ := filepath.Glob(filepath.Join(tree, "logs", "ext_*.db"))
+	var sv []ShardVectors
+	for _, s := range shards {
+		// One vector a chunk, the long logs' far, the notes' near; the
+		// shard is put back as a waiting one is written.
+		stmt := vecRowsTable + fmt.Sprintf(" INSERT INTO studio_vectors (%s) SELECT asset_id, outer_file_uuid, chunk_sequence, 0, 'made-up', %s, 384, CASE WHEN length(content) > 300 THEN X'%s' ELSE X'%s' END, NULL FROM ext_bm25;",
+			vecRowCols, quote(search.ONNXModelID), hex.EncodeToString(planeVec(80)), hex.EncodeToString(planeVec(10)))
+		if out, err := exec.Command(filepath.Join(bin, "gufi_sqlite3"), s, stmt).CombinedOutput(); err != nil || strings.Contains(string(out), "Error") {
+			t.Fatalf("%s: %v %s", s, err, out)
+		}
+		sv = append(sv, ShardVectors{Path: s, Vectors: 16})
+	}
+	if len(sv) == 0 {
+		t.Fatal("no shard")
+	}
+	if err := VecShards(context.Background(), filepath.Join(bin, "gufi_sqlite3"), sv); err != nil {
+		t.Fatal(err)
+	}
+	var lasts []string
+	for _, s := range shards {
+		out, _ := exec.Command(filepath.Join(bin, "gufi_sqlite3"), s, "SELECT count(*) FROM ext_vectors; SELECT length(chunk_content) FROM ext_vectors WHERE chunk_id > 0 ORDER BY 1;").CombinedOutput()
+		lasts = append(lasts, strings.Fields(string(out))...)
+	}
+	if strings.Join(lasts, " ") != "10" && !strings.HasPrefix(strings.Join(lasts, " "), "10 ") {
+		t.Fatalf("vectors and last chunks: %v", lasts)
+	}
+	for _, l := range lasts[1:] {
+		if n, _ := strconv.Atoi(l); n < 1200 || n > 1900 {
+			t.Fatalf("a last chunk of %s characters: %v", l, lasts)
+		}
+	}
+	lim := searchLimits()
+	lim.VectorsPerDir, lim.CommonOnly = 10, true
+	vecs := []gufi.QueryVector{{Pattern: search.ONNXModelID, Hex: strings.ToUpper(hex.EncodeToString(planeVec(0)))}}
+	if got := walk(t, bin, tree, kilnQuery, lim, vecs, gufi.KindFTS); len(got) != 3 {
+		t.Fatalf("words: %v", got)
+	}
+	if got := walk(t, bin, tree, kilnQuery, lim, vecs, gufi.KindMeaningUnknown); len(got) != 0 {
+		t.Errorf("marked: %v", got)
 	}
 }

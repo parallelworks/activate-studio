@@ -23,56 +23,81 @@ func TestAWalksVectorsCanBeReadFromAFile(t *testing.T) {
 		return b.String()
 	}
 	mini := hexOf(384*4, 3)
-	ext := `\.db$`
+	ext := `^ext_(ur|gr|or|[0-9]+_[0-9]+)\.db$`
 	root := `C:\Users\someone\Documents\Studio\index\field-notes`
 	prog := `C:\Users\someone\AppData\Local\Programs\Studio\gufi\gufi_query.exe`
 	place := `C:/Users/someone/AppData/Local/Temp/studio-walk-0a1b2c3d4e5f/q-123.db`
-	lim := WalkLimits{Names: 10, Paths: 10, Words: 45, WordsPerDir: 15, Vectors: 10, VectorsPerDir: 3,
-		StudioText: true, StudioVectors: true, External: &ext, Guard: true, CommonOnly: true, Passages: 5, PassageFiles: 20}
-	for _, dims := range []int{0, 1536, 3072} {
-		vecs := []QueryVector{{Pattern: "minilm-l6-mean-int8", Hex: mini}, {Pattern: "minilm-l6-mean-int8-t%", Hex: mini}, {Pattern: "%all-MiniLM-L6-v2", Hex: mini}}
-		endpoint := ""
-		if dims > 0 {
-			endpoint = hexOf(dims*4, 5)
-			vecs = append(vecs, QueryVector{Pattern: "text-embedding-made-up", Hex: endpoint, K: 10})
-		}
-		args := OnePassStages("lynx survey tracks", lim, []string{root}, vecs, nil)
-		out, qv, qm, ok := VectorsFromFile(args, place)
-		if !ok {
-			t.Fatalf("%d dimensions: no vector moved", dims)
-		}
-		var pats []string
-		for _, r := range qv {
-			pats = append(pats, r.Key)
-			if hex.EncodeToString(r.Vec) != mini {
-				t.Errorf("%d dimensions: qv %s holds another vector", dims, r.Key)
-			}
-		}
-		if slices.Sort(pats); strings.Join(pats, " ") != "%all-MiniLM-L6-v2 minilm-l6-mean-int8 minilm-l6-mean-int8-t%" {
-			t.Errorf("%d dimensions: qv %v", dims, pats)
-		}
-		if dims == 0 && len(qm) != 0 || dims > 0 && (len(qm) != 1 || qm[0].Key != "v1" || hex.EncodeToString(qm[0].Vec) != endpoint) {
-			t.Errorf("%d dimensions: qm %+v", dims, qm)
-		}
-		if len(out) != len(args) {
-			t.Fatalf("%d dimensions: %d arguments, were %d", dims, len(out), len(args))
-		}
-		longest := 0
-		for i := range out {
-			longest = max(longest, len(out[i]))
-			if i > 0 && args[i-1] == "-I" {
-				if strings.Contains(out[i], "X'") || !strings.Contains(out[i], "ATTACH '"+place+"' AS "+VectorsDB+"; INSERT INTO qv SELECT pat, qe FROM "+VectorsDB+".qv;") ||
-					strings.Contains(out[i], "studio_v.qm") != (dims > 0) || !strings.Contains(out[i], "CREATE TABLE qv (pat TEXT, qe BLOB);") {
-					t.Errorf("%d dimensions: -I %.600s", dims, out[i])
+	// An argument as Windows passes it (escapeWindowsArg): longer by a
+	// backslash for every double quote.
+	argLen := func(s string) int { return len(windowsLine("x", []string{s})) - 2 }
+	queries := []string{"lynx survey tracks",
+		"alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu amber basil cedar dune",
+		`"blue tank" kiln -rust OR valve stem`}
+	for _, q := range queries {
+		for _, common := range []bool{false, true} {
+			// The limits SearchScope sets for search_kb, with five passages.
+			lim := WalkLimits{Names: 5, Paths: 5, Words: 45, WordsPerDir: 15, Vectors: 10, VectorsPerDir: 10,
+				StudioText: true, StudioVectors: true, External: &ext, Guard: true, CommonOnly: common, Passages: 5, PassageFiles: 20}
+			for _, dims := range []int{0, 1536, 3072} {
+				name := fmt.Sprintf("%.12q common %v, %d dimensions", q, common, dims)
+				vecs := []QueryVector{{Pattern: "minilm-l6-mean-int8", Hex: mini}, {Pattern: "minilm-l6-mean-int8-t%", Hex: mini}, {Pattern: "%all-MiniLM-L6-v2", Hex: mini}}
+				endpoint := ""
+				if dims > 0 {
+					endpoint = hexOf(dims*4, 5)
+					vecs = append(vecs, QueryVector{Pattern: "text-embedding-made-up", Hex: endpoint, K: 10})
 				}
-			} else if out[i] != args[i] {
-				t.Errorf("%d dimensions: argument %d changed", dims, i)
+				args := OnePassStages(q, lim, []string{root}, vecs, nil)
+				out, qv, qm, ok := VectorsFromFile(args, place)
+				if !ok {
+					t.Fatalf("%s: no vector moved", name)
+				}
+				var pats []string
+				for _, r := range qv {
+					pats = append(pats, r.Key)
+					if hex.EncodeToString(r.Vec) != mini {
+						t.Errorf("%s: qv %s holds another vector", name, r.Key)
+					}
+				}
+				if slices.Sort(pats); strings.Join(pats, " ") != "%all-MiniLM-L6-v2 minilm-l6-mean-int8 minilm-l6-mean-int8-t%" {
+					t.Errorf("%s: qv %v", name, pats)
+				}
+				if dims == 0 && len(qm) != 0 || dims > 0 && (len(qm) != 1 || qm[0].Key != "v1" || hex.EncodeToString(qm[0].Vec) != endpoint) {
+					t.Errorf("%s: qm %+v", name, qm)
+				}
+				if len(out) != len(args) {
+					t.Fatalf("%s: %d arguments, were %d", name, len(out), len(args))
+				}
+				longest, init := 0, 0
+				for i := range out {
+					longest = max(longest, argLen(out[i]))
+					if i > 0 && args[i-1] == "-I" {
+						init = argLen(out[i])
+						if strings.Contains(out[i], "X'") || !strings.Contains(out[i], "ATTACH '"+place+"' AS "+VectorsDB+"; INSERT INTO qv SELECT pat, qe FROM "+VectorsDB+".qv;") ||
+							strings.Contains(out[i], "studio_v.qm") != (dims > 0) || !strings.Contains(out[i], "CREATE TABLE qv (pat TEXT, qe BLOB);") {
+							t.Errorf("%s: -I %.600s", name, out[i])
+						}
+					} else if out[i] != args[i] {
+						t.Errorf("%s: argument %d changed", name, i)
+					}
+				}
+				l := windowsLine(prog, append([]string{"-n", "16"}, append(out, root)...))
+				t.Logf("%s: %d characters, -I %d, the longest argument %d, with the vectors in a file", name, len(l), init, longest)
+				if init > 7400 || longest > 8000 {
+					t.Errorf("%s: -I %d, an argument of %d", name, init, longest)
+				}
+				if len(l) > windowsMax {
+					// The search walks again without marking the files whose
+					// meaning is not known (WalkSearch).
+					known := lim
+					known.KnownOnly = true
+					out, _, _, _ := VectorsFromFile(OnePassStages(q, known, []string{root}, vecs, nil), place)
+					k := windowsLine(prog, append([]string{"-n", "16"}, append(out, root)...))
+					t.Logf("%s: %d characters without the marks", name, len(k))
+					if len(k) > windowsMax {
+						t.Errorf("%s: %d characters, %d without the marks", name, len(l), len(k))
+					}
+				}
 			}
-		}
-		l := windowsLine(prog, append([]string{"-n", "16"}, append(out, root)...))
-		t.Logf("%d dimensions: %d characters, the longest argument %d, with the vectors in a file", dims, len(l), longest)
-		if len(l) > windowsMax || longest > 8000 {
-			t.Errorf("%d dimensions: %d characters, an argument of %d", dims, len(l), longest)
 		}
 	}
 	plain := OnePassStages("lynx survey tracks", WalkLimits{Names: 10, Paths: 10, Words: 45, WordsPerDir: 15, StudioText: true}, []string{root}, nil, nil)

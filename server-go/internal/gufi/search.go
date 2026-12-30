@@ -234,29 +234,35 @@ func FtsExprFor(p ParsedQuery) string {
 }
 
 // togetherTokens is how near the words searched stand to one another in a
-// file for NearExprFor: about a sentence.
+// file for NearExprFor: about a sentence. A group holds at most eight
+// (ParseSearchQuery).
 const togetherTokens = 30
 
 // NearExprFor is the fts5 MATCH expression of the files in which the
 // words of a group of the query stand together: all of them within
 // togetherTokens tokens, or a phrase of two words or more. "" where no
 // group has two words: one word in a long file says nothing of a place.
+// A term with no letter or digit is left out, as FtsExprFor leaves it.
 func NearExprFor(p ParsedQuery) string {
 	var parts []string
 	for _, g := range p.Groups {
 		var pos []string
+		var one QueryItem
 		for _, i := range g.Items {
+			if !hasToken(i.fts()) {
+				continue
+			}
 			e := ftsQuote(i.fts())
 			if i.Prefix {
 				e += "*"
 			}
-			pos = append(pos, e)
+			pos, one = append(pos, e), i
 		}
 		var e string
 		switch {
 		case len(pos) > 1:
 			e = fmt.Sprintf("NEAR(%s, %d)", strings.Join(pos, " "), togetherTokens)
-		case len(pos) == 1 && g.Items[0].Phrase && len(strings.Fields(g.Items[0].fts())) > 1:
+		case len(pos) == 1 && one.Phrase && len(strings.Fields(one.fts())) > 1:
 			e = pos[0]
 		default:
 			continue
@@ -762,6 +768,9 @@ type WalkLimits struct {
 	// so the walk sends nothing for the Studio's earlier one
 	// (ext_bm25_by_file, ext_vectors_by_file).
 	CommonOnly bool `json:"commonOnly,omitempty"`
+	// KnownOnly: the walk does not mark the files whose meaning is not
+	// known (unknown.go), for a command line that is too long with it.
+	KnownOnly bool `json:"knownOnly,omitempty"`
 	// Passages: above 1, the walk also sends what the Studio chooses up
 	// to that many quotes of each kept file from (quotesql.go): its
 	// nearest chunks by meaning, the stretches of its text with the words
@@ -908,6 +917,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// meaning is not known (unknown.go), in the Studio's tables and in
 	// GUFI's common ones; perDir is the most passages of a folder the
 	// meaning side reads there.
+	if lim.KnownOnly {
+		near = ""
+	}
 	studioU := near != "" && studioWords && (studioVecs || studioModels)
 	extU := near != "" && external != "" && expr != "" && len(vecs) > 0
 	perDir := func(shared bool) int {
@@ -1109,23 +1121,24 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			}
 		}
 	}
-	if wh > 0 && studioWords && (studioVecs || studioModels) {
+	if (wh > 0 || studioU) && studioWords && (studioVecs || studioModels) {
 		// After the chunks: whether each file's meaning is whole, and
-		// the stretches of a file found by meaning alone (quotesql.go).
+		// the stretches of a file found by meaning alone (quotesql.go);
+		// after the nearest passages, which mark the files they
+		// measured, the files whose meaning is not known (unknown.go).
+		// One argument, as they read the same tables.
 		test := HasGvecSQL
 		if !studioVecs {
 			test = HasStudioVectorsSQL
 		}
-		own(test, "INSERT INTO t SELECT * FROM "+factsView+";")
-	}
-	if studioU {
-		// After the nearest passages, which mark the files they measured
-		// (unknown.go).
-		test := HasGvecSQL
-		if !studioVecs {
-			test = HasStudioVectorsSQL
+		var st []string
+		if wh > 0 {
+			st = append(st, "INSERT INTO t SELECT * FROM "+factsView+";")
 		}
-		own(test, "INSERT INTO t SELECT * FROM "+unknownView+";")
+		if studioU {
+			st = append(st, studioUnknown(entries, near, perDir(studioVecs), wh > 0))
+		}
+		own(test, strings.Join(st, " "))
 	}
 	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END",
 		lim.Names, lim.Paths, lim.Words, lim.Vectors, capCases(per), lim.Vectors)
@@ -1144,12 +1157,6 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	if wh > 0 && lim.StudioText {
 		I = append(I, studioViews(entries, expr != "", studioWords && (studioVecs || studioModels), lim.Passages))
-	}
-	if unk {
-		I = append(I, togetherInit(near))
-	}
-	if studioU {
-		I = append(I, studioUnknown(entries, perDir(studioVecs)))
 	}
 	if wh > 0 && external != "" {
 		I = append(I, "CREATE TABLE kn (d REAL, i TEXT, t INT64, r INTEGER, x TEXT, a TEXT, c INTEGER); CREATE INDEX kn_i ON kn (i, t);",
@@ -1210,12 +1217,12 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		if wh > 0 {
 			best = "agg WHERE k NOT IN ('w', 'u')"
 		}
-		fused = fmt.Sprintf("kc AS (SELECT k, p, 1.0 / (%d.0 + rn) AS c FROM kept), uf AS (SELECT DISTINCT p FROM agg WHERE k = 'u'), ", RRFK) +
-			"imp AS (SELECT f.p AS p, sum(max(0.0, f.c - coalesce(v.c, 0.0))) AS c FROM kc f CROSS JOIN (SELECT DISTINCT k FROM kc WHERE k GLOB 'v*') vk LEFT JOIN kc v ON v.p = f.p AND v.k = vk.k WHERE f.k = 'f' AND f.p IN (SELECT p FROM uf) GROUP BY f.p), " +
-			"fused AS (SELECT p AS fp, sum(c) AS score FROM (SELECT p, c FROM kc UNION ALL SELECT p, c FROM imp) GROUP BY p) "
-		marks = "UNION ALL SELECT 'u', 0, uf.p, '', 0, 0, '', score"
-		finalSelect = "SELECT k, r, p, n, s, m, x FROM (SELECT k, r, p, n, s, m, x, score FROM kept JOIN fused ON p = fp " + marks + " FROM uf JOIN fused ON uf.p = fp) ORDER BY score DESC, p, k;"
-		marks += ", 2 FROM uf JOIN fused ON uf.p = fp "
+		fused = fmt.Sprintf("kc AS (SELECT k, p, 1.0 / (%d.0 + rn) AS c FROM kept), ", RRFK) +
+			"fused AS (SELECT p AS fp, sum(c) AS score FROM (SELECT p, c FROM kc UNION ALL SELECT f.p, max(0.0, f.c - coalesce(v.c, 0.0)) FROM kc f JOIN (SELECT DISTINCT k FROM kc WHERE k GLOB 'v*') vk " +
+			"LEFT JOIN kc v ON v.p = f.p AND v.k = vk.k WHERE f.k = 'f' AND f.p IN (SELECT p FROM agg WHERE k = 'u')) GROUP BY p) "
+		marks = "UNION ALL SELECT 'u', 0, fp, '', 0, 0, '', score"
+		finalSelect = "SELECT k, r, p, n, s, m, x FROM (SELECT k, r, p, n, s, m, x, score FROM kept JOIN fused ON p = fp " + marks + " FROM fused WHERE fp IN (SELECT p FROM agg WHERE k = 'u')) ORDER BY score DESC, p, k;"
+		marks += ", 2 FROM fused WHERE fp IN (SELECT p FROM agg WHERE k = 'u') "
 	}
 	if lim.PassageFiles > 0 {
 		passageFiles = fmt.Sprintf("(SELECT * FROM fused ORDER BY score DESC, fp LIMIT %d)", lim.PassageFiles)
@@ -1393,6 +1400,7 @@ func commonExternal(external, expr, near string, perDir int, combined []QueryVec
 	for _, m := range per {
 		out = append(out, nearestExternal(m.kind, "(SELECT "+perVec(m)+" AS qe)", "c.vector_model_name = "+q(m.qv.Pattern), len(m.qv.Hex)/2, m.k, and, entries, lim.Passages, 100+len(out))...)
 	}
+	unknown := ""
 	if near != "" && len(order)+len(per) > 0 {
 		// After the nearest vectors, which mark the files they measured.
 		var models []string
@@ -1404,10 +1412,19 @@ func commonExternal(external, expr, near string, perDir int, combined []QueryVec
 		for _, m := range per {
 			models = append(models, "c.vector_model_name = "+q(m.qv.Pattern))
 		}
-		out = append(out, extUnknown(entries, "("+strings.Join(models, " OR ")+")", perDir))
+		unknown = extUnknown(entries, "("+strings.Join(models, " OR ")+")", near, perDir)
 	}
+	// The facts and the marks share an argument: the facts first, as
+	// the marks fail where there are no vectors.
+	var last []string
 	if lim.Passages > 1 && (len(order)+len(per) > 0 || expr != "") {
-		out = append(out, "INSERT INTO t SELECT * FROM "+extFactsView+";")
+		last = append(last, "INSERT INTO t SELECT * FROM "+extFactsView+";")
+	}
+	if unknown != "" {
+		last = append(last, unknown)
+	}
+	if len(last) > 0 {
+		out = append(out, strings.Join(last, " "))
 	}
 	return out
 }
