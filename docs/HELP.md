@@ -396,6 +396,8 @@ The line under a piko chat's message box says what piko may do without asking yo
 - **Rarely asks** (Auto): files are changed without asking, and an automatic reviewer answers most of what would ask you.
 - **Works without asking** (Bypass permissions): nothing asks first, commands that change the system included.
 
+A step piko did not run because of this line, such as writing a file in **Reads only**, says so under the step. **Change what piko may do** there opens the same list; nothing changes until you pick. For a shell command, open its line to see it.
+
 The widest mode offered on this computer is set under [Permissions](#view=help:piko-on-your-computer).
 
 ## Sign piko in on a machine

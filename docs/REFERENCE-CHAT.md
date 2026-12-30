@@ -349,6 +349,8 @@ The mode is chosen in the line under the message box, before the first message o
 
 The list offers only the modes the chosen machine's piko takes, up to its remote permission ceiling, which `pw code daemon status` names; **Plan** shows unavailable, with why, where the machine rules it out. Once the chat has a session, the picker in its message box changes the mode of the running session, as piko allows.
 
+A step piko refused because of the mode says so under the step: "Not run: this chat was set to **Reads only**, so nothing was changed" (or **Plans only**), with **Change what piko may do**, which opens the picker in the message box. The person picks; the button changes and sends nothing. No chip offers a retry of that step. piko gives the refusal no code, so it is read from the step's result in piko's words, the same from piko 0.9.0 to 0.18.1: "is not available in read-only mode" (or plan mode), "plan mode only allows edits to plan files" and "mode allows only non-mutating shell commands" (`web/src/pwcode/modeRefused.ts`, `server-go/internal/chat/moderefused.go`). A shell command is folded into the run's line, which says how many failed; the note shows once the run is opened.
+
 ### Pictures and tokens in a piko chat
 
 - A picture pasted, dropped on the chat or added with **+** goes to piko's model; a large picture is scaled down to fit. A message with a picture shows in the chat as it is sent, and the line over the message box says **Uploading the image** until the picture is there and the message has gone to piko. Where the picture does not upload, the message is not sent: its words and picture are back in the box, with a line that says why. A picture in the chat opens larger on a click.

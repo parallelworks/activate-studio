@@ -18,6 +18,9 @@
  * route, which /plan in the box takes (server-go chat, pwcodeproxy.go).
  */
 export const PIKO_PERMISSION_WORDS = {
+  // The picker's name, as the package has it; the note under a refused step
+  // finds the picker by it (session/ModeRefusalNote.tsx).
+  choose: 'Choose what the agent may do',
   readOnly: 'Reads only',
   readOnlyHint: 'Read only: the workspace can be read but not changed.',
   plan: 'Plans only',
