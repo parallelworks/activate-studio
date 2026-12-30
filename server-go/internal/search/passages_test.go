@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -40,35 +41,50 @@ func angled(deg float64) []byte {
 	return b
 }
 
-// passage is one chunk of a file: its text and its angle to the query.
-type passage struct {
-	text string
-	deg  float64
+// lynxVisit is one paragraph of the long lynx file: the words searched
+// in its first and last sentences, and the same phrases in every one.
+func lynxVisit(n int) string {
+	places := []string{"northern ridge", "beaver pond", "old logging road", "spruce stand", "ranger station", "frozen creek", "eastern slope"}
+	return fmt.Sprintf("Visit %d. A wildcat was seen at the %s, again, after the thaw. The warden wrote \"tracks %d metres apart, fresh\" in the log, and the guide said \"keep watching it, the cat is close to the camp\". "+
+		"Tracks near the creek rose with the snow depth, fell when the path was cleared, and the trail showed claw marks, fur, and a thin line of scat. "+
+		"Note %d of the lynx file: the wildcat stayed within 50 metres of the hide, but \"within\" is not \"safe\", as the report says.", n, places[n%len(places)], 3*n, n)
 }
 
-// lynxSeam is the end of the second lynx passage, which the fourth
-// begins with, as neighbouring chunks share a seam.
-const lynxSeam = "near the frozen creek during the second week of the winter survey."
+// lynxText is a long file, as the tester's longest: 14 visits, the last
+// a copy of the one before (a repeat of a passage), past what its four
+// chunks cover.
+var lynxText = func() string {
+	var ps []string
+	for n := 1; n <= 13; n++ {
+		ps = append(ps, lynxVisit(n))
+	}
+	ps = append(ps, lynxVisit(13))
+	return "# Wildcat report\n\n" + strings.Join(ps, "\n\n") + "\n"
+}()
 
-// passageFiles are the files of the passages index, and their chunks.
-var passageFiles = map[string][]passage{
-	"lynx.md": {
-		{"The lynx crossed the northern ridge at dawn, leaving tracks in the fresh snow along the old logging road.", 10},
-		{"Field notes record three lynx sightings " + lynxSeam, 20},
-		{"Field notes record three lynx sightings " + lynxSeam, 25},
-		{lynxSeam + " The survey ended early.", 30},
-		{"Camera traps placed by the volunteers captured a female lynx with two kittens beside the beaver pond.", 40},
-		{"Snowshoe hare numbers fell sharply that year, and the lynx population followed them two seasons later.", 50},
-		{"A lynx was heard calling at night from the spruce stand behind the ranger station in late February.", 60},
-		{"The last passage of the lynx notes lists the observers and the dates of every visit to the ridge.", 70},
-	},
-	"puma.md": {
-		{"A puma track was found near the water tank on the eastern slope after the spring rain had stopped.", 15},
-		{"The puma has not been seen again since the road works began at the foot of the valley that summer.", 35},
-	},
-	"shut/ocelot.md": {
-		{"An ocelot was reported in the closed study area, which only the field team may enter in the season.", 5},
-	},
+// passageFile is a file of the passages index: its text and the angle of
+// each of its chunks to the query, nearest first; its chunks are cut as
+// the index cuts them, at the step of the tester's index, at most as many
+// as it has angles.
+type passageFile struct {
+	text string
+	degs []float64
+}
+
+// lynxStep is the step of the tester's chunks.
+const lynxStep = 880
+
+var passageFiles = map[string]passageFile{
+	"lynx.md": {lynxText, []float64{10, 20, 30, 40}},
+	// Fewer than asked: the words searched twice, in one chunk.
+	"puma.md": {"A wildcat track was found near the water tank on the eastern slope after the spring rain had stopped. " +
+		"The road works began at the foot of the valley that summer, and the crews left in the autumn. No wildcat has been seen there since.\n", []float64{15}},
+	"shut/ocelot.md": {"An ocelot was reported in the closed study area, which only the field team may enter in the season.\n", []float64{5}},
+}
+
+// chunksOf is a file's chunks as the index keeps them.
+func chunksOf(f passageFile) []string {
+	return embed.ChunkStep(f.text, lynxStep, len(f.degs))
 }
 
 // passagesIndex is a GUFI index of passageFiles with the Studio's words
@@ -80,13 +96,9 @@ func passagesIndex(t *testing.T) (src, idx string) {
 	}
 	top := t.TempDir()
 	src = filepath.Join(top, "notes")
-	for name, ps := range passageFiles {
-		var all []string
-		for _, p := range ps {
-			all = append(all, p.text)
-		}
+	for name, f := range passageFiles {
 		write(t, filepath.Join(src, name), 0)
-		os.WriteFile(filepath.Join(src, name), []byte(strings.Join(all, "\n")), 0o644)
+		os.WriteFile(filepath.Join(src, name), []byte(f.text), 0o644)
 	}
 	// A file with no passages: found by its name alone.
 	write(t, filepath.Join(src, "ridge-map.txt"), 0)
@@ -97,32 +109,23 @@ func passagesIndex(t *testing.T) (src, idx string) {
 	}
 	idx = filepath.Join(out, "notes")
 	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-	for _, dir := range []string{"", "shut"} {
+	for _, dir := range []string{".", "shut"} {
 		stmts := []string{
 			"CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf);",
 			"CREATE TABLE gchunks (cid INTEGER PRIMARY KEY, tinode TEXT, fname TEXT, seq INTEGER, ctext TEXT, h TEXT);",
 			"CREATE VIRTUAL TABLE gvec USING vec0(cid INTEGER PRIMARY KEY, fp384 float[384]);",
 			"CREATE TABLE gvecmodel (model TEXT); INSERT INTO gvecmodel VALUES (" + q(ONNXModelID) + ");",
 		}
-		for name, ps := range passageFiles {
-			if filepath.Dir(name) != strings.TrimSuffix(filepath.Join(".", dir), "/") && !(dir == "" && filepath.Dir(name) == ".") {
+		for name, f := range passageFiles {
+			if filepath.Dir(name) != dir {
 				continue
 			}
 			base := filepath.Base(name)
-			var all []string
-			for _, p := range ps {
-				all = append(all, p.text)
-			}
-			stmts = append(stmts, fmt.Sprintf("INSERT INTO words SELECT inode, name, %s FROM entries WHERE name = %s;", q(strings.Join(all, "\n")), q(base)))
-			for seq, p := range ps {
-				// A chunk after the first is shown from its second word on.
-				text := p.text
-				if seq > 0 {
-					text = "and " + text
-				}
+			stmts = append(stmts, fmt.Sprintf("INSERT INTO words SELECT inode, name, %s FROM entries WHERE name = %s;", q(f.text), q(base)))
+			for seq, c := range chunksOf(f) {
 				stmts = append(stmts,
-					fmt.Sprintf("INSERT INTO gchunks (tinode, fname, seq, ctext, h) SELECT inode, name, %d, %s, '' FROM entries WHERE name = %s;", seq, q(text), q(base)),
-					fmt.Sprintf("INSERT INTO gvec (cid, fp384) VALUES ((SELECT max(cid) FROM gchunks), X'%s');", hex.EncodeToString(angled(p.deg))))
+					fmt.Sprintf("INSERT INTO gchunks (tinode, fname, seq, ctext, h) SELECT inode, name, %d, %s, '' FROM entries WHERE name = %s;", seq, q(c), q(base)),
+					fmt.Sprintf("INSERT INTO gvec (cid, fp384) VALUES ((SELECT max(cid) FROM gchunks), X'%s');", hex.EncodeToString(angled(f.degs[seq]))))
 			}
 		}
 		db := filepath.Join(idx, dir, "db.db")
@@ -204,19 +207,55 @@ func passageSearch(t *testing.T, e *Engine, lib, q string, passages int) passage
 	return passageRun{hits, cmds}
 }
 
-// Several passages of each file, in the one walk, here and over ssh: the
-// nearest first, a passage that repeats or overlaps one before it once,
-// as many as asked or as the file has; none asked for, or one, is the
-// search as before, statements, hits and snippets alike.
+// isQuote fails where a passage is not the file's own words: as they
+// stand in it (spaces aside), from a whole word to a whole word, with no
+// brackets or "…" put in, and no two alike.
+func isQuote(t *testing.T, name, text string, passages []string) {
+	t.Helper()
+	flat := strings.Join(strings.Fields(text), " ")
+	seen := map[string]bool{}
+	for i, p := range passages {
+		at := strings.Index(flat, p)
+		end := at + len(p)
+		switch {
+		case at < 0:
+			t.Errorf("%s passage %d is not in its text: %q", name, i+1, p)
+		case at > 0 && wordByte(flat[at-1]) && wordByte(flat[at]), end < len(flat) && wordByte(flat[end-1]) && wordByte(flat[end]):
+			t.Errorf("%s passage %d cuts a word: %q", name, i+1, p)
+		case strings.ContainsAny(p, "[]…"):
+			t.Errorf("%s passage %d has marks: %q", name, i+1, p)
+		case seen[strings.ToLower(p)]:
+			t.Errorf("%s passage %d is one before it: %q", name, i+1, p)
+		}
+		seen[strings.ToLower(p)] = true
+	}
+}
+
+func wordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+// coveredTo is where the chunks of the file end in its text, spaces as
+// one.
+func coveredTo(f passageFile) int {
+	cs := chunksOf(f)
+	last := cs[len(cs)-1]
+	flat := strings.Join(strings.Fields(f.text), " ")
+	return strings.Index(flat, strings.Join(strings.Fields(last), " ")) + len(strings.Join(strings.Fields(last), " "))
+}
+
+// Several passages of each file, in the one walk, here and over ssh, as
+// quotes of its text: the nearest chunks first, each as the sentences
+// that hold the words searched, then the places with those words past
+// what the chunks cover; neighbouring chunks are two passages, and two
+// places with the same words one. As many as asked or as the file has;
+// none asked for, or one, is the search as before, statements, hits and
+// snippets alike.
 func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 	e, idx := passagesEngine(t)
-	shown := func(s string) string { return s }
-	lynx := []string{
-		shown(passageFiles["lynx.md"][0].text),
-		passageFiles["lynx.md"][1].text,
-		passageFiles["lynx.md"][4].text,
-		passageFiles["lynx.md"][5].text,
-		passageFiles["lynx.md"][6].text,
+	lynx, puma := passageFiles["lynx.md"], passageFiles["puma.md"]
+	if len(lynx.text) < 3*coveredTo(lynx)/2 || len(chunksOf(lynx)) != 4 {
+		t.Fatalf("the long file is %d characters, its chunks cover %d", len(lynx.text), coveredTo(lynx))
 	}
 	for _, lib := range []string{"here", "u-lab"} {
 		t.Run(lib, func(t *testing.T) {
@@ -242,33 +281,70 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 			for _, h := range before.hits {
 				files = append(files, h.Path)
 			}
-			if !slices.Equal(files, []string{"shut/ocelot.md", "lynx.md", "puma.md"}) {
+			if !slices.Equal(files, []string{"lynx.md", "puma.md", "shut/ocelot.md"}) {
 				t.Fatalf("hits %q", files)
+			}
+			// The plain search keeps its brackets.
+			if !strings.Contains(before.hits[0].Snippet, "[wildcat]") {
+				t.Errorf("snippet %q", before.hits[0].Snippet)
 			}
 
 			five := passageSearch(t, e, lib, "wildcat", 5)
 			if len(five.commands) != len(before.commands) {
 				t.Errorf("five passages took %d commands, none %d", len(five.commands), len(before.commands))
 			}
-			got := map[string][]string{}
+			got := map[string]ScopedHit{}
 			for i, h := range five.hits {
-				got[h.Path] = h.Passages
+				got[h.Path] = h
 				if h.Path != before.hits[i].Path || h.Snippet != before.hits[i].Snippet {
 					t.Errorf("hit %d: %s %q, before %s %q", i, h.Path, h.Snippet, before.hits[i].Path, before.hits[i].Snippet)
 				}
+				isQuote(t, h.Path, passageFiles[h.Path].text, h.Passages)
 			}
-			if !reflect.DeepEqual(got["lynx.md"], lynx) {
-				t.Errorf("lynx passages:\n%q\nwant\n%q", got["lynx.md"], lynx)
+			// The long file: its four chunks, nearest first, each the
+			// sentences of it with the words searched, then a place past
+			// them (it ends past them). Its meaning is of its first part
+			// only.
+			l := got["lynx.md"]
+			flat := strings.Join(strings.Fields(lynx.text), " ")
+			note := func(n int) string {
+				return fmt.Sprintf("Note %d of the lynx file: the wildcat stayed within 50 metres of the hide, but \"within\" is not \"safe\", as the report says.", n)
 			}
-			if want := []string{passageFiles["puma.md"][0].text, passageFiles["puma.md"][1].text}; !reflect.DeepEqual(got["puma.md"], want) {
-				t.Errorf("puma passages %q", got["puma.md"])
+			want := []string{
+				"Visit 1. A wildcat was seen at the beaver pond, again, after the thaw. The warden wrote \"tracks 3 metres apart, fresh\" in the log, and the guide said \"keep watching it, the cat is close to the camp\".",
+				"Visit 3. A wildcat was seen at the spruce stand, again, after the thaw. The warden wrote \"tracks 9 metres apart, fresh\" in the log, and the guide said \"keep watching it, the cat is close to the camp\".",
+				note(4),
+				note(6),
+				"Tracks near the creek rose with the snow depth, fell when the path was cleared, and the trail showed claw marks, fur, and a thin line of scat. " + note(9),
 			}
-			if two := passageSearch(t, e, lib, "wildcat", 2); len(two.hits) == 0 || !reflect.DeepEqual(two.hits[1].Passages, lynx[:2]) {
+			if !reflect.DeepEqual(l.Passages, want) {
+				t.Errorf("lynx passages:\n%q\nwant\n%q", l.Passages, want)
+			}
+			// Ten: places past the chunks, each with the words searched.
+			ten := passageSearch(t, e, lib, "wildcat", 10).hits[0]
+			isQuote(t, "lynx.md", lynx.text, ten.Passages)
+			past := 0
+			for _, p := range ten.Passages {
+				if strings.Index(flat, p)+len(p) > coveredTo(lynx) {
+					past++
+					if !strings.Contains(p, "wildcat") {
+						t.Errorf("a place past the chunks without the words searched: %q", p)
+					}
+				}
+			}
+			if len(ten.Passages) != 10 || past < 4 || !slices.Equal(ten.Passages[:5], l.Passages) {
+				t.Errorf("ten lynx passages, %d past the chunks: %q", past, ten.Passages)
+			}
+			// Fewer than asked: the short file whole, once, and no more.
+			if p := got["puma.md"]; !reflect.DeepEqual(p.Passages, []string{strings.TrimSpace(puma.text)}) || !p.PassagesAll || p.PassagesMeaningPart || p.PassagesTextPart {
+				t.Errorf("puma: %+v", p.SearchHit)
+			}
+			if two := passageSearch(t, e, lib, "wildcat", 2); len(two.hits) == 0 || !reflect.DeepEqual(two.hits[0].Passages, l.Passages[:2]) {
 				t.Errorf("two passages: %+v", two.hits)
 			}
 
-			// A file with no passages by meaning gives none, and is not one
-			// all of whose passages were sent.
+			// A file with no passages by meaning or words gives none, and is
+			// not one all of whose passages were sent.
 			byName := 0
 			for _, h := range passageSearch(t, e, lib, "ridge-map", 5).hits {
 				if h.Path == "ridge-map.txt" {
@@ -282,17 +358,19 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 				t.Errorf("ridge-map found %d times", byName)
 			}
 			// Past the files a walk brings passages for, a hit gives its
-			// snippet and is not one all of whose passages were sent.
+			// snippet as a quote and is not one all of whose passages were
+			// sent.
 			was := passageFilesFor
 			passageFilesFor = func(int) int { return 1 }
 			few := passageSearch(t, e, lib, "wildcat", 5)
 			passageFilesFor = was
 			for i, h := range few.hits {
-				if (i == 0) != h.PassagesAll || (i > 0 && !reflect.DeepEqual(h.Passages, []string{h.Snippet})) {
+				if (i == 0) != h.PassagesAll || (i > 0 && !reflect.DeepEqual(h.Passages, []string{gufi.QuoteOfSnippet(h.Snippet)})) {
 					t.Errorf("one file with passages, hit %d: %+v", i, h)
 				}
+				isQuote(t, h.Path, passageFiles[h.Path].text, h.Passages)
 			}
-			if len(few.hits) != 3 || len(few.hits[0].Passages) != 1 {
+			if len(few.hits) != 3 || len(few.hits[0].Passages) != 5 {
 				t.Errorf("one file with passages: %+v", few.hits)
 			}
 			// The files that bring passages are counted from the hits shown
@@ -325,4 +403,34 @@ func TestSearchGivesSeveralPassagesOfEachFile(t *testing.T) {
 		t.Errorf("place over ssh: %q %q", where, host)
 	}
 	_ = gufi.KindPassage
+}
+
+// A search with no meaning (no query vector here) gives each file the
+// places in its text with the words searched, in order, as quotes, and a
+// file all of whose places were sent is one with no more.
+func TestAWordsSearchGivesThePlacesWithTheWords(t *testing.T) {
+	e, _ := passagesEngine(t)
+	e.Embed = nil
+	for _, lib := range []string{"here", "u-lab"} {
+		t.Run(lib, func(t *testing.T) {
+			got := map[string]ScopedHit{}
+			for _, h := range passageSearch(t, e, lib, "wildcat", 5).hits {
+				got[h.Path] = h
+				isQuote(t, h.Path, passageFiles[h.Path].text, h.Passages)
+			}
+			l := got["lynx.md"]
+			// Every place with the words was sent: none is left past them.
+			if len(l.Passages) != 5 || !l.PassagesLooked || !l.PassagesAll || !strings.HasPrefix(l.Passages[0], "# Wildcat report Visit 1. A wildcat") {
+				t.Errorf("lynx: %+v", l.SearchHit)
+			}
+			for _, p := range l.Passages {
+				if !strings.Contains(p, "wildcat") {
+					t.Errorf("a place without the words searched: %q", p)
+				}
+			}
+			if p := got["puma.md"]; !reflect.DeepEqual(p.Passages, []string{strings.TrimSpace(passageFiles["puma.md"].text)}) || !p.PassagesAll {
+				t.Errorf("puma: %+v", p.SearchHit)
+			}
+		})
+	}
 }

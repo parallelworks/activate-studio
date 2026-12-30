@@ -543,9 +543,11 @@ Ask for a note, a script, a PDF or Word report, or a table as an Excel workbook.
 
 ### Quotes from each file
 
-Ask for several passages from each file, up to five, such as "the top 5 phrases in each file". Each file comes with its library and its full path where the Studio knows it, ready for a table. With more than one passage a file, the answer holds at most ten files and says so when it leaves files out.
+Ask for several passages from each file, up to five, such as "the top 5 phrases in each file". Each is a quote of the file's own words, in whole sentences where it can. Each file comes with its library and, where known, its full path. The answer holds at most ten files and says when it leaves some out.
 
-A library searched by words only gives one passage a file. Where a file brings fewer passages than asked, the answer says whether the file has no more near the search or may have more.
+Passages come first from the parts nearest the question in meaning, then from the places that hold its words, anywhere in the file's text. Two places with the same words give one passage. A library searched by words only gives the places with its words.
+
+Where a file brings fewer passages than asked, the answer says whether it has no more near the search or may have more. It also says when the index holds only the first part of a file's text, or the meaning of only its first part.
 
 ### Where it writes
 

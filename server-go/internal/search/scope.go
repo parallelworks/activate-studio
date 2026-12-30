@@ -613,13 +613,17 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		}
 	}
 	out := []ScopedHit{}
+	terms := gufi.QuoteTerms(q)
 	for _, h := range gufi.FuseRows(rows, caps, total) {
 		i := strings.Index(h.Path, sep)
 		l := byID[h.Path[:i]]
 		h.Path = h.Path[i+1:]
 		if o.Passages > 1 {
+			// Quotes of the file's text; where the walk sent none of it,
+			// its snippet as one.
+			h.QuotePassages(terms, o.Passages)
 			if len(h.Passages) == 0 && h.Snippet != "" {
-				h.Passages = []string{strings.Join(strings.Fields(h.Snippet), " ")}
+				h.Passages = []string{gufi.QuoteOfSnippet(h.Snippet)}
 			}
 			h.Passages = h.Passages[:min(len(h.Passages), o.Passages)]
 		}
