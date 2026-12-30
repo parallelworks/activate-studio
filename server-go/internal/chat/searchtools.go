@@ -406,15 +406,38 @@ func rowHit(h search.ScopedHit, library string) conversations.Hit {
 	if library == libraries.PrimaryID {
 		library = ""
 	}
-	snippet := strings.Join(strings.Fields(h.Snippet), " ")
-	if r := []rune(snippet); len(r) > conversations.HitSnippetMax {
-		snippet = string(r[:conversations.HitSnippetMax]) + "…"
-	}
+	snippet := rowSnippet(h.Snippet, conversations.HitSnippetMax)
 	kinds := h.Kinds
 	if len(kinds) == 0 && h.Mode != "" {
 		kinds = []string{h.Mode}
 	}
 	return conversations.Hit{Path: h.Path, Library: library, Kinds: kinds, Snippet: snippet}
+}
+
+// rowSnippet is a passage as the row keeps it: on one line, cut at limit
+// characters.
+func rowSnippet(s string, limit int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit]) + "…"
+	}
+	return s
+}
+
+// passagesHit is a file's row where several of its passages were asked
+// for: the first is its snippet, the others follow it, each whole (up to
+// HitPassageMax), so the opened row shows each passage as the model was
+// given it.
+func passagesHit(h search.ScopedHit, ps []string) conversations.Hit {
+	hit := rowHit(h, h.Library.ID)
+	if len(ps) < 2 {
+		return hit
+	}
+	hit.Snippet = rowSnippet(ps[0], conversations.HitPassageMax)
+	for _, p := range ps[1:] {
+		hit.Passages = append(hit.Passages, rowSnippet(p, conversations.HitPassageMax))
+	}
+	return hit
 }
 
 func rowHits(found []conversations.Hit) *conversations.Hits {
@@ -880,7 +903,7 @@ func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Libra
 			}
 		}
 		files = append(files, fileIn(h.Path, h.Library.ID))
-		found = append(found, rowHit(h, h.Library.ID))
+		found = append(found, passagesHit(h, ps))
 		with[h.Library.ID] = true
 	}
 	result := "No matches."

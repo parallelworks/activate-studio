@@ -887,6 +887,13 @@ textarea.field { line-height: 1.5; }
 .gufi-hits li { overflow-wrap: anywhere; margin-bottom: 4px; }
 .gufi-hit-where { font-size: var(--t-meta); }
 .gufi-hit-snippet { font-size: var(--t-meta); line-height: 1.35; }
+/* A file's other passages, folded under its first. */
+.gufi-hit-more { font-size: var(--t-meta); margin-top: 2px; }
+.gufi-hit-more > summary { cursor: pointer; color: var(--pw-muted); width: max-content; max-width: 100%; border-radius: 4px; }
+.gufi-hit-more > summary:hover { color: var(--pw-text); }
+.gufi-hit-more > summary:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: 1px; }
+.gufi-hit-passages { margin: 2px 0 0; padding-left: 1.6em; }
+.gufi-hits .gufi-hit-passages li { margin-bottom: 2px; }
 .gufi-cmds-note { margin: 6px 0 0; font-size: var(--t-meta); }
 .saved-chip {
   display: inline-flex; align-items: center; border: 1px solid var(--pw-border-strong);
@@ -3203,11 +3210,16 @@ a.identity-btn { text-decoration: none; }
    Pinned to the top of whatever places it, a label adds no scroll height. */
 .chat-canvas .chat-thread .sr-only { top: 0; left: 0; }
 .chat-canvas .overflow-hidden:has(.chat-thread) { overflow: clip; }
-[data-testid="tool-call-part"]:where(:not(.pwcode-session *, .code-page *)) { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-[data-testid="tool-call-part"] > :first-child:where(:not(.pwcode-session *, .code-page *)) { flex: 0 1 auto; min-width: 0; }
-[data-testid="tool-call-part"] > :only-child:where(:not(.pwcode-session *, .code-page *)) { flex: 1 1 auto; }
+/* A step's row: what it did, then its result summary on the same line
+   where both fit, else the summary on the next line under the words, as
+   in a narrow window or at a larger text size. The step's negative right
+   margin and the summary's left margin make the 8px between them on one
+   line and the 20px indent under the status dot on two. */
+[data-testid="tool-call-part"]:where(:not(.pwcode-session *, .code-page *)) { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0; min-width: 0; }
+[data-testid="tool-call-part"] > :first-child:where(:not(.pwcode-session *, .code-page *)) { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-right: -12px; }
+[data-testid="tool-call-part"] > :only-child:where(:not(.pwcode-session *, .code-page *)) { flex: 1 1 auto; margin-right: 0; }
 [data-testid="tool-call-part"] > :first-child + div:where(:not(.pwcode-session *, .code-page *)) {
-  margin: 0; flex: 0 1 auto; max-width: 45%; min-width: 0;
+  margin: 0 0 0 20px; flex: 0 1 auto; max-width: calc(100% - 20px); min-width: 0;
   line-height: max(24px, 1.35em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 /* A call the user answered says who allowed or declined it on a line of

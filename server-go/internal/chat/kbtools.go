@@ -260,7 +260,7 @@ func (m *Module) toolWriteKBFile(r *http.Request, args map[string]any, tctx Tool
 	case ".html", ".htm":
 		show = "Show the page inline, sandboxed, with this markdown, then its link:\n![" + base + "](/?embed=html&path=" + encodeURIComponent(rel) + ")\n" + link + "\nThe sandbox allows inline scripts and styles only, no network requests, so keep the page self-contained."
 	}
-	wrote := itoaInt(jsval.Len(content)) + " bytes"
+	wrote := itoaInt(len(data)) + " bytes"
 	if made != "" {
 		wrote = made + ", " + itoaInt(len(data)) + " bytes"
 		show = "Give the user its link: " + link + " It opens in the Library viewer."
@@ -840,7 +840,7 @@ func (m *Module) appendKBFile(r *http.Request, p place, rel, ext, content string
 		return &Outcome{Result: "Could not read " + p.shown(rel) + " to add to it: " + err.Error(), Summary: "error"}, nil
 	}
 	var data []byte
-	added := itoaInt(jsval.Len(content)) + " bytes"
+	added := itoaInt(len(content)) + " bytes"
 	next, dropped := nextPart, 0
 	if ext == ".xlsx" {
 		b, sheets, rows, d, err := docwrite.AppendXLSX(old, content, limit)

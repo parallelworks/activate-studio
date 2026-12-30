@@ -1,6 +1,8 @@
 import { useState, type ReactElement } from 'react'
 import { CopyCodeBlock, Disclosure, formatBytes, useStrings } from '@parallelworks/ui'
 import { shownResult, toolSummary, useChatConfig, type ToolCallPart, type ToolPresentation, type ToolRendererProps } from '@parallelworks/ui/ai'
+import { useAppConfig } from '../config'
+import { labelOfId } from '../libraryLabel'
 import { buildOpenHash } from '../nav'
 import { MODE_LABEL, findFor, foundBy, type HitKind } from '../foundBy'
 
@@ -143,6 +145,8 @@ export interface SearchHits {
     library?: string
     kinds?: HitKind[]
     snippet?: string
+    /** The file's passages after the snippet, where several were asked for. */
+    passages?: string[]
   }[]
 }
 
@@ -196,8 +200,11 @@ function searchedWords(args: string): string {
 }
 
 /** What a search call found: each file, which opens in the viewer, how it
- *  was found, its folder and the passage that matched. */
+ *  was found, its library by name and its folder, and the passage that
+ *  matched; where the search gave several of a file, the others folded
+ *  under it. */
 function ToolHits({ hits, words, more = 0 }: { hits: SearchHits; words: string; more?: number }): ReactElement {
+  const cfg = useAppConfig()
   return (
     <ol className="gufi-hits">
       {hits.entries.map(h => {
@@ -211,9 +218,17 @@ function ToolHits({ hits, words, more = 0 }: { hits: SearchHits; words: string; 
             </a>
             {kinds.length > 0 && <span className="muted" title={foundBy({ kinds })}> · {kinds.map(k => MODE_LABEL[k] ?? k).join(', ')}</span>}
             {(cut > 0 || h.library) && (
-              <div className="gufi-hit-where muted">{[h.library, cut > 0 ? h.path.slice(0, cut) : ''].filter(Boolean).join(': ')}</div>
+              <div className="gufi-hit-where muted">{[h.library && labelOfId(h.library, cfg.libraries, cfg.signIn), cut > 0 ? h.path.slice(0, cut) : ''].filter(Boolean).join(': ')}</div>
             )}
             {h.snippet && <div className="gufi-hit-snippet">{h.snippet}</div>}
+            {h.snippet && !!h.passages?.length && (
+              <details className="gufi-hit-more">
+                <summary>{h.passages.length === 1 ? '1 more passage' : `${h.passages.length} more passages`}</summary>
+                <ol className="gufi-hit-passages" start={2}>
+                  {h.passages.map((p, i) => <li key={i} className="gufi-hit-snippet">{p}</li>)}
+                </ol>
+              </details>
+            )}
           </li>
         )
       })}

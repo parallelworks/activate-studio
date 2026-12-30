@@ -1625,7 +1625,7 @@
     "suggest_labels",
     "apply_labels"
    ],
-   "cue": "\\b(labels?|tags?|tagging|write|save|remember|create|draft|edit|update|append|notes?|file it|add (a|an|the) |delete|remove|clean ?up|tidy|move|rename|copy|duplicate|reorgani[sz]e|archive|organi[sz]e)"
+   "cue": "\\b(labels?|tags?|tagging|write|save|remember|create|draft|edit|update|append|notes?|file it|add (a|an|the) |delete|remove|clean ?up|tidy|move|rename|copy|duplicate|reorgani[sz]e|archive|organi[sz]e|csvs?\\b|tsv\\b|xlsx\\b|spreadsheets?|workbooks?|table files?)"
   },
   "transfers": {
    "summary": "copying, moving and syncing files between libraries, this computer, clusters and hosts as jobs on the Transfers page, reading or cancelling those jobs, and saving a location on a host; the user approves each transfer and each saved location",
