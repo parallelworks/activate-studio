@@ -85,6 +85,10 @@ func (k kbResolver) Tree(r *http.Request, lib kb.Library, rel string) ([]kb.Entr
 func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, error) {
 	if lib.AsPerson {
 		o, err := k.s.Engine.RemoteFile(r.Context(), lib.IndexRoot, rel)
+		if search.NoSourceRoot(err) {
+			// The shared library: whoever runs the Studio names its folder.
+			return o, folderUnknownFor(err, lib.ID, false, false)
+		}
 		return o, k.s.asPersonErr(r, lib, err)
 	}
 	l, viewer, err := k.full(r, lib)
@@ -109,12 +113,16 @@ func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, 
 	if l.Site == "" {
 		return nil, apierr.New(409, "%s has no files on this host; it can be searched and described but not opened", l.Label)
 	}
-	return k.s.Engine.RemoteFile(r.Context(), l.IndexRoot, rel)
+	o, err := k.s.Engine.RemoteFile(r.Context(), l.IndexRoot, rel)
+	return o, k.s.folderUnknown(err, l, viewer)
 }
 
 func (k kbResolver) Download(r *http.Request, lib kb.Library, rel string) (string, []byte, error) {
 	if lib.AsPerson {
 		name, b, err := k.s.Engine.RemoteDownload(r.Context(), lib.IndexRoot, rel)
+		if search.NoSourceRoot(err) {
+			return name, b, folderUnknownFor(err, lib.ID, false, false)
+		}
 		return name, b, k.s.asPersonErr(r, lib, err)
 	}
 	l, viewer, err := k.full(r, lib)
@@ -130,7 +138,8 @@ func (k kbResolver) Download(r *http.Request, lib kb.Library, rel string) (strin
 	if l.ReadThrough != nil {
 		return k.s.DownloadOriginal(r.Context(), l, rel, viewer)
 	}
-	return k.s.Engine.RemoteDownload(r.Context(), l.IndexRoot, rel)
+	name, b, err := k.s.Engine.RemoteDownload(r.Context(), l.IndexRoot, rel)
+	return name, b, k.s.folderUnknown(err, l, viewer)
 }
 
 // Stat is a file's size and time on the system a viewer's own library is

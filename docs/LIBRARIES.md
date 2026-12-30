@@ -1869,7 +1869,15 @@ The remote machine needs:
 A source directory is optional. With it, text files open as previews read
 over ssh; without it, the library is browsed and searched by name and
 metadata. Paths may start with `~`, which is resolved on the remote
-machine.
+machine. A file of a library without one answers 409: the folder is not
+known, search still finds its files, and what the reader can do. Where
+they may set **Originals via** on the library's card (a Studio with
+sign-in off, a library the deployment did not set), that names the folder
+without removing anything, and the body's `sourceFolder: {library, set}`
+lets the viewer link the card. Elsewhere their own library is added again
+with its folder, and another (the shared library, one the deployment
+set) is named by whoever runs the Studio. The assistant's `read_original`
+gives the same sentence.
 
 The connection test reports four steps, each with what to change when it
 fails: ssh reaches the host; `gufi_query` is found and runs, with its

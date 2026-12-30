@@ -17,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
@@ -94,6 +95,46 @@ func (s *Service) ownRootOf(l libraries.Library) string {
 		return ""
 	}
 	return t.SourceRoot
+}
+
+// readThroughSettable is whether viewer may set the host l's originals
+// are read through (settable, without the request).
+func (s *Service) readThroughSettable(l libraries.Library, viewer libraries.Viewer) bool {
+	return s.sshAllowed(viewer) && !l.Primary && !(l.Build != nil && l.Site == "") && !l.Pinned
+}
+
+// folderUnknown is search's error for a library connected without its
+// source directory, for the person reading l: what they can do to open its
+// files. Where they may set Originals via on the library's card, that;
+// for their own library where nobody may (a Studio with sign-in), adding
+// it again with the folder; otherwise asking whoever runs the Studio. The
+// body names the library (sourceFolder), so the page links its card.
+// Any other error is as it was.
+func (s *Service) folderUnknown(err error, l libraries.Library, viewer libraries.Viewer) error {
+	if !search.NoSourceRoot(err) {
+		return err
+	}
+	return folderUnknownFor(err, l.ID, s.readThroughSettable(l, viewer), l.Site != "" && !l.Pinned)
+}
+
+// folderUnknownFor is folderUnknown for library id: set, the reader may
+// set Originals via on its card; own, it is their own entry, which they
+// may remove and add again.
+func folderUnknownFor(err error, id string, set, own bool) error {
+	var then string
+	switch {
+	case set:
+		then = "To open them, name the host that has them and the folder they are in, on the library's card in Settings, Indexing, Libraries: Originals via, Set."
+	case own:
+		then = "To open them, remove the library and add it again with its source directory, in Settings, Indexing, Libraries."
+	default:
+		then = "To open them, ask whoever runs this Studio to name the folder."
+	}
+	var ae *apierr.Error
+	errors.As(err, &ae)
+	out := apierr.New(ae.Status, "%s %s", ae.Message, then)
+	out.Fields = map[string]any{"sourceFolder": map[string]any{"library": id, "set": set}}
+	return out
 }
 
 func (s *Service) cacheRootOf(l libraries.Library) string {
@@ -181,6 +222,9 @@ func (s *Service) OpenOriginal(ctx context.Context, l libraries.Library, rel str
 		}
 		if statusOf(err) == 400 {
 			return Opened{}, err
+		}
+		if l.ReadThrough == nil && search.NoSourceRoot(err) {
+			return Opened{}, s.folderUnknown(err, l, viewer)
 		}
 		tried = append(tried, Attempt{where, without(where, failReason(err)), isMissing(err)})
 	case l.SourceRoot != "":

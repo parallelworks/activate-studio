@@ -3,6 +3,7 @@ package search
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -328,8 +329,16 @@ func staleNote(t *libraries.Target, root string, o *kb.Obj) *kb.Obj {
 }
 
 // noSourceRoot is why a library on another system opens no file: it was
-// connected without the folder its index was built from.
-const noSourceRoot = "the library's folder on that host is not known: remove the library and add it again with its source directory, in Settings, Indexing, Libraries"
+// connected without the folder its index was built from. What the reader
+// can do about it depends on who they are, so libapi adds that
+// (folderUnknown) where it answers a person.
+const noSourceRoot = "the library's folder on that host is not known, so its files cannot be opened here. Search still finds them, from its index."
+
+// NoSourceRoot tells the error noSourceRoot.
+func NoSourceRoot(err error) bool {
+	var ae *apierr.Error
+	return errors.As(err, &ae) && ae.Message == noSourceRoot
+}
 
 // ReadRemoteFile is readRemoteFile: one file under sourceRoot on a host,
 // its size and time from the file itself, and its text when it is a text
