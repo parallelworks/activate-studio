@@ -331,7 +331,7 @@ describe('in the Library\'s menu', () => {
   it('offers a folder left Read only, saying the Studio does not change it', async () => {
     libraries = [lib('kb', 'Code', { writable: false, writeChoice: { on: false } })]
     expect(await open()).not.toHaveAttribute('aria-disabled', 'true')
-    expect(item()).toHaveTextContent('The Studio does not change files here; piko can, where you allow it.')
+    expect(item()).toHaveTextContent("The Studio and its assistant do not change files here. piko works with your own account's rights, as its permission mode allows.")
   })
 
   // A folder shared to read logged a refused request (403) as the menu opened.

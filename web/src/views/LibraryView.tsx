@@ -635,9 +635,10 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     // touch. A bucket's, and a library's read only to the person, is known
     // here; the rest the Studio finds as the menu opens.
     const held = cfg.libraries?.find(l => l.id === libraryAt(path))
-    // A folder on this computer left Read only: the Studio does not change
-    // its files, and piko, started here, can where the person allows it.
-    const roFolder = held?.writeChoice && !held.writable ? 'The Studio does not change files here; piko can, where you allow it.' : undefined
+    // A folder on this computer left Read only: the Studio and its assistant
+    // do not change its files; piko works with the person's own account, as
+    // its permission mode allows.
+    const roFolder = held?.writeChoice && !held.writable ? "The Studio and its assistant do not change files here. piko works with your own account's rights, as its permission mode allows." : undefined
     const here = (why?: string): MenuEntry => ({ label: CHAT_HERE, disabled: !!why, description: why ?? roFolder, onClick: () => void chatHere(itemAt(path), cfg.libraries ?? []) })
     // A folder shared to read says it as the Studio would (userlibs
     // folderat.go), without a request that is refused.

@@ -2089,7 +2089,7 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 						status = "error"
 					}
 					t.parts[i].Status = status
-					r := sliceRunes(result, 4000)
+					r := keptResult(str("name"), result)
 					t.parts[i].Result = &r
 				}
 			}
@@ -2343,6 +2343,31 @@ func sliceRunes(s string, n int) string {
 		return string(r[:n])
 	}
 	return s
+}
+
+// keptRunes is how much of a step's result a chat keeps.
+const keptRunes = 4000
+
+// keptResult is what a chat keeps of a piko step's result: its first
+// keptRunes runes, and of a shell command's its start and its end, keptRunes
+// in all, since its exit code and what it wrote to STDERR come last. The
+// page reads a result of keptRunes as one that may have been cut
+// (web/src/pwcode/stepFailed.ts, KEPT).
+func keptResult(name, result string) string {
+	r := []rune(result)
+	if name != "Bash" || len(r) <= keptRunes {
+		return sliceRunes(result, keptRunes)
+	}
+	const head = keptRunes / 2
+	tail := keptRunes - head
+	for {
+		mark := fmt.Sprintf("\n\n... %d characters left out ...\n\n", len(r)-head-tail)
+		n := keptRunes - head - len([]rune(mark))
+		if n == tail {
+			return string(r[:head]) + mark + string(r[len(r)-tail:])
+		}
+		tail = n
+	}
 }
 
 // apiMessage is an error's message for the person: an apierr's own text.

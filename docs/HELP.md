@@ -309,6 +309,7 @@ Every tool in the chat keeps to the libraries ticked.
 ### While a reply is written
 
 - Thinking and tool calls fold to one line each; click one to open it.
+- A tool call that failed has a red dot and the tool's own words for why. A command that failed gives its exit code first, then the last lines it wrote to STDERR, or of its output.
 - A message you send meanwhile steers the reply, which takes it in at its next step.
 - Escape or **Stop** stops the reply.
 - Closing the Studio while it writes keeps what the reply has so far, with a line under it; send a message to have it go on. A message it had not begun to answer is kept as not sent, with **Send again**.
@@ -858,7 +859,7 @@ A library on a host over ssh is named by the host as you added it, such as a nam
 
 On your own computer, the card of a folder you added has **Access**: **Read only** or **Read and write**. It is saved as soon as you choose. A library added before this was offered stays **Read only** until you change it here. Another tab or window of the Studio shows the change when you go back to it.
 
-In a **Read only** folder the Studio does not change files. piko can, when you start it in the folder and allow it.
+In a **Read only** folder the Studio and its assistant do not change files. Read only does not bind piko: it works with your own account's rights, in any folder, as its permission mode allows.
 
 ### Rename a library
 

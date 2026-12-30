@@ -103,7 +103,7 @@ func pikoEndedTurns(history []any, live string) []pikoEnded {
 				id, result := str("callId"), str("text")
 				for i := range cur.tools {
 					if p := &cur.tools[i]; p.Result == nil && p.ID == id {
-						r := sliceRunes(result, 4000)
+						r := keptResult(p.Name, result)
 						p.Result, p.Status = &r, "ok"
 						if stepFailed(p.Name, result) {
 							p.Status = "error"

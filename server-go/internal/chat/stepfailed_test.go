@@ -136,8 +136,8 @@ const savedTo = "Full output saved to: /home/alex/.local/state/pw/code-tool-outp
 
 // A command with more output than piko gives whole is failed by its exit
 // code, which piko keeps before its notice, while it streams, in the
-// chat's record though the record keeps only its first 4,000 characters,
-// and read back from piko's history.
+// chat's record, which keeps 4,000 characters of it with its end, and read
+// back from piko's history.
 func TestACommandPikoCutIsFailedByItsExitCode(t *testing.T) {
 	failed := cutByPiko("Error: build failed", "\n\nExit code: 2", savedTo)
 	for _, r := range []string{failed, cutByPiko("compiling", "\n\nExit code: 2", savedTo), cutByPiko("compiling", "\n\nExit code: 1", "Use a narrower tool call to inspect the omitted content.")} {
@@ -163,7 +163,7 @@ func TestACommandPikoCutIsFailedByItsExitCode(t *testing.T) {
 	}
 	got := m.Conv.Get(c.ID)
 	p := got.Messages[len(got.Messages)-1].Parts[0]
-	if p.Status != "error" || p.Result == nil || strings.Contains(*p.Result, "Exit code") {
+	if p.Status != "error" || p.Result == nil || !strings.Contains(*p.Result, "\n\nExit code: 2\n\n... output truncated to 50KB ...") {
 		t.Errorf("recorded: %s, exit code kept: %v", p.Status, p.Result != nil && strings.Contains(*p.Result, "Exit code"))
 	}
 

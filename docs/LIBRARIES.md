@@ -563,13 +563,16 @@ once for one call. Moves inside such a folder, and of the files in it, go
 on. An upload never puts a file in place of a folder (409), and a
 transfer's Replace refuses a file over a folder.
 
-Read only is what the Studio does: it does not change the folder's files.
-A piko session started in the folder (**New piko chat here**) is not
-refused there: it works under piko's own permission level, which asks
-before a file is changed. The card and the add form say so ("The Studio
-does not change them; piko can, when you start it in this folder and allow
-it."), and so does that menu entry ("The Studio does not change files
-here; piko can, where you allow it.").
+Read only is what the Studio and its assistant do: they do not change the
+folder's files. It does not bind piko. A piko session works with the
+person's own account, in any folder, one started in this folder (**New
+piko chat here**) or in another, under piko's own permission mode, which
+may change a file without asking, as Auto does after its reviewer allows
+it. The card and the add form say so ("The Studio and its assistant do not
+change them. piko works with your own account's rights, in any folder, as
+its permission mode allows."), and so does that menu entry ("The Studio
+and its assistant do not change files here. piko works with your own
+account's rights, as its permission mode allows.").
 
 *Adding one:* the folder check (`POST /api/libraries/build/check`) answers
 `write: {offered, why}` and `overlap`. Where `offered` is true, Add a

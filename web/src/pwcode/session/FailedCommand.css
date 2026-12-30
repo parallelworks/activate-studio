@@ -1,0 +1,20 @@
+/* A failed command's row: why it failed (FailedCommand), in place of the
+   package's first lines of its output, under the row and above the output
+   of the step opened, where it gives the exit code alone. The package draws
+   the row's parts as siblings: the disclosure (the row's button and its
+   panel), the failed output, the decision line and the footer. */
+[data-testid='tool-call-part']:has(> div > [data-testid='command-failure']) { display: flex; flex-direction: column; }
+[data-testid='tool-call-part']:has(> div > [data-testid='command-failure']) > [data-testid='failed-output'] { display: none; }
+[data-testid='tool-call-part']:has(> div > [data-testid='command-failure']) > :first-child { display: contents; }
+[data-testid='tool-call-part']:has(> div > [data-testid='command-failure']) > div:has(> [data-testid='command-failure']) { order: 1; }
+[data-testid='tool-call-part']:has(> div > [data-testid='command-failure']) > :first-child > :not(:first-child) { order: 2; }
+[data-testid='tool-call-part']:has(> div > [data-testid='command-failure']) > [data-testid='tool-decision'] { order: 3; }
+[data-testid='tool-call-part']:has(> [data-open]) [data-testid='command-failure'] pre { display: none; }
+
+.pwcode-failed-command { margin-top: 2px; min-width: 0; color: var(--theme-error-text); }
+.pwcode-failed-command > div { font-size: var(--t-meta); overflow-wrap: anywhere; }
+.pwcode-failed-command pre {
+  margin: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--t-dense-sm); line-height: 20px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+[data-testid='tool-call-part']:has(> [data-open]) .pwcode-failed-command { margin: 2px 0 4px; }

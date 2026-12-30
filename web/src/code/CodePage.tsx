@@ -26,6 +26,7 @@ import { GoneSessions, goneLineFor, useGoneSessions } from './GoneSessions'
 import { assistantLabel, type MachineRef, paneFor, type SessionRef, sessionHash, sessionInHash, useOpenInStudio, sameMachine } from './openInStudio'
 import { useMachineTools } from './machineTools'
 import { HowSessionsAppear } from './parts'
+import { CODE_TOOL_FOOTERS } from '../pwcode/session/toolFooters'
 
 /**
  * The Code page: the person's pw code sessions as PW Code on the web shows
@@ -56,7 +57,9 @@ export function CodePage() {
 
 // A session's replies are drawn as a chat's: the library files they name
 // open here, in this tab.
-const chatConfig = { markdownComponents: { ...citedMarkdown, a: ChatMarkdownLink }, strings: { effort: EFFORT_WORDS, permissions: PIKO_PERMISSION_WORDS } }
+/** The Code page's chat settings: its links, its words, and why a command
+ *  failed under the command. */
+export const CODE_CHAT_CONFIG = { markdownComponents: { ...citedMarkdown, a: ChatMarkdownLink }, slots: { toolFooters: CODE_TOOL_FOOTERS }, strings: { effort: EFFORT_WORDS, permissions: PIKO_PERMISSION_WORDS } }
 
 /** The model picker reads the platform's models from a chat's context. */
 function CodeChat() {
@@ -64,7 +67,7 @@ function CodeChat() {
   const adapter = useMemo(() => createOpenAIChatAdapter({ baseUrl: '/api/code-page/openai', storageKey: 'studio.code.models' }), [])
   const navigation = useMemo(() => ({ toConversation: () => {}, toNewChat: () => {} }), [])
   return (
-    <ChatProvider adapter={adapter} currentUser={cfg.user ?? { username: '' }} navigation={navigation} config={chatConfig}>
+    <ChatProvider adapter={adapter} currentUser={cfg.user ?? { username: '' }} navigation={navigation} config={CODE_CHAT_CONFIG}>
       <CodeScreen />
     </ChatProvider>
   )

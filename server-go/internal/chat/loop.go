@@ -411,7 +411,8 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 		rec := answered.Rec
 		m.A.Log.Info("held call answered", "tool", answered.Tool, "held", rec.Tool, "allowed", rs.Allowed == true, "failed", answered.Failed)
 		*st.resumedFrom = sp(rec.MessageID)
-		res.event("tool", reqbody.O("phase", "result", "id", rec.ToolCallID, "name", answered.Tool, "summary", answered.Summary, "error", answered.Failed))
+		summary := shownSummary(answered.Summary, answered.Result, answered.Failed)
+		res.event("tool", reqbody.O("phase", "result", "id", rec.ToolCallID, "name", answered.Tool, "summary", summary, "error", answered.Failed))
 		status, answer, decision := "ok", "Declined", "denied"
 		if answered.Failed {
 			status = "error"
@@ -426,7 +427,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 		if feedback != "" {
 			d.Note = jsval.Slice(feedback, 200)
 		}
-		m.Conv.SettleHeld(rec.ConversationID, rec.MessageID, rec.ToolCallID, answered.Tool, status, answered.Summary, d, answer)
+		m.Conv.SettleHeld(rec.ConversationID, rec.MessageID, rec.ToolCallID, answered.Tool, status, summary, d, answer)
 		push(rec.Turn...)
 		push(llm.Message{Role: "tool", ToolCallID: rec.ToolCallID, Content: sp(answered.Result)})
 		for _, g := range rec.Groups {
@@ -770,7 +771,8 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 						}
 					}
 				}
-				parts[i].Result = sp(o.Summary)
+				summary := shownSummary(o.Summary, o.Result, o.Failed)
+				parts[i].Result = sp(summary)
 				hasGufi := len(o.Gufi) > 0 && string(o.Gufi) != "[]" && string(o.Gufi) != "null"
 				if hasGufi {
 					parts[i].Gufi = o.Gufi
@@ -793,7 +795,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 				if (o.Listing != nil || o.Hits != nil) && st.viewer != nil {
 					parts[i].GufiViewer = st.viewer.ID
 				}
-				ev := reqbody.O("phase", "result", "id", parts[i].ID, "name", tc.Function.Name, "summary", o.Summary, "error", o.Failed)
+				ev := reqbody.O("phase", "result", "id", parts[i].ID, "name", tc.Function.Name, "summary", summary, "error", o.Failed)
 				if hasGufi {
 					ev.Set("gufi", o.Gufi)
 				}
@@ -1566,3 +1568,23 @@ func (m *Module) steerFits(messages []llm.Message, base, model string, overheadC
 func sameSteer(text, steer string) bool {
 	return strings.TrimSpace(text) == steer
 }
+
+// shownSummary is what a call's row says of its result: a failed call
+// summed up only as "error" or "failed" says the tool's own words, the
+// first line of its result, as a piko step does, without the time and
+// level the pw CLI writes in front of its own errors.
+func shownSummary(summary, result string, failed bool) string {
+	if !failed || (summary != "error" && summary != "failed") {
+		return summary
+	}
+	words := strings.TrimPrefix(strings.TrimSpace(result), "Tool error: ")
+	words = cliLogStamp.ReplaceAllString(words, "")
+	if words := firstLine(words, 160); words != "" {
+		return words
+	}
+	return summary
+}
+
+// cliLogStamp is the time and level in front of a pw CLI log line, as in
+// "2026-12-30T10:34:45Z [ERROR] ".
+var cliLogStamp = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d) \[[A-Z]+\] `)
