@@ -79,3 +79,100 @@ func TestKnownSaysWhatTheCardsSayAndAsksNothing(t *testing.T) {
 	reg.NoteSearch(libraries.Library{ID: "u-b", Label: "u-b", IndexRoot: libraries.RemoteRootOf(single, "u-b")}, time.Now(), nil)
 	is("a search read it", "")
 }
+
+// After a restart, a computer that answers says nothing of a library's
+// index, which may have been deleted meanwhile: the ssh connection of the
+// Studio before outlives it. The library is not checked yet until something
+// looks at its own index. A warm-up looks at them all once, over the
+// session it finds open.
+func TestKnownAfterARestartWaitsForALookAtEachIndex(t *testing.T) {
+	forgetThere(t)
+	h, tries, asks, _ := thereHarness(t, "me@lab-box", "u-a", "u-b")
+	reg := withRegistry(t, h)
+	is := func(when, gone, unasked string) {
+		t.Helper()
+		b := h.do(http.MethodGet, "/api/user-libraries/known", nil).Body
+		var ids []string
+		for _, e := range b["gone"].([]any) {
+			ids = append(ids, e.(map[string]any)["id"].(string))
+		}
+		if got := strings.Join(ids, ","); got != gone || fmt.Sprint(b["unasked"]) != unasked {
+			t.Fatalf("%s: gone %q, unasked %v; not %q, %s", when, got, b["unasked"], gone, unasked)
+		}
+	}
+	// The session is open, and one of the two was searched.
+	site := sshSiteOf(&h.m.load(single)[0])
+	if _, err := h.m.Pool.Run(t.Context(), site, "", []string{"true"}, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(h.dir, "me@lab-box", "idx-u-b", "u-b"), filepath.Join(h.dir, "away")); err != nil {
+		t.Fatal(err)
+	}
+	if !h.m.Pool.Live(site, "") {
+		t.Fatal("no session is open")
+	}
+	is("the computer answers", "", "[u-a u-b]")
+	reg.NoteSearch(libraries.Library{ID: "u-a", Label: "u-a", IndexRoot: libraries.RemoteRootOf(single, "u-a")}, time.Now(), nil)
+	is("one was searched", "", "[u-b]")
+
+	sessions, ran := tries(), asks()
+	for range 3 {
+		h.post("/api/user-libraries/warm", nil)
+		for end := time.Now().Add(10 * time.Second); asks() == ran && time.Now().Before(end); {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if b := h.do(http.MethodGet, "/api/user-libraries/known", nil).Body; len(b["gone"].([]any)) > 0 {
+			break
+		}
+	}
+	is("the warm-up looked", "u-b", "[]")
+	if tries() != sessions || asks() != ran+1 {
+		t.Fatalf("three warm-ups: %d sessions, %d looks; not 0 and 1", tries()-sessions, asks()-ran)
+	}
+}
+
+// A warm-up looks at nothing on a computer that refused the sign-in.
+func TestAWarmUpLeavesARefusedComputerAlone(t *testing.T) {
+	forgetThere(t)
+	h, tries, asks, _ := thereHarness(t, "me@shut-box", "u-a")
+	withRegistry(t, h)
+	h.failing["me@shut-box"] = "me@shut-box: Permission denied (publickey)."
+	h.do(http.MethodGet, "/api/user-libraries/there?fresh=1", nil)
+	forgetThere(t)
+	sessions := tries()
+	for range 3 {
+		h.post("/api/user-libraries/warm", nil)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if tries() != sessions || asks() != 0 {
+		t.Fatalf("%d sessions, %d looks", tries()-sessions, asks())
+	}
+}
+
+// What the last search of a library was told is in the answer, and goes
+// with a Check of another library on its computer that answers: Status
+// kept it until it next read the list.
+func TestKnownSaysTheLastSearchUntilACheckAnswers(t *testing.T) {
+	forgetThere(t)
+	h, _, _, _ := thereHarness(t, "me@lab-box", "u-a", "u-b")
+	reg := withRegistry(t, h)
+	for _, id := range []string{"u-a", "u-b"} {
+		l := libraries.Library{ID: id, Label: id, Site: "me@lab-box", IndexRoot: libraries.RemoteRootOf(single, id)}
+		reg.NoteSearch(l, time.Now(), &libraries.Omission{ID: id, Label: id, Reason: "me@lab-box refused the sign-in over ssh (Permission denied)"})
+	}
+	last := func() map[string]any {
+		m, _ := h.do(http.MethodGet, "/api/user-libraries/known", nil).Body["lastSearch"].(map[string]any)
+		return m
+	}
+	if m := last(); len(m) != 2 || m["u-b"] == nil {
+		t.Fatalf("refused: %v", m)
+	}
+	if r := h.post("/api/user-libraries/u-a/check", nil); r.Status != 200 {
+		t.Fatalf("check: %d %v", r.Status, r.Body)
+	}
+	if m := last(); len(m) != 2 || m["u-a"] != nil || m["u-b"] != nil {
+		t.Fatalf("after the Check: %v", m)
+	}
+}

@@ -41,7 +41,7 @@ func (m *Module) check(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 	}
 	defs := m.onSameComputer(w, owner, d, site, key)
 	val, failed := m.goneOn(r.Context(), site, key, defs)
-	m.keepThere(owner+"|"+site+"|"+remote.KeyID(key), val, failed)
+	m.keepThere(owner+"|"+site+"|"+remote.KeyID(key), defs, val, failed)
 	if failed != nil {
 		_, line := unreachedLine(machineOf(d), site, failed)
 		return nil, apierr.New(502, "%s", line)
@@ -86,14 +86,14 @@ func (m *Module) computerWorks(owner string, defs []libraries.UserDef) {
 	for _, d := range defs {
 		root := libraries.RemoteRootOf(owner, d.ID)
 		if _, said, ok := m.eng.Reg.SearchHeard(root); ok && said != nil && libraries.Unreached(said.Reason) {
-			m.eng.Reg.SearchWorks(root)
+			m.eng.Reg.ComputerWorks(root)
 		}
 	}
 }
 
-// keepThere keeps what a Check found of the system at hk for the next
+// keepThere keeps what a Check found of defs on the system at hk for the next
 // look at the cards, unless an ask of it is under way.
-func (m *Module) keepThere(hk string, val []any, failed error) {
+func (m *Module) keepThere(hk string, defs []libraries.UserDef, val []any, failed error) {
 	thereMu.Lock()
 	defer thereMu.Unlock()
 	h := thereHosts[hk]
@@ -102,7 +102,7 @@ func (m *Module) keepThere(hk string, val []any, failed error) {
 		thereHosts[hk] = h
 	}
 	if h.run == nil {
-		h.at, h.val, h.failed = time.Now(), val, failed
+		h.at, h.of, h.val, h.failed = time.Now(), idsOf(defs), val, failed
 	}
 }
 

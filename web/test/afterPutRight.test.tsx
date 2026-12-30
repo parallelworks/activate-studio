@@ -94,6 +94,10 @@ describe('the @ list while a library is left out', () => {
     const line = await screen.findByText(/^Left out: Letters\./)
     expect(line).toHaveTextContent(/^Left out: Letters\.$/)
     expect(line.getAttribute('title')).toContain('Letters: box refused the sign-in')
+    // Under the part that scrolls, so it is in view however long the list.
+    const list = screen.getByRole('listbox', { name: 'Library files' }).querySelector('.mention-list')!
+    expect(list).toContainElement(screen.getAllByRole('option')[0])
+    expect(list).not.toContainElement(line)
     // Searched by name only is no omission for a name.
     expect(line.textContent).not.toContain('Flat')
     expect(calls.filter(c => c.url.startsWith('/api/search')).every(c => c.auto)).toBe(true)

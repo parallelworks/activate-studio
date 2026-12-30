@@ -552,6 +552,18 @@ describe('Settings, Transfers: rclone', () => {
     expect(screen.getByText(/never changes them/)).toBeInTheDocument()
   })
 
+  it('says which place is meant where two have one name', async () => {
+    const place = (id: string, kind: string, label: string, over: object = {}) => ({ id, kind, label, detail: '', writable: true, indexed: false, browsable: true, available: true, ...over }) as NonNullable<MockOptions['locations']>[number]
+    serve({ locations: [
+      place('library:copy', 'library', 'Lab seals', { detail: '/home/ada/copies/seals' }),
+      place('saved:a', 'saved', 'Lab seals', { detail: 'ada@storage-lab1, /home/ada/seals', available: false, why: 'ada@storage-lab1: Permission denied (publickey).' }),
+      place('saved:b', 'saved', 'Lab results', { detail: 'ada@storage-lab1, /home/ada/results', available: false, why: 'ada@storage-lab1: Permission denied (publickey).' }),
+    ] })
+    render(<TransfersSettingsSection />)
+    const box = (await screen.findByText('Ready to use')).closest('.xfer-ready') as HTMLElement
+    await waitFor(() => expect(box).toHaveTextContent('Not usable now: Lab seals (saved location on ada@storage-lab1), Lab results.'))
+  })
+
   it('names the places that cannot be used now, with why, beside what is ready', async () => {
     const why = 'ada@storage-lab1: Permission denied (publickey).'
     const lab = { detail: 'ada@storage-lab1, /home/ada' }

@@ -16,7 +16,7 @@ import { DetailsBody, detailsSummary, useEntryDetails } from './LibraryDetails'
 import { plural } from '../plural'
 import { readNow, useWatch } from '../live'
 import { onLastSearch } from '../lastSearch'
-import { LAST_SEARCH_FAILED, lastSearchFailed, lostText, onLibrariesLooked, type LibrariesKnown } from '../libraryState'
+import { builtWrong, type BuiltHere, LAST_SEARCH_FAILED, lastSearchFailed, lostText, onLibrariesLooked, type LibrariesKnown } from '../libraryState'
 import { onLibrariesChanged } from '../libraryWatch'
 import { keepMissing } from '../steady'
 import type { MachineRef } from '../machines'
@@ -62,7 +62,7 @@ export interface StatusData {
   /** The library list as it is now (/api/libraries): the app config is
    *  read once, so a library whose index was built since showed as not
    *  indexed there. */
-  libs: PublicLibrary[] | null
+  libs: (PublicLibrary & Partial<BuiltHere>)[] | null
   mcp: McpRow[] | null
   /** What the Studio knows of the libraries on other computers, which
    *  asks none of them (/api/user-libraries/known). */
@@ -147,7 +147,10 @@ export function activitySummary(d: Pick<StatusData, 'tasks' | 'fleet' | 'runs' |
 
 export interface LibLine { id: string; label: string; kind: string; state: string; tone: BadgeVariant; pulse: boolean; count: string | null; note: string | null
   /** The machine kind says it is on. */
-  machine?: MachineRef }
+  machine?: MachineRef
+  /** What its last pass came to, on a line of its own beside its count: it
+   *  is searched as it was. */
+  kept?: string }
 
 /** Every library the viewer has: the configured ones, and their own on
  *  their clusters, including any still building or failed. `mainIndexed` is
@@ -157,12 +160,12 @@ export interface LibLine { id: string; label: string; kind: string; state: strin
 /** The config's libraries, each with its capabilities, what may be done in
  *  it and whether its folder is there as the live list has them. Which
  *  libraries are listed stays the config's. */
-export function freshLibraries(cfg: PublicLibrary[], live: PublicLibrary[] | null): PublicLibrary[] {
+export function freshLibraries(cfg: PublicLibrary[], live: StatusData['libs']): (PublicLibrary & Partial<BuiltHere>)[] {
   if (!live) return cfg
   const byId = new Map(live.map(l => [l.id, l]))
   return cfg.map(l => {
     const n = byId.get(l.id)
-    return n ? { ...l, caps: n.caps, writable: n.writable, access: n.access, writeChoice: n.writeChoice, missing: n.missing, empty: n.empty, emptyOther: n.emptyOther } : l
+    return n ? { ...l, caps: n.caps, writable: n.writable, access: n.access, writeChoice: n.writeChoice, missing: n.missing, empty: n.empty, emptyOther: n.emptyOther, build: n.build, copyOf: n.copyOf, bucket: n.bucket } : l
   })
 }
 
@@ -172,7 +175,7 @@ const NOT_CHECKED = 'not checked yet'
 
 /** `signIn`: the main library is the one people share; without it, the
  *  main library is the person's own, on this computer. */
-export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | null, stats: KbStats | null, mainIndexed?: boolean, signIn = false, known: LibrariesKnown | null = null): LibLine[] {
+export function libraryLines(libs: (PublicLibrary & Partial<BuiltHere>)[], userLibs: UserLibrary[] | null, stats: KbStats | null, mainIndexed?: boolean, signIn = false, known: LibrariesKnown | null = null): LibLine[] {
   const counted = (id: string): number | undefined => {
     const one = stats?.libraries?.find(l => l.id === id)
     if (one) return one.available ? one.files : undefined
@@ -191,6 +194,8 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
       lines.push({ id: l.id, label: l.label, kind: l.missing, state: 'folder not found', tone: 'warning', pulse: false, count: null, note: missingFolderText(l.missing, l.primary ? MAIN_FOLDER_OTHER : undefined) })
       continue
     }
+    // One built here whose last pass failed, as its card has it.
+    const wrong = !l.primary && !(l.empty && indexed) && (!st || st.available) ? builtWrong(l) : null
     lines.push({
       id: l.id, label: l.label,
       // The mark its name carries everywhere else (libraryLabel.tsx).
@@ -200,6 +205,10 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
       tone: st && !st.available ? 'warning' : indexed && l.empty ? 'warning' : indexed ? 'success' : 'muted', pulse: false,
       count: n != null ? plural(n, 'file') : null,
       note: st && !st.available ? st.error ?? null : indexed && l.empty ? emptyFolderText(l.empty, !l.primary ? 'Rebuild' : signIn ? 'a new build of the index' : 'Update index', signIn) : null,
+      ...(wrong && {
+        tone: wrong.tone, note: [l.copyOf?.error, l.bucket?.error, l.build?.error].filter(Boolean).join('\n') || null,
+        ...(wrong.usable ? { kept: low(wrong.text) } : { state: low(wrong.text) }),
+      }),
     })
   }
   for (const u of userLibs ?? []) {
@@ -208,10 +217,11 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
     // As its card has it (LibrariesSection.tsx): what is wrong there comes
     // before its count, which is only what was last counted.
     const lost = pulse ? undefined : known?.gone.find(g => g.id === u.id)
+    const last = known?.lastSearch && u.id in known.lastSearch ? known.lastSearch[u.id] : u.lastSearch
     const is: Pick<LibLine, 'state' | 'tone' | 'note'> = lost ? { state: low(lostText(lost)), tone: 'warning', note: lost.line }
       : u.state !== 'ready' ? { state: u.state, tone: u.state === 'failed' ? 'error' : 'info', note: u.error }
-      : lastSearchFailed(u) ? { state: low(LAST_SEARCH_FAILED), tone: 'warning', note: u.lastSearch?.reason ?? null }
-      : known?.unasked.includes(u.id) ? { state: NOT_CHECKED, tone: 'muted', note: `${userShown(u)} has not been asked since the Studio started.${n != null ? ` Last counted: ${plural(n, 'file')}.` : ''}` }
+      : lastSearchFailed({ lastSearch: last }) ? { state: low(LAST_SEARCH_FAILED), tone: 'warning', note: last?.reason ?? null }
+      : known?.unasked.includes(u.id) ? { state: NOT_CHECKED, tone: 'muted', note: `Nothing has looked at its index on ${userShown(u)} since the Studio started.${n != null ? ` Last counted: ${plural(n, 'file')}.` : ''}` }
       : { state: u.state, tone: 'success', note: u.error }
     lines.push({
       id: u.id, label: u.label, kind: `on ${userShown(u)}`, machine: u.transport === 'ssh' ? userMachineRef(u) : { name: userMachine(u) },
@@ -225,11 +235,13 @@ export function librariesSummary(lines: LibLine[], idx: IndexStatus | null): Sum
   const failed = lines.filter(l => l.tone === 'error').length
   // A library whose folder was found empty is searched as it was indexed.
   const empty = lines.filter(l => l.state === 'folder empty').length
-  const unavailable = lines.filter(l => l.tone === 'warning' && l.state !== 'folder empty').length
+  const unavailable = lines.filter(l => l.tone === 'warning' && l.state !== 'folder empty' && !l.kept).length
+  const kept = lines.filter(l => l.kept).length
   const building = lines.filter(l => l.pulse).length
   if (failed) return { text: `${failed} failed`, tone: 'error' }
   if (unavailable) return { text: `${unavailable} unavailable`, tone: 'warning' }
   if (empty) return { text: empty === 1 ? '1 folder empty' : `${empty} folders empty`, tone: 'warning' }
+  if (kept) return { text: `${kept} not up to date`, tone: 'warning' }
   if (idx?.running) return { text: indexSummary(idx).text.replace(/^Indexing/, 'indexing'), tone: 'info', pulse: true }
   if (idx?.lastError) return { text: 'sync failed', tone: 'error' }
   if (building) return { text: `${building} building`, tone: 'info', pulse: true }
@@ -316,7 +328,7 @@ export function connectionLines(o: {
       key: `site:${site}`, kind: 'site', name, machine: ssh.has(site) ? (name === site ? { name, kind: 'ssh' } : { name, kind: 'ssh', hostname: site }) : { name },
       ...(lost ? { meta: low(lostText(lost)), tone: 'warning' as const, title: lost.line }
         : failed ? { meta: 'a library build failed', tone: 'warning' as const }
-        : ids.every(id => o.known?.unasked.includes(id)) ? { meta: NOT_CHECKED, tone: 'muted' as const, title: 'It has not been asked since the Studio started.' }
+        : ids.every(id => o.known?.unasked.includes(id)) ? { meta: NOT_CHECKED, tone: 'muted' as const, title: 'Nothing has looked at the libraries there since the Studio started.' }
         : { meta: plural(states.length, 'library', 'libraries'), tone: 'success' as const }),
     })
   }
@@ -373,13 +385,14 @@ function useStatusData(agents: boolean, delegated: boolean, runs: boolean, mcp =
   // computers, as far as the Studio knows it: no computer is asked. Read
   // again once a card, a search or a build has told something new.
   const remote = !!data.userLibs?.length
-  useWatch<LibrariesKnown>('/api/user-libraries/known', FAST_MS, remote, d => patch({ known: { gone: d.gone ?? [], unasked: d.unasked ?? [] } }))
+  useWatch<LibrariesKnown>('/api/user-libraries/known', FAST_MS, remote, d => patch({ known: { gone: d.gone ?? [], unasked: d.unasked ?? [], lastSearch: d.lastSearch } }))
   useEffect(() => {
     const look = () => { if (lastData.userLibs?.length) readNow('/api/user-libraries/known').catch(() => {}) }
     const stop = [
       onLibrariesLooked(look),
       onLastSearch(last => {
         if (lastData.userLibs?.some(l => l.id in last)) patch({ userLibs: lastData.userLibs.map(l => (l.id in last ? { ...l, lastSearch: last[l.id] } : l)) })
+        if (lastData.known?.lastSearch) patch({ known: { ...lastData.known, lastSearch: { ...lastData.known.lastSearch, ...last } } })
         look()
       }),
       onLibrariesChanged(() => { for (const p of ['/api/user-libraries', '/api/libraries']) readNow(p).catch(() => {}); look() }),
@@ -429,16 +442,18 @@ function Card({ id, title, summary, children }: { id: string; title: string; sum
   )
 }
 
-function Row({ tone, pulse, name, sub, subWraps, meta, title, onClick }: {
+function Row({ tone, pulse, name, sub, subWraps, more, meta, title, onClick }: {
   tone: BadgeVariant; pulse?: boolean; name: ReactNode; sub?: ReactNode; meta?: ReactNode; title?: string; onClick?: () => void
   /** The line under the name wraps, where all of it is to be read. */
   subWraps?: boolean
+  /** One more line, under that one. */
+  more?: string
 }) {
   const inner = (
     <>
       <StatusDot variant={tone} pulse={pulse} size={7} className="status-row-dot" />
       {sub
-        ? <span className="status-row-text"><span className="status-row-name">{name}</span><span className={`status-row-sub${subWraps ? ' wraps' : ''}`}>{sub}</span></span>
+        ? <span className="status-row-text"><span className="status-row-name">{name}</span><span className={`status-row-sub${subWraps ? ' wraps' : ''}`}>{sub}</span>{more && <span className="status-row-sub wraps">{more}</span>}</span>
         : <span className="status-row-name">{name}</span>}
       {meta && <span className="status-row-meta">{meta}</span>}
     </>
@@ -600,7 +615,7 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
       {libs.length > 0 && (
         <Card id="libraries" title="Libraries" summary={librariesSummary(libs, idx)}>
           {libs.map(l => (
-            <Row key={l.id} tone={l.tone} pulse={l.pulse} name={l.label} sub={l.machine ? <>on <MachineLabel machine={l.machine} breaks /></> : l.kind} title={l.note ?? undefined}
+            <Row key={l.id} tone={l.tone} pulse={l.pulse} name={l.label} sub={l.machine ? <>on <MachineLabel machine={l.machine} breaks /></> : l.kind} more={l.kept} title={l.note ?? undefined}
               meta={(l.state === 'indexed' || l.state === 'ready') && l.count ? l.count : l.state} />
           ))}
           <div className="status-sync">

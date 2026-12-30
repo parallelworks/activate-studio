@@ -244,6 +244,7 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
   const multi = libs.length > 1
   return (
     <div ref={listRef} className="slash-palette mention-palette" style={{ left: pos.left, bottom: pos.bottom, width: pos.width }} role="listbox" aria-label="Library files" data-testid="mention-palette">
+      <div className="mention-list">
       <div className="mention-head muted">{query && !query.endsWith('/') ? `Files named “${query}”` : `${query ? query : 'Top folder'} in ${labelOf(libId)}`}</div>
       {items.map((it, i) => (
         <div
@@ -260,13 +261,16 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
         </div>
       ))}
       {!items.length && <div className="mention-empty muted">{loading ? 'Looking…' : 'No files match. Type part of a name, or / to open a folder.'}</div>}
+      {!loading && !items.length && left.unlisted && <div className="mention-left muted">Not listed: {left.unlisted}</div>}
+      <div className="slash-foot muted">Enter or Tab picks · a folder opens · Esc closes</div>
+      </div>
+      {/* Under the list, not in it: seen without scrolling, with as many
+          files over it as without it. */}
       {!loading && left.out.length > 0 && (
-        <div className="mention-left muted" title={left.out.map(o => `${o.label}: ${o.reason}`).join('\n')}>
+        <div className="mention-left out muted" title={left.out.map(o => `${o.label}: ${o.reason}`).join('\n')}>
           Left out: {left.out.map(o => o.label).join(', ')}.
         </div>
       )}
-      {!loading && !items.length && left.unlisted && <div className="mention-left muted">Not listed: {left.unlisted}</div>}
-      <div className="slash-foot muted">Enter or Tab picks · a folder opens · Esc closes</div>
     </div>
   )
 }

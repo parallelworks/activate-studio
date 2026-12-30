@@ -19,7 +19,7 @@ const building = (state: string | undefined) => state === 'building' || state ==
  *  missing from them until the app restarted. */
 export const LIBRARIES_CHANGED_EVENT = 'studio:libraries-changed'
 
-function librariesChanged(): void {
+export function librariesChanged(): void {
   window.dispatchEvent(new Event(LIBRARIES_CHANGED_EVENT))
 }
 

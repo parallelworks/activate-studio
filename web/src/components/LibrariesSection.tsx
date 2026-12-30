@@ -10,8 +10,8 @@ import { knownLibraries, reloadAppConfig, useAppConfig } from '../config'
 import { onIndexSynced } from '../indexSynced'
 import { LibraryMark } from '../libraryLabel'
 import { onLastSearch } from '../lastSearch'
-import { builtNow, onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
-import { LAST_SEARCH_FAILED, lastSearchFailed, lostText } from '../libraryState'
+import { builtNow, librariesChanged, onLibrariesChanged, reloadWhenLibrariesBuilt } from '../libraryWatch'
+import { builtWrong, LAST_SEARCH_FAILED, lastSearchFailed, lostText } from '../libraryState'
 import { AccessText, emptyFolderText, heldFoldersText, libraryAccess, MAIN_FOLDER_OTHER, missingFolderText } from './LibraryScope'
 import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { LibraryWriteChoice } from './LibraryWrite'
@@ -399,6 +399,15 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     }
     if (ended) builtNow()
   }, [libs, user.libraries])
+  // A pass that failed, or went through again, says so in Status too.
+  const wrong = useRef<string | null>(null)
+  useEffect(() => {
+    if (!libs) return
+    const now = JSON.stringify(libs.map(l => [l.id, builtWrong(l)?.text]))
+    const was = wrong.current
+    wrong.current = now
+    if (was !== null && was !== now) librariesChanged()
+  }, [libs])
   // Follow running builds: every few seconds for those the Studio runs
   // itself (here, or on a remote system over the session), every 15 s for
   // the platform's workflow runs.
@@ -687,8 +696,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
           : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'List again makes it.'] }
           : k.waits ? { tone: 'info', text: 'Ready; waits for your sign-in', facts, notes }
-          : k.error ? { tone: 'warning', text: 'Ready; the last listing failed', facts, notes }
-          : { tone: 'success', text: 'Ready', facts, notes },
+          : { tone: 'success', text: 'Ready', ...builtWrong(l), facts, notes },
         fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         actions: (
           <>
@@ -738,11 +746,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         state: b.state === 'building' ? { tone: 'info', text: 'Copying and indexing', pulse: true, facts, notes }
           : b.state === 'updating' || c.running ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }
           : looking ? { tone: 'info', text: 'Looking for changes', pulse: true, facts, notes }
-          : b.state === 'failed' ? { tone: 'error', text: 'Failed', facts, notes }
-          : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
-          : c.error || b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
-          : c.sourceEmpty ? { tone: 'warning', text: 'Location folder empty', facts, notes }
-          : { tone: 'success', text: 'Ready', facts, notes },
+          : { tone: 'success', text: 'Ready', ...builtWrong(l), facts, notes: b.state !== 'failed' && !l.caps.index ? [...notes, 'Rebuild makes it again.'] : notes },
         fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (
@@ -793,8 +797,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
           : l.empty && l.caps.index ? { tone: 'warning', text: 'Folder empty', facts, notes }
           // Its index was removed outside the Studio: search names it as left out.
           : !l.caps.index ? { tone: 'error', text: 'Index not found', facts, notes: [...notes, 'Rebuild makes it again.'] }
-          : b.error ? { tone: 'warning', text: 'Ready; the last pass failed', facts, notes }
-          : { tone: 'success', text: 'Ready', facts, notes },
+          : { tone: 'success', text: 'Ready', ...builtWrong(l), facts, notes },
         fullText: l.caps.fullText, meaning: meaningIn(l.caps),
         depth: { value: l.depth ?? UNSTORED_LIBRARY_DEPTH, reload: loadLibs, applies: 'sync', locked: deploymentLocked },
         actions: (

@@ -48,10 +48,11 @@ const (
 )
 
 // thereHost is what is known of one system, as one person's key reaches
-// it: its last answer (val, at) or why it could not be asked (failed,
-// since at), and the ask under way, if one is.
+// it: its last answer (val, at, of the libraries in of) or why it could
+// not be asked (failed, since at), and the ask under way, if one is.
 type thereHost struct {
 	at     time.Time
+	of     map[string]bool
 	val    []any
 	failed error
 	run    *thereRun
@@ -307,11 +308,49 @@ func (m *Module) thereFor(hk string, fresh, tried bool, act, reached, refused ti
 		<-thereSlots
 		thereMu.Lock()
 		run.val, run.failed = val, failed
-		h.at, h.val, h.failed, h.run = time.Now(), val, failed, nil
+		h.at, h.of, h.val, h.failed, h.run = time.Now(), idsOf(defs), val, failed, nil
 		thereMu.Unlock()
 		close(run.done)
 	}()
 	return run, nil, nil
+}
+
+// idsOf is the ids of defs.
+func idsOf(defs []libraries.UserDef) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range defs {
+		out[d.ID] = true
+	}
+	return out
+}
+
+// lookOnce looks at owner's libraries on site, reached with key, as there
+// does, where nothing has since the server started: what was recorded of
+// them before says nothing of an index deleted meanwhile. It is one short
+// command for all of them, run after a warm-up, over the connection that
+// one found open or opened, so it adds no try to sign in; a system that
+// could not be reached is left alone.
+func (m *Module) lookOnce(w who, owner, site, key string) {
+	var defs []libraries.UserDef
+	for _, d := range m.load(owner) {
+		if !checked(&d) {
+			continue
+		}
+		if s, k, err := m.sessionOf(w, owner, &d); err == nil && s == site && remote.KeyID(k) == remote.KeyID(key) {
+			defs = append(defs, d)
+		}
+	}
+	if _, unreached := m.Pool.Unreached(site, key); unreached || len(defs) == 0 {
+		return
+	}
+	hk := owner + "|" + site + "|" + remote.KeyID(key)
+	thereMu.Lock()
+	h := thereHosts[hk]
+	asked := h != nil && (h.run != nil || !h.at.IsZero())
+	thereMu.Unlock()
+	if !asked {
+		m.thereFor(hk, false, false, time.Time{}, time.Time{}, time.Time{}, site, key, defs)
+	}
 }
 
 // errNotReached is why a system could not be asked where nothing more is
