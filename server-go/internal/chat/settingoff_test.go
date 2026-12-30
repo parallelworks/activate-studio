@@ -214,6 +214,8 @@ var (
 	offSrv   = regexp.MustCompile(`srv-\d+|em-[0-9a-z]{8}-\d+-|seed-\d+`)
 	offNonce = regexp.MustCompile(`nonce(\\?)":(\\?)"[0-9a-z]{8}`)
 	offRan   = regexp.MustCompile(`in \d+(\.\d+)?\s?(ms|s)\b`)
+	// A turn under a second says no time (tookWords): read as one that does.
+	offQuick = regexp.MustCompile(`(Ran \d+ tool calls?)\."`)
 	offAddr  = regexp.MustCompile(`127\.0\.0\.1:\d+`)
 )
 
@@ -226,6 +228,7 @@ func settingOffNorm(s, dir string) string {
 	s = offSrv.ReplaceAllString(s, "ID")
 	s = offNonce.ReplaceAllString(s, "nonce")
 	s = offRan.ReplaceAllString(s, "in T")
+	s = offQuick.ReplaceAllString(s, `${1} in T."`)
 	s = offAddr.ReplaceAllString(s, "ADDR")
 	return strings.ReplaceAll(s, ": keepalive\n\n", "")
 }

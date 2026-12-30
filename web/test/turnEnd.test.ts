@@ -11,6 +11,11 @@ describe("a reply's own line of how long it took", () => {
     expect(m.model).toMatch(/^coder.*Worked for 12s, done 3:12 PM$/)
   })
 
+  it('says nothing of the time where that is no seconds', () => {
+    const [m] = withoutTurnEnds([reply('✻ Worked for 0s · done 3:12 PM', 'coder')])
+    expect(m.model).toBe('coder · Done 3:12 PM')
+  })
+
   it('stays where it says more, such as what still runs', () => {
     const [m] = withoutTurnEnds([reply('✻ Worked for 12s · 1 shell still running')])
     expect(JSON.stringify(m.parts)).toContain('1 shell still running')

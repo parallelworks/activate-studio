@@ -2253,7 +2253,7 @@ func (t *pwTurn) finish() {
 		if calls == 1 {
 			s = ""
 		}
-		reasoning = fmt.Sprintf("piko ran %d tool call%s in %ds.", calls, s, int(max(1, time.Since(t.started).Round(time.Second).Seconds())))
+		reasoning = fmt.Sprintf("piko ran %d tool call%s%s.", calls, s, tookWords(time.Since(t.started)))
 		t.emit("reasoning", reqbody.O("text", reasoning))
 	}
 	// What pw code said, behind the reply's details toggle.

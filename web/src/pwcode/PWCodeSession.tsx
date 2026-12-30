@@ -96,6 +96,7 @@ import { useKeptWords, withKeptWords } from './keptWords'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
 import { askPiko, pikoGoneImages, pikoSaid, usePikoSaid, whileSending } from './pikoGoneMark'
 import type { PikoOffer } from './pikoOffer'
+import { announceSent } from './sessionSent'
 import { showSessionOf } from './sessionChat'
 
 export { describeError }
@@ -402,7 +403,10 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // One to this computer's piko asks meanwhile whether piko is being
   // started for it (pikoStarting.ts), which the composer then says.
   // Its words are kept in the browser until the send ends (heldSends.ts).
-  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => heldWhile(conversationId, machine, sessionId, () => whileSending(sessionId, machine === STUDIO_MACHINE ? watchStart(machine, sessionId, pageSend(...a)) : pageSend(...a))), [conversationId, sessionId, machine, pageSend])
+  const sendHeld = useCallback((...a: Parameters<typeof pageSend>) => {
+    if (conversationId) announceSent(conversationId)
+    return heldWhile(conversationId, machine, sessionId, () => whileSending(sessionId, machine === STUDIO_MACHINE ? watchStart(machine, sessionId, pageSend(...a)) : pageSend(...a)))
+  }, [conversationId, sessionId, machine, pageSend])
   const uploads = useSyncExternalStore(composerImages.uploads.subscribe, composerImages.uploads.getSnapshot)
   usePikoStartingWhile(machine, sessionId, machine === STUDIO_MACHINE && (!!composerImages.taking || uploads.size > 0))
   const pikoStarting = usePikoStarting(machine, sessionId) && machine === STUDIO_MACHINE
