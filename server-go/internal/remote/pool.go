@@ -306,9 +306,12 @@ type Pool struct {
 	// were last tried, and answered the systems that have (by site).
 	tries    map[string]chan struct{}
 	answered map[string]bool
-	closes   int
-	closed   bool
-	freed    chan struct{}
+	// allowed: when a call of one kind that may try a system that refused
+	// now and then (Every) last did, by system and kind.
+	allowed map[string]time.Time
+	closes  int
+	closed  bool
+	freed   chan struct{}
 	// warms are the warm-ups under way, which Shutdown waits for.
 	warms sync.WaitGroup
 }
@@ -348,7 +351,7 @@ func New(o Options) *Pool {
 	if err != nil || n == 0 {
 		n = 3
 	}
-	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, freed: make(chan struct{}),
+	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, allowed: map[string]time.Time{}, freed: make(chan struct{}),
 		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
 	p.loadDirect()
 	go p.sweep()
@@ -969,11 +972,30 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 			login = newLogin()
 		}
 	}
-	t, err := p.startTry(ctx, site, key)
+	// A wait for another first try there counts in the call's own time.
+	began := time.Now()
+	wctx, wcancel := context.WithTimeout(ctx, timeout)
+	t, err := p.startTry(wctx, site, key)
+	wcancel()
 	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return Result{}, apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))
+		}
 		return Result{}, err
 	}
 	defer t.done()
+	if t != nil {
+		// The try holds other logins there only until the login is known
+		// to be taken: at the first byte the command writes, or once the
+		// call has run longer than a refused login can.
+		hold := time.AfterFunc(time.Duration(tryHold.Load()), t.done)
+		defer hold.Stop()
+		w = &firstByte{w: w, f: func() {
+			p.noteReached(site, key)
+			t.done()
+		}}
+	}
+	timeout = max(timeout-time.Since(began), time.Second)
 	cmd, err := p.spawnLogin(site, key, DirectCommand(argv), login)
 	if err != nil {
 		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
@@ -1023,6 +1045,32 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 	return Result{Code: code, Stderr: stderr, StderrCut: errb.total > len(errb.b)}, nil
 }
 
+// tryHold is how long a first try at a system holds its other logins at
+// most: longer than a refused login takes (ssh's ConnectTimeout is 15 s).
+var tryHold atomic.Int64
+
+func init() { tryHold.Store(int64(30 * time.Second)) }
+
+// SetTryHoldForTests sets tryHold, and gives back what puts it back.
+func SetTryHoldForTests(d time.Duration) (restore func()) {
+	was := tryHold.Swap(int64(d))
+	return func() { tryHold.Store(was) }
+}
+
+// firstByte is w, calling f once at the first byte written to it.
+type firstByte struct {
+	w    io.Writer
+	f    func()
+	once sync.Once
+}
+
+func (b *firstByte) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		b.once.Do(b.f)
+	}
+	return b.w.Write(p)
+}
+
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return lines[len(lines)-1]
@@ -1051,6 +1099,18 @@ type pending struct {
 	// again: a person's reading made again after its session lost its
 	// folder (goneOnceKey); a second loss rests the account.
 	again bool
+	// acts is what the request may try (Carry), on a context of its own:
+	// a request run once instead of in the session tries as it would.
+	acts context.Context
+}
+
+// carry is a context for the request run on its own, with what it may
+// try.
+func (pd *pending) carry() context.Context {
+	if pd.acts == nil {
+		return context.Background()
+	}
+	return pd.acts
 }
 
 // answerSettle is how long an answer to a request waits for the request's
@@ -1638,12 +1698,15 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		}
 	}
 	if !started && !strings.HasSuffix(id, personChannel) && refusedLoop(site, code, stderr) {
+		// The login was taken (the account runs gufi_query alone): what a
+		// try there was told before is over.
+		p.noteReached(site, key)
 		p.SetDirect(site, key, true)
 		for _, pd := range waiting {
 			pd.timer.Stop()
 			if queryTool.MatchString(pd.argv[0]) {
 				go func(pd *pending) {
-					r, err := p.RunOnce(context.Background(), site, key, pd.argv, pd.timeout, nil)
+					r, err := p.RunOnce(pd.carry(), site, key, pd.argv, pd.timeout, nil)
 					deliver(pd, pendingResult{r, err})
 				}(pd)
 			} else {
@@ -2215,7 +2278,7 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 	if err != nil {
 		return Result{}, err
 	}
-	pd := &pending{argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), id: requestID.Add(1), wrote: make(chan struct{}), again: ctx.Value(goneOnceKey{}) != nil}
+	pd := &pending{argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), id: requestID.Add(1), wrote: make(chan struct{}), again: ctx.Value(goneOnceKey{}) != nil, acts: Carry(context.Background(), ctx)}
 	enc := make([]string, 0, len(argv)+len(hidden)+1)
 	if person {
 		enc = append(enc, "i"+strconv.FormatUint(pd.id, 10))

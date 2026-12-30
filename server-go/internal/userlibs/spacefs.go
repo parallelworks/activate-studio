@@ -249,7 +249,7 @@ func (s spaceFiles) List(r *http.Request, lib kb.Library, rel string) ([]kb.Entr
 	k := listKey{owner: owner, key: keyHash(fs.KeyText), site: d.Site, root: fs.Dir, rel: rel}
 	if kept, again, ok := s.m.lists.get(k); ok {
 		if again {
-			s.readBehind(k, fs, rel)
+			s.readBehind(r.Context(), k, fs, rel)
 		}
 		return kept, nil
 	}
@@ -758,7 +758,7 @@ func (m *Module) spaceBuild(w who, owner, id string, tries int) {
 	}
 	// The person's key now: an access token from their sign-in renews.
 	w = m.pollKey(w, owner)
-	if _, err := m.rebuildRemote(m.Background(), w, owner, d); err != nil && m.Log != nil {
+	if _, err := m.rebuildRemote(w.carry(m.Background()), w, owner, d); err != nil && m.Log != nil {
 		m.Log.Warn("a space's index was not built again", "library", id, "err", err.Error())
 	}
 }

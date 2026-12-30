@@ -1098,11 +1098,13 @@ export type WorkbookSheet = GridSheetData & { sheets: { name: string; hidden?: b
  *  folder on its card (Settings, Indexing, Libraries, Originals via). */
 export interface SourceFolder { library: string; set: boolean }
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+/** `auto`: a read the page makes by itself (AUTO_REQUEST), which tries no
+ *  computer that refused the sign-in. */
+async function getJson<T>(url: string, signal?: AbortSignal, auto = false): Promise<T> {
   const at = withLibrary(url)
   // Reads that many parts ask for as they mount: those under way at once
   // share one request (sharedRead.ts).
-  const res = !signal && sharesReads(url) ? await readAnswer(at).then(a => new Response(a.text, { status: a.status })) : await fetch(at, { headers: OWN_REQUEST, ...(signal ? { signal } : {}) })
+  const res = !signal && sharesReads(url) ? await readAnswer(at).then(a => new Response(a.text, { status: a.status })) : await fetch(at, { headers: auto ? AUTO_REQUEST : OWN_REQUEST, ...(signal ? { signal } : {}) })
   if (!res.ok) {
     // The server's own sentence where it gave one, such as why a search's
     // text cannot be read.
@@ -1187,8 +1189,11 @@ export const api = {
     const id = t?.id ?? current
     return { query: url.slice(url.indexOf('?')), back: prefixFor(dir), index: { path: t?.rel ?? dir, ...(id === PRIMARY ? {} : { library: id }) } }
   },
-  tree: (path: string, hidden = false) => getJson<{ entries: KbEntry[] }>(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`),
-  file: (path: string) => getJson<FileContent>(`/api/kb/file?path=${encodeURIComponent(path)}`),
+  /** `auto` for a read the page makes by itself (a folder read again after
+   *  a change), not one a person asked for. */
+  tree: (path: string, hidden = false, auto = false) => getJson<{ entries: KbEntry[] }>(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`, undefined, auto),
+  /** `auto` for a look the page makes by itself (the window back, a change). */
+  file: (path: string, auto = false) => getJson<FileContent>(`/api/kb/file?path=${encodeURIComponent(path)}`, undefined, auto),
   downloadUrl: (path: string) => withLibrary(`/api/kb/download?path=${encodeURIComponent(path)}`),
   /** Lists several picked items for one download (POST
    *  /api/kb/download-items); the answer is read by libraryDownload.ts. */
@@ -1263,7 +1268,7 @@ export const api = {
   tagVocabulary: () => getJson<{ tags: { tag: string; count: number }[] }>(`/api/tags`),
   /** `stored`: on the files (the main library), or kept by the Studio for a
    *  library whose files it does not write. */
-  tagsFor: (path: string) => getJson<{ own: string[]; inherited: string[]; stored?: 'files' | 'studio' }>(`/api/kb/tags?path=${encodeURIComponent(path)}`),
+  tagsFor: (path: string, auto = false) => getJson<{ own: string[]; inherited: string[]; stored?: 'files' | 'studio' }>(`/api/kb/tags?path=${encodeURIComponent(path)}`, undefined, auto),
   applyTags: (paths: string[], add: string[], remove: string[]) =>
     postJson<{ updated: Record<string, string[]>; stored?: 'files' | 'studio' }>(`/api/kb/tags`, { paths, add, remove }),
   /** A Word, PowerPoint or Excel file's slides, paragraphs, tables and
@@ -1539,8 +1544,9 @@ export const api = {
   setLibraryDownload: (id: string, download: boolean) =>
     sendJson<{ library: SettingsLibrary }>('PUT', `/api/libraries/${encodeURIComponent(id)}/download`, { download }),
   /** A folder or file of the current library, described from its index. */
-  details: async (path: string, count = false): Promise<EntryDetails> => {
-    const res = await fetch(withLibrary(`/api/kb/details?path=${encodeURIComponent(path)}${count ? '&count=1' : ''}`))
+  /** `auto` for a read the page makes by itself (again after a change). */
+  details: async (path: string, count = false, auto = false): Promise<EntryDetails> => {
+    const res = await fetch(withLibrary(`/api/kb/details?path=${encodeURIComponent(path)}${count ? '&count=1' : ''}`), auto ? { headers: AUTO_REQUEST } : undefined)
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error((data as { error?: string }).error ?? `details: ${res.status}`)
     return data as EntryDetails
@@ -1580,8 +1586,7 @@ export const api = {
   cloudHome: (cluster?: string) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`),
   /** fresh: looked at again, not the server's copy of a moment ago. A
    *  system that could not be asked is not asked again for that, only for
-   *  try (libraries whose Check passed or whose search went through) or
-   *  shown (Settings just opened) once a while has passed. */
+   *  try (libraries whose Check passed or whose search went through). */
   libraryGone: (fresh = false, also: { try?: readonly string[] } = {}) => {
     const q = [fresh && 'fresh=1', also.try?.length && `try=${also.try.map(encodeURIComponent).join(',')}`].filter(Boolean)
     return getJson<{ gone: LibraryGone[] }>(`/api/user-libraries/there${q.length ? `?${q.join('&')}` : ''}`)

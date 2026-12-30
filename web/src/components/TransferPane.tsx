@@ -139,7 +139,10 @@ export function TransferPane({
 
   useEffect(() => { setTypedPath(state.path) }, [state.path])
 
-  const load = useCallback(async () => {
+  // `auto`: listed again by the page (refreshKey, as after a transfer
+  // lands), which tries no library computer that refused the sign-in
+  // (AUTO_REQUEST). A folder the person goes to, and Refresh, are theirs.
+  const load = useCallback(async (auto = false) => {
     if (!location || !location.available || !location.browsable) {
       setListing(null); setError(null); onLoaded({ location, entries: [] })
       return
@@ -147,7 +150,7 @@ export function TransferPane({
     const mine = ++seq.current
     setLoading(true)
     try {
-      const r = await transferApi.browse(location.id, state.path)
+      const r = await transferApi.browse(location.id, state.path, auto)
       if (mine !== seq.current) return
       setListing(r); setError(null)
       onLoaded({ location, entries: r.entries })
@@ -163,7 +166,12 @@ export function TransferPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location?.id, location?.available, location?.browsable, state.path])
 
-  useEffect(() => { void load() }, [load, refreshKey])
+  const lastLoad = useRef({ load, refreshKey })
+  useEffect(() => {
+    const auto = lastLoad.current.load === load && lastLoad.current.refreshKey !== refreshKey
+    lastLoad.current = { load, refreshKey }
+    void load(auto)
+  }, [load, refreshKey])
   useEffect(() => { setFilter(''); anchor.current = null }, [state.locationId, state.path])
 
   const go = (path: string) => onChange({ ...state, path, selected: [] })
@@ -236,7 +244,7 @@ export function TransferPane({
             ? <Breadcrumbs className="xfer-crumbs" crumbs={crumbs} current="location" label={`${name}: path`}
                 onSelect={(_c, i) => go(state.path.split('/').filter(Boolean).slice(0, i).join('/'))} />
             : <span className="xfer-crumbs muted">{location.label}</span>}
-          {location.available && location.browsable && <RefreshButton size="sm" iconOnly onRefresh={load} refreshing={loading} />}
+          {location.available && location.browsable && <RefreshButton size="sm" iconOnly onRefresh={() => load()} refreshing={loading} />}
         </div>
       )}
       {location && (

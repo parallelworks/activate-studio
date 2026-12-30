@@ -1027,7 +1027,10 @@ changes the interval. **Rebuild** looks and then builds the whole index
 again. What the last look found is kept in
 `INDEX_BASE/libraries/<id>/copy.json` and shown on the card: when it
 looked, what it last brought or removed with a link to that transfer, and
-why it failed. A location that is gone or cannot be reached leaves the
+why it failed. Where the location's computer refused the sign-in, the
+timed look tries it again at most once an hour, for the computer whichever
+copies come from it, and the card says so and to press Update now; Update
+now and Rebuild try it each time they are pressed. A location that is gone or cannot be reached leaves the
 copy and its index as they were and says why.
 
 *A location folder with no files:* where the location's folder lists no

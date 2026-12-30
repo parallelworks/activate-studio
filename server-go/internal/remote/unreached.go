@@ -36,6 +36,51 @@ func ActOf(ctx context.Context) (at time.Time, ok bool) {
 	return at, ok
 }
 
+// Carry is ctx with what from may try (its act, or Every), for a job a
+// press starts on a context of its own: the job tries as the press would,
+// and no more.
+func Carry(ctx, from context.Context) context.Context {
+	if at, ok := ActOf(from); ok {
+		ctx = Act(ctx, at)
+	}
+	if e, ok := from.Value(everyKey{}).(every); ok {
+		ctx = context.WithValue(ctx, everyKey{}, e)
+	}
+	return ctx
+}
+
+// everyKey marks a call the Studio makes by itself that may still try a
+// system that refused the sign-in, at most once a while (Every).
+type everyKey struct{}
+
+type every struct {
+	kind string
+	rest time.Duration
+}
+
+// Every is ctx for a call of kind that may try a system that refused the
+// sign-in at most once each rest, counted for the system and the kind,
+// whatever library or caller asks: in between it is told what the last
+// try was told. ctx carries no act.
+func Every(ctx context.Context, kind string, rest time.Duration) context.Context {
+	return context.WithValue(Auto(ctx), everyKey{}, every{kind, rest})
+}
+
+// TimedRest is how often a timed look the person set up (a copy
+// library's look for changes) may try a system that refused the sign-in.
+var TimedRest = time.Hour
+
+// ToolRest is how often an assistant's tool call may try one.
+var ToolRest = 10 * time.Minute
+
+// Timed is ctx for a look the person set up to run on a timer (Every).
+func Timed(ctx context.Context) context.Context { return Every(ctx, "timed", TimedRest) }
+
+// ToolCall is ctx for an assistant's tool call (Every): a turn of many
+// searches tries a system that refused at most once in ToolRest, over the
+// relay as on the Studio's own address.
+func ToolCall(ctx context.Context) context.Context { return Every(ctx, "tool", ToolRest) }
+
 // unreached is what the last try to open a session on a system was told,
 // and when it ended.
 type unreached struct {
@@ -99,6 +144,13 @@ func (p *Pool) mayTryLocked(ctx context.Context, gid string) error {
 	}
 	if !u.signIn && time.Since(u.at) >= unreachedRest {
 		return nil
+	}
+	if e, ok := ctx.Value(everyKey{}).(every); ok {
+		k := gid + "\x00" + e.kind
+		if last, seen := p.allowed[k]; !seen || time.Since(last) >= e.rest {
+			p.allowed[k] = time.Now()
+			return nil
+		}
 	}
 	return u.err
 }
@@ -218,7 +270,7 @@ func (p *Pool) Unreached(site, key string) (err error, ok bool) {
 // itself on the way (the counts in the status line), which tries no system
 // that could not be reached.
 func Auto(ctx context.Context) context.Context {
-	return context.WithValue(ctx, actKey{}, nil)
+	return context.WithValue(context.WithValue(ctx, actKey{}, nil), everyKey{}, nil)
 }
 
 // AutoHeader marks a request the page makes by itself (a page read again

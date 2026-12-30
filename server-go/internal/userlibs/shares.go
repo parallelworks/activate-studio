@@ -777,20 +777,21 @@ func (m *Module) removeShare(ctx context.Context, w who, id, shareID string) err
 	}
 	m.reapplyOverlapping(ctx, d.Site, key, *s)
 	for _, a := range s.Adopters {
-		m.dropAdopted(a)
+		m.dropAdopted(ctx, a)
 	}
 	return nil
 }
 
 // dropAdopted removes a recipient's library made from a share that is no
-// more, and deletes their index of it as them, when their key is at hand.
-func (m *Module) dropAdopted(a Adopter) {
+// more, and deletes their index of it as them, when their key is at hand;
+// as from, the press that ended the share, may try (remote.Carry).
+func (m *Module) dropAdopted(from context.Context, a Adopter) {
 	d := find(m.load(a.Owner), a.Library)
 	if d == nil || d.Shared == nil {
 		return
 	}
 	if key, _ := m.OwnerKey(a.Owner, ""); key != "" && d.Build != nil && d.Build.IndexDir != "" {
-		ctx, cancel := context.WithTimeout(m.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(remote.Carry(m.Background(), from), 2*time.Minute)
 		m.Pool.Run(ctx, d.Site, key, []string{"sh", "-c", indexDeleteSh, "_", d.Build.IndexDir, d.Build.SourceRoot}, 2*time.Minute)
 		cancel()
 	}
@@ -1092,7 +1093,7 @@ func (m *Module) forgetAdopted(owner string, d *libraries.UserDef) {
 // when their key is at hand, and the recipients' libraries made from them.
 func (m *Module) endShares(w who, owner string, d *libraries.UserDef) {
 	key := m.keyOf(w, owner)
-	ctx, cancel := context.WithTimeout(m.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(w.carry(m.Background()), 10*time.Minute)
 	defer cancel()
 	var mine []Share
 	for _, s := range m.loadShares() {
@@ -1116,7 +1117,7 @@ func (m *Module) endShares(w who, owner string, d *libraries.UserDef) {
 			return out, nil
 		})
 		for _, a := range s.Adopters {
-			m.dropAdopted(a)
+			m.dropAdopted(ctx, a)
 		}
 	}
 }

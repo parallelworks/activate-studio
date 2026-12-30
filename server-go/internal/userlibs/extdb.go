@@ -248,7 +248,7 @@ func (m *Module) startConvert(ctx context.Context, site, key string, d *librarie
 		return apierr.New(502, "Writing GUFI's format could not be started on %s: %s", remote.SiteName(site), lastOrExit(res.Stderr, res.Code))
 	}
 	if send {
-		go m.sendTools(site, key, platform, tools)
+		go m.sendTools(remote.Carry(context.Background(), ctx), site, key, platform, tools)
 	}
 	return nil
 }

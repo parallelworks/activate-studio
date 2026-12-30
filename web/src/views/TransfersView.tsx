@@ -103,12 +103,14 @@ export function TransfersView() {
   const narrow = useNarrow()
   // Which movers reach from the first location to the second, asked as
   // the locations change; a plan then gives the answer for its direction.
+  // The page's own read (AUTO_REQUEST): it tries no library computer that
+  // refused the sign-in.
   const aLoc = panes.a.locationId
   const bLoc = panes.b.locationId
   useEffect(() => {
     if (!aLoc || !bLoc || aLoc === bLoc) return
     let live = true
-    transferApi.movers(aLoc, bLoc).then(m => { if (live && m.length) setMovers(m) }, () => {})
+    transferApi.movers(aLoc, bLoc, true).then(m => { if (live && m.length) setMovers(m) }, () => {})
     return () => { live = false }
   }, [aLoc, bLoc])
   const [narrowSource, setNarrowSource] = useState<Side>('a')
@@ -137,9 +139,10 @@ export function TransfersView() {
     }
   }, [])
   useEffect(() => { if (mode === 'new') void loadLocations() }, [mode, loadLocations])
-  // A new transfer starts from the defaults in Settings, Transfers.
+  // A new transfer starts from the defaults in Settings, Transfers, read by
+  // the page as it opens (AUTO_REQUEST).
   useEffect(() => {
-    transferApi.settings().then(st => {
+    transferApi.settings(true).then(st => {
       setOptions(o => ({ ...o, mover: st.defaults.mover, checksum: st.defaults.checksum, preserveTimes: st.defaults.preserveTimes }))
       setCanSave(!st.managed)
     }, () => {})

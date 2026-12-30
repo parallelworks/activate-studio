@@ -258,8 +258,8 @@ export const transferApi = {
    *  refused the sign-in (AUTO_REQUEST). */
   locations: (auto = false) => call<{ locations: TransferLocation[] }>(`${BASE}/locations`, auto ? { headers: AUTO_REQUEST } : undefined).then(r => r.locations ?? []),
   /** A folder's listing; with no path, where browsing starts (a cluster's home folder). */
-  browse: (location: string, path: string | null) =>
-    call<BrowseResult>(`${BASE}/browse?${new URLSearchParams(path === null ? { location } : { location, path })}`),
+  browse: (location: string, path: string | null, auto = false) =>
+    call<BrowseResult>(`${BASE}/browse?${new URLSearchParams(path === null ? { location } : { location, path })}`, auto ? { headers: AUTO_REQUEST } : undefined),
   plan: (req: PlanRequest) => call<{ plan: Plan }>(`${BASE}/plan`, post(req)).then(r => ends(r.plan)),
   start: (planId: string) => call<{ transfer: Transfer }>(BASE, post({ planId })).then(r => ends(r.transfer)),
   list: (query: ListQuery) => {
@@ -278,9 +278,9 @@ export const transferApi = {
    *  answer is the summary as it now is. */
   seen: (id?: string) => call<TransferSummary>(`${BASE}/seen`, post(id ? { id } : {})),
   /** Which movers can reach between two locations, in that direction. */
-  movers: (source: string, destination: string) =>
-    call<{ movers?: MoverChoice[] }>(`${BASE}/movers?${new URLSearchParams({ source, destination })}`).then(r => r.movers ?? []),
-  settings: () => call<TransferSettings>(`${BASE}/settings`),
+  movers: (source: string, destination: string, auto = false) =>
+    call<{ movers?: MoverChoice[] }>(`${BASE}/movers?${new URLSearchParams({ source, destination })}`, auto ? { headers: AUTO_REQUEST } : undefined).then(r => r.movers ?? []),
+  settings: (auto = false) => call<TransferSettings>(`${BASE}/settings`, auto ? { headers: AUTO_REQUEST } : undefined),
   saveSettings: (s: TransferSettingsInput) =>
     call<TransferSettings>(`${BASE}/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(s) }),
   testSetting: (body: SettingTestBody | { conduit: string }) => call<SettingTest>(`${BASE}/settings/test`, post(body)),

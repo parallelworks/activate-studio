@@ -433,12 +433,13 @@ func (m *Module) startRemote(ctx context.Context, site, key string, b *libraries
 	}
 	// The helper first: the text pass waits for it.
 	if sendTools || (onnx && send) {
+		from := remote.Carry(context.Background(), ctx)
 		go func() {
 			if sendTools {
-				m.sendTools(site, key, platform, tools)
+				m.sendTools(from, site, key, platform, tools)
 			}
 			if onnx && send {
-				m.sendEmbed(site, key, platform, version)
+				m.sendEmbed(from, site, key, platform, version)
 			}
 		}()
 	}
@@ -758,7 +759,8 @@ func (m *Module) follow(w who, owner, id string) int {
 	f := &follower{running: true}
 	m.followers[k] = f
 	m.mu.Unlock()
-	job := m.Jobs().Start(m.Background(), "index", 0, nil, func(ctx context.Context, h *kb.JobHandle) (any, error) {
+	// Started by a press (Build), the following tries as the press would.
+	job := m.Jobs().Start(w.carry(m.Background()), "index", 0, nil, func(ctx context.Context, h *kb.JobHandle) (any, error) {
 		defer func() { m.mu.Lock(); f.running = false; m.mu.Unlock() }()
 		return m.followLoop(ctx, w, owner, id, h)
 	})

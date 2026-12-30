@@ -294,12 +294,6 @@ func FailureReason(l Library, err error) string {
 	return "search failed: " + m
 }
 
-// signInRefused is ssh refusing the sign-in: "me@host: Permission denied
-// (publickey,gssapi-with-mic)." with the methods it tried, which a key not
-// loaded, an agent gone or a ticket run out all end in, or ssh giving up
-// on the methods it had.
-// The bracket is open: a long line of methods may be cut before it
-// closes, where gufi_query's own "Permission denied (13)" has a number.
 // Possessive is name with an apostrophe and s, or an apostrophe alone
 // after an s: Field notes' card, Papers' card, Archive's card.
 func Possessive(name string) string {
@@ -312,6 +306,12 @@ func Possessive(name string) string {
 // SignInRefused says said is ssh refusing the sign-in (signInRefused).
 func SignInRefused(said string) bool { return signInRefused.MatchString(said) }
 
+// signInRefused is ssh refusing the sign-in: "me@host: Permission denied
+// (publickey,gssapi-with-mic)." with the methods it tried, which a key not
+// loaded, an agent gone or a ticket run out all end in, or ssh giving up
+// on the methods it had.
+// The bracket is open: a long line of methods may be cut before it
+// closes, where gufi_query's own "Permission denied (13)" has a number.
 var signInRefused = regexp.MustCompile(`(?i)Permission denied \([a-z]|Too many authentication failures|No more authentication methods`)
 
 // typedSite is the site of a library on another computer as its owner

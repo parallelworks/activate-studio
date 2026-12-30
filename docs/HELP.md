@@ -889,7 +889,11 @@ Every card of a library on another computer has **Check**. It asks that computer
 
 When the computer refuses the sign-in, its cards say **Sign-in refused**; when it does not answer, **Not reachable**. In the Library tree, its folders say **Not listed:** and why.
 
-After a refused sign-in the Studio does not sign in there by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, search, or open a file there. A computer that does not answer is tried again at most once a minute.
+After a refused sign-in the Studio does not sign in there by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, **Update now** or **Rebuild**, send a search with Enter, or open a file there.
+
+Results shown as you type do not try. A computer that does not answer is tried again at most once a minute.
+
+Two things you set going try now and then. A copy library's timed look tries a computer that refused at most once an hour, however many copies come from it, and its card says what to press. The assistant's tools try at most once in ten minutes; in between, a search says the sign-in was refused.
 
 Fix the sign-in or start the computer, then press **Check**. A **Check** that goes through clears **Last search failed** on the other cards for that computer.
 

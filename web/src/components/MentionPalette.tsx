@@ -4,6 +4,7 @@ import { useAppConfig } from '../config'
 import { labelOfId } from '../libraryLabel'
 import { getChatLibrary } from '../labelScope'
 import { hideNameTip, nameTip, showNameTip } from './NameTip'
+import { AUTO_REQUEST } from '../ownRequest'
 
 /**
  * Library files for the composer: type @ and the chat's library appears,
@@ -91,13 +92,16 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
   // A library's name with its mark (libraryLabel.tsx).
   const labelOf = (id: string) => labelOfId(id, libs, cfg.signIn)
 
+  // What the palette lists and looks up follows the typing, at each pause:
+  // the page's own reads (AUTO_REQUEST), which try no computer that
+  // refused the sign-in. The message sent is the person's.
   useEffect(() => {
     if (!open) return
     let gone = false
     const ctl = new AbortController()
     const folderOf = (q: string) => (q.includes('/') ? q.slice(0, q.lastIndexOf('/')) : '')
     const listFolder = async (dir: string, filter: string): Promise<MentionItem[]> => {
-      const r = await fetch(`/api/kb/tree?path=${encodeURIComponent(dir)}&library=${encodeURIComponent(libId)}`, { signal: ctl.signal })
+      const r = await fetch(`/api/kb/tree?path=${encodeURIComponent(dir)}&library=${encodeURIComponent(libId)}`, { signal: ctl.signal, headers: AUTO_REQUEST })
       if (!r.ok) return []
       const d = (await r.json()) as { entries?: TreeEntry[] }
       const f = filter.toLowerCase()
@@ -116,7 +120,7 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
         } else {
           const base = query.slice(query.lastIndexOf('/') + 1)
           const scope = chatLib === 'all' ? 'all' : chosen.length ? chosen.join(',') : libId
-          const r = await fetch(`/api/search?name=${encodeURIComponent(base)}&limit=40&library=${encodeURIComponent(scope)}`, { signal: ctl.signal })
+          const r = await fetch(`/api/search?name=${encodeURIComponent(base)}&limit=40&library=${encodeURIComponent(scope)}`, { signal: ctl.signal, headers: AUTO_REQUEST })
           const d = r.ok ? ((await r.json()) as { hits?: Hit[] }) : {}
           const want = query.toLowerCase()
           next = (d.hits ?? [])

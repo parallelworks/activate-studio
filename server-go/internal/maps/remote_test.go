@@ -161,6 +161,8 @@ func (w *world) call(method, url string, body any) (int, map[string]any) {
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}
+	// For something the person did, as the server's dispatch marks it.
+	r = r.WithContext(remote.ActOfRequest(r.Context(), r.Header))
 	rec := httptest.NewRecorder()
 	w.mux.ServeHTTP(rec, r)
 	var out map[string]any

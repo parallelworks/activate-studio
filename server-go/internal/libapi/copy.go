@@ -16,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 )
@@ -39,8 +40,12 @@ var copyKinds = []string{transfers.KindSaved, transfers.KindHost, transfers.Kind
 // copyTick is how often the background loop sees which copies are due.
 var copyTick = time.Minute
 
-// copyLook is the look Update now asks for (a variable for the tests).
+// copyLook is the look Update now and the timer ask for (a variable for
+// the tests).
 var copyLook = (*builds).update
+
+// copyPull is pull as a build calls it (a variable for the tests).
+var copyPull = (*builds).pull
 
 // copies is what runs for copy libraries: one look at a time per library,
 // the looks asked for or running, and the transfer of a look that has one.
@@ -114,6 +119,26 @@ func copyWhere(c *libraries.CopyOf) string {
 	return where
 }
 
+// copyError is what a copy library's card says of a look that failed. A
+// computer that refused the sign-in is tried by the timed look at most
+// once an hour (remote.Timed), and by Update now each time it is pressed.
+func copyError(c *libraries.CopyOf, err error) string {
+	said := err.Error()
+	if libraries.SignInRefused(said) {
+		where := c.Label
+		if where == "" {
+			where = c.Location
+		}
+		// What ssh said, without the "cannot be reached" a listing puts first.
+		if i := strings.LastIndex(said, " cannot be reached: "); i >= 0 {
+			said = said[i+len(" cannot be reached: "):]
+		}
+		said = strings.TrimSuffix(strings.TrimSpace(said), ".")
+		return truncRunes(fmt.Sprintf("%s refused the sign-in (%s). The timed look tries it again at most once an hour; press Update now once the sign-in is put right.", where, truncRunes(said, 200)), 400)
+	}
+	return truncRunes(libraries.PlainBuildError(said), 400)
+}
+
 // pull brings a copy library's folder in step with its location and
 // records what it found. With wait it takes its turn behind a look that is
 // running (a build); without, it returns ran false when one is running.
@@ -178,7 +203,7 @@ func (b *builds) pull(ctx context.Context, id string, wait, accept bool, look st
 	st.CheckedAt = &now
 	st.Look = look
 	if err != nil {
-		msg := truncRunes(libraries.PlainBuildError(err.Error()), 400)
+		msg := copyError(c, err)
 		st.Error = &msg
 	} else {
 		st.Error = nil
@@ -243,14 +268,21 @@ func (b *builds) startCopies(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		now := time.Now()
-		for _, id := range b.builtIDs() {
-			d := b.s.Reg.AddedDef(id)
-			if d == nil || d.CopyOf == nil || d.Build == nil || d.Build.State != "ready" || !copyDue(d.CopyOf, b.s.Reg.CopyState(id), now) {
-				continue
-			}
-			b.goWork(func() { b.update(b.ctx, id, false, "") })
+		b.lookDue(time.Now())
+	}
+}
+
+// lookDue starts the look of each copy library due at now. A look the
+// person set up on a timer tries a computer that refused the sign-in at
+// most once an hour, for the computer, whichever library asks
+// (remote.Timed).
+func (b *builds) lookDue(now time.Time) {
+	for _, id := range b.builtIDs() {
+		d := b.s.Reg.AddedDef(id)
+		if d == nil || d.CopyOf == nil || d.Build == nil || d.Build.State != "ready" || !copyDue(d.CopyOf, b.s.Reg.CopyState(id), now) {
+			continue
 		}
+		b.goWork(func() { copyLook(b, remote.Timed(b.ctx), id, false, "") })
 	}
 }
 
@@ -356,7 +388,7 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 	if err := s.builds.leaveOut(id, body); err != nil {
 		return err
 	}
-	job, err := s.builds.start(id)
+	job, err := s.builds.start(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -395,7 +427,7 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	s.builds.copies.look(id, 1)
 	started := s.builds.goWork(func() {
 		defer s.builds.copies.look(id, -1)
-		copyLook(s.builds, s.builds.ctx, id, accept, look)
+		copyLook(s.builds, remote.Carry(s.builds.ctx, r.Context()), id, accept, look)
 	})
 	if !started {
 		s.builds.copies.look(id, -1)

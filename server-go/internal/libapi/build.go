@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/mounts"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
@@ -613,7 +614,7 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 	if err := s.builds.leaveOut(c.ID, body); err != nil {
 		return err
 	}
-	job, err := s.builds.start(c.ID)
+	job, err := s.builds.start(r.Context(), c.ID)
 	if err != nil {
 		return err
 	}
@@ -648,7 +649,7 @@ func (s *Service) rebuild(w http.ResponseWriter, r *http.Request) error {
 	}
 	// A listing asked for tries writing in a bucket again.
 	s.builds.bw.refuse(s, id, "")
-	job, err := s.builds.start(id)
+	job, err := s.builds.start(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -687,7 +688,7 @@ func (s *Service) setDownload(w http.ResponseWriter, r *http.Request) error {
 	s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.Download = on })
 	var job *index.IndexJob
 	if on && !was {
-		j, err := s.builds.start(id)
+		j, err := s.builds.start(r.Context(), id)
 		if err != nil {
 			return err
 		}
@@ -707,8 +708,10 @@ func (s *Service) setDownload(w http.ResponseWriter, r *http.Request) error {
 // ---- building and keeping in step ----
 
 // start starts a full build of a library as an index job; one already
-// running is returned.
-func (b *builds) start(id string) (index.IndexJob, error) {
+// running is returned. The build tries other computers as from may
+// (remote.Carry): a Rebuild pressed, or nothing for one the Studio starts.
+func (b *builds) start(from context.Context, id string) (index.IndexJob, error) {
+	ctx := remote.Carry(b.ctx, from)
 	if j := b.jobOf(id); j != nil {
 		return *j, nil
 	}
@@ -725,7 +728,7 @@ func (b *builds) start(id string) (index.IndexJob, error) {
 		if d := b.s.Reg.BuiltDef(id); d != nil && d.Bucket != nil {
 			return b.bucketBuild(id, own)
 		}
-		return b.fullBuild(id, own)
+		return b.fullBuild(ctx, id, own)
 	})
 	if err != nil {
 		return index.IndexJob{}, err
@@ -1158,7 +1161,7 @@ func strp(s string) *string { return &s }
 // Where the library has an index already (a rebuild, or a build a restart
 // interrupted), the new one gets its text before the swap; a first build
 // is swapped in at once, so its names answer while the text is read.
-func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
+func (b *builds) fullBuild(ctx context.Context, id string, own *index.OwnJob) (int64, error) {
 	t0 := time.Now()
 	d := b.s.Reg.AddedDef(id)
 	if d == nil || d.Build == nil || d.SourceRoot == nil {
@@ -1188,7 +1191,7 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		// A copy library's folder is brought in step with its location first.
 		if d.CopyOf != nil {
 			progress("Copying from "+copyWhere(d.CopyOf), 0, nil)
-			if _, _, err := b.pull(b.ctx, id, true, false, "", progress); err != nil {
+			if _, _, err := copyPull(b, ctx, id, true, false, "", progress); err != nil {
 				return fmt.Errorf("copying from %s: %w", copyWhere(d.CopyOf), err)
 			}
 		}
@@ -1885,7 +1888,7 @@ func (b *builds) startSync(ctx context.Context) {
 			})
 		case st == "building" || st == "updating":
 			b.logLib(id, fmt.Sprintf("library %s: the build was interrupted; building it again from what was read so far", b.libName(id)))
-			b.start(id)
+			b.start(context.Background(), id)
 		}
 	}
 	// A person's bucket library needs its owner's sign-in to go on.
@@ -1895,7 +1898,7 @@ func (b *builds) startSync(ctx context.Context) {
 		}
 		index.RecoverSwap(d.IndexRoot, []string{filepath.Join(d.Build.IndexDir, ".old")})
 		if b.s.storedKey(d.Owner) != "" {
-			b.start(d.ID)
+			b.start(context.Background(), d.ID)
 			continue
 		}
 		st := b.s.Reg.BucketState(d.ID)
