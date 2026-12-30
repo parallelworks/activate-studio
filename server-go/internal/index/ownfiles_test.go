@@ -162,6 +162,81 @@ func TestABuildLeavesOutTheStudiosOwnAgentsFile(t *testing.T) {
 	}
 }
 
+// An editor's lock file, LibreOffice's and Office's, leaves the index and
+// its folder's totals; a name that only looks like one in part stays.
+func TestEditorsLockFilesAreLeftOutOfTheIndex(t *testing.T) {
+	src, built := t.TempDir(), filepath.Join(t.TempDir(), "kb")
+	gufiDir(t, built, map[string][2]int64{".~lock.q.csv#": {88, 900}, "q.csv": {4100, 100}, "lock.md": {10, 200}})
+	gufiDir(t, filepath.Join(built, "docs"), map[string][2]int64{"~$report.docx": {162, 950}, "report.docx": {9000, 300}, "a~$b.md": {5, 310}})
+	gufiDir(t, filepath.Join(built, "only"), map[string][2]int64{".~lock.x.odt#": {90, 300}})
+	LeaveOutOwn(built, src, func(s string) { t.Error(s) })
+	for dir, want := range map[string]string{
+		"":     "lock.md,q.csv 2 4110 10 4100 100 200",
+		"docs": "a~$b.md,report.docx 2 9005 5 9000 300 310",
+		"only": " 0 0 9223372036854775807 -9223372036854775808 9223372036854775807 -9223372036854775808",
+	} {
+		if got := totalsOf(t, filepath.Join(built, dir)); got != want {
+			t.Errorf("%q: %s, want %s", dir, got, want)
+		}
+	}
+}
+
+// A folder whose database has no entries table, such as the one the text
+// pass of the helper on another computer keeps, has no lock file to take
+// out: it is only read, with no warning. One that cannot be read at all
+// is warned of once.
+func TestALockPassOnlyReadsADatabaseWithoutEntries(t *testing.T) {
+	src, built := t.TempDir(), t.TempDir()
+	other := filepath.Join(built, "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", sqliteuri.File(filepath.Join(other, "db.db"), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE pages (name TEXT)"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	before, err := os.ReadFile(filepath.Join(other, "db.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(built, "broken", "db.db"), "not a database")
+	var warned []string
+	LeaveOutOwnProgress(built, src, func(s string) { warned = append(warned, s) }, nil)
+	if len(warned) != 1 || !strings.Contains(warned[0], filepath.Join(built, "broken")) {
+		t.Errorf("warnings %q, want one, for the broken database", warned)
+	}
+	if after, err := os.ReadFile(filepath.Join(other, "db.db")); err != nil || string(after) != string(before) {
+		t.Errorf("the database without entries changed (%v)", err)
+	}
+}
+
+// A whole build with GUFI leaves out a lock file LibreOffice holds while a
+// document is open, and so does a sync of its folder.
+func TestABuildLeavesOutEditorsLockFiles(t *testing.T) {
+	f := newFixture(t)
+	write(t, filepath.Join(f.kb, ".~lock.README.md#"), ",someone,host,30.12.2026 03:00,someone;\n")
+	if j := f.finished(mustBuild(t, f.ix).ID); j.State != "done" {
+		t.Fatalf("%s: %v", j.State, j.Error)
+	}
+	names := func(rel string) string {
+		return strings.Split(totalsOf(t, filepath.Join(f.ix.P.GufiIndex, rel)), " ")[0]
+	}
+	if got := names(""); got != "README.md" {
+		t.Errorf("the top: %s", got)
+	}
+	write(t, filepath.Join(f.kb, "~$README.docx"), "someone")
+	if _, err := f.ix.IndexRootDb(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := names(""); got != "README.md" {
+		t.Errorf("the top, after a sync: %s", got)
+	}
+}
+
 // The walk that leaves the Studio's own files out says how far it has got
 // over the folders of the tree, which on a slow file system is slow.
 func TestLeaveOutOwnProgressCountsFolders(t *testing.T) {

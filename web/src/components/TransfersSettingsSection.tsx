@@ -490,13 +490,17 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
           {/* In place while off, disabled, so the switch moves nothing below it. */}
           {hosts.length > 0 && (
             <ul className="xfer-settings-folders">
-              {hosts.map(h => (
-                <li key={h}>
-                  <Checkbox checked={!hostLocations.hidden.includes(h)} disabled={off || !hostLocations.enabled} aria-label={`Offer ${h}`}
-                    onCheckedChange={v => change({ [HOST_LOCATIONS]: { ...hostLocations, hidden: v ? hostLocations.hidden.filter(x => x !== h) : [...hostLocations.hidden, h] } })} />
-                  <code>{h}</code>
-                </li>
-              ))}
+              {hosts.map(h => {
+                // As its libraries were added; the address ssh reaches, its key, in the title.
+                const shown = s.detected?.libraryHostShown?.[h] ?? h
+                return (
+                  <li key={h}>
+                    <Checkbox checked={!hostLocations.hidden.includes(h)} disabled={off || !hostLocations.enabled} aria-label={`Offer ${shown}`}
+                      onCheckedChange={v => change({ [HOST_LOCATIONS]: { ...hostLocations, hidden: v ? hostLocations.hidden.filter(x => x !== h) : [...hostLocations.hidden, h] } })} />
+                    <code title={shown !== h ? h : undefined}>{shown}</code>
+                  </li>
+                )
+              })}
             </ul>
           )}
           {/* A host that holds only an index, with the files read on another, is not one. */}

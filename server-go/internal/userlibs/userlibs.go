@@ -843,9 +843,10 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	if built {
 		meaning, depth = m.Settings.Meaning(settingsKey(owner, d.ID)), m.Settings.Depth(settingsKey(owner, d.ID))
 	}
-	var reached any
+	var reached, shown any
 	machine := d.Site
 	if site := sshSiteOf(d); site != "" {
+		shown = remote.SiteName(site)
 		if r := m.Pool.ReachedKnown(site); r != nil {
 			reached, machine = r.Label, r.Label
 		}
@@ -899,7 +900,7 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 		gaps = append(gaps, g)
 	}
 	o := jsonv.NewObject("id", d.ID, "label", m.userLabel(owner, d), "transport", transport, "existing", !built && (d.IsSSH() || (d.Existing != nil && *d.Existing)),
-		"meaning", meaning, "depth", depth, "site", d.Site, "machine", machine, "destination", optional(d.Destination), "reached", reached,
+		"meaning", meaning, "depth", depth, "site", d.Site, "machine", machine, "shown", shown, "destination", optional(d.Destination), "reached", reached,
 		"port", intPtr(d.Port), "sshOptions", sshOptions, "jump", jump, "gufiVersion", optional(d.GufiVersion),
 		"sourceDir", d.SourceDir, "sourceRoot", optional(d.SourceRoot), "indexRoot", optional(d.IndexRoot), "state", d.State,
 		"run", run, "error", optional(d.Error), "builtAt", optional(d.BuiltAt),

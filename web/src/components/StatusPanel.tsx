@@ -4,7 +4,7 @@ import { accountsHref } from '../accounts'
 import { Button, DisclosurePanel, IconButton, ProgressBar, StatusDot, type BadgeVariant } from '@parallelworks/ui'
 import { statusLook } from '../statusLook'
 import { ChevronRightIcon } from '@parallelworks/ui/icons'
-import { currentLibrary, userMachine, type IndexStatus, type PublicLibrary, type UserLibrary } from '../api'
+import { currentLibrary, userMachine, userMachineRef, userShown, type IndexStatus, type PublicLibrary, type UserLibrary } from '../api'
 import { hasActivate, mainWritable, reloadAppConfig, type AppConfig } from '../config'
 import { setPanelOpen, usePanel } from '../panelState'
 import { modelLabel, syncIndex, useShared, type AiHealth, type KbStats } from '../statusShare'
@@ -195,7 +195,7 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
   for (const u of userLibs ?? []) {
     const n = u.files ?? counted(u.id)
     lines.push({
-      id: u.id, label: u.label, kind: `on ${userMachine(u)}`, state: u.state, machine: u.transport === 'ssh' ? { name: userMachine(u), kind: 'ssh' } : { name: userMachine(u) },
+      id: u.id, label: u.label, kind: `on ${userShown(u)}`, state: u.state, machine: u.transport === 'ssh' ? userMachineRef(u) : { name: userMachine(u) },
       tone: u.state === 'failed' ? 'error' : u.state === 'ready' ? 'success' : 'info',
       pulse: u.state === 'building' || u.state === 'updating',
       count: n != null ? plural(n, 'file') : null,

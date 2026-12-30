@@ -224,14 +224,25 @@ func Classify(name string, isDir bool) string {
 	return KindBinary
 }
 
+// LockFile says whether name is an Office (~$name) or LibreOffice
+// (.~lock.name#) lock file: a few bytes saying who has a document open,
+// there only while it is. Like the Studio's own files still arriving, it
+// is not listed in the Library, not indexed, and not looked at for changes.
+func LockFile(name string) bool {
+	return strings.HasPrefix(name, "~$") || strings.HasPrefix(name, ".~lock.")
+}
+
 // Excluded is kb.ts's excluded: machinery directories and build outputs,
-// and what is still arriving.
+// what is still arriving, and editors' lock files (LockFile).
 func Excluded(name string, isDir bool) bool {
 	if staging.Name(name) {
 		return true
 	}
 	if isDir {
 		return ExcludeDirs[name]
+	}
+	if LockFile(name) {
+		return true
 	}
 	low := strings.ToLower(name)
 	for _, s := range ExcludeFileSuffixes {

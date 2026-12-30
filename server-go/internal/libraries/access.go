@@ -107,6 +107,9 @@ func UserAccess(d UserDef, writable bool) Access {
 		a.Via = "ssh"
 		if d.Destination != nil {
 			a.System = *d.Destination
+			if d.Port != nil && *d.Port != 0 {
+				a.System += ":" + strconv.Itoa(*d.Port)
+			}
 		}
 	case d.Run != nil:
 		a.Via = "workflow"

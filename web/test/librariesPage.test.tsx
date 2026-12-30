@@ -617,6 +617,16 @@ describe('Settings, Indexing, Libraries', () => {
     expect(within(row).getByRole('button', { name: 'Copy the index path of alias index' })).toBeInTheDocument()
   })
 
+  it('an ssh library is shown by its host as it was added, the address ssh reaches in its icon\'s title', async () => {
+    const lib = { ...SSH, id: 'u-alias', label: 'alias index', site: 'lab', destination: 'lab', port: 2222, reached: 'me@10.0.0.5', machine: 'me@10.0.0.5', shown: 'lab:2222', indexRoot: '/data/index' }
+    await renderPage(server({ user: [lib] }))
+    const row = await waitFor(() => rowOf('alias index'))
+    expect(within(row).getByTitle('lab:2222:/data/index')).toHaveTextContent('lab:2222:/data/index')
+    expect(row.querySelector('.lib-access')).toHaveTextContent('(on lab:2222)')
+    expect(row.querySelector('.lib-access [data-testid="machine-label"]')).toHaveAttribute('title', 'lab:2222 (me@10.0.0.5)')
+    expect(row.textContent).not.toContain('10.0.0.5')
+  })
+
   it('opens with the add form showing when the + Add menu sent us', async () => {
     location.hash = '#view=settings:libraries?add=1'
     try {

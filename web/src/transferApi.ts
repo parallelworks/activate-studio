@@ -167,6 +167,8 @@ export interface TransferSettings {
     /** The rsync program found here, and which transfers it is used for. */
     rsyncPath?: string; rsyncText?: string
     clusters: number; libraryHosts: string[]
+    /** How Settings shows a library host added by another name than the address ssh reaches, by that address. */
+    libraryHostShown?: Record<string, string>
     rclone?: RcloneDetected
   }
   /** The home folder of each host a remote library uses, offered as a

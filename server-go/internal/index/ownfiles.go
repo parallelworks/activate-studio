@@ -18,7 +18,9 @@ import (
 // (internal/ownfile) out of a tree just built of the folder src: the row of
 // each, and what it added to its folder's totals. gufi_dir2index passes
 // over names it is given, and a person's AGENTS.md has the same one. One that cannot
-// be taken out stays, with a line to warn.
+// be taken out stays, with a line to warn. Editors' lock files
+// (extract.LockFile), there while a document is open, are taken out the
+// same way, as the Library does not list them.
 func LeaveOutOwn(built, src string, warn func(string)) {
 	LeaveOutOwnProgress(built, src, warn, nil)
 }
@@ -71,7 +73,11 @@ func LeaveOutOwnProgress(built, src string, warn func(string), progress func(don
 		go func() {
 			defer wg.Done()
 			for rel := range rels {
-				leaveOutOwnAt(filepath.Join(built, rel), filepath.Join(src, rel, ownfile.Name), warnOne)
+				// One warning a folder: a database the first could not
+				// change is not tried again.
+				if leaveOutOwnAt(filepath.Join(built, rel), filepath.Join(src, rel, ownfile.Name), warnOne) {
+					leaveOutLocksAt(filepath.Join(built, rel), warnOne)
+				}
 				checked()
 			}
 		}()
@@ -102,17 +108,37 @@ func LeaveOutOwnProgress(built, src string, warn func(string), progress func(don
 }
 
 // leaveOutOwnAt takes own out of the folder dir's database when it is the
-// Studio's. A folder without a database is passed over.
-func leaveOutOwnAt(dir, own string, warn func(string)) {
+// Studio's. A folder without a database is passed over. False where it
+// warned.
+func leaveOutOwnAt(dir, own string, warn func(string)) bool {
 	if !ownfile.At(own) {
-		return
+		return true
 	}
+	db := filepath.Join(dir, "db.db")
+	if _, err := os.Stat(db); err != nil {
+		return true
+	}
+	if err := leaveOut(db, ownfile.Name); err != nil {
+		warn(fmt.Sprintf("%s could not be left out of the index: %v", own, err))
+		return false
+	}
+	return true
+}
+
+// lockRows are the rows of editors' lock files in a folder's database
+// (extract.LockFile). GLOB, since LIKE takes _ in a name for any letter.
+const lockRows = "type = 'f' AND (name GLOB '~$*' OR name GLOB '.~lock.*')"
+
+// leaveOutLocksAt takes editors' lock files out of the folder dir's
+// database. A folder without a database, or without such a file, is left
+// as it was.
+func leaveOutLocksAt(dir string, warn func(string)) {
 	db := filepath.Join(dir, "db.db")
 	if _, err := os.Stat(db); err != nil {
 		return
 	}
-	if err := leaveOut(db, ownfile.Name); err != nil {
-		warn(fmt.Sprintf("%s could not be left out of the index: %v", own, err))
+	if err := leaveOutWhere(db, true, lockRows); err != nil {
+		warn(fmt.Sprintf("the lock files in %s could not be left out of the index: %v", dir, err))
 	}
 }
 
@@ -132,18 +158,37 @@ var folderTotals = strings.NewReplacer("LEAST", "9223372036854775807", "GREATEST
 
 // leaveOut takes the file name out of one folder's database.
 func leaveOut(file, name string) error {
+	return leaveOutWhere(file, false, "name = ? AND type = 'f'", name)
+}
+
+// leaveOutWhere takes the entries where says out of one folder's database,
+// and their part of its totals. A database with none is only read, and so
+// is one with no entries table where noTable says that is none, as the
+// lock pass does for databases that are not GUFI's (the helper's text
+// pass keeps one).
+func leaveOutWhere(file string, noTable bool, where string, args ...any) error {
 	db, err := sql.Open("sqlite", sqliteuri.File(file, "_pragma=busy_timeout(60000)"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	if noTable {
+		var tables int
+		if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'entries'").Scan(&tables); err != nil || tables == 0 {
+			return err
+		}
+	}
+	var some int
+	if err := db.QueryRow("SELECT EXISTS (SELECT 1 FROM entries WHERE "+where+")", args...).Scan(&some); err != nil || some == 0 {
+		return err
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec("DELETE FROM entries WHERE name = ? AND type = 'f'", name)
+	res, err := tx.Exec("DELETE FROM entries WHERE "+where, args...)
 	if err != nil {
 		return err
 	}

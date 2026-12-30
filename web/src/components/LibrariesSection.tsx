@@ -4,7 +4,7 @@ import {
   ActionMenu, Button, Callout, Card, CopyButton, IconButton, Input, Loader, type MenuEntry, Modal, ProgressBar, Select, StatusBadge, toast, useConfirm,
 } from '@parallelworks/ui'
 import { AddIcon, CloseIcon, MoreIcon } from '@parallelworks/ui/icons'
-import { BUCKET_EVERY, COPY_EVERY, api, userMachine, bucketWhere, copyWhere, endpointItems, listingCost, textCost, type BucketTextEstimate, type BucketTextPass, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
+import { BUCKET_EVERY, COPY_EVERY, api, userMachineRef, userShown, bucketWhere, copyWhere, endpointItems, listingCost, textCost, type BucketTextEstimate, type BucketTextPass, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
 import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './IndexDepth'
 import { knownLibraries, reloadAppConfig, useAppConfig } from '../config'
 import { onIndexSynced } from '../indexSynced'
@@ -794,7 +794,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
   }
   for (const l of user.libraries) {
     const caps = capsOf(l.id)
-    const where = userMachine(l)
+    // Over ssh, its host as it was added; the address ssh reaches is in its
+    // icon's title.
+    const where = userShown(l)
     const remove = [removeEntry(l.label, busy !== null, false, () => askRemove(l.label, <>{cfg.appName} stops searching it. The index stays where it is{l.indexFolder ? <>, in <code>{l.indexFolder}</code></> : null} on {where}, and so do the files.</>, false,
       () => act(l.id, async () => { await api.removeUserLibrary(l.id); await loadUser(); reloadAppConfig() }, `Removed ${l.label}. Its index stays on ${where}.`))),
     ...(l.indexFolder ? [removeWithIndex(l, where)] : [])]
@@ -808,7 +810,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles }: {
       ? `${homeFolder && homeIndex ? 'Its folder and its index are' : homeFolder ? 'Its folder is' : 'Its index is'} under home on ${cloud.cluster}. ${cloudHomeFate(cloud.cluster)}${homeFolder ? '' : ' Rebuild makes the index again from the folder.'} ${attachedStorage(cloud)}`.trim()
       : null
     const access = libraryAccess({ label: l.label, site: where, writable: !!(l.mine || l.space || l.shared?.access === 'write'), sharedFrom: l.shared?.from, access: l.access })
-    const machine = l.transport === 'ssh' ? { name: where, kind: 'ssh' } : { name: l.site }
+    const machine = userMachineRef(l)
     const contents = counts(l.directories, l.files)
     const sshDetails: Detail[] = [
       ...(l.port ? [{ label: 'Port', value: String(l.port), mono: true }] : []),

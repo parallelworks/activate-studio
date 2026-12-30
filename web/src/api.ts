@@ -5,6 +5,7 @@ import type { GufiCommand } from './components/GufiCommands'
 import type { Omission } from './components/OmittedLine'
 import { tellLastSearch, type LastSearch, type LastSearches } from './lastSearch'
 import type { GridSheetData } from './components/SheetGrid'
+import type { MachineRef } from './machines'
 
 /** An answer's JSON when it is OK; otherwise an Error carrying the server's
  * own message, so a page shows the failure in place of reading fields that
@@ -401,6 +402,9 @@ export interface UserLibrary {
    *  one account on one host are one machine; else its site. Matches the
    *  library list's site for the same library. */
   machine?: string
+  /** Over ssh: its host as it was added, with its port (Library.SSHSite's
+   *  form), what it is shown by; the address ssh reaches goes in a title. */
+  shown?: string | null
   port?: number | null
   /** Over ssh: the options its ssh runs with, as typed, and the jump host they name. */
   sshOptions?: string | null
@@ -1946,6 +1950,18 @@ export function forgetModels(): void { modelsLast = null; modelsAt = 0 }
 /** The machine a person's library is on, as the server names it (machine;
  *  reached or site from a server that does not say). */
 export const userMachine = (u: Pick<UserLibrary, 'site' | 'machine' | 'reached'>): string => u.machine ?? u.reached ?? u.site
+
+/** The host a person's library is on as it is shown: over ssh as it was
+ *  added (shown), else userMachine. userMachine stays the key. */
+export const userShown = (u: Pick<UserLibrary, 'site' | 'machine' | 'reached' | 'shown'>): string => u.shown || userMachine(u)
+
+/** The machine of a person's library as its label is drawn: over ssh by its
+ *  host as it was added, with the address ssh reaches in its title. */
+export const userMachineRef = (u: Pick<UserLibrary, 'site' | 'machine' | 'reached' | 'shown' | 'transport'>): MachineRef => {
+  if (u.transport !== 'ssh') return { name: u.site }
+  const name = userShown(u)
+  return u.reached && u.reached !== name ? { name, kind: 'ssh', hostname: u.reached } : { name, kind: 'ssh' }
+}
 
 /** GET /api/memory. */
 export interface MemoryInfo {
