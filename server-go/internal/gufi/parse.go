@@ -52,10 +52,15 @@ const (
 	// KindPassage is a kept file's passage by meaning beyond the one that
 	// ranks it (WalkLimits.Passages): it ranks nothing.
 	KindPassage = "passage"
+	// KindMeaningUnknown marks a file found by words whose meaning is not
+	// known, where its words stand together (unknown.go): it ranks
+	// nothing, and the fusion counts the file's words rank as its rank
+	// by meaning where that is better.
+	KindMeaningUnknown = "meaning-unknown"
 )
 
 var kindOrder = []string{KindFTS, KindName, KindPath, KindVector}
-var codeKind = map[string]string{"n": KindName, "p": KindPath, "f": KindFTS, "v": KindVector, "q": KindPassage}
+var codeKind = map[string]string{"n": KindName, "p": KindPath, "f": KindFTS, "v": KindVector, "q": KindPassage, "u": KindMeaningUnknown}
 
 // modelKind is a per-model vector rank's kind (v1, v2, ...). The walk gives
 // each embedding model its own rank, so vectors from different models are
@@ -222,9 +227,14 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 	var keys []key
 	var kept []WalkRow
 	passages := map[string][]WalkRow{}
+	unknown := map[string]bool{}
 	for _, row := range rows {
 		if row.Kind == KindPassage {
 			passages[row.Path] = append(passages[row.Path], row)
+			continue
+		}
+		if row.Kind == KindMeaningUnknown {
+			unknown[row.Path] = true
 			continue
 		}
 		k := key{row.Kind, row.Path}
@@ -244,6 +254,8 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 		score float64
 		kinds []string
 		rows  map[string]WalkRow
+		// of is what each kind added to score.
+		of map[string]float64
 	}
 	files := map[string]*file{}
 	var paths []string
@@ -262,6 +274,7 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 		return n < m
 	})
 	order := append(append([]string{}, kindOrder...), models...)
+	ranked := map[string]bool{}
 	for _, kind := range order {
 		list := byKind[kind]
 		sort.SliceStable(list, func(a, b int) bool {
@@ -278,16 +291,44 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 		if ok && c < n {
 			n = max(c, 0)
 		}
+		if n > 0 {
+			ranked[kind] = true
+		}
 		for i, row := range list[:n] {
 			f := files[row.Path]
 			if f == nil {
-				f = &file{rows: map[string]WalkRow{}}
+				f = &file{rows: map[string]WalkRow{}, of: map[string]float64{}}
 				files[row.Path] = f
 				paths = append(paths, row.Path)
 			}
 			f.score += 1 / float64(RRFK+i+1)
+			f.of[kind] = 1 / float64(RRFK+i+1)
 			f.kinds = append(f.kinds, kind)
 			f.rows[kind] = row
+		}
+	}
+	// A file found by words whose meaning is not known counts its words
+	// rank as its rank by each kind of meaning searched where that is
+	// better (unknown.go): a kind of meaning that ranked some file.
+	var meaning []string
+	for _, kind := range order {
+		if IsVectorKind(kind) && ranked[kind] {
+			meaning = append(meaning, kind)
+		}
+	}
+	for p := range unknown {
+		f := files[p]
+		if f == nil {
+			continue
+		}
+		w, ok := f.of[KindFTS]
+		if !ok {
+			continue
+		}
+		for _, kind := range meaning {
+			if w > f.of[kind] {
+				f.score += w - f.of[kind]
+			}
 		}
 	}
 	hits := make([]SearchHit, 0, len(paths))
