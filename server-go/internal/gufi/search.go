@@ -881,6 +881,17 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		trimmed = fmt.Sprintf("SELECT rowid FROM %[1]s WHERE rn > %[2]s UNION ALL SELECT rowid FROM t WHERE k = 'w' AND p NOT IN (SELECT p FROM %[1]s WHERE rn <= %[2]s)", ranks, held)
 	}
 	E := []string{fmt.Sprintf("DELETE FROM t WHERE rowid IN (%s LIMIT CASE WHEN (SELECT count(*) FROM t) > %d THEN -1 ELSE 0 END);", trimmed, 4*(keep+wh))}
+	// perVec is a model's query vector in a statement: written out, or in
+	// a walk with passages, which measures with it more often, read from
+	// the table qm, where it is written once. Windows starts gufi_query
+	// with a command line of at most 32,767 characters, and a vector of
+	// 1,536 dimensions is 12,288 of them.
+	perVec := func(m modelVector) string {
+		if wh > 0 {
+			return "(SELECT qe FROM qm WHERE k = " + q(m.kind) + ")"
+		}
+		return "X'" + m.qv.Hex + "'"
+	}
 	names, paths := "", ""
 	if nWhere != "0" {
 		names = fmt.Sprintf("SELECT * FROM (SELECT 'n', %s, %s, name, size, mtime, '' FROM %s WHERE %s ORDER BY 2, 3 LIMIT %d)", rank, rp, entries, nWhere, lim.Names)
@@ -935,13 +946,13 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		// case-folding from matching another model's vectors.
 		for _, m := range per {
 			w := len(m.qv.Hex) / 2
-			ext = append(ext, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
+			ext = append(ext, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), %s)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, perVec(m))+
 				fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
 				"FROM extdb.ext_vectors_by_file x JOIN "+entries+" e ON "+InodeJoin("x.vinode", "x.vmtime", "e.inode", "e.mtime")+" "+
 				fmt.Sprintf("WHERE x.vector_model_name = %s AND length(x.embedding) >= %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
 		}
 	}
-	common := commonExternal(external, expr, combined, per, lim, and, entries)
+	common := commonExternal(external, expr, combined, per, perVec, lim, and, entries)
 	if studioVecs {
 		// A folder with no passages has no gvec, where the long statement
 		// below fails after it is parsed; this one fails there first. A
@@ -990,7 +1001,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			w := len(m.qv.Hex) / 2
 			own(HasStudioVectorsSQL, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * k.d), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind))+
 				chunkSnippet+" "+
-				fmt.Sprintf("FROM (SELECT s.cid, vec_distance_cosine(substr(s.v, 1, %d), X'%s') AS d ", w, m.qv.Hex)+
+				fmt.Sprintf("FROM (SELECT s.cid, vec_distance_cosine(substr(s.v, 1, %d), %s) AS d ", w, perVec(m))+
 				fmt.Sprintf("FROM studio_vectors s WHERE s.model = %s AND s.dims * 4 = %d ", q(m.qv.Pattern), w)+
 				fmt.Sprintf("AND s.cid IN (SELECT g.cid FROM gchunks g WHERE g.tinode IN (SELECT e.inode FROM %s e WHERE 1%s)) ORDER BY d, s.cid LIMIT %d) k ", entries, and("e."), m.k)+
 				fmt.Sprintf("CROSS JOIN gchunks g ON g.cid = k.cid CROSS JOIN %s e ON e.inode = g.tinode WHERE 1%s ORDER BY 2, 3 LIMIT %d;", entries, and("e."), m.k))
@@ -1001,7 +1012,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			// Studio's own passages do above.
 			for i, m := range per {
 				w := len(m.qv.Hex) / 2
-				own(HasStudioVectorsSQL, filePassages(fmt.Sprintf("SELECT min(sqrt(2.0 * vec_distance_cosine(substr(s.v, 1, %d), X'%s'))) AS d, ", w, m.qv.Hex)+filePath+" AS p, e.name AS n, "+chunkSnippet+" AS x, g.tinode AS f, g.seq AS o "+
+				own(HasStudioVectorsSQL, filePassages(fmt.Sprintf("SELECT min(sqrt(2.0 * vec_distance_cosine(substr(s.v, 1, %d), %s))) AS d, ", w, perVec(m))+filePath+" AS p, e.name AS n, "+chunkSnippet+" AS x, g.tinode AS f, g.seq AS o "+
 					"FROM "+entries+" e CROSS JOIN gchunks g ON g.tinode = e.inode CROSS JOIN studio_vectors s ON s.cid = g.cid "+
 					fmt.Sprintf("WHERE s.model = %s AND s.dims * 4 = %d AND ", q(m.qv.Pattern), w)+foundHere+" GROUP BY g.cid", i+1, lim.Passages))
 			}
@@ -1035,6 +1046,12 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		}
 		for _, h := range order {
 			I = append(I, "INSERT INTO qv SELECT column1, X'"+h+"' FROM (VALUES "+strings.Join(pats[h], ", ")+");")
+		}
+	}
+	if wh > 0 && len(per) > 0 {
+		I = append(I, "CREATE TABLE qm (k TEXT, qe BLOB);")
+		for _, m := range per {
+			I = append(I, "INSERT INTO qm VALUES ("+q(m.kind)+", X'"+m.qv.Hex+"');")
 		}
 	}
 	out := []string{"-I", strings.Join(I, " "), "-K", "CREATE TABLE agg (" + cols + ");"}
@@ -1202,7 +1219,7 @@ func WordsBest(into, sel, expr string, k int) string {
 // an --external-copy of its own: GUFI attaches the file for each, so one
 // that holds the earlier schema, or text without vectors, fails only the
 // statements whose tables it lacks.
-func commonExternal(external, expr string, combined []QueryVector, per []modelVector, lim WalkLimits, and func(string) string, entries string) []string {
+func commonExternal(external, expr string, combined []QueryVector, per []modelVector, perVec func(modelVector) string, lim WalkLimits, and func(string) string, entries string) []string {
 	if external == "" {
 		return nil
 	}
@@ -1228,7 +1245,7 @@ func commonExternal(external, expr string, combined []QueryVector, per []modelVe
 		out = append(out, nearestExternal("v", "(SELECT qe FROM qv WHERE pat = "+q(pats[h][0])+")", "("+strings.Join(like, " OR ")+")", len(h)/2, lim.VectorsPerDir, and, entries, lim.Passages, 100+len(out))...)
 	}
 	for _, m := range per {
-		out = append(out, nearestExternal(m.kind, "(SELECT X'"+m.qv.Hex+"' AS qe)", "c.vector_model_name = "+q(m.qv.Pattern), len(m.qv.Hex)/2, m.k, and, entries, lim.Passages, 100+len(out))...)
+		out = append(out, nearestExternal(m.kind, "(SELECT "+perVec(m)+" AS qe)", "c.vector_model_name = "+q(m.qv.Pattern), len(m.qv.Hex)/2, m.k, and, entries, lim.Passages, 100+len(out))...)
 	}
 	return out
 }

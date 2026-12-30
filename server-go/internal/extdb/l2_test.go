@@ -117,11 +117,16 @@ func TestMixedMetricsSearchAlike(t *testing.T) {
 			{Pattern: model, Hex: strings.ToUpper(hex.EncodeToString(angleVec(2, a+0.3))), K: 3},
 		})
 	}
-	// search is each query's vector rows, as the walk orders them.
-	search := func() string {
+	// search is each query's vector rows, as the walk orders them; with
+	// passages, which do not change them.
+	search := func(passages ...int) string {
 		var out []string
+		l := lim
+		if len(passages) > 0 {
+			l.Passages, l.PassageFiles = passages[0], 8
+		}
 		for i, q := range queries {
-			stages := gufi.OnePassStages("nothing-by-name", lim, []string{tree}, q, nil)
+			stages := gufi.OnePassStages("nothing-by-name", l, []string{tree}, q, nil)
 			args := append([]string{"-n", "2", "-d", "\x1e", "-a", "1", "--no-print-sql-on-err"}, stages...)
 			res, err := exec.Command(filepath.Join(bin, "gufi_query"), append(args, tree)...).Output()
 			if err != nil {
@@ -150,6 +155,9 @@ func TestMixedMetricsSearchAlike(t *testing.T) {
 		t.Fatalf("declared %s", got)
 	}
 	before := search()
+	if got := search(5); got != before {
+		t.Errorf("cosine shards with passages search otherwise:\n%s\nwant\n%s", got, before)
+	}
 	t.Logf("the search, all shards cosine:\n%s", before)
 	saved := map[string][]byte{}
 	for _, s := range shards("b") {
@@ -167,6 +175,9 @@ func TestMixedMetricsSearchAlike(t *testing.T) {
 	if got := search(); got != before {
 		t.Errorf("L2 shards search otherwise:\n%s\nwant\n%s", got, before)
 	}
+	if got := search(5); got != before {
+		t.Errorf("L2 shards with passages search otherwise:\n%s\nwant\n%s", got, before)
+	}
 
 	// Both: b's shards as the earlier Studio wrote them.
 	for s, b := range saved {
@@ -179,6 +190,9 @@ func TestMixedMetricsSearchAlike(t *testing.T) {
 	}
 	if got := search(); got != before {
 		t.Errorf("mixed shards search otherwise:\n%s\nwant\n%s", got, before)
+	}
+	if got := search(5); got != before {
+		t.Errorf("mixed shards with passages search otherwise:\n%s\nwant\n%s", got, before)
 	}
 
 	// The plain path: ext_vectors at 384 floats, which MATCH cannot search
@@ -196,6 +210,9 @@ func TestMixedMetricsSearchAlike(t *testing.T) {
 	}
 	if got := search(); got != before {
 		t.Errorf("the plain path searches otherwise:\n%s\nwant\n%s", got, before)
+	}
+	if got := search(5); got != before {
+		t.Errorf("the plain path with passages searches otherwise:\n%s\nwant\n%s", got, before)
 	}
 }
 
