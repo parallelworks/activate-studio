@@ -81,6 +81,8 @@ type App struct {
 	proxy  *Proxy
 	bridge *Bridge
 	test   *SelfTest
+	// ranJS, in tests, takes the scripts run in the window.
+	ranJS func(string)
 
 	inst      *instance
 	localPort int
@@ -519,12 +521,25 @@ func (a *App) setStopping(done <-chan struct{}, starts int, words string) bool {
 
 // showStartHere shows the start page, keeping the Studio page's place
 // (its hash), which the page opened afterwards goes back to; a page with
-// unsaved text stays (shell/starthere.js).
-func (a *App) showStartHere() { a.execJS(startHereScript(a.cfg.StartOrigin + "/__shell/")) }
+// unsaved text stays (shell/starthere.js). During a move (followTo) the
+// place is the one the move asked for: the start page opens the Studio by
+// itself once the server is ready, as the shell does (onServerEvent), and
+// whichever of the two goes last decides where the window is, so both
+// open the same address.
+func (a *App) showStartHere() {
+	a.mu.Lock()
+	hash := ""
+	if a.moved != nil {
+		hash = a.moved.hash
+	}
+	a.mu.Unlock()
+	a.execJS(startHereScript(a.cfg.StartOrigin+"/__shell/", hash))
+}
 
-// startHereScript is shell/starthere.js for the start page at u.
-func startHereScript(u string) string {
-	return strings.Replace(startHereJS, "__STUDIO_START__", jsString(u), 1)
+// startHereScript is shell/starthere.js for the start page at u, with the
+// place to keep (hash), or "" for the page's own.
+func startHereScript(u, hash string) string {
+	return strings.NewReplacer("__STUDIO_START__", jsString(u), "__STUDIO_HASH__", jsString(hash)).Replace(startHereJS)
 }
 
 // reopenAt opens the window again as a new program where an update changed
@@ -648,6 +663,10 @@ func (a *App) showStart() {
 }
 
 func (a *App) execJS(js string) {
+	if a.ranJS != nil {
+		a.ranJS(js)
+		return
+	}
 	if a.ctx != nil {
 		wruntime.WindowExecJS(a.ctx, js)
 	}
