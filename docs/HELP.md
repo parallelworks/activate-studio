@@ -852,7 +852,7 @@ What the platform lets you do in that bucket, done with your own ACTIVATE sign-i
 
 **Settings**, **Indexing**, **Libraries** shows each library as a card: what you may do in it, its state and counts, its folder and index, and the button that keeps its index current, such as **Update index**, **Rebuild** or **List again**.
 
-A library on a host over ssh is named by the host as you added it, such as a name from your `~/.ssh/config` and its port, on its card, in the Library and in **Settings**, **Transfers**. Point at the host's icon for the account and address ssh reaches.
+A library on a host over ssh is named by the host as you added it, such as a name from your `~/.ssh/config` and its port, on its card, in the Library, in Status and in **Transfers**. Point at the host's icon for the account and address ssh reaches.
 
 ### Read only or Read and write
 

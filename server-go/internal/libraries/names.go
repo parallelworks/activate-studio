@@ -10,6 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
@@ -331,6 +332,15 @@ func (r *Registry) NamesFor(libs []Library, viewer Viewer) {
 
 // StateKey is the library's kb.StateKey.
 func (l Library) StateKey() string { return kb.StateKey(l.ID, l.IndexRoot) }
+
+// Host is the host a library is on as a person reads it: over plain ssh as
+// it was added, with its port, where Site is the address ssh reaches.
+func (l Library) Host() string {
+	if l.SSHSite != "" {
+		return remote.SiteName(l.SSHSite)
+	}
+	return l.Site
+}
 
 // theirs: the library is the viewer's own (a library on one of their
 // systems that is not someone else's folder, or a bucket of theirs).

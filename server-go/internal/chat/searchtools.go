@@ -550,10 +550,10 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 		case spaces && l.ID == own.ID:
 			kind = " (My library, your own: read and write, written as you; name it My library in a path)"
 		case writes[l.ID]:
-			kind = " (your library on " + l.Site + ", read and write)"
+			kind = " (your library on " + l.Host() + ", read and write)"
 		case l.Site != "":
 			// Transfers write there with the person's own access.
-			kind = " (your library on " + l.Site + ", read only to the file tools; transfer_files can copy files there where the person's account can write)"
+			kind = " (your library on " + l.Host() + ", read only to the file tools; transfer_files can copy files there where the person's account can write)"
 		case l.Local && l.Writable:
 			kind = " (a folder on this computer, read and write)"
 		case l.WriteChoice != nil:

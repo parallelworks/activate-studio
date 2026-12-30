@@ -75,4 +75,14 @@ describe('a step\'s row in a Studio chat', () => {
     expect(summary?.[1]).toMatch(/max-width: calc\(100% - 20px\)/)
     expect(summary?.[1]).not.toMatch(/max-width: 45%/)
   })
+
+  it('wraps the step\'s own words where they alone are wider than the row', () => {
+    const words = /\[data-testid="tool-call-part"\] > :first-child > button > span\.truncate:where\([^{]*\{([^}]*)\}/.exec(css)
+    expect(words?.[1]).toMatch(/white-space: normal/)
+    expect(words?.[1]).toMatch(/-webkit-line-clamp: 4/)
+  })
+
+  it('leaves room for a scrollbar beside the opened search\'s passages', () => {
+    expect(/\.gufi-hits \{([^}]*)\}/.exec(css)?.[1]).toMatch(/padding: 0 14px 0 1\.6em/)
+  })
 })

@@ -883,7 +883,8 @@ textarea.field { line-height: 1.5; }
 .gufi-listing { list-style: none; margin: 2px 0 6px; padding: 0; max-height: 240px; overflow-y: auto; line-height: max(20px, 1.35em); }
 .gufi-listing li { overflow-wrap: anywhere; }
 .gufi-listing-dir { color: var(--theme-muted-text-color, var(--pw-muted)); }
-.gufi-hits { margin: 2px 0 6px; padding-left: 1.6em; max-height: 320px; overflow-y: auto; line-height: max(20px, 1.35em); }
+/* The room at the right is an overlay scrollbar's, which takes none. */
+.gufi-hits { margin: 2px 0 6px; padding: 0 14px 0 1.6em; max-height: 320px; overflow-y: auto; line-height: max(20px, 1.35em); }
 .gufi-hits li { overflow-wrap: anywhere; margin-bottom: 4px; }
 .gufi-hit-where { font-size: var(--t-meta); }
 .gufi-hit-snippet { font-size: var(--t-meta); line-height: 1.35; }
@@ -3046,6 +3047,13 @@ a.identity-btn { text-decoration: none; }
 }
 * { scrollbar-width: thin; scrollbar-color: var(--pw-border) transparent; }
 *:hover { scrollbar-color: color-mix(in srgb, var(--pw-muted) 55%, transparent) transparent; }
+/* In a chat in the Linux app, a box's scrollbars are drawn as part of the
+   box, not over the page, so the message box covers them (threadBars.ts). */
+[data-thread-bars] [data-transcript] * { scrollbar-width: auto; scrollbar-color: auto; }
+[data-thread-bars] [data-transcript] ::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+[data-thread-bars] [data-transcript] ::-webkit-scrollbar-corner { background: transparent; }
+[data-thread-bars] [data-transcript] ::-webkit-scrollbar-thumb { background: var(--pw-border); border-radius: 4px; }
+[data-thread-bars] [data-transcript] :hover::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--pw-muted) 55%, transparent); }
 
 /* ---- page frame, as in the platform's list pages ----
    Lists run edge to edge under the 48px header: no outer gutter or card,
@@ -3231,6 +3239,12 @@ a.identity-btn { text-decoration: none; }
 [data-testid="tool-call-part"] > :first-child + div:where(:not(.pwcode-session *, .code-page *)) {
   margin: 0 0 0 20px; flex: 0 1 auto; max-width: calc(100% - 20px); min-width: 0;
   line-height: max(24px, 1.35em); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* The step's own words wrap too, where they alone are wider than the row, as
+   on a phone at a larger text size: up to four lines, a longer search being
+   whole in the opened step. */
+[data-testid="tool-call-part"] > :first-child > button > span.truncate:where(:not(.pwcode-session *, .code-page *)) {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; white-space: normal; overflow-wrap: anywhere;
 }
 /* A call the user answered says who allowed or declined it on a line of
    its own under the row; the result summary stays on the row and takes

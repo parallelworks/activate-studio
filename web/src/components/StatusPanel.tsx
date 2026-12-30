@@ -277,21 +277,24 @@ export function connectionLines(o: {
   // found them; the panel does not reach out to check. A library is in both
   // lists, so each is counted once, by id, on the machine the server names
   // (userMachine): a host added as host, user@host or an ssh config alias
-  // is one machine.
+  // is one machine, named by those as they were added, with the address ssh
+  // reaches in its icon's title.
   const sites = new Map<string, Map<string, string>>()
   const ssh = new Set<string>()
-  const where = new Map<string, { site: string; state: string; ssh: boolean }>()
-  for (const l of o.libs) if (l.site) where.set(l.id, { site: l.site, state: 'ready', ssh: l.access?.where === 'system' && l.access.via === 'ssh' })
-  for (const u of o.userLibs ?? []) where.set(u.id, { site: userMachine(u), state: u.state, ssh: u.transport === 'ssh' })
+  const where = new Map<string, { site: string; state: string; ssh: boolean; shown?: string }>()
+  for (const l of o.libs) if (l.site) where.set(l.id, { site: l.site, state: 'ready', ssh: l.access?.where === 'system' && l.access.via === 'ssh', shown: l.access?.system })
+  for (const u of o.userLibs ?? []) where.set(u.id, { site: userMachine(u), state: u.state, ssh: u.transport === 'ssh', shown: userShown(u) })
+  const added = new Map<string, Set<string>>()
   for (const [id, w] of where) {
     sites.set(w.site, (sites.get(w.site) ?? new Map()).set(id, w.state))
-    if (w.ssh) ssh.add(w.site)
+    if (w.ssh) { ssh.add(w.site); added.set(w.site, (added.get(w.site) ?? new Set()).add(w.shown || w.site)) }
   }
   for (const [site, byId] of sites) {
     const states = [...byId.values()]
     const failed = states.includes('failed')
+    const name = [...added.get(site) ?? [site]].join(', ')
     rows.push({
-      key: `site:${site}`, kind: 'site', name: site, machine: ssh.has(site) ? { name: site, kind: 'ssh' } : { name: site },
+      key: `site:${site}`, kind: 'site', name, machine: ssh.has(site) ? (name === site ? { name, kind: 'ssh' } : { name, kind: 'ssh', hostname: site }) : { name },
       meta: failed ? 'a library build failed' : plural(states.length, 'library', 'libraries'),
       tone: failed ? 'warning' : 'success',
     })

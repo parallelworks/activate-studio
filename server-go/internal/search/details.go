@@ -465,10 +465,10 @@ func (e *Engine) kindOf(l libraries.Library, viewer libraries.Viewer) string {
 		if d.IsSSH() {
 			over = "ssh"
 		}
-		return "Built on " + l.Site + " over " + over
+		return "Built on " + l.Host() + " over " + over
 	}
 	if d != nil && d.IsSSH() {
-		return "GUFI index on " + l.Site + " over ssh"
+		return "GUFI index on " + l.Host() + " over ssh"
 	}
 	if d != nil && d.Existing != nil && *d.Existing {
 		return "GUFI index on " + l.Site + " over pw ssh"
