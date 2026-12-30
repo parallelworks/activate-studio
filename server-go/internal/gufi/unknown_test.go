@@ -108,26 +108,55 @@ func TestFuseRowsCountsWordsForUnknownMeaning(t *testing.T) {
 	}
 }
 
-// Where no group of the query has two words, the walk sends nothing of
-// the rule: one word in a long file says nothing of a place. Where it
-// sends it, -I is as it was: each statement holds its expression whole.
-func TestOneWordSendsNoUnknownMeaning(t *testing.T) {
+// A search of one word marks every file found by its words, with no
+// NEAR: one word says nothing of a place. Two words keep the rule of
+// words standing together. A word dropped as very common leaves one, so
+// "the kiln" is one word; "the" alone is not marked, nor is a walk told
+// to mark nothing (KnownOnly). -I holds neither: each statement holds its
+// expression whole. In both formats.
+func TestASearchOfOneWordMarksEveryFileFoundByWords(t *testing.T) {
 	ext := `\.db$`
-	lim := WalkLimits{Names: 5, Paths: 5, Words: 30, WordsPerDir: 10, Vectors: 10, VectorsPerDir: 10, External: &ext, StudioText: true, StudioVectors: true}
 	vecs := []QueryVector{{Pattern: "m", Hex: "00"}}
-	one := strings.Join(OnePassStages("kiln", lim, []string{"/ix"}, vecs, nil), "\n")
-	two := strings.Join(OnePassStages("kiln drum", lim, []string{"/ix"}, vecs, nil), "\n")
-	for _, s := range []string{"SELECT 'u'", "NEAR("} {
-		if strings.Contains(one, s) {
-			t.Errorf("one word sends %s", s)
+	for _, lim := range []WalkLimits{
+		{Names: 5, Paths: 5, Words: 30, WordsPerDir: 10, Vectors: 10, VectorsPerDir: 10, StudioText: true, StudioVectors: true},
+		{Names: 5, Paths: 5, Words: 30, WordsPerDir: 10, Vectors: 10, VectorsPerDir: 10, External: &ext, CommonOnly: true},
+	} {
+		sent := func(q string, l WalkLimits) string {
+			return strings.Join(OnePassStages(q, l, []string{"/ix"}, vecs, nil), "\n")
 		}
-		if !strings.Contains(two, s) {
-			t.Errorf("two words do not send %s", s)
+		for _, q := range []string{"kiln", "the kiln", "kiln OR drum", "kiln -drum"} {
+			if a := sent(q, lim); !strings.Contains(a, "SELECT 'u'") || strings.Contains(a, "NEAR(") {
+				t.Errorf("external %v: %q does not mark every file found, or sends NEAR", lim.External != nil, q)
+			}
+		}
+		if a := sent("kiln drum", lim); !strings.Contains(a, "SELECT 'u'") || !strings.Contains(a, "NEAR(") {
+			t.Errorf("external %v: two words do not send the rule", lim.External != nil)
+		}
+		known := lim
+		known.KnownOnly = true
+		for _, a := range []string{sent("the", lim), sent("kiln", known)} {
+			if strings.Contains(a, "'u'") {
+				t.Errorf("external %v: marked: %.300s", lim.External != nil, a)
+			}
+		}
+		for _, q := range []string{"kiln", "kiln drum"} {
+			st := OnePassStages(q, lim, []string{"/ix"}, vecs, nil)
+			for i, a := range st {
+				if i > 0 && st[i-1] == "-I" && (strings.Contains(a, "NEAR(") || strings.Contains(a, "'u'")) {
+					t.Errorf("-I holds the rule: %.300s", a)
+				}
+			}
 		}
 	}
-	for i, a := range OnePassStages("kiln drum", lim, []string{"/ix"}, vecs, nil) {
-		if i > 0 && OnePassStages("kiln drum", lim, []string{"/ix"}, vecs, nil)[i-1] == "-I" && (strings.Contains(a, "NEAR(") || strings.Contains(a, "'u'")) {
-			t.Errorf("-I holds the rule: %.300s", a)
+}
+
+func TestOneWordSearch(t *testing.T) {
+	for q, want := range map[string]bool{
+		"kiln": true, "the kiln": true, "kiln &": true, "kiln OR drum": true, "kiln -drum": true, `"kiln"`: true, "kiln*": true, "o-ring": true,
+		"kiln drum": false, `"kiln drum"`: false, "kiln OR drum roller": false, "the": false, "&": false, "": false,
+	} {
+		if got := OneWordSearch(ParseSearchQuery(q)); got != want {
+			t.Errorf("%q: %v", q, got)
 		}
 	}
 }

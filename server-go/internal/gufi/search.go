@@ -275,6 +275,32 @@ func NearExprFor(p ParsedQuery) string {
 	return strings.Join(parts, " OR ")
 }
 
+// OneWordSearch says whether each group of the query that searches words
+// searches one, other than the very common ones (stopwords, which a group
+// keeps only where it has nothing else): the searches NearExprFor gives
+// "" for that still have words. "the compressor" is one, as "the" is
+// dropped; "pump OR fan" is one; "pump OR seal leakage" is not.
+func OneWordSearch(p ParsedQuery) bool {
+	n := 0
+	for _, g := range p.Groups {
+		var pos []QueryItem
+		for _, i := range g.Items {
+			if hasToken(i.fts()) {
+				pos = append(pos, i)
+			}
+		}
+		if len(pos) == 0 {
+			continue
+		}
+		one := pos[0]
+		if len(pos) > 1 || one.Phrase && len(strings.Fields(one.fts())) > 1 || stopwords[strings.ToLower(one.Text)] {
+			return false
+		}
+		n++
+	}
+	return n > 0
+}
+
 var bareWord = regexp.MustCompile(`^[\p{L}\p{N}_]+$`)
 var ftsKeyword = regexp.MustCompile(`^(AND|OR|NOT|NEAR)$`)
 
@@ -837,8 +863,11 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	relDir := relDirSQL(roots, "")
 	var nWhere, pWhere, expr, rank string
 	// near: where the words searched stand together in a file whose
-	// meaning is not known (unknown.go); "" for a refined search.
+	// meaning is not known (unknown.go); "" for a refined search. every:
+	// a search of single words (OneWordSearch), whose files found by
+	// words are all marked.
 	var near string
+	var every bool
 	// anyExpr and terms: what the passages' stretches find and are
 	// weighed by (quotesql.go).
 	var anyExpr string
@@ -884,6 +913,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		}
 		if lim.Words > 0 {
 			expr, anyExpr, near = FtsExprFor(parsed), AnyWordsExpr(parsed), NearExprFor(parsed)
+			every = near == "" && OneWordSearch(parsed)
 		}
 		rank = NameRank(parsed)
 	}
@@ -914,14 +944,16 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		return nil
 	}
 	// studioU and extU: the walk marks the files found by words whose
-	// meaning is not known (unknown.go), in the Studio's tables and in
-	// GUFI's common ones; perDir is the most passages of a folder the
-	// meaning side reads there.
+	// meaning is not known, or for a search of one word all of them
+	// (unknown.go), in the Studio's tables and in GUFI's common ones;
+	// perDir is the most passages of a folder the meaning side reads
+	// there.
 	if lim.KnownOnly {
-		near = ""
+		near, every = "", false
 	}
-	studioU := near != "" && studioWords && (studioVecs || studioModels)
-	extU := near != "" && external != "" && expr != "" && len(vecs) > 0
+	mk := mark{near, every}
+	studioU := mk.on() && studioWords && (studioVecs || studioModels)
+	extU := mk.on() && external != "" && expr != "" && len(vecs) > 0
 	perDir := func(shared bool) int {
 		n := 0
 		if shared {
@@ -1051,11 +1083,11 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 				fmt.Sprintf("WHERE x.vector_model_name = %s AND length(x.embedding) >= %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
 		}
 	}
-	extNear := ""
+	extMark := mark{}
 	if extU {
-		extNear = near
+		extMark = mk
 	}
-	common := commonExternal(external, expr, extNear, perDir(len(combined) > 0), combined, per, perVec, lim, and, entries)
+	common := commonExternal(external, expr, extMark, perDir(len(combined) > 0), combined, per, perVec, lim, and, entries)
 	if studioVecs {
 		// A folder with no passages has no gvec, where the long statement
 		// below fails after it is parsed; this one fails there first. A
@@ -1136,7 +1168,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			st = append(st, "INSERT INTO t SELECT * FROM "+factsView+";")
 		}
 		if studioU {
-			st = append(st, studioUnknown(entries, near, perDir(studioVecs), wh > 0))
+			st = append(st, studioUnknown(entries, mk, perDir(studioVecs), wh > 0))
 		}
 		own(test, strings.Join(st, " "))
 	}
@@ -1349,9 +1381,16 @@ func wordsBest(into, sel, from, table, match string, column int, inode, mtime, e
 		m, keys, cols, on, same = "wm_n", "r, i, t, b", inode+", "+mtime, "m.i = "+InodeText("e.inode")+" AND m.t = e.mtime", same+" AND "+mtime+" = k.t"
 	}
 	kt := map[bool]string{true: "m.t, ", false: ""}[mtime != ""]
+	// GUFI's common ext_bm25 has a row for each chunk of a file: the k
+	// best are of k files, each with its best chunk, so a folder whose
+	// long files hold the words in many chunks does not give two files.
+	b, by, ob := "m.b", "", "m.b"
+	if table == "ext_bm25" {
+		b, by, ob = "min(m.b) AS b", " GROUP BY p", "b"
+	}
 	ex := "(SELECT e FROM wq)"
 	return fmt.Sprintf("DELETE FROM wq; INSERT INTO wq VALUES (%s); DELETE FROM %s; INSERT INTO %s (%s) SELECT rowid, %s, bm25(%s) FROM %s WHERE %s MATCH %s; ", q(expr), m, m, keys, cols, table, from, match, ex) +
-		fmt.Sprintf("%sWITH k AS (SELECT m.r, m.i, %sm.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM %s e CROSS JOIN %s m ON %s WHERE EXISTS (SELECT 1 FROM %s)%s ORDER BY m.b, p LIMIT %d) ", into, kt, entries, m, on, m, filter, k) +
+		fmt.Sprintf("%sWITH k AS (SELECT m.r, m.i, %s%s, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM %s e CROSS JOIN %s m ON %s WHERE EXISTS (SELECT 1 FROM %s)%s%s ORDER BY %s, p LIMIT %d) ", into, kt, b, entries, m, on, m, filter, by, ob, k) +
 		fmt.Sprintf("SELECT %sk.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(%s, %d, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM %s WHERE %s MATCH %s AND rowid = k.r AND %s) FROM k ORDER BY k.b, k.p;", sel, table, column, from, match, ex, same)
 }
 
@@ -1372,13 +1411,19 @@ func WordsBest(into, sel, expr string, k int) string {
 // an --external-copy of its own: GUFI attaches the file for each, so one
 // that holds the earlier schema, or text without vectors, fails only the
 // statements whose tables it lacks.
-func commonExternal(external, expr, near string, perDir int, combined []QueryVector, per []modelVector, perVec func(modelVector) string, lim WalkLimits, and func(string) string, entries string) []string {
+func commonExternal(external, expr string, mk mark, perDir int, combined []QueryVector, per []modelVector, perVec func(modelVector) string, lim WalkLimits, and func(string) string, entries string) []string {
 	if external == "" {
 		return nil
 	}
 	var out []string
 	if expr != "" {
-		out = append(out, bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, InodeText("inode"), "CAST(mtime AS INT64)", expr, lim.WordsPerDir, and, entries))
+		w := bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, InodeText("inode"), "CAST(mtime AS INT64)", expr, lim.WordsPerDir, and, entries)
+		if mk.every {
+			// Marking every file found reads no vectors: it shares the
+			// words' argument, so the file is not attached again.
+			w += " " + extUnknown(entries, "", mk, perDir)
+		}
+		out = append(out, w)
 	}
 	// The patterns of one query vector are one search; they are one vector
 	// but in tests.
@@ -1401,7 +1446,7 @@ func commonExternal(external, expr, near string, perDir int, combined []QueryVec
 		out = append(out, nearestExternal(m.kind, "(SELECT "+perVec(m)+" AS qe)", "c.vector_model_name = "+q(m.qv.Pattern), len(m.qv.Hex)/2, m.k, and, entries, lim.Passages, 100+len(out))...)
 	}
 	unknown := ""
-	if near != "" && len(order)+len(per) > 0 {
+	if mk.near != "" && len(order)+len(per) > 0 {
 		// After the nearest vectors, which mark the files they measured.
 		var models []string
 		for _, h := range order {
@@ -1412,7 +1457,7 @@ func commonExternal(external, expr, near string, perDir int, combined []QueryVec
 		for _, m := range per {
 			models = append(models, "c.vector_model_name = "+q(m.qv.Pattern))
 		}
-		unknown = extUnknown(entries, "("+strings.Join(models, " OR ")+")", near, perDir)
+		unknown = extUnknown(entries, "("+strings.Join(models, " OR ")+")", mk, perDir)
 	}
 	// The facts and the marks share an argument: the facts first, as
 	// the marks fail where there are no vectors.

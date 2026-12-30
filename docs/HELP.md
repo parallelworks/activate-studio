@@ -155,7 +155,7 @@ A folder added as a library of its own inside another library's folder gives eac
 
 ### Use the results
 
-- Results come in order of how well they match by words and by meaning. A long document whose meaning is indexed only for its first passages, as at **Meaning on documents**, counts the searched words standing close together in it for its meaning too.
+- Results come in order of how well they match by words and by meaning. A long document whose meaning is indexed only for its first passages, as at **Meaning on documents**, counts the searched words standing close together in it for its meaning too. A search of one word lists the files holding it, then those near in meaning.
 - Tick results, or **Select all**, then **Labels…** to label them or **Transfer…** to copy or move them.
 - **Export CSV** saves the results listed, and **Copy** copies them for a spreadsheet. **Load more matches (up to 1,000)** lists more.
 - **GUFI commands** shows the commands that ran and where, ready to copy.
