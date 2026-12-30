@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type React
 import { Button, CopyButton, Loader, Meter, RelativeTime, TagList, formatBytes } from '@parallelworks/ui'
 import { api, currentLibrary, onLibraryChange, type EntryDetails, type PublicLibrary } from '../api'
 import { type MachineRef, shortMachine } from '../machines'
-import { MachineLabel } from './MachineLabel'
+import { libraryMachine, MachineLabel } from './MachineLabel'
 import { useAppConfig } from '../config'
 import { libraryLabel } from '../libraryLabel'
 import { missingFolderText, readOnlyHint } from './LibraryScope'
@@ -190,8 +190,15 @@ export function DetailsBody({ state }: { state: DetailsState }) {
   )
 }
 
-/** The machine a library is on. */
-const libraryOn = ({ site, kind }: EntryDetails['library']): MachineRef => ({ name: site, kind: / over ssh$/.test(kind) ? 'ssh' : undefined })
+/** The machine a library is on, named as its card and its mark in the tree
+ *  name it; by its site where it is not among the viewer's libraries. */
+function useLibraryOn({ id, site, kind }: EntryDetails['library']): MachineRef {
+  const l = useAppConfig().libraries?.find(x => x.id === id)
+  return libraryMachine(l) ?? { name: site, kind: / over ssh$/.test(kind) ? 'ssh' : undefined }
+}
+function LibraryOn({ library }: { library: EntryDetails['library'] }) {
+  return <MachineLabel machine={useLibraryOn(library)} />
+}
 
 /** What a library is, as the server says it, with its machine as a label. */
 /** The library's name with its mark (libraryLabel.tsx); its kind, beside
@@ -204,11 +211,12 @@ function LibraryName({ library }: { library: EntryDetails['library'] }) {
 
 function LibraryKind({ library }: { library: EntryDetails['library'] }) {
   const { site, kind } = library
-  const said = [site, shortMachine(site)].map(n => ` on ${n}`).find(n => site && kind.includes(n))
+  const on = useLibraryOn(library)
+  const said = [on.name, site, shortMachine(site)].filter(Boolean).map(n => ` on ${n}`).find(n => site && kind.includes(n))
   if (!said) return <>{kind}</>
   const at = kind.indexOf(said)
   const after = kind.slice(at + said.length)
-  return <>{kind.slice(0, at)} on <MachineLabel machine={libraryOn(library)} />{after}</>
+  return <>{kind.slice(0, at)} on <MachineLabel machine={on} />{after}</>
 }
 
 /** A remote library's whole index before it is counted: the counts from
@@ -225,8 +233,8 @@ function Uncounted({ state, d }: { state: DetailsState; d: EntryDetails }) {
       )}
       <p className="details-note">
         {d.unknown
-          ? <>Not counted yet. Its files, folders, size and types need a pass over the whole index on <MachineLabel machine={libraryOn(d.library)} />, which can take minutes on a large one.</>
-          : <>As of its connection test. Size and types need a pass over the whole index on <MachineLabel machine={libraryOn(d.library)} />, which can take minutes on a large one.</>}
+          ? <>Not counted yet. Its files, folders, size and types need a pass over the whole index on <LibraryOn library={d.library} />, which can take minutes on a large one.</>
+          : <>As of its connection test. Size and types need a pass over the whole index on <LibraryOn library={d.library} />, which can take minutes on a large one.</>}
       </p>
       {state.error && <p className="details-note">{state.error}</p>}
       <Button size="sm" loading={state.loading} onClick={() => state.count?.()}>{state.loading ? 'Counting…' : 'Count size and types'}</Button>

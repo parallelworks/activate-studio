@@ -90,7 +90,7 @@ import { goneReplyOf, ModelGoneNotice } from './ModelGoneNotice'
 import { replyModelsOf } from './modelGone'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
 import { messagesWithStepOutcomes, messageWithStepOutcomes } from './stepFailed'
-import { withoutTurnEnds } from './turnEnd'
+import { endedLast, withoutTurnEnds } from './turnEnd'
 import { useNewestState } from './newestState'
 import { useKeptWords, withKeptWords } from './keptWords'
 import { PIKO_GONE, PikoGoneLine, useKeptWhileGone, usePikoGone } from './pikoGone'
@@ -708,12 +708,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   }, [streamingId, kept])
   // The line over the message box says why the last turn did not finish.
   const endTold = !!(detail && unfinished && !running && pikoKeptItSilently(transcript?.messages, unfinished.text))
-  const shownMessages = useMemo(() => {
+  const [shownMessages, ended] = useMemo(() => {
     const list = withoutCarried(stored ?? withStopped(withEarlier(withoutClaimed(messages, claimed), record, owed), stopped))
     const withKept = keptReply && list ? list.map(m => (m.id === keptReply.id ? withKeptWords(m, keptReply.text) : m)) : list
     // A step's status as piko's words give it (stepFailed.ts): the
     // package reads only "Error:" and the exit code.
-    return messagesWithStepOutcomes(withoutTurnEnds(drawnMessages(withKept, owner, endTold)))
+    const drawn = drawnMessages(withKept, owner, endTold)
+    return [messagesWithStepOutcomes(withoutTurnEnds(drawn)), endedLast(drawn)] as const
   }, [stored, messages, claimed, record, owed, stopped, owner, keptReply, endTold])
   const shownStreaming = useMemo(() => messageWithStepOutcomes(shownMessage(withKeptWords(streaming, kept), owner, LIVE)), [streaming, kept, owner])
   useKeyStopTold(conversationId ?? sessionKey(sessionId), !stored && !!transcript, messages, owner)
@@ -831,7 +832,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   const plan = useMemo(() => openPlan(transcript ? pendingApprovals(transcript) : null), [transcript])
 
   return (
-    <div className="pwcode-session" ref={pane} data-session={sessionId} data-conversation={conversationId}>
+    <div className="pwcode-session" ref={pane} data-session={sessionId} data-conversation={conversationId} data-ended={ended ? '' : undefined}>
       <p className="sr-only" role="status">{screen.statusText}</p>
       <CitedPaths where={cited} busy={running} messages={transcript?.messages}>
         <BackgroundCommandsContext value={background}>
