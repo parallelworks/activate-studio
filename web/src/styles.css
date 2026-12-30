@@ -1876,6 +1876,10 @@ a.identity-btn { text-decoration: none; }
      text's height rather than the row's. (Same trap as the scrubber.) */
   height: auto; align-items: flex-start;
 }
+/* The end of the thread, 56px of it empty as the package draws it, grows to
+   clear the chips by at least 8px, so they lie over nothing that is read. */
+.chat-canvas [data-transcript]::after { content: ''; display: block; height: max(0px, calc(var(--next-up-h, 0px) - 48px)); }
+.chat-canvas.voice-on [data-transcript]::after { content: none; }
 .next-up-chip { flex: 0 1 auto; height: auto; }
 .next-up-chip {
   pointer-events: auto; font: inherit; font-size: var(--t-ui); color: var(--pw-text);
@@ -2208,7 +2212,11 @@ a.identity-btn { text-decoration: none; }
    because it is made of the same pieces. Only the page grid, the change
    tallies, and the timeline ticks are defined here. */
 .hist-view { padding: 12px; overflow: auto; flex: 1; display: grid; gap: 12px; min-height: 0;
-  grid-template-columns: 1fr 210px; grid-template-areas: "note note" "tiles tiles" "main rail"; align-content: start; }
+  /* The rail holds a time on one line at every text size. */
+  grid-template-columns: minmax(0, 1fr) calc(var(--t-ui) * 19); grid-template-areas: "note note" "tiles tiles" "main rail"; align-content: start; }
+/* Too narrow for both (an iPad held upright): one below the other. */
+.view:has(> .hist-view) { container: history / inline-size; }
+@container history (max-width: 620px) { .hist-view { grid-template-columns: minmax(0, 1fr); grid-template-areas: "note" "tiles" "main" "rail"; } }
 .hist-note { grid-area: note; margin: 0; font-size: var(--t-meta); }
 .hist-tiles { grid-area: tiles; }
 .hist-main { grid-area: main; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -2232,10 +2240,12 @@ a.identity-btn { text-decoration: none; }
 .hist-tick-row:hover .hist-tick-del, .hist-tick-del:focus-visible { opacity: 1; }
 .hist-tick-del:hover { color: var(--theme-error-text); }
 .hist-prune { margin-top: 8px; align-self: flex-start; }
-.hist-check { padding: 4px 8px 4px 18px; font-size: var(--t-meta); color: var(--pw-muted); }
-.hist-tick { position: relative; padding: 5px 8px 5px 18px; border: 0; background: none; color: var(--pw-muted);
-  font-size: var(--t-ui); text-align: left; cursor: pointer; border-radius: 6px; }
-.hist-tick::before { content: ''; position: absolute; left: 6px; top: 50%; width: 7px; height: 1px; background: currentColor; opacity: 0.6; }
+.hist-check { padding: 4px 8px 4px 24px; font-size: var(--t-meta); color: var(--pw-muted); }
+.hist-tick-label, .hist-now, .hist-check-said { display: inline-block; white-space: nowrap; }
+.hist-tick { position: relative; padding: 5px 8px 5px 24px; border: 0; background: none; color: var(--pw-muted);
+  font-size: var(--t-ui); line-height: 1.4; text-align: left; cursor: pointer; border-radius: 6px; }
+/* Beside the first line, whatever wraps below it. */
+.hist-tick::before { content: ''; position: absolute; left: 6px; top: calc(5px + 0.7em); width: 7px; height: 1px; background: currentColor; opacity: 0.6; }
 .hist-tick:hover { color: var(--pw-text); background: var(--theme-hover); }
 .hist-tick.active { color: var(--pw-link); font-weight: 600; }
 .hist-tick.active::before { width: 11px; height: 2px; opacity: 1; }
@@ -4423,6 +4433,11 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 }
 .terminal-panel-grip:hover::after, .terminal-panel-grip.dragging::after, .terminal-panel-grip:focus-visible::after { opacity: 0.7; }
 body.terminal-resizing { cursor: row-resize; -webkit-user-select: none; user-select: none; }
+/* The chat list cuts off at its own edge, where the line is and half of what
+   takes the pointer: pressed there, the page's text was selected. */
+aside:has(> [role='separator'].cursor-col-resize) { overflow: visible; }
+/* Over the message box's strip, which is at 10 as well and comes later. */
+aside > [role='separator'].cursor-col-resize { z-index: 11; }
 /* The edges a person drags, on a device with a touch screen (edgeTouch.ts;
    data-finger). The target is 24px along the whole edge, 12 on each side of
    the line, and 44 by 44 at the mark, where the rest lies on the page's
@@ -4457,8 +4472,6 @@ body.terminal-resizing { cursor: row-resize; -webkit-user-select: none; user-sel
    in the margin the rows already leave. */
 :root[data-finger] .library .divider { width: 13px; }
 :root[data-finger] .column:has(+ .sidenav-resize) > .column-scroll { margin-right: 8px; padding-right: 0; }
-/* The chat list cuts off at its own edge, where its target lies half outside. */
-:root[data-finger] aside:has(> [role='separator'].cursor-col-resize) { overflow: visible; }
 :root[data-finger] aside:has(> [role='separator'].cursor-col-resize) > .overflow-y-auto { margin-right: 8px; padding-right: 0; }
 /* ACTIVATE's toolbar: the terminal's own background, a title at the left,
    and the controls at the right. */

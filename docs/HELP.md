@@ -171,6 +171,8 @@ A folder added as a library of its own inside another library's folder gives eac
 
 When a library is left out or searched only in part, a line names it and says why, such as **Left out: Shared library (not indexed yet).** Its name opens its card in Settings. The Search box of **One sidebar** says it under its results; click the line for the Search page.
 
+When you leave the Search page and open it again, the line starts with the time of that search.
+
 For a library on another computer, the line says what that computer refused. If it refused the sign-in over ssh, press **Check** on the library's card, or connect to it with ssh in a terminal, to see why. A folder its account there may not open is left out, and the rest is searched.
 
 The card itself says what the last search was told, until a search or a **Check** goes through.

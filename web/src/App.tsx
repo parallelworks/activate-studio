@@ -984,7 +984,7 @@ export default function App() {
           {view === 'library' && !oneColumn && <PanelToggle className="panel-toggle-float" />}
         </div>
         {view === 'transfers' && hasTransfers && <div className="view"><PartBoundary><TransfersView /></PartBoundary></div>}
-        <div className={view === 'search' ? 'view' : 'view hidden'}><PartBoundary><SearchView onOpen={openFile} /></PartBoundary></div>
+        <div className={view === 'search' ? 'view' : 'view hidden'}><PartBoundary><SearchView active={view === 'search'} onOpen={openFile} /></PartBoundary></div>
         <div className={view === 'query' ? 'view' : 'view hidden'}><PartBoundary><QueryView onOpen={openFile} /></PartBoundary></div>
         <div className={view === 'overview' ? 'view' : 'view hidden'}><PartBoundary><OverviewView active={view === 'overview'} onOpen={openFile} /></PartBoundary></div>
         <div className={view === 'history' ? 'view' : 'view hidden'}><PartBoundary><HistoryView onOpen={openFile} /></PartBoundary></div>

@@ -72,7 +72,7 @@ export function hitTable(hits: SearchHit[], several: boolean): { columns: string
   return { columns, rows }
 }
 
-export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => void }) {
+export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen: (path: string, q?: string) => void }) {
   // Libraries on other hosts: their ssh login happens now, not on the first search.
   useEffect(() => { warmRemoteHosts() }, [])
   const cfg = useAppConfig()
@@ -88,6 +88,12 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
   const [hits, setHits] = useState<SearchHit[] | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [omitted, setOmitted] = useState<Omission[] | null>(null)
+  // When the search answered, and whether the page was left since: it keeps
+  // its results, and what they left out then need not be so now.
+  const [answered, setAnswered] = useState<Date | null>(null)
+  const [left, setLeft] = useState(false)
+  const here = useRef(active)
+  useEffect(() => { here.current = active; if (!active) setLeft(true) }, [active])
   const [busy, setBusy] = useState(false)
   // The search running, so Stop, a new search or leaving the page stops it:
   // the server then stops every library's query, here or on its host.
@@ -128,6 +134,8 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
       // stopped at the search time limit is among them, with a way to the
       // setting.
       setOmitted(r.omitted ?? null)
+      setAnswered(new Date())
+      setLeft(!here.current)
       if (r.error) setNote(r.error)
     } catch (e) {
       // A newer search took its place: that one shows its own answer.
@@ -250,7 +258,7 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
             />
           </div>
         )}
-        <SearchHelp libraries={libraries} />
+        <SearchHelp libraries={libraries} omitted={omitted} />
         {note && <p className="muted">{note}</p>}
         {hits && <GufiCommands commands={gufi} />}
       </div>
@@ -282,7 +290,7 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
               </span>
             )}
           </div>
-          <OmittedLine omitted={omitted} />
+          <OmittedLine omitted={omitted} at={left ? answered : null} />
           {hits.length === 0 && (busy ? <p className="muted pad">Searching…</p> : <EmptyState variant="bare" title="No matches." />)}
           {hits.map(h => (
             <div key={`${h.library?.id ?? ''}/${h.path}`} className={`result-row ${sel.has(keyOf(h)) ? 'multi' : ''}`}
@@ -333,17 +341,22 @@ export function SearchView({ onOpen }: { onOpen: (path: string, q?: string) => v
  * What a search here matches: names and the words in files always, and
  * meaning in the libraries that have it, said in one line under the box,
  * with how each kind works a click away. Search by meaning is a choice per
- * library, so the line names where it is on.
+ * library, so the line names where it is on, less the ones the search shown
+ * left out or did not search by meaning.
  */
-export function SearchHelp({ libraries }: { libraries: PublicLibrary[] }) {
+export function SearchHelp({ libraries, omitted }: { libraries: PublicLibrary[]; omitted?: Omission[] | null }) {
   const [open, setOpen] = useState(false)
   const scope = useSearchScope()
   const inScope = librariesInScope(libraries, scope)
-  const on = inScope.filter(meaningOn)
+  const missed = new Set((omitted ?? []).filter(o => !o.partial || /not searched by meaning|meaning was left out/i.test(o.reason)).map(o => o.id))
+  const has = inScope.filter(meaningOn)
+  const on = has.filter(l => !missed.has(l.id))
   const names = (ls: PublicLibrary[]) => ls.map(l => l.label).join(', ')
   const summary = inScope.length && searchReach(libraries, scope) === 'names'
     ? 'Matches file and folder names: nothing inside the files is indexed here.'
-    : !inScope.length || !on.length
+    : has.length && !on.length
+    ? 'Matches file names and the words inside files. The libraries that have search by meaning were left out of this search.'
+    : !has.length
     ? 'Matches file names and the words inside files. Search by meaning is off here, so use words the files contain.'
     : on.length === inScope.length
       ? 'Matches file names, the words inside files, and their meaning: a plain question also finds passages that say it in other words.'
