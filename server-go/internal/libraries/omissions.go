@@ -296,6 +296,16 @@ func FailureReason(l Library, err error) string {
 // closes, where gufi_query's own "Permission denied (13)" has a number.
 var signInRefused = regexp.MustCompile(`(?i)Permission denied \([a-z]|Too many authentication failures|No more authentication methods`)
 
+// typedSite is the site of a library on another computer as its owner
+// typed it: a name of ~/.ssh/config and its port, where Site has the
+// address ssh reaches, which without them is another door.
+func typedSite(l Library) string {
+	if l.SSHSite != "" {
+		return l.SSHSite
+	}
+	return l.Site
+}
+
 // remoteFailure is FailureReason for a library on another computer
 // (l.Site), with said what failed, whole, and m its last line cut to be
 // shown: a refused sign-in says which host refused it and how to see why;
@@ -303,10 +313,11 @@ var signInRefused = regexp.MustCompile(`(?i)Permission denied \([a-z]|Too many a
 // the host. The kind of failure is read from the whole of what was said,
 // so a long line cut short is not taken for another kind.
 func remoteFailure(l Library, said, m string) string {
-	host := remote.ShortName(l.Site)
+	site := typedSite(l)
+	host := remote.ShortName(site)
 	switch {
 	case signInRefused.MatchString(said):
-		return host + " refused the sign-in over ssh: press Check on " + l.Label + "'s card in Settings, Indexing, Libraries, or run " + strings.Join(remote.ShellFor(l.Site), " ") + " in a terminal to see why"
+		return host + " refused the sign-in over ssh: press Check on " + l.Label + "'s card in Settings, Indexing, Libraries, or run " + strings.Join(remote.ShellFor(site), " ") + " in a terminal to see why"
 	case deniedText.MatchString(said):
 		if p := index.DeniedPaths(said); len(p) > 0 {
 			return "the account on " + host + " may not open " + p[0]
@@ -331,7 +342,7 @@ func RemoteDeniedReason(l Library, root string, paths []string) (reason string, 
 	if len(paths) == 0 {
 		return "", false
 	}
-	on := "the account on " + remote.ShortName(l.Site) + " may not open "
+	on := "the account on " + remote.ShortName(typedSite(l)) + " may not open "
 	root = strings.TrimRight(root, "/")
 	var rels []string
 	for _, p := range paths {
