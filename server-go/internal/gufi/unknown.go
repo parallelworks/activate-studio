@@ -15,7 +15,26 @@ import "fmt"
 // rank as its rank by meaning where that is better (FuseRows, and the
 // walk's own fused score). A file whose meaning is all in the index and
 // was measured keeps what it has: it is far. A file with no passages at
-// all (a type the library does not embed) is not marked.
+// all (a type the library does not embed) is not marked, but by a search
+// of one word.
+//
+// A search of single words (OneWordSearch) marks every file of a folder
+// that it found by words. One word says nothing of a place, so its words
+// cannot stand together; and a folder gives the meaning side its ten
+// nearest passages, so the files near in meaning that do not hold the
+// word took the ten ranks by meaning from files that do, which then fell
+// below them. Marked, every file holding the word comes before the files
+// found by meaning alone, and those still follow it.
+
+// mark is what the walk marks by: near, the files whose words stand
+// together and whose meaning is not known; every, all the files found by
+// words.
+type mark struct {
+	near  string
+	every bool
+}
+
+func (m mark) on() bool { return m.near != "" || m.every }
 
 // fullPassage is a whole passage's characters (embed's chunkChars, in
 // runes; a byte that is not UTF-8 is one, U+FFFD): the cut makes a file's
@@ -41,14 +60,18 @@ func inodeText(col string) string {
 // with a words row in t, those whose words stand together (near, an fts5
 // expression) and whose last passage is whole (their text goes on), or
 // that have passages none of which was measured while the folder holds
-// more than perDir, the most of a folder the meaning side reads.
-// found: the walk defined foundView (with passages), which holds the
-// files found here.
-func studioUnknown(entries, near string, perDir int, found bool) string {
+// more than perDir, the most of a folder the meaning side reads; with
+// mk.every, all of those with a words row. found: the walk defined
+// foundView (with passages), which holds the files found here.
+func studioUnknown(entries string, mk mark, perDir int, found bool) string {
 	fu := "SELECT CAST(e.inode AS TEXT) AS ti, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + filePath + " IN"
 	if found {
 		fu = "SELECT * FROM " + foundView + " WHERE p IN"
 	}
+	if mk.every {
+		return "INSERT INTO t WITH fu AS MATERIALIZED (" + fu + " (SELECT p FROM t WHERE k = 'f') LIMIT -1) SELECT 'u', 0, p, n, 0, 0, '' FROM fu;"
+	}
+	near := mk.near
 	return "INSERT INTO t WITH fu AS MATERIALIZED (" + fu + " (SELECT p FROM t WHERE k = 'f') LIMIT -1), " +
 		"lc AS MATERIALIZED (SELECT tinode AS ti, max(seq), length(ctext) AS L FROM gchunks WHERE tinode IN (SELECT ti FROM fu) GROUP BY tinode) " +
 		"SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE ti IN (SELECT CAST(tinode AS TEXT) FROM words WHERE words MATCH " + q(near) + ") " +
@@ -61,7 +84,12 @@ func studioUnknown(entries, near string, perDir int, found bool) string {
 // passages the last written) a whole passage, or vectors none of which
 // was measured while the folder holds more than perDir. The folder's
 // vectors are read once, and only where a file's words stand together.
-func extUnknown(entries, model, near string, perDir int) string {
+// With mk.every, all the files of the folder with a words row in t.
+func extUnknown(entries, model string, mk mark, perDir int) string {
+	if mk.every {
+		return "INSERT INTO t SELECT 'u', 0, " + filePath + ", e.name, 0, 0, '' FROM " + entries + " e WHERE " + filePath + " IN (SELECT p FROM t WHERE k = 'f');"
+	}
+	near := mk.near
 	return "INSERT INTO t WITH fu AS MATERIALIZED (SELECT " + inodeText("e.inode") + " AS ie, e.mtime AS mt, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + filePath + " IN (SELECT p FROM t WHERE k = 'f') LIMIT -1), " +
 		"lv AS MATERIALIZED (SELECT " + inodeText("c.inode") + " AS i, CAST(c.mtime AS INT64) AS m, length(c.chunk_content) AS L, row_number() OVER (PARTITION BY c.asset_id ORDER BY c.chunk_id DESC, c.embedding_id DESC) AS rn FROM extdb.ext_vectors c WHERE " + model + ") " +
 		"SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE (ie, mt) IN (SELECT " + inodeText("inode") + ", CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH " + q(near) + ") " +

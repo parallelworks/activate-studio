@@ -30,7 +30,7 @@ func TestAWalksVectorsCanBeReadFromAFile(t *testing.T) {
 	// An argument as Windows passes it (escapeWindowsArg): longer by a
 	// backslash for every double quote.
 	argLen := func(s string) int { return len(windowsLine("x", []string{s})) - 2 }
-	queries := []string{"lynx survey tracks",
+	queries := []string{"lynx", "lynx survey tracks",
 		"alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu amber basil cedar dune",
 		`"blue tank" kiln -rust OR valve stem`}
 	for _, q := range queries {
