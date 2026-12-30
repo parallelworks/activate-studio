@@ -103,6 +103,9 @@ func AnyWordsExpr(p ParsedQuery) string {
 	var any []string
 	for _, g := range p.Groups {
 		for _, i := range g.Items {
+			if !hasToken(i.fts()) {
+				continue
+			}
 			e := ftsQuote(i.fts())
 			if i.Prefix {
 				e += "*"

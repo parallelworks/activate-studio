@@ -190,12 +190,22 @@ func ParseSearchQuery(raw string) ParsedQuery {
 
 func ftsQuote(t string) string { return `"` + strings.ReplaceAll(t, `"`, "") + `"` }
 
-// FtsExprFor is the fts5 MATCH expression for a parsed query, or "".
+// hasToken says whether fts5 finds a word in t: a letter or a digit. A
+// symbol on its own ("&", "-", "/") is no word of any file's, and joined
+// to other words with AND it makes the whole expression match nothing.
+func hasToken(t string) bool { return strings.IndexFunc(t, wordRune) >= 0 }
+
+// FtsExprFor is the fts5 MATCH expression for a parsed query, or "". A
+// term with no letter or digit is left out: "supply & demand" finds the
+// files with both words.
 func FtsExprFor(p ParsedQuery) string {
 	var parts []string
 	for _, g := range p.Groups {
 		var pos []string
 		for _, i := range g.Items {
+			if !hasToken(i.fts()) {
+				continue
+			}
 			e := ftsQuote(i.fts())
 			if i.Prefix {
 				e += "*"
