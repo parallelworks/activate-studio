@@ -549,6 +549,8 @@ Passages come first from the parts nearest the question in meaning, then from th
 
 Where a file brings fewer passages than asked, the answer says whether it has no more near the search or may have more. It also says when the index holds only the first part of a file's text, or the meaning of only its first part.
 
+Open the search's step to see the files: each shows its first passage, and **more passages** under it opens the rest.
+
 ### Where it writes
 
 On a Studio with My library, the assistant writes to the library you name ("save it to my library", or a path that starts with its name).

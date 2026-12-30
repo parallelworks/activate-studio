@@ -133,4 +133,13 @@ A file with fewer than 3 passages has no more distinct ones near the search. Wor
 	if out.Hits == nil || len(out.Hits.Entries) != 3 || out.Hits.Entries[0].Library != "u-lab" || out.Hits.Entries[0].Path != "survey/lynx.md" {
 		t.Fatalf("rows %+v", out.Hits)
 	}
+	// The opened row shows each passage the model was given: the first as
+	// the file's snippet, the others after it; a file with one has none.
+	lynx, puma := out.Hits.Entries[0], out.Hits.Entries[1]
+	if lynx.Snippet != "The lynx crossed the ridge." || len(lynx.Passages) != 2 || lynx.Passages[0] != "Three sightings near the creek." || lynx.Passages[1] != "A female with two kittens." {
+		t.Errorf("lynx row %+v", lynx)
+	}
+	if puma.Snippet != "A puma track by the tank." || puma.Passages != nil {
+		t.Errorf("puma row %+v", puma)
+	}
 }

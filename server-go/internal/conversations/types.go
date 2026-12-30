@@ -44,6 +44,9 @@ type Hit struct {
 	Library string   `json:"library,omitempty"` // absent for the main folder
 	Kinds   []string `json:"kinds,omitempty"`   // what matched: name, path, text, meaning
 	Snippet string   `json:"snippet,omitempty"`
+	// Passages are the file's passages after the snippet, where the search
+	// was asked for several of each file (search_kb's passages).
+	Passages []string `json:"passages,omitempty"`
 }
 
 // HitSnippetMax is the most characters of a hit's snippet the row keeps.
