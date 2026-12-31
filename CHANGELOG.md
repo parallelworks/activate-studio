@@ -2,6 +2,110 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.239 (2026-12-31)
+
+### Several passages from each file, straight from the index (#1664, #1674, #1675, #1682, #1690)
+
+Ask the assistant, or piko, for several passages from each file, as in "find the top five files on this topic and the top 5 phrases in each, and put them in a CSV". It gets them in one search of the index, up to five from each file and ten files, also for a library on another computer whose files cannot be reached.
+
+- Each passage is a quote of the file's own words, in whole sentences where it can.
+- The passages come from anywhere in a file: those that hold the most of the words searched come first. Where some part of a file holds the words, at most one passage without any of them is given.
+- Each file comes with its library's name and its full path where the Studio knows it, ready for a table. "Put them in a CSV", a spreadsheet or another table file brings the writing tools at once.
+- The answer says when it leaves files out, and when a file has no more passages.
+- Several passages from very long files take well under a second.
+- It works in piko chats, in the Studio's own chat and over MCP. An ordinary search is as it was.
+
+### Search (#1666, #1667, #1688, #1689, #1692, #1697, #1699)
+
+- A long file that holds the searched words close together ranks with the short files near in meaning. Before, it fell behind them when the index held the meaning of its first part only, as it does at **Meaning on documents** (#1688).
+- A search of one word lists the files that hold it first, then those near in meaning (#1692).
+- A folder gives the ten passages nearest in meaning, not three, so a search in your own words finds more of the right files in a large folder (#1688).
+- A search with a symbol on its own, such as `supply & demand` or `cost / benefit`, finds files by their words again (#1689).
+- `-word`, `NOT word` and `-"a phrase"` leave out every file that holds the word or has it in its name, however the file was found. A number left out, as in "rated -40", is said, with how to search for the number itself (#1697, #1699).
+- Where no file was found with the word searched, the Search page says so, and that the files listed by meaning are the nearest. The chat is told the same for any search (#1699).
+- On Windows, a library on that computer searched with an outside embedding model of about 1,024 dimensions or more is searched again. It was left out whole (#1666).
+- The quick search box says when a library was left out or searched in part, and a click shows where (#1667).
+
+### Libraries on other computers (#1662, #1665, #1671, #1676, #1680, #1681, #1685, #1687, #1691, #1693, #1694, #1695, #1700, #1701, #1703, #1704)
+
+- When the other computer refuses the sign-in over ssh, Search, the assistant and the library's card say so, with the computer's name as you added it and the ssh command that reaches it. Before, on a Mac, they said that macOS was blocking the Studio (#1662, #1665).
+- After a refused sign-in the Studio does not sign in there again by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, **Update now** or **Rebuild**, send a search with Enter, or open a file there. A copy library's timed look tries at most once an hour, and piko's tools at most once in ten minutes (#1685, #1693, #1701).
+- Once the computer is reached again, by any of these, every library of yours there is ready again, with one sign-in (#1700).
+- Every card of a library on another computer has **Check**. It asks that computer again and changes nothing (#1685).
+- A card, **Status** and the Library's tree say what is wrong there: **Sign-in refused**, **Not reachable**, the folder or the index gone, or **Cannot be read**. After a start, a library says "not checked yet" until something has looked at it. **Status** follows within about a second and a half of a start, and at once when a search, a copy or a **Check** changes it (#1680, #1685, #1691, #1694, #1700, #1703).
+- A folder your account there may not open is named as left out, and the rest is searched. A search says when a library's index was deleted or moved (#1662, #1685).
+- A library on another computer is named by the host as you added it, such as a name from your `~/.ssh/config`, everywhere. Two places with one name are told apart, in the titles of transfers too (#1676, #1681, #1687, #1700, #1703).
+- A file of an index connected without the folder of its files says what to do, with a button to the library's card (#1671).
+- One press makes one sign-in there, however many libraries it is for, also just after the shared ssh connection ended. A transfer from or to a saved location that refused the sign-in says what to do there (#1704).
+- **Shared with me** and a library's **Access** have **Try again** (#1701).
+
+### The chat page, text sizes and the terminal as a page (#1646, #1648, #1650, #1653, #1655, #1656, #1657, #1659, #1706)
+
+- **A quieter chat page.** The chat has a header of its own: its name, which you click to rename it, and what answers it, **piko** or **Studio**. One button in the message box sets the model and its effort. The line under the box says in words where piko works and what it may do without asking, or which libraries the chat searches. The status panel starts closed unless you left it open (#1656).
+- **What moved.** Persona, Save, a piko chat's Scope, **Continue in a terminal** and **Open on the Code page** are in the **…** menu at the top right. The permission modes are named by what they do: Reads only, Plans only, Edits files without asking, Rarely asks, Works without asking. The list shows piko's own name for each too (#1656).
+- **Text size.** Text is larger on a tablet or a phone, and what you press there is taller. **Settings**, **General**, **Appearance** has **Text size**: Small, Standard, Large or Larger, for this browser. Small is about the size before (#1657).
+- **Terminal** is a page, after **Assistant** in the sidebar and under **More** on a phone. The drawer stays, and both show the same tabs and shells (#1655, #1659).
+- On a touch screen a row under the terminal has esc, tab, ctrl, the arrows and a few signs (#1655).
+- The terminal follows the Studio's light or dark theme, with colors that are easier to read. **…**, **Terminal settings** has **Match Studio**, **Dark** and **Light** (#1646, #1650).
+- The terminal button beside **Send** opens the chat in piko in the Studio's terminal in one press (#1648).
+- **Hide terminal** keeps what each shell shows, and switching the terminal off in Settings asks first while shells run (#1653).
+- An update, or anything else that restarts the Studio, ends every open terminal. **Update now**, **Roll back** and the other buttons that restart it say how many terminals end, and ask first where one is in use. **Install updates automatically when idle** waits while a program runs in one, and **Settings**, **General**, **Updates** says what it waits for (#1706).
+
+### One sidebar, a feature preview (#1658, #1660, #1663)
+
+Off until you switch it on, for this browser, in **Settings**, **Feature previews**, **One sidebar**. One sidebar then takes the place of the menu and the chat list side by side, the same on every page: **New chat**, **Search**, **Library**, **Terminal**, **More**, and your chats below.
+
+- **More** opens the other pages in place. **Keep in the sidebar**, in a page's **⋯** menu, gives it a row of its own.
+- **Search**, or Ctrl+K (⌘K on a Mac), finds chats, pages and files by name from any page.
+- **Settings** and **Help** show their sections in the sidebar, with **Back to Studio**.
+- The foot opens **Settings**, **Notices**, **Help**, the theme, the index and the version, and says the first thing that needs you.
+- In a window under 900 pixels wide the sidebar opens over the page from the button at the top left.
+
+### iPad and touch screens (#1670, #1672, #1678)
+
+- The edges of the sidebar, the Library's tree, the chat list and the terminal drawer have a mark you can see and a wider place to take hold of. The page does not scroll while you drag. Two taps give an edge its usual size (#1672).
+- A Studio opened through ACTIVATE and added to the Home Screen gets its icon, where it showed the letter S. This needs iPadOS or iOS 26 or later. Remove the one you have and add it again (#1670).
+- The suggested next messages no longer lie over the line under the last answer (#1678).
+
+### Files outside the libraries (#1696, #1698, #1702)
+
+- Asked to save a file in a folder outside every library, such as your desktop, the Studio's assistant says it writes in libraries only, and offers to save the file in a library with a link to download it. Before, it wrote the file in a chain of new folders inside My library. piko still writes where you ask, after asking you (#1696).
+- A path such as `/home/you/out` is a place on the computer even where a library has a folder of that name. A path with a slash in front makes no new folder at the top of a library: to make one, leave the slash out (#1698, #1702).
+- A path inside a library's own folder on the Studio's computer is taken as a file of that library (#1696).
+- The answer of a write names the library the file is in (#1696).
+
+### Drives and folders that come and go (#1620, #1626, #1634, #1636, #1639)
+
+- A drive mounted in a folder of a library keeps its part of the index while it is not connected, also when the Studio starts without it. The card names the folder, the rest of the library syncs, and nothing is written in the empty folder. If the drive is not coming back, **Rebuild**, or **Update index** for the main library, uses the folder as it is (#1620, #1634).
+- A library whose own folder is empty because its drive is not connected says **Folder empty** in the switcher, in **Details** and on **Add** too (#1620).
+- A library that is a copy of a folder at another location keeps its copy when that folder has no files. **Update now** looks first, and asks before it empties the copy (#1634, #1639).
+- **Sync now** on the Library page syncs the main library whichever library is chosen, and a sync the Studio refuses says why (#1636).
+- **New file** makes My library's folder where it was never made or indexed (#1626).
+
+### Chats and piko (#1631, #1633, #1637, #1638, #1641, #1661, #1668, #1673, #1679, #1683, #1684)
+
+- A reload, an update or a restart of the app opens the chat you had open, with what you had typed and not sent. A tab or window you open yourself starts with **New chat** (#1661).
+- A step piko could not do, such as a file it could not write or a command that ended with an error, is drawn as failed, with piko's own words for why. A failed command says its exit code first, then its last lines (#1679, #1684).
+- A step piko did not run because of the chat's mode says so, with a button to change what piko may do (#1668).
+- Suggested next messages show after every reply, and the first is in the message box, for Tab (#1683).
+- A piko chat that went on in a terminal while the Studio was closed takes its place in the list by when its last turn ended, a moment after the app opens (#1631, #1633, #1638, #1641).
+- The Studio's tools in a chat on another machine answer a request sent just as the Studio connects again after a restart (#1637).
+- The message box of a chat the Studio answers stays whole while you scroll up in a long reply (#1673).
+- A **Read only** folder's card says what that holds for: the Studio and its assistant do not change its files, and piko works with your own account's rights in any folder, as its permission mode allows (#1684).
+
+### Smaller fixes (#1632, #1644, #1645, #1676, #1703, #1705)
+
+- In the desktop app, the MCP address, the piko command, the MCP settings and the `/v1` address use the Studio's own port, which stays the same. Before, they gave the window's port, which can change at each start. If you set up a client from one of them, copy it again (#1632).
+- A number box holding text it cannot read as a number, such as `12,5`, keeps it, outlined in red, and **Save** or **Run query** says which box it is and does nothing. Before, `12,5` in **Settings** could be saved as 125 (#1644, #1645).
+- Escape no longer closes the **Transfer**, **Add a library** and **Add a saved location** dialogs once something in them is typed or chosen (#1645).
+- The lock files LibreOffice and Office keep beside a file that is open are no longer listed, indexed or counted (#1676).
+- A long file name in the search results no longer breaks before its ending, and the list of places in **New transfer** gives each place's details the width of the list (#1703).
+- **Labels…** on rows of the Query or Search page label each file in the library it came from, whichever library is open. With **All libraries** open it failed, or, where a folder had another library's name, the label went on a file of that library. A row totalled over all libraries is no single file, so it can no longer be labeled (#1705).
+
+### Tests, CI and dependencies (#1629, #1630, #1635, #1640, #1643, #1647, #1649, #1652, #1654, #1669, #1677)
+
+Tests that wait for what they assume, the multi-user bed's steps fail by name, a move to another port in the Windows app opens the place its check asked for, and `@parallelworks/piko` 0.18.1.
+
 ## v1.238 (2026-12-28)
 
 ### The help, written again (#1494, #1407)
