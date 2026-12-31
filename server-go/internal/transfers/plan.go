@@ -123,7 +123,7 @@ func (s *Service) plan(ctx context.Context, v Viewer, req Request) (*planRec, er
 	named := s.Named(ctx, v)
 	called := func(l *loc) string { return named.Label(l.ID, l.Label) }
 	if !dst.Available {
-		return nil, apierr.New(502, "%s cannot be reached: %s", called(dst), dst.Why)
+		return nil, CannotReach(dst.Location, called(dst))
 	}
 	if dst.fs == nil {
 		return nil, apierr.New(400, "%s cannot be a destination: Studio checks every file that lands, and cannot read this location itself. In Settings, Transfers, mount a location for it and choose that", called(dst))
@@ -132,7 +132,7 @@ func (s *Service) plan(ctx context.Context, v Viewer, req Request) (*planRec, er
 		return nil, apierr.New(400, "%s is read only%s", called(dst), readOnlyWhy(dst))
 	}
 	if !src.Available {
-		return nil, apierr.New(502, "%s cannot be reached: %s", called(src), src.Why)
+		return nil, CannotReach(src.Location, called(src))
 	}
 	if req.Action == ActionMove && !src.Writable {
 		return nil, apierr.New(400, "%s is read only%s, so nothing can be moved out of it; copy instead", called(src), readOnlyWhy(src))

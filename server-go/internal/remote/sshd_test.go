@@ -69,6 +69,13 @@ func TestStopOverRealSSH(t *testing.T) {
 	env := map[string]string{"XDG_RUNTIME_DIR": run, "HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}
 	p := New(Options{IndexBase: dir, Getenv: func(k string) string { return env[k] }})
 	t.Cleanup(p.Close)
+	// The master it made ends with it.
+	t.Cleanup(func() {
+		socks, _ := filepath.Glob(filepath.Join(run, "activate-studio", "*"))
+		for _, sock := range socks {
+			exec.Command("ssh", "-F", "/dev/null", "-S", sock, "-O", "exit", "x").Run()
+		}
+	})
 	opts := []string{"-i", filepath.Join(dir, "id"), "-o", "IdentitiesOnly=yes", "-o", "UserKnownHostsFile=" + filepath.Join(dir, "kh"), "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=10"}
 	user := os.Getenv("USER")
 	site, err := SSHSite(user+"@127.0.0.1", port, opts)

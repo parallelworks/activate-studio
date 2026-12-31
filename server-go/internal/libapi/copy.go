@@ -142,10 +142,10 @@ func copyError(c *libraries.CopyOf, err error) string {
 		if where == "" {
 			where = c.Location
 		}
-		// What ssh said, without the "cannot be reached" a listing puts first.
-		if i := strings.LastIndex(said, " cannot be reached: "); i >= 0 {
-			said = said[i+len(" cannot be reached: "):]
-		}
+		// What ssh said, without the "cannot be reached" a listing puts
+		// first and what a saved location's plan says to do after it: the
+		// card says what to do here.
+		said = transfers.SaidOfUnreached(said)
 		said = strings.TrimSuffix(strings.TrimSpace(said), ".")
 		return truncRunes(fmt.Sprintf("%s refused the sign-in (%s). The timed look tries it again at most once an hour; press Update now once the sign-in is put right.", where, truncRunes(said, 200)), 400)
 	}
@@ -370,7 +370,7 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(400, "location: %s is not in Transfers", locID)
 	}
 	if !where.Available {
-		return apierr.New(502, "%s cannot be reached: %s", xs.Named(r.Context(), v).Label(where.ID, where.Label), where.Why)
+		return transfers.CannotReach(*where, xs.Named(r.Context(), v).Label(where.ID, where.Label))
 	}
 	// The folder must be there and listable before anything is kept.
 	if _, err := xs.Browse(r.Context(), v, locID, &path); err != nil {
