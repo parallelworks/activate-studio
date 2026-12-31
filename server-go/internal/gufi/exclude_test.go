@@ -92,6 +92,23 @@ func TestOnlyASearchWithAnExcludedWordLeavesFilesOut(t *testing.T) {
 					}
 				}
 			}
+			// Each list of statements that reads xt makes it this
+			// folder's first: the first --external-copy, a guarded walk's
+			// first --internal-copy, and -E before it reads xt.
+			firstExt, firstInt := "", ""
+			for i := 0; i+1 < len(s); i++ {
+				switch {
+				case s[i] == "--external-copy" && firstExt == "":
+					firstExt = s[i+2]
+				case s[i] == "--internal-copy" && firstInt == "":
+					firstInt = s[i+1] + "|" + s[i+2]
+				case s[i] == "-E" && (!strings.Contains(s[i+1], others()) || strings.Contains(s[i+1][:strings.Index(s[i+1], others())], " xt")):
+					t.Errorf("common %v guard %v: -E %.100s", common, guard, s[i+1])
+				}
+			}
+			if !strings.HasPrefix(firstExt, others()) || guard != (firstInt == "SELECT 1;|"+others()) {
+				t.Errorf("common %v guard %v: %.100s, %.100s", common, guard, firstExt, firstInt)
+			}
 			if ranks < 3 {
 				t.Errorf("common %v guard %v: %d statements rank by meaning", common, guard, ranks)
 			}

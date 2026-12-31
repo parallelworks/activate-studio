@@ -159,3 +159,40 @@ func sameSet(a, b []string) bool {
 	slices.Sort(y)
 	return slices.Equal(x, y)
 }
+
+// "-40" leaves out the files holding 40, which may be meant as the number;
+// the line search_kb then gives says to write "-40" in quotes, and so
+// written it finds them, by their words, in both formats.
+func TestANumberWrittenInQuotesWithItsMinusIsFound(t *testing.T) {
+	bin := convertBin(t)
+	cold := "The door seal is rated -40 degrees and stays soft in the cold room."
+	warm := "The door seal is rated for the warm room by the ovens."
+	fs := append(kilnFiles(), kilnFile{"seal-cold.md", cold, []string{cold}, 50}, kilnFile{"seal-warm.md", warm, []string{warm}, 52})
+	for _, c := range kilnEngines(t, bin, fs) {
+		t.Run(c.name, func(t *testing.T) {
+			for _, s := range []struct {
+				q        string
+				has, not []string
+			}{
+				{"seal rated -40", []string{"seal-warm.md"}, []string{"seal-cold.md"}},
+				{`seal rated "-40"`, []string{"seal-cold.md"}, []string{"seal-warm.md"}},
+				{`"-40"`, []string{"seal-cold.md"}, nil},
+			} {
+				got := namesOf(c.e.SearchScope(context.Background(), c.libs, s.q, 20, search.ScopeOpts{Semantic: true, DeadlineMs: -1}))
+				for _, n := range s.has {
+					if !slices.Contains(got, n) {
+						t.Errorf("%q: %s not found: %v", s.q, n, got)
+					}
+				}
+				if len(s.has) > 0 && (len(got) == 0 || got[0] != s.has[0]) {
+					t.Errorf("%q: %v first, want %s", s.q, got, s.has[0])
+				}
+				for _, n := range s.not {
+					if slices.Contains(got, n) {
+						t.Errorf("%q: %s found: %v", s.q, n, got)
+					}
+				}
+			}
+		})
+	}
+}

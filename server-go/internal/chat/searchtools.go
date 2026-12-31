@@ -306,6 +306,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 				late += " A library that passes the search time limit is stopped. The user can raise the limit in Settings, Indexing, Sync and search; tell them so rather than searching it again."
 			}
 		}
+		late += numbersLeftOut(q)
 		if len(libs) > 1 || libs[0].ID != libraries.PrimaryID {
 			var own, other []search.ScopedHit
 			for _, h := range scoped {
@@ -402,6 +403,24 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		}
 		return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files), Hits: rowHits(found)}, nil
 	})
+}
+
+// numbersLeftOut is a line for the excluded words of the query that begin
+// with a digit: "-40" in "seal rated -40" leaves out the files holding 40,
+// which the model may have meant as the number.
+func numbersLeftOut(q string) string {
+	ns := gufi.ExcludedNumbers(q)
+	if len(ns) == 0 {
+		return ""
+	}
+	held, minus, quoted := make([]string, len(ns)), make([]string, len(ns)), make([]string, len(ns))
+	for i, n := range ns {
+		held[i], minus[i], quoted[i] = `"`+n+`"`, "-"+n, `"-`+n+`"`
+	}
+	if len(ns) == 1 {
+		return "\nFiles holding " + held[0] + " were left out, as " + minus[0] + " leaves a word out. To search for it, write " + quoted[0] + " in quotes."
+	}
+	return "\nFiles holding " + strings.Join(held, " or ") + " were left out, as " + strings.Join(minus, " and ") + " leave words out. To search for them, write " + strings.Join(quoted, " and ") + " in quotes."
 }
 
 // rowHit is a hit as the call's row shows it: its snippet on one line,

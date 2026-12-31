@@ -1,7 +1,10 @@
 package gufi
 
 import (
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -29,9 +32,10 @@ import (
 //
 // gufi_query runs a folder's --external-copy statements first, then its
 // --internal-copy ones, then -E, each statement list until one fails. xt
-// is filled by the first that read each table, and each of those and -E
-// first drops the rows of files that are not this folder's: a list
-// stopped by a folder that lacks a table leaves none for the next. A
+// is filled by the first that read each table, and each of those, -E and
+// a guarded walk's first --internal-copy first empty it where it is of
+// another folder (others): a list stopped by a folder that lacks a table
+// leaves none for the next. A
 // search with no excluded word sends none of this: its statements are
 // as before. The filter, in nearly every statement, is short (filter):
 // the whole command stays within what Windows starts.
@@ -134,12 +138,24 @@ func nameWord(col, text string) string {
 	return "(" + one(nfc) + " OR " + one(nfd) + ")"
 }
 
-// xtInit makes xt, once per walk thread (-I).
-const xtInit = "CREATE TEMP TABLE xt (i INTEGER PRIMARY KEY);"
+// xtInit makes xt, and xf, which holds the folder xt is of, once per walk
+// thread (-I).
+const xtInit = "CREATE TEMP TABLE xt (i INTEGER PRIMARY KEY); CREATE TEMP TABLE xf (k INTEGER PRIMARY KEY, p TEXT);"
 
-// others drops the rows of xt of files that are not the folder's.
-func others(entries string) string {
-	return "DELETE FROM xt WHERE i NOT IN (SELECT inode FROM " + entries + ");"
+// thisFolder is the folder gufi_query is reading, by GUFI's functions: its
+// parent's path and its own name.
+const thisFolder = "path()||'/'||epath()"
+
+// others empties xt where it is of another folder, and makes it this
+// folder's. xt holds inodes, and a library whose folders are on two disks
+// has the same inode in each: a row of the folder read before, on another
+// disk, left out a file of this one that holds no excluded word. Within a
+// folder an inode is one file, as the words tables have it (their rows
+// are matched to the entries by inode, ext_bm25 by inode and mtime); a
+// folder rolled up from folders on two disks would hold two files of one
+// inode, and their words are matched alike.
+func others() string {
+	return "DELETE FROM xt WHERE (SELECT p FROM xf) IS NOT " + thisFolder + "; REPLACE INTO xf VALUES (0, " + thisFolder + ");"
 }
 
 // start is -E's first statement: others, then the folder's files whose
@@ -149,7 +165,7 @@ func others(entries string) string {
 // alone, and a file left out by its name alone loses the place it took
 // among a folder's nearest.
 func (x *exclusion) start(entries string) string {
-	s := others(entries)
+	s := others()
 	if n := x.named(); n != "" {
 		s += " INSERT OR IGNORE INTO xt SELECT inode FROM " + entries + " WHERE " + n + ";"
 	}
@@ -170,21 +186,24 @@ func (x *exclusion) files(from, match, key, entry, entries string) string {
 	for _, e := range x.fts {
 		sel = append(sel, "SELECT "+key+" FROM "+from+" WHERE "+match+" MATCH "+q(e))
 	}
-	return others(entries) + " INSERT OR IGNORE INTO xt SELECT e.inode FROM " + entries + " e WHERE " + entry + " IN (" + strings.Join(sel, " INTERSECT ") + ");"
+	return "INSERT OR IGNORE INTO xt SELECT e.inode FROM " + entries + " e WHERE " + entry + " IN (" + strings.Join(sel, " INTERSECT ") + ");"
 }
 
 // studioFiles is files for the Studio's words table, which keys a file by
 // its inode as text, compared to the entry's as a number, as wordsBest
 // compares them. It comes after the names (-E) and GUFI's tables, so the
-// rows those added of the files it finds are dropped.
+// rows those added of the files it finds are dropped, and after xt was
+// made this folder's: by start in -E, by a guarded walk's first
+// --internal-copy before it.
 func (x *exclusion) studioFiles(entries string) string {
 	return x.files("words", "wordf", "tinode", "e.inode", entries) + " " + dropFound(entries)
 }
 
 // extFiles is files for a table of GUFI's external databases, which key a
-// file by its inode as unsigned text and its mtime (inodeText).
+// file by its inode as unsigned text and its mtime (inodeText). Each
+// external database's statements may be the folder's first: others first.
 func (x *exclusion) extFiles(from, match, inode, mtime, entries string) string {
-	return x.files(from, match, inodeText(inode)+", CAST("+mtime+" AS INT64)", "("+inodeText("e.inode")+", e.mtime)", entries)
+	return others() + " " + x.files(from, match, inodeText(inode)+", CAST("+mtime+" AS INT64)", "("+inodeText("e.inode")+", e.mtime)", entries)
 }
 
 // WithoutExcluded is the query with its excluded words and phrases taken
@@ -227,3 +246,21 @@ func WithoutExcluded(raw string) string {
 // Excludes is whether the query leaves out the files holding a word
 // (excludedOf).
 func Excludes(raw string) bool { return excludedOf(ParseSearchQuery(raw)) != nil }
+
+// ExcludedNumbers is the excluded words of the query that begin with a
+// digit, where the query leaves files out: "-40" in "seal rated -40" may be
+// meant as the number. A quoted "-40" is a phrase searched for, not left
+// out.
+func ExcludedNumbers(raw string) []string {
+	x := excludedOf(ParseSearchQuery(raw))
+	if x == nil {
+		return nil
+	}
+	var out []string
+	for _, n := range x.names {
+		if r, _ := utf8.DecodeRuneInString(n.Text); !n.Phrase && unicode.IsDigit(r) && !slices.Contains(out, n.Text) {
+			out = append(out, n.Text)
+		}
+	}
+	return out
+}

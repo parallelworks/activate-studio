@@ -1061,6 +1061,12 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// guarded are the --internal-copy pairs of a guarded walk: the Studio's
 	// tables are read where a folder has them.
 	var guarded []string
+	if x != nil && lim.Guard {
+		// The statements here read xt where the folder has the
+		// Studio's tables, words or not, before -E: it is made this
+		// folder's first.
+		guarded = append(guarded, "--internal-copy", "SELECT 1;", others())
+	}
 	own := func(test, stmt string) {
 		if lim.Guard {
 			guarded = append(guarded, "--internal-copy", test, stmt)
