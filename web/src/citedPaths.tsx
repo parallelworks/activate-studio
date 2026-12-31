@@ -9,6 +9,8 @@ import { useAppConfig } from './config'
 import { libraryLabel } from './libraryLabel'
 import { buildOpenHash } from './nav'
 import { onReached } from './lastSearch'
+import type { LibrariesKnown } from './libraryState'
+import { useWatch } from './live'
 import { AUTO_REQUEST } from './ownRequest'
 
 /**
@@ -157,6 +159,9 @@ const GATHER_MS = 200
 const STREAM_MS = 1500
 /** Paths in one request. */
 const BATCH = 300
+/** How often what the Studio knows of the libraries is read while a path
+ *  waits, besides at once when it changes. */
+const KNOWN_MS = 10_000
 
 export class CitedStore {
   private files = new Map<string, CitedFile | null>()
@@ -201,6 +206,9 @@ export class CitedStore {
       }
     }
   }
+
+  /** Whether some paths wait for a library that could not be asked. */
+  waiting(): boolean { return this.unasked.size > 0 }
 
   /** Libraries that answered again: the paths they could not be asked
    *  about are asked again. */
@@ -278,6 +286,21 @@ export function CitedPaths({ where, busy, messages, children }: {
   useEffect(() => { store.set(where, busy, () => held.current ?? []) }, [store, key, busy]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => store.close(), [store])
   useEffect(() => onReached(ids => store.reached(ids)), [store])
+  // Something else may reach a library that refused the sign-in or did not
+  // answer: a copy's update, a warm-up, a Check in another window. What the
+  // Studio knows of the libraries (GET /api/user-libraries/known, which
+  // asks no computer) then stops saying it is unreached, and the live
+  // socket reads it again at once. Followed only while some path waits.
+  const waiting = useSyncExternalStore(store.subscribe, () => store.waiting())
+  const unreached = useRef<Set<string> | null>(null)
+  useEffect(() => { if (!waiting) unreached.current = null }, [waiting])
+  useWatch<Partial<LibrariesKnown>>('/api/user-libraries/known', KNOWN_MS, waiting, k => {
+    if (!k.gone) return
+    const now = new Set(k.gone.filter(g => g.unreached).map(g => g.id))
+    const was = unreached.current
+    unreached.current = now
+    if (was) store.reached([...was].filter(id => !now.has(id)))
+  })
   return <Store.Provider value={store}>{children}</Store.Provider>
 }
 

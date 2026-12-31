@@ -24,6 +24,7 @@ var actsKept = map[string]string{
 	"transfers/jobs.go: launch":         "a transfer, for the press that confirmed its plan",
 	"userlibs/build.go: startRemote":    "the helper and the model sent as a build starts, for the press that started it",
 	"userlibs/build.go: follow":         "the following of a library's index job, for the Build pressed",
+	"userlibs/check.go: onItsOwn":       "a Check, and the look at a folder already indexed, which go on after the page is gone; each command has its own time limit",
 	"userlibs/embed.go: send":           "files sent for a build, for the build that asked",
 	"userlibs/extdb.go: startConvert":   "the helper sent as GUFI's format is written, for the press that started it",
 	"userlibs/listcache.go: readBehind": "a kept listing read again behind its answer, as the listing asked for (the page's own are its own)",

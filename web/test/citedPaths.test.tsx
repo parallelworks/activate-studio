@@ -15,6 +15,7 @@ import { ChatMarkdownLink } from '../src/chatLinks'
 import { CitedPaths, citedMarkdown, codePath, stepFiles, textPaths, type CitedWhere } from '../src/citedPaths'
 import { CodePage } from '../src/code/CodePage'
 import { tellAnswered } from '../src/lastSearch'
+import { readNow } from '../src/live'
 import { PWCodeSession } from '../src/pwcode/PWCodeSession'
 
 const now = new Date().toISOString()
@@ -233,7 +234,10 @@ describe('a library whose computer refused the sign-in', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
       const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (new URL(req.url, 'http://studio.example').pathname !== '/api/libraries/cited') return json({})
+      const path = new URL(req.url, 'http://studio.example').pathname
+      // What the Studio knows of the libraries, which asks no computer.
+      if (path === '/api/user-libraries/known') return json({ gone: st.refused ? [{ id: 'u-box', folderGone: false, indexGone: false, unreached: 'sign-in', line: '' }] : [], unasked: [] })
+      if (path !== '/api/libraries/cited') return json({})
       const auto = req.headers.get('X-Studio-Auto') === '1'
       st.asks++
       st.auto.push(auto)
@@ -274,6 +278,20 @@ describe('a library whose computer refused the sign-in', () => {
     act(() => { tellAnswered(['u-box']) })
     await waitFor(() => expect(links()).toEqual([['run/results.csv', '#open=file:run/results.csv&lib=u-box']]))
     expect(st.asks).toBe(4)
+    expect(st.tries).toBe(0)
+  })
+
+  it('links once something else reached it, as the Studio tells the page', async () => {
+    const st = refusing()
+    render(<Chat key="one" where={{ libraries: ['u-box'] }}>{reply('The runs are in `run/results.csv`.')}</Chat>)
+    await waitFor(() => expect(st.asks).toBe(1))
+    await tick(300)
+    // A copy's update, or a warm-up, got through: the Studio reads what it
+    // knows again on the live socket, which no longer says u-box is unreached.
+    st.refused = false
+    await act(async () => { await readNow('/api/user-libraries/known') })
+    await waitFor(() => expect(links()).toEqual([['run/results.csv', '#open=file:run/results.csv&lib=u-box']]))
+    expect(st.asks).toBe(2)
     expect(st.tries).toBe(0)
   })
 })

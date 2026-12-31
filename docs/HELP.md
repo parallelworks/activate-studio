@@ -914,7 +914,7 @@ Once any of these gets through, all your libraries on that computer are looked a
 
 What the page reads by itself does not try: results shown as you type, the **@** list, a file still selected when you come back to the Library, a new chat's folder shortcuts, the folders a new transfer opens on, and the files and pictures a chat's replies name. The **@** list says which libraries it left out.
 
-A file a reply names in a library that could not be asked shows as plain text. Its link comes once that computer is reached again.
+A file a reply names on a computer that was not asked shows as plain text until that computer is reached again.
 
 A computer that does not answer is tried again at most once a minute.
 
@@ -1203,7 +1203,7 @@ For the shared library, administrators choose **Who may change files**:
 
 Administrators always may. What people add or change is written by the Studio's account, and everyone who signs in can read it. Each change is in the app log with the account that made it.
 
-For My library and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library. Where the list could not be read, **Try again** asks the cluster once more. See [Share a folder or send a link](#view=help:share-a-folder-or-send-a-link).
+For My library and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library. If it could not be read, **Try again** asks again. See [Share a folder or send a link](#view=help:share-a-folder-or-send-a-link).
 
 ## Folder permissions (preview)
 
