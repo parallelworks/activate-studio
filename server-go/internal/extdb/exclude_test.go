@@ -2,6 +2,7 @@ package extdb
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -253,18 +254,29 @@ func TestASignedNumberInQuotesPutsTheFileWithTheSignFirst(t *testing.T) {
 }
 
 // Where no file holds the words, a library with meaning lists the nearest
-// files by meaning, and the answer says what is known: no file holds the
-// one word; none holds all of several, and the files listed may hold some
-// ("kiln zqvorpal", whose files hold "kiln"; "zqvorpal zqgrommet", which
-// none holds); "kiln -kiln" leaves out every file with the word, so none
-// matches. Where the words found a file, nothing is said.
+// files by meaning, and the answer says what is known: no file was found
+// with the one word; none with all of several, and the files listed may
+// hold some ("kiln zqvorpal", whose files hold "kiln"; "zqvorpal
+// zqgrommet", which none holds); "kiln -kiln" leaves out every file with
+// the word, so none matches. Where the words found a file, nothing is said;
+// nor for a word of a script written without spaces, which the word index
+// takes with the text around it as one token, so it finds none of the
+// files that hold it (Japanese, Thai, Korean, and with a Latin word).
 func TestNoFileWithTheWordsSaysTheNearestAreByMeaning(t *testing.T) {
 	bin := convertBin(t)
-	all := "No file holds all the words searched; the files found by meaning are the nearest to them and may hold some of them."
-	for _, c := range kilnEngines(t, bin, excludedFiles()) {
+	all := "No file was found with all the words searched; the files found by meaning are the nearest to them and may hold some of them."
+	fs := excludedFiles()
+	for i, text := range []string{"ポンプの軸封から漏れがあった。", "ซีลของปั๊มรั่วเมื่อวานนี้", "펌프 축봉이 마모되었다"} {
+		fs = append(fs, kilnFile{fmt.Sprintf("seal-%d.txt", i), text, []string{text}, 60 + float64(i)})
+	}
+	for _, c := range kilnEngines(t, bin, fs) {
 		t.Run(c.name, func(t *testing.T) {
 			for _, s := range []struct{ q, want string }{
-				{"zqvorpal", "No file holds the word searched; the files found by meaning are the nearest to it."},
+				{"zqvorpal", "No file was found with the word searched; the files found by meaning are the nearest to it."},
+				{"軸封", ""},
+				{"ซีล", ""},
+				{"축봉", ""},
+				{"pump 軸封", ""},
 				{"kiln zqvorpal", all},
 				{"zqvorpal zqgrommet", all},
 				{"kiln -kiln", "No file matches the words searched; the files found by meaning are the nearest to them."},
@@ -275,7 +287,10 @@ func TestNoFileWithTheWordsSaysTheNearestAreByMeaning(t *testing.T) {
 				var no []string
 				hits := c.e.SearchScope(context.Background(), c.libs, s.q, 10, search.ScopeOpts{Semantic: true, Passages: 2, DeadlineMs: -1, NoWords: &no})
 				note := search.MeaningNote(hits, no, false, search.WordsOf(s.q, nil))
-				if note != s.want || (s.want != "") != slices.Equal(no, []string{c.libs[0].ID}) {
+				// The words found none of the files that hold the word: the
+				// line is left out by its script, not by what was found.
+				spaceless := s.q == "軸封" || s.q == "ซีล" || s.q == "축봉" || s.q == "pump 軸封"
+				if note != s.want || (s.want != "" || spaceless) != slices.Equal(no, []string{c.libs[0].ID}) {
 					t.Errorf("%q: %v %q", s.q, no, note)
 				}
 				if s.want != "" && len(hits) == 0 {

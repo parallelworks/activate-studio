@@ -30,8 +30,10 @@ func TestNumbersNote(t *testing.T) {
 
 // The meaning line names the libraries whose words found nothing and whose
 // files are listed by meaning, and only those, and says what is known:
-// one word or phrase no file holds; several, of which files may hold some;
-// alternatives; an excluded word, which leaves out files that hold them.
+// one word or phrase no file was found with; several, of which files may
+// hold some; alternatives; an excluded word, which leaves out files that
+// hold them. A word of a script written without spaces, which the word
+// index does not split, gets nothing.
 func TestMeaningNote(t *testing.T) {
 	hit := func(id, label, mode string, kinds ...string) ScopedHit {
 		h := ScopedHit{Library: HitLibrary{ID: id, Label: label}}
@@ -45,16 +47,24 @@ func TestMeaningNote(t *testing.T) {
 		several bool
 		want    string
 	}{
-		{"lubrication", []string{"kb"}, false, "No file holds the word searched; the files found by meaning are the nearest to it."},
-		{`"lubrication schedule"`, []string{"kb"}, false, "No file holds the phrase searched; the files found by meaning are the nearest to it."},
-		{"pump seal leakage rate", []string{"kb"}, false, "No file holds all the words searched; the files found by meaning are the nearest to them and may hold some of them."},
-		{"why did the seal leak", []string{"kb"}, false, "No file holds all the words searched; the files found by meaning are the nearest to them and may hold some of them."},
-		{"pump OR valve", []string{"kb"}, false, "No file holds any of the words searched; the files found by meaning are the nearest to them."},
-		{"pump seal OR valve", []string{"kb"}, false, "No file holds all the words searched; the files found by meaning are the nearest to them and may hold some of them."},
+		{"lubrication", []string{"kb"}, false, "No file was found with the word searched; the files found by meaning are the nearest to it."},
+		{`"lubrication schedule"`, []string{"kb"}, false, "No file was found with the phrase searched; the files found by meaning are the nearest to it."},
+		{"pump seal leakage rate", []string{"kb"}, false, "No file was found with all the words searched; the files found by meaning are the nearest to them and may hold some of them."},
+		{"why did the seal leak", []string{"kb"}, false, "No file was found with all the words searched; the files found by meaning are the nearest to them and may hold some of them."},
+		{"pump OR valve", []string{"kb"}, false, "No file was found with any of the words searched; the files found by meaning are the nearest to them."},
+		{"pump seal OR valve", []string{"kb"}, false, "No file was found with all the words searched; the files found by meaning are the nearest to them and may hold some of them."},
 		{"compressor -compressor", []string{"kb"}, false, "No file matches the words searched; the files found by meaning are the nearest to them."},
 		{"compressor bearing -alarm", []string{"kb"}, false, "No file matches the words searched; the files found by meaning are the nearest to them and may hold some of them."},
-		{"pump seal leakage rate", []string{"kb"}, true, "In My library no file holds all the words searched; its files found by meaning are the nearest to them and may hold some of them."},
-		{"lubrication", []string{"kb", "labq"}, true, "In My library and Lab quotes no file holds the word searched; their files found by meaning are the nearest to it."},
+		{"pump seal leakage rate", []string{"kb"}, true, "In My library no file was found with all the words searched; its files found by meaning are the nearest to them and may hold some of them."},
+		{"lubrication", []string{"kb", "labq"}, true, "In My library and Lab quotes no file was found with the word searched; their files found by meaning are the nearest to it."},
+		{"軸封", []string{"kb"}, false, ""},
+		{"漏れ", []string{"kb"}, false, ""},
+		{"ซีล", []string{"kb"}, false, ""},
+		{"축봉", []string{"kb"}, false, ""},
+		{"pump 軸封", []string{"kb"}, false, ""},
+		{"pump -軸封", []string{"kb"}, false, ""},
+		{"ລະບົບ", []string{"kb"}, false, ""},
+		{"Müller pompe", []string{"kb"}, false, "No file was found with all the words searched; the files found by meaning are the nearest to them and may hold some of them."},
 		{"lubrication", []string{"field"}, true, ""},
 		{"lubrication", []string{"other"}, true, ""},
 		{"lubrication", nil, false, ""},
@@ -78,10 +88,11 @@ func TestPageNotes(t *testing.T) {
 	h.Mode, h.Kinds = "vector", []string{"vector"}
 	hits, no := []ScopedHit{h}, []string{"kb"}
 	for q, want := range map[string][]string{
-		"lubrication":            {"No file holds the word searched; the files found by meaning are the nearest to it."},
-		`"lubrication schedule"`: {"No file holds the phrase searched; the files found by meaning are the nearest to it."},
+		"lubrication":            {"No file was found with the word searched; the files found by meaning are the nearest to it."},
+		`"lubrication schedule"`: {"No file was found with the phrase searched; the files found by meaning are the nearest to it."},
 		"why did the seal leak":  nil,
 		"pump OR valve":          nil,
+		"軸封":                     nil,
 		"lubrication -40":        {`Files holding "40" were left out, as -40 leaves a word out. To search for it, write "-40" in quotes.`},
 	} {
 		if got := PageNotes(hits, no, false, q, nil); !slices.Equal(got, want) {

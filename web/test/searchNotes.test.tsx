@@ -4,7 +4,7 @@ import { SearchView } from '../src/views/SearchView'
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
 
-const meaning = 'In Lab quotes no file holds the word searched; its files found by meaning are the nearest to it.'
+const meaning = 'In Lab quotes no file was found with the word searched; its files found by meaning are the nearest to it.'
 const number = 'Files holding "40" were left out, as -40 leaves a word out. To search for it, write "-40" in quotes.'
 
 describe('what a search says besides its hits', () => {

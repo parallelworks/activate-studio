@@ -23,7 +23,15 @@ type Words struct {
 	// excluding: an excluded word leaves out files, which may hold the
 	// words searched.
 	excluding bool
+	// spaceless: a word of the search has a letter of a script written
+	// without spaces between words, which the word index (unicode61)
+	// takes as one token with the text around it, so it finds no row for
+	// a word a file holds: nothing is said of what it found.
+	spaceless bool
 }
+
+// spaceless are the scripts written without spaces between words.
+var spaceless = []*unicode.RangeTable{unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar}
 
 // WordsOf is Words for a search: q, or a refined search's text.
 func WordsOf(q string, refine *gufi.RefineSpec) Words {
@@ -33,6 +41,9 @@ func WordsOf(q string, refine *gufi.RefineSpec) Words {
 	p := gufi.ParseSearchQuery(q)
 	w := Words{excluding: gufi.Excludes(q)}
 	for _, g := range p.Groups {
+		for _, i := range append(slices.Clone(g.Items), g.Negatives...) {
+			w.spaceless = w.spaceless || strings.ContainsFunc(i.Text, func(r rune) bool { return unicode.IsOneOf(spaceless, r) })
+		}
 		n := 0
 		for _, i := range g.Items {
 			if strings.IndexFunc(i.Text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) >= 0 {
@@ -53,10 +64,14 @@ func WordsOf(q string, refine *gufi.RefineSpec) Words {
 func (w Words) One() bool { return w.most == 1 && w.groups == 1 && !w.excluding }
 
 // MeaningNote says where a library's words found no file (ScopeOpts.NoWords)
-// and files of it are listed by meaning: they are the nearest, and where
-// several words had to be held together, may hold some of them. It never
-// says a listed file holds none of them. several: the search covered more
-// than one library, so the line names them. "" where there is none to say.
+// and files of it are listed by meaning: no file was found with the words,
+// as the index has text (not past its first part of a file, nor a file not
+// read yet or that could not be read), and those listed are the nearest;
+// where several words had to be held together, they may hold some of them.
+// It never says a listed file holds none of them, and says nothing for a
+// word of a script written without spaces (Words.spaceless). several: the
+// search covered more than one library, so the line names them. "" where
+// there is none to say.
 func MeaningNote(hits []ScopedHit, noWords []string, several bool, w Words) string {
 	var labels []string
 	for _, id := range noWords {
@@ -70,10 +85,10 @@ func MeaningNote(hits []ScopedHit, noWords []string, several bool, w Words) stri
 		}
 		labels = append(labels, label)
 	}
-	if len(labels) == 0 {
+	if len(labels) == 0 || w.spaceless {
 		return ""
 	}
-	held, near := "no file holds all the words searched", "them and may hold some of them"
+	held, near := "no file was found with all the words searched", "them and may hold some of them"
 	switch {
 	case w.excluding:
 		held, near = "no file matches the words searched", "them"
@@ -81,11 +96,11 @@ func MeaningNote(hits []ScopedHit, noWords []string, several bool, w Words) stri
 			near = "them and may hold some of them"
 		}
 	case w.One() && w.phrase:
-		held, near = "no file holds the phrase searched", "it"
+		held, near = "no file was found with the phrase searched", "it"
 	case w.One():
-		held, near = "no file holds the word searched", "it"
+		held, near = "no file was found with the word searched", "it"
 	case w.most == 1:
-		held, near = "no file holds any of the words searched", "them"
+		held, near = "no file was found with any of the words searched", "them"
 	}
 	files := "the files"
 	if several {
