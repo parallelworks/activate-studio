@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Button, Callout, Combobox, Field, Input, Loader, Select, type ComboboxGroup } from '@parallelworks/ui'
 import { COPY_EVERY, type IndexDepth, type SettingsLibrary } from '../api'
 import {
-  KIND_ORDER, TRANSFER_SETTINGS_CHANGED, testText, transferApi,
+  KIND_ORDER, NOT_ASKED, TRANSFER_SETTINGS_CHANGED, TransferError, heardAt, heardOf, testText, transferApi,
   type BrowseResult, type SavedLocation, type SettingTest, type TransferLocation,
 } from '../transferApi'
 import { DEFAULT_LIBRARY_DEPTH, IndexDepthControl, meaningLastNote, useOcrHere } from './IndexDepth'
@@ -25,8 +25,8 @@ export function copyLocationItems(locations: TransferLocation[]): ComboboxGroup<
       items: locations.filter(l => l.kind === kind).map(l => ({
         value: l.id,
         label: l.label,
-        description: l.available ? l.detail : `Unavailable: ${l.why ?? 'not reachable now'}`,
-        disabled: !l.available,
+        description: l.available ? l.detail : l.unasked ? `${l.detail}. ${NOT_ASKED}` : `Unavailable: ${l.why ?? 'not reachable now'}`,
+        disabled: !l.available && !l.unasked,
       })),
     }))
     .filter(g => g.items.length)
@@ -80,7 +80,11 @@ export function CopyLibraryForm({ onAdded }: { onAdded?: (lib: SettingsLibrary) 
     try {
       const r = await transferApi.browse(loc, p)
       setListing(r); setPath(r.path); setPicked(chosen)
-    } catch (e) { setListing(null); setListError(String((e as Error).message ?? e)) } finally { setListing0(false) }
+      setLocations(ls => ls && heardAt(ls, loc, { available: true }))
+    } catch (e) {
+      setListing(null); setListError(String((e as Error).message ?? e))
+      setLocations(ls => ls && heardAt(ls, loc, heardOf(e as TransferError)))
+    } finally { setListing0(false) }
   }, [])
 
   const choose = (v: string | null) => {

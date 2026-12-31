@@ -1,0 +1,235 @@
+//go:build !windows
+
+package transfers
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+)
+
+// twoComputers is a Service with three saved locations on two computers:
+// one on box.example.com, two on disk.example.com. Each login a stand-in
+// makes is a line in its computer's file as it runs; a computer in way
+// "refuse" says ssh's refusal, one in way "quiet" says nothing for a while
+// and then that it timed out, and any other runs the command here.
+type twoComputers struct {
+	s    *Service
+	dir  string
+	mu   sync.Mutex
+	ways map[string]string
+}
+
+func newTwoComputers(t *testing.T) *twoComputers {
+	t.Helper()
+	r := &twoComputers{dir: t.TempDir(), ways: map[string]string{}}
+	p := remote.New(remote.Options{IndexBase: t.TempDir(), Getenv: func(string) string { return "" }, Spawn: func(site, key, command string) *exec.Cmd {
+		host := "disk"
+		if strings.Contains(site, "box.example.com") {
+			host = "box"
+		}
+		r.mu.Lock()
+		way := r.ways[host]
+		r.mu.Unlock()
+		log := "echo x >> " + filepath.Join(r.dir, host) + "; "
+		switch way {
+		case "refuse":
+			return exec.Command("bash", "-c", log+"echo 'ada@"+host+".example.com: Permission denied (publickey).' >&2; exit 255")
+		case "quiet":
+			return exec.Command("bash", "-c", log+"sleep 4; echo 'ssh: connect to host "+host+".example.com port 22: Connection timed out' >&2; exit 255")
+		}
+		return exec.Command("bash", "-c", log+command)
+	}})
+	t.Cleanup(p.Close)
+	data := filepath.Join(r.dir, "data")
+	os.MkdirAll(filepath.Join(data, "f"), 0o755)
+	os.MkdirAll(filepath.Join(data, "in"), 0o755)
+	os.WriteFile(filepath.Join(data, "f", "a.txt"), []byte("a"), 0o644)
+	os.MkdirAll(filepath.Join(r.dir, "home", "Downloads"), 0o755)
+	set := DefaultSettings()
+	set.SavedLocations = []SavedLocation{
+		{ID: "drop", Label: "File drop", Host: "ada@box.example.com", Root: data},
+		{ID: "disk", Label: "Lab disk", Host: "ada@disk.example.com", Root: data},
+		{ID: "scratch", Label: "Scratch", Host: "ada@disk.example.com", Root: data},
+	}
+	r.s = New(Deps{
+		IndexBase: filepath.Join(r.dir, "ix"),
+		Getenv:    func(string) string { return "" },
+		Runner:    PoolRunner{P: p},
+		Shell:     PoolRunner{P: p}.RemoteShell,
+		Libraries: func(ctx context.Context, v Viewer) []LibraryLoc { return nil },
+		Clusters:  func(ctx context.Context, v Viewer) ([]string, error) { return nil, nil },
+		Settings:  &MemorySettings{S: set},
+		Index:     &recIndex{},
+		Home:      filepath.Join(r.dir, "home"),
+	})
+	return r
+}
+
+func (r *twoComputers) set(host, way string) {
+	r.mu.Lock()
+	r.ways[host] = way
+	r.mu.Unlock()
+}
+
+// logins is how many logins the stand-in made at host so far.
+func (r *twoComputers) logins(host string) int {
+	b, _ := os.ReadFile(filepath.Join(r.dir, host))
+	return strings.Count(string(b), "x\n")
+}
+
+func press() context.Context { return remote.Act(context.Background(), time.Now()) }
+
+func byID(ls []Location, id string) Location {
+	for _, l := range ls {
+		if l.ID == id {
+			return l
+		}
+	}
+	return Location{}
+}
+
+// A press about saved locations on one computer (a plan, the movers
+// between two places, browsing one) asks that computer only: the other
+// computer, whose key is refused, has no login from it.
+func TestAPressAsksOnlyTheComputersItNames(t *testing.T) {
+	r := newTwoComputers(t)
+	r.set("box", "refuse")
+	presses := map[string]func() error{
+		"a plan": func() error {
+			_, err := r.s.Plan(press(), single, req(ActionCopy, "saved:disk", []string{"f"}, "saved:scratch", "in"))
+			return err
+		},
+		"the movers": func() error {
+			_, err := r.s.Movers(press(), single, "saved:disk", "computer:Downloads")
+			return err
+		},
+		"a browse": func() error {
+			_, err := r.s.Browse(press(), single, "saved:scratch", nil)
+			return err
+		},
+	}
+	for name, f := range presses {
+		if err := f(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n := r.logins("box"); n != 0 {
+			t.Fatalf("%s made %d logins at the computer it does not name", name, n)
+		}
+	}
+	// One that names it asks it, as each press does.
+	if _, err := r.s.Browse(press(), single, "saved:drop", nil); err == nil {
+		t.Fatal("a browse of the refusing location answered")
+	}
+	if _, err := r.s.Browse(press(), single, "saved:drop", nil); err == nil {
+		t.Fatal("a browse of the refusing location answered")
+	}
+	if n := r.logins("box"); n != 2 {
+		t.Fatalf("two browses of it made %d logins there, want 2", n)
+	}
+}
+
+// The list asks a computer it has no answer from, and then goes by what it
+// knows: a computer that refused is not asked again by the list, even one
+// a person asks for, and shows what it was told. One that works is asked
+// and shown as before.
+func TestTheListAsksNobodyAgainWhoRefused(t *testing.T) {
+	r := newTwoComputers(t)
+	r.set("box", "refuse")
+	ls := r.s.Locations(press(), single)
+	if n := r.logins("box"); n != 1 {
+		t.Fatalf("the first list made %d logins at the refusing computer, want 1", n)
+	}
+	for i := 0; i < 3; i++ {
+		ls = r.s.Locations(press(), single)
+	}
+	if n := r.logins("box"); n != 1 {
+		t.Fatalf("three more lists made %d logins there, want none", n-1)
+	}
+	drop := byID(ls, "saved:drop")
+	if drop.Available || drop.Unasked || !strings.Contains(drop.Why, "Permission denied (publickey)") {
+		t.Fatalf("the refusing location: %+v", drop)
+	}
+	for _, id := range []string{"saved:disk", "saved:scratch"} {
+		if l := byID(ls, id); !l.Available || l.Unasked || l.Why != "" {
+			t.Fatalf("%s: %+v", id, l)
+		}
+	}
+	// A Test that goes through, or a browse, is a press that names it; the
+	// list after it shows what that press found, without a login of its own.
+	r.set("box", "")
+	if _, err := r.s.Browse(press(), single, "saved:drop", nil); err != nil {
+		t.Fatalf("browse with the key taken: %v", err)
+	}
+	before := r.logins("box")
+	ls = r.s.Locations(press(), single)
+	if l := byID(ls, "saved:drop"); !l.Available || l.Why != "" {
+		t.Fatalf("after the browse: %+v", l)
+	}
+	if n := r.logins("box") - before; n > 1 {
+		t.Fatalf("the list after it made %d logins there", n)
+	}
+}
+
+// A Test in Settings that goes through, once the key is taken, has the
+// very next list show the location as it is.
+func TestAListAfterATestThatWentThroughShowsTheLocation(t *testing.T) {
+	r := newTwoComputers(t)
+	r.set("box", "refuse")
+	if l := byID(r.s.Locations(press(), single), "saved:drop"); l.Available {
+		t.Fatalf("refused: %+v", l)
+	}
+	r.set("box", "")
+	res, err := r.s.TestSettings(press(), single, TestRequest{Host: "ada@box.example.com", Root: filepath.Join(r.dir, "data")})
+	if err != nil || !res.OK {
+		t.Fatalf("test: %+v %v", res, err)
+	}
+	if l := byID(r.s.Locations(press(), single), "saved:drop"); !l.Available || l.Why != "" {
+		t.Fatalf("the list after the test: %+v", l)
+	}
+}
+
+// A computer that does not answer holds the list no longer than listWait:
+// the others show as they are, and it shows as not checked yet, neither
+// reachable nor gone. Its answer, when it comes, is what the next list
+// shows, without a login of its own.
+func TestTheListDoesNotWaitForAComputerThatDoesNotAnswer(t *testing.T) {
+	r := newTwoComputers(t)
+	r.set("box", "quiet")
+	t0 := time.Now()
+	ls := r.s.Locations(press(), single)
+	took := time.Since(t0)
+	if took > listWait+time.Second {
+		t.Fatalf("the list took %v with one computer quiet", took)
+	}
+	drop := byID(ls, "saved:drop")
+	if drop.Available || !drop.Unasked || drop.Why != "" {
+		t.Fatalf("the quiet location: %+v", drop)
+	}
+	for _, id := range []string{"saved:disk", "saved:scratch"} {
+		if l := byID(ls, id); !l.Available || l.Unasked {
+			t.Fatalf("%s: %+v", id, l)
+		}
+	}
+	// The same list again while it is still asked: no second login.
+	r.s.Locations(press(), single)
+	if n := r.logins("box"); n != 1 {
+		t.Fatalf("two lists made %d logins at the quiet computer", n)
+	}
+	time.Sleep(5 * time.Second)
+	ls = r.s.Locations(press(), single)
+	drop = byID(ls, "saved:drop")
+	if drop.Available || drop.Unasked || !strings.Contains(drop.Why, "timed out") {
+		t.Fatalf("after its answer: %+v", drop)
+	}
+	if n := r.logins("box"); n != 1 {
+		t.Fatalf("the lists made %d logins at the quiet computer", n)
+	}
+}

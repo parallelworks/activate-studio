@@ -72,6 +72,11 @@ type Location struct {
 	// Hint says what can be written instead, for such a library with
 	// sign-in on, where saved locations are off.
 	Hint string `json:"hint,omitempty"`
+	// Unasked: a location on another computer the list has no answer
+	// from yet, being asked or not asked since the Studio started. It is
+	// neither reachable nor gone; a press that names it (a browse, a plan)
+	// asks its computer.
+	Unasked bool `json:"unasked,omitempty"`
 	// site: a saved location's ssh site, for what it says when it cannot
 	// be reached (CannotReach).
 	site string

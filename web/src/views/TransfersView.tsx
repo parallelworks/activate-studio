@@ -10,8 +10,8 @@ import { KeepCopyDialog } from '../components/KeepCopyDialog'
 import { api } from '../api'
 import { useNamedLocations } from '../libraryLabel'
 import {
-  ACTION_TEXT, MOVER_TEXT, TRANSFER_SETTINGS_CHANGED, destinationWhy, placeName, sourcePaths, testText, transferApi,
-  type MoverName, type Plan, type PlanOptions, type PlanRequest, type SavedLocation, type SettingTest, type Transfer, type TransferAction, type TransferLocation,
+  ACTION_TEXT, MOVER_TEXT, TRANSFER_SETTINGS_CHANGED, destinationWhy, heardAt, placeName, sourcePaths, testText, transferApi,
+  type Heard, type MoverName, type Plan, type PlanOptions, type PlanRequest, type SavedLocation, type SettingTest, type Transfer, type TransferAction, type TransferLocation,
 } from '../transferApi'
 
 /** What the save dialog opens with for a library's files: what the server
@@ -152,6 +152,9 @@ export function TransfersView() {
     }, () => {})
   }, [])
 
+  // A location not checked yet, chosen and listed: the list shows what
+  // its computer answered.
+  const onAsked = useCallback((id: string, heard: Heard) => setLocations(ls => ls && heardAt(ls, id, heard)), [])
   const setPane = (s: Side) => (next: PaneState) => {
     setPanes(p => ({ ...p, [s]: next }))
     setPlanError('')
@@ -289,7 +292,7 @@ export function TransfersView() {
     <TransferPane key={s} name={i === 0 ? 'First location' : 'Second location'} locations={locations ?? []} state={panes[s]}
       onChange={setPane(s)} onLoaded={s === 'a' ? loadedA : loadedB} refreshKey={refresh[s]}
       role={narrow ? (s === narrowSource ? 'source' : 'destination') : undefined}
-      onSaveLocation={canSave ? openSave(s) : undefined} />
+      onSaveLocation={canSave ? openSave(s) : undefined} onAsked={onAsked} />
   )
 
   return (

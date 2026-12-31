@@ -37,6 +37,7 @@ export function ReadySummary({ ready, compact = false }: { ready: PlacesReady; c
       </div>
       <p className="xfer-ready-parts muted">{readyParts(ready).join(' · ')}</p>
       {ready.notNow.map(n => <p key={n.why} className="xfer-ready-parts"><b>Not usable now: {n.labels.join(', ')}.</b> {n.why}</p>)}
+      {ready.unasked.length > 0 && <p className="xfer-ready-parts"><b>Not checked yet: {ready.unasked.join(', ')}.</b> Choosing one on the Transfers page asks its computer.</p>}
     </div>
   )
 }

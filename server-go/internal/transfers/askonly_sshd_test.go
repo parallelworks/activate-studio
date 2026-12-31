@@ -1,0 +1,272 @@
+//go:build !windows
+
+package transfers
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+)
+
+// anSSHD is an sshd the test runs on a loopback port, as one computer,
+// logging each connection.
+type anSSHD struct {
+	t    *testing.T
+	d    *exec.Cmd
+	port int
+	log  string
+	keys string
+}
+
+var sshdConnRe = regexp.MustCompile(`(?m)Connection from 127\.0\.0\.1 port`)
+
+// logins is how many connections it has taken: each a login, refused or
+// not, since one riding on a master makes none.
+func (s *anSSHD) logins() int {
+	b, _ := os.ReadFile(s.log)
+	return len(sshdConnRe.FindAll(b, -1))
+}
+
+// startAnSSHD starts one taking the key id.pub in dir. Skipped unless
+// STUDIO_TEST_SSHD=1; run it in a network of its own (unshare -rn).
+func startAnSSHD(t *testing.T, dir, name string) *anSSHD {
+	t.Helper()
+	sshd := ""
+	for _, p := range []string{"/usr/sbin/sshd", "/usr/local/sbin/sshd"} {
+		if _, err := os.Stat(p); err == nil {
+			sshd = p
+		}
+	}
+	if sshd == "" {
+		t.Skip("no sshd on this host")
+	}
+	at := filepath.Join(dir, name)
+	os.MkdirAll(at, 0o700)
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(at, "host")).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v %s", err, out)
+	}
+	pub, _ := os.ReadFile(filepath.Join(dir, "id.pub"))
+	keys := filepath.Join(at, "authorized_keys")
+	os.WriteFile(keys, pub, 0o600)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	conf := filepath.Join(at, "sshd.conf")
+	logf := filepath.Join(at, "sshd.log")
+	os.WriteFile(conf, []byte(fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nAuthorizedKeysFile %s\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nUsePAM no\nStrictModes no\nMaxStartups 100\nLogLevel VERBOSE\n",
+		port, filepath.Join(at, "host"), filepath.Join(at, "sshd.pid"), keys)), 0o600)
+	d := exec.Command(sshd, "-D", "-E", logf, "-f", conf)
+	if err := d.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Only the daemon this test started is stopped, by its own number.
+	t.Cleanup(func() {
+		d.Process.Signal(syscall.SIGCONT)
+		d.Process.Kill()
+		d.Wait()
+	})
+	for i := 0; i < 100; i++ {
+		if c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
+			c.Close()
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return &anSSHD{t: t, d: d, port: port, log: logf, keys: keys}
+}
+
+// refuse has the sshd refuse the key: it cannot read the keys file.
+func (s *anSSHD) refuse() {
+	if err := os.Chmod(s.keys, 0); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// sshdRig is three saved locations on two computers, over plain ssh with
+// connection sharing, as the Studio reaches them by default: File drop on
+// one, Lab disk and Scratch on the other.
+type sshdRig struct {
+	s         *Service
+	box, disk *anSSHD
+	data      string
+}
+
+func newSSHDRig(t *testing.T) *sshdRig {
+	t.Helper()
+	if os.Getenv("STUDIO_TEST_SSHD") != "1" {
+		t.Skip("set STUDIO_TEST_SSHD=1 to start local sshds")
+	}
+	dir := t.TempDir()
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(dir, "id")).CombinedOutput(); err != nil {
+		t.Fatalf("ssh-keygen: %v %s", err, out)
+	}
+	r := &sshdRig{box: startAnSSHD(t, dir, "box"), disk: startAnSSHD(t, dir, "disk"), data: filepath.Join(dir, "data")}
+	os.MkdirAll(filepath.Join(r.data, "f"), 0o755)
+	os.MkdirAll(filepath.Join(r.data, "in"), 0o755)
+	os.WriteFile(filepath.Join(r.data, "f", "a.txt"), []byte("a"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "home", "Downloads"), 0o755)
+	os.WriteFile(filepath.Join(dir, "config"), nil, 0o600)
+	run, err := os.MkdirTemp("", "xfssh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(run) })
+	env := map[string]string{"XDG_RUNTIME_DIR": run, "HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}
+	p := remote.New(remote.Options{IndexBase: filepath.Join(dir, "pool"), Getenv: func(k string) string { return env[k] }})
+	t.Cleanup(func() {
+		p.Shutdown()
+		// The masters the test made end, each with its own -O exit.
+		socks, _ := filepath.Glob(filepath.Join(run, "activate-studio", "*"))
+		for _, sock := range socks {
+			exec.Command("ssh", "-F", "/dev/null", "-S", sock, "-O", "exit", "x").Run()
+		}
+	})
+	opts := strings.Join([]string{"-F", filepath.Join(dir, "config"), "-i", filepath.Join(dir, "id"), "-o", "IdentitiesOnly=yes", "-o", "UserKnownHostsFile=" + filepath.Join(dir, "kh"), "-o", "StrictHostKeyChecking=no"}, " ")
+	user := os.Getenv("USER") + "@127.0.0.1"
+	set := DefaultSettings()
+	set.SavedLocations = []SavedLocation{
+		{ID: "drop", Label: "File drop", Host: user, Port: r.box.port, Root: r.data, SSHOptions: opts},
+		{ID: "disk", Label: "Lab disk", Host: user, Port: r.disk.port, Root: r.data, SSHOptions: opts},
+		{ID: "scratch", Label: "Scratch", Host: user, Port: r.disk.port, Root: r.data, SSHOptions: opts},
+	}
+	r.s = New(Deps{
+		IndexBase: filepath.Join(dir, "ix"),
+		Getenv:    func(k string) string { return env[k] },
+		Runner:    PoolRunner{P: p},
+		Shell:     PoolRunner{P: p}.RemoteShell,
+		Libraries: func(ctx context.Context, v Viewer) []LibraryLoc { return nil },
+		Clusters:  func(ctx context.Context, v Viewer) ([]string, error) { return nil, nil },
+		Settings:  &MemorySettings{S: set},
+		Index:     &recIndex{},
+		Home:      filepath.Join(dir, "home"),
+	})
+	return r
+}
+
+// settledLogins is each computer's logins once the counts stand still.
+func (r *sshdRig) settledLogins() (box, disk int) {
+	box, disk = r.box.logins(), r.disk.logins()
+	for i := 0; i < 20; i++ {
+		time.Sleep(50 * time.Millisecond)
+		if b, d := r.box.logins(), r.disk.logins(); b != box || d != disk {
+			box, disk, i = b, d, 0
+		}
+	}
+	return box, disk
+}
+
+// Over real sshds, each press asks only the computers it names, and the
+// list asks the one that refused no more after its first answer. Run in
+// a network of its own: STUDIO_TEST_SSHD=1 unshare -rn go test -run
+// TestEachPressOverRealSSHD -v ./internal/transfers
+func TestEachPressOverRealSSHD(t *testing.T) {
+	r := newSSHDRig(t)
+	r.box.refuse()
+	pull := filepath.Join(t.TempDir(), "copy")
+	os.MkdirAll(pull, 0o755)
+	presses := []struct {
+		name  string
+		names bool // it names the refusing computer's location
+		f     func() error
+	}{
+		{"Transfers opened (the list)", false, func() error { r.s.Locations(press(), single); return nil }},
+		{"Transfers opened again", false, func() error { r.s.Locations(press(), single); return nil }},
+		{"Lab disk chosen (a browse)", false, func() error { _, err := r.s.Browse(press(), single, "saved:disk", nil); return err }},
+		{"the movers, Lab disk to Scratch", false, func() error { _, err := r.s.Movers(press(), single, "saved:disk", "saved:scratch"); return err }},
+		{"a plan, Lab disk to Scratch", false, func() error {
+			_, err := r.s.Plan(press(), single, req(ActionCopy, "saved:disk", []string{"f"}, "saved:scratch", "in"))
+			return err
+		}},
+		{"Update now of a copy of Lab disk", false, func() error {
+			_, err := r.s.Pull(press(), single, PullRequest{Location: "saved:disk", Path: "f", LibraryID: "copy", Label: "Copy", Dir: pull})
+			return err
+		}},
+		{"Transfers opened a third time", false, func() error { r.s.Locations(press(), single); return nil }},
+		{"File drop chosen (a browse)", true, func() error { r.s.Browse(press(), single, "saved:drop", nil); return nil }},
+	}
+	t.Logf("%-36s %s  %s", "press", "logins at the refusing computer", "at the other")
+	for i, p := range presses {
+		b0, d0 := r.settledLogins()
+		if err := p.f(); err != nil {
+			t.Fatalf("%s: %v", p.name, err)
+		}
+		b1, d1 := r.settledLogins()
+		t.Logf("%-36s %d  %d", p.name, b1-b0, d1-d0)
+		want := 0
+		if p.names || i == 0 {
+			// The first list asks a computer it has no answer from.
+			want = 1
+		}
+		if b1-b0 != want {
+			t.Errorf("%s: %d logins at the refusing computer, want %d", p.name, b1-b0, want)
+		}
+	}
+	ls := r.s.Locations(press(), single)
+	if l := byID(ls, "saved:drop"); l.Available || !strings.Contains(l.Why, "Permission denied") {
+		t.Errorf("the refusing location: %+v", l)
+	}
+	for _, id := range []string{"saved:disk", "saved:scratch"} {
+		if l := byID(ls, id); !l.Available {
+			t.Errorf("%s: %+v", id, l)
+		}
+	}
+}
+
+// The list with one computer that does not answer (its sshd stopped: the
+// connection is taken, and nothing is said) takes no longer than its wait,
+// and shows the locations of the other as they are.
+func TestTheListWithAComputerThatDoesNotAnswerOverRealSSHD(t *testing.T) {
+	r := newSSHDRig(t)
+	r.box.d.Process.Signal(syscall.SIGSTOP)
+	for i := 0; i < 3; i++ {
+		t0 := time.Now()
+		ls := r.s.Locations(press(), single)
+		took := time.Since(t0)
+		t.Logf("list %d: %v; File drop available %v, why %q", i+1, took.Round(time.Millisecond), byID(ls, "saved:drop").Available, byID(ls, "saved:drop").Why)
+		if took > 4*time.Second {
+			t.Errorf("list %d took %v", i+1, took)
+		}
+		for _, id := range []string{"saved:disk", "saved:scratch"} {
+			if l := byID(ls, id); !l.Available {
+				t.Errorf("list %d, %s: %+v", i+1, id, l)
+			}
+		}
+		if byID(ls, "saved:drop").Available {
+			t.Errorf("list %d: the quiet location is available", i+1)
+		}
+	}
+	// Once its ask has ended, the list says what it was told.
+	time.Sleep(probeWait + time.Second)
+	t0 := time.Now()
+	l := byID(r.s.Locations(press(), single), "saved:drop")
+	t.Logf("list after %v: %v; File drop available %v, why %q", probeWait+time.Second, time.Since(t0).Round(time.Millisecond), l.Available, l.Why)
+	if l.Available || l.Why == "" {
+		t.Errorf("after its ask ended: %+v", l)
+	}
+	// Within the minute it is not asked again: once the sshd goes on, it
+	// has taken the connections of one ask for all those lists (one ask
+	// makes 3 there, as on main).
+	for i := 0; i < 3; i++ {
+		r.s.Locations(press(), single)
+	}
+	r.box.d.Process.Signal(syscall.SIGCONT)
+	b, _ := r.settledLogins()
+	t.Logf("the quiet computer took %d connections for seven lists", b)
+	if b > 3 {
+		t.Errorf("the quiet computer took %d connections for seven lists, more than one ask makes", b)
+	}
+}

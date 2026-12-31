@@ -359,16 +359,15 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return apierr.New(403, singleUserCopy)
 	}
-	var where *transfers.Location
-	for _, l := range xs.Locations(r.Context(), v) {
-		if l.ID == locID {
-			where = &l
-			break
-		}
-	}
-	if where == nil {
+	// Only the computer of the location named is asked.
+	found, err := xs.Location(r.Context(), v, locID)
+	var ae *apierr.Error
+	if errors.As(err, &ae) && ae.Status == 404 {
 		return apierr.New(400, "location: %s is not in Transfers", locID)
+	} else if err != nil {
+		return err
 	}
+	where := &found
 	if !where.Available {
 		return transfers.CannotReach(*where, xs.Named(r.Context(), v).Label(where.ID, where.Label))
 	}

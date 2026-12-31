@@ -28,6 +28,29 @@ export interface TransferLocation {
   /** For such a library with sign-in on, where saved locations are off:
    *  what can be written instead. */
   hint?: string
+  /** A location on another computer the list has no answer from yet: it
+   *  is neither reachable nor gone, and can be chosen; its first listing
+   *  asks its computer. */
+  unasked?: boolean
+}
+
+/** What a chooser says of a location on another computer the list has no
+ *  answer from yet: neither reachable nor gone. */
+export const NOT_ASKED = 'Not checked yet; choosing it asks its computer'
+
+/** What a location's first listing found of its computer. */
+export interface Heard { available: boolean; why?: string }
+
+/** What a failed listing says of its computer: one that could not be
+ *  reached (502) or used (400) is not available; any other answer is its
+ *  computer's, so it is. */
+export function heardOf(e: TransferError): Heard {
+  return e.status === 502 || e.status === 400 ? { available: false, why: e.message } : { available: true }
+}
+
+/** The list with location id as its computer was heard. */
+export function heardAt(locations: TransferLocation[], id: string, heard: Heard): TransferLocation[] {
+  return locations.map(l => (l.id === id && l.unasked ? { ...l, available: heard.available, why: heard.why, unasked: false } : l))
 }
 
 export interface LocationSuggest { label: string; host?: string; root?: string; port?: number; sshOptions?: string }
@@ -421,6 +444,7 @@ export function durationText(seconds: number): string {
  *  it must be reachable, and writable for a move. */
 export function sourceWhy(action: TransferAction, loc: TransferLocation | null): string | null {
   if (!loc) return 'Choose a location to send from.'
+  if (loc.unasked) return `${loc.label} is not checked yet.`
   if (!loc.available) return `${loc.label} is not reachable${loc.why ? `: ${loc.why.replace(/\.$/, '')}` : ''}.`
   if (action === 'move' && !loc.writable) return `${loc.label} is read only, so nothing can be moved out of it.`
   return null
@@ -479,6 +503,7 @@ export function libraryRelative(p: string): string | null {
 /** Why a pane cannot receive, or null when it can. */
 export function destinationWhy(loc: TransferLocation | null): string | null {
   if (!loc) return 'Choose a location to send to.'
+  if (loc.unasked) return `${loc.label} is not checked yet.`
   if (!loc.available) return `${loc.label} is not reachable${loc.why ? `: ${loc.why.replace(/\.$/, '')}` : ''}.`
   if (!loc.writable) return `${loc.label} is read only.`
   return null
@@ -511,6 +536,8 @@ export interface PlacesReady {
   /** Saved locations, library hosts and libraries on a computer that could
    *  not be used just now, those with the same reason together. */
   notNow: { why: string; labels: string[] }[]
+  /** Places on other computers not checked yet: neither ready nor gone. */
+  unasked: string[]
   /** Why rclone offers no remotes (not installed, none configured), when it is on. */
   rcloneWhy: string | null
 }
@@ -548,7 +575,7 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
   }
   const whyNot = (l: TransferLocation): string | undefined => {
     const remote = l.kind === 'saved' || l.kind === 'host' || lost.has(l.id)
-    return remote ? names(l).map(n => hosts.get(n)).find(Boolean) ?? (l.available ? undefined : l.why) : undefined
+    return remote ? names(l).map(n => hosts.get(n)).find(Boolean) ?? (l.available || l.unasked ? undefined : l.why) : undefined
   }
   const named = (l: TransferLocation): string => placeName(l, locations)
   const away = new Set<string>()
@@ -568,6 +595,7 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
   return {
     ...r,
     notNow: [...notNow].map(([why, labels]) => ({ why, labels })),
+    unasked: locations.filter(l => l.unasked && !away.has(l.id)).map(named),
     total: r.libraries + r.folders + r.clusters + r.saved + r.hosts + r.rclone,
     rsync: settings?.detected ? { found: settings.detected.rsyncLocal, version: settings.detected.rsyncVersion, text: settings.detected.rsyncText } : null,
     rcloneWhy: rc?.enabled && !r.rclone ? rcloneMissing(rc) : null,

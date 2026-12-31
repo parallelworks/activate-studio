@@ -16,6 +16,14 @@ A location is a place files live, by id `<kind>:<name>`.
 | `rclone` | A remote of the user's rclone configuration (an S3 bucket, a cloud drive, an SFTP server), one location per remote, rooted at the remote's top | Sign-in off, when rclone is switched on and found |
 | `conduit` | Paths in a CONDUIT service's namespace, typed by hand | Sign-in off, when CONDUIT is switched on |
 
+### Which computers are asked
+
+The list (`GET /api/transfers/locations`, the chat's `transfer_locations`) asks the computer of each `saved` and `host` location as a call the Studio makes by itself (`remote.Auto`), whoever asks for it. A computer that refused the sign-in is not asked, and its locations show what it was told; one that did not answer is asked again at most once a minute, as the pool's gate allows (`server-go/internal/remote/unreached.go`). The list waits at most 2 seconds (`listWait`), and only for the asks it started of locations that answered last time or never did. A location still being asked shows its last answer, or `unasked: true` with `available: false` and no `why`: neither reachable nor gone. Its ask goes on, one at a time for each location, and the next list shows the answer. One that said nothing in 10 seconds is not asked by the list again for a minute.
+
+A press that names a location (a browse, a plan, the movers between two places, a copy library made or updated) asks that location's computer alone, with the press's own try (`resolve`), and the list then shows what it found. **Test** in Settings asks the host it is given. A press about one place makes no login on another computer, and a computer that refused is asked again only by a press that names one of its locations.
+
+The page lets a location with `unasked` be chosen; its first listing asks its computer, and the page's list takes what it found (`heardAt` in `web/src/transferApi.ts`).
+
 ### When a library is writable
 
 The library registry marks a library writable where Studio changes its files here: the main library, and, with sign-in off, a library built here of a folder on this computer whose card says Read and write. A folder on this computer follows that flag for transfers too. For a library on another host, a transfer writes files, so its location is writable when Studio can reach its files with write access, and the file system's permissions decide (`LibraryWritable` in `access.go`):
