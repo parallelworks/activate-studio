@@ -3,6 +3,7 @@ package search
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -256,6 +257,9 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 	} else {
 		moveHits(nest, fts, names, vec)
 	}
+	e.noWords(libs, q, nil, o, func(id string) bool {
+		return slices.ContainsFunc(fts, func(h gufi.SearchHit) bool { return strings.HasPrefix(h.Path, id+sep) })
+	})
 	byID := map[string]libraries.Library{}
 	for _, l := range libs {
 		byID[l.ID] = l

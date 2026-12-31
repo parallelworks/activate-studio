@@ -353,6 +353,11 @@ type searchAnswer struct {
 	// LastSearch is, for each library on another computer in scope, what
 	// its card in Settings says of its last search; null for nothing.
 	LastSearch map[string]*libraries.LastSearch `json:"lastSearch,omitempty"`
+	// Notes are the lines the search says besides its hits, as search_kb
+	// does: that a library's files listed came by meaning, none holding
+	// the words (search.MeaningNote), and that an excluded number left
+	// files out (search.NumbersNote).
+	Notes []string `json:"notes,omitempty"`
 }
 
 func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
@@ -417,7 +422,8 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	// nested libraries found is joined after the filter, so one labelled
 	// in the outer library alone keeps its hit there.
 	later := len(filter) > 0
-	hits := s.Engine.SearchScope(ctx, libs, text, n, search.ScopeOpts{Semantic: semantic, Slow: &slow, Omitted: om, Refine: refine, JoinLater: later})
+	var noWords []string
+	hits := s.Engine.SearchScope(ctx, libs, text, n, search.ScopeOpts{Semantic: semantic, Slow: &slow, Omitted: om, Refine: refine, JoinLater: later, NoWords: &noWords})
 	cmds := commands()
 	hits = s.Engine.AnnotateOmitting(ctx, hits, filter, om, started)
 	if later {
@@ -426,7 +432,13 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	if cmds == nil {
 		cmds = []gufitrace.Command{}
 	}
-	apierr.JSON(w, 200, searchAnswer{Hits: hits, Gufi: cmds, Slow: slow, Omitted: om.Items(), Searched: searchedOf(libs, om.Items()), LastSearch: s.lastSearches(libs)})
+	var notes []string
+	for _, n := range []string{search.MeaningNote(hits, noWords, len(libs) > 1), search.NumbersNote(text)} {
+		if n != "" {
+			notes = append(notes, n)
+		}
+	}
+	apierr.JSON(w, 200, searchAnswer{Hits: hits, Gufi: cmds, Slow: slow, Omitted: om.Items(), Searched: searchedOf(libs, om.Items()), LastSearch: s.lastSearches(libs), Notes: notes})
 	return nil
 }
 

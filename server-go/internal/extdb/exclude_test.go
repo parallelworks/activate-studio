@@ -196,3 +196,84 @@ func TestANumberWrittenInQuotesWithItsMinusIsFound(t *testing.T) {
 		})
 	}
 }
+
+// A file left out by its name alone takes none of a folder's ten places by
+// meaning: the ten tally lists, named for the word and nearest by meaning,
+// do not hold it in their text. Before, in GUFI's tables, their names were
+// read at the start of -E, after the nearest were counted, so they took
+// the ten places and were dropped there, and the furnace note was not
+// found; the orchard notes hold "pear".
+func TestAFileLeftOutByItsNameTakesNoPlaceByMeaning(t *testing.T) {
+	bin := convertBin(t)
+	fs := excludedFiles()
+	for i, s := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"} {
+		text := "Count of the bricks stacked by the gate, row " + s + "."
+		fs = append(fs, kilnFile{"tally-" + s + ".md", text, []string{text}, 3 + float64(i)/2})
+	}
+	for _, c := range kilnEngines(t, bin, fs) {
+		t.Run(c.name, func(t *testing.T) {
+			for _, passages := range []int{1, 5} {
+				got := namesOf(c.e.SearchScope(context.Background(), c.libs, "kiln -tally -pear", 20, search.ScopeOpts{Semantic: true, Passages: passages, DeadlineMs: -1}))
+				for _, n := range got {
+					if strings.HasPrefix(n, "tally-") || strings.HasPrefix(n, "short-") {
+						t.Errorf("passages %d: %s is left out: %v", passages, n, got)
+					}
+				}
+				if !slices.Contains(got, "furnace-note.md") {
+					t.Errorf("passages %d: the furnace note is not found by meaning: %v", passages, got)
+				}
+			}
+		})
+	}
+}
+
+// A signed number in quotes puts first the file that holds it with its
+// sign: fts5 reads "-40" as 40, which "40 bar" holds as well, and the
+// shorter bench note came first by bm25. Without the quotes, -40 leaves
+// out both.
+func TestASignedNumberInQuotesPutsTheFileWithTheSignFirst(t *testing.T) {
+	bin := convertBin(t)
+	bench := "Seal bench test T-2. The seal was rated at 40 bar on the test bench. No leak was seen."
+	rating := "Seal data sheet S-9. The lip seal is rated -40 C to 120 C at the pump shaft. It was fitted in March."
+	fs := append(kilnFiles(), kilnFile{"seal-bench.txt", bench, []string{bench}, 70}, kilnFile{"seal-rating.txt", rating, []string{rating}, 71})
+	for _, c := range kilnEngines(t, bin, fs) {
+		t.Run(c.name, func(t *testing.T) {
+			for _, passages := range []int{1, 5} {
+				got := namesOf(c.e.SearchScope(context.Background(), c.libs, `seal rated "-40"`, 20, search.ScopeOpts{Semantic: true, Passages: passages, DeadlineMs: -1}))
+				if len(got) < 2 || got[0] != "seal-rating.txt" || got[1] != "seal-bench.txt" {
+					t.Errorf("passages %d: %v", passages, got)
+				}
+				got = namesOf(c.e.SearchScope(context.Background(), c.libs, `seal rated -40`, 20, search.ScopeOpts{Semantic: true, Passages: passages, DeadlineMs: -1}))
+				if slices.Contains(got, "seal-rating.txt") || slices.Contains(got, "seal-bench.txt") {
+					t.Errorf("passages %d, without quotes: %v", passages, got)
+				}
+			}
+		})
+	}
+}
+
+// Where no file holds the words, a library with meaning lists the nearest
+// files by meaning, and the answer says those are the nearest, not
+// matches: for a word no file has, and for "kiln -kiln", which every file
+// with the word leaves out. Where the words found a file, nothing is said.
+func TestNoFileWithTheWordsSaysTheNearestAreByMeaning(t *testing.T) {
+	bin := convertBin(t)
+	for _, c := range kilnEngines(t, bin, excludedFiles()) {
+		t.Run(c.name, func(t *testing.T) {
+			for _, s := range []struct {
+				q    string
+				none bool
+			}{{"kiln -kiln", true}, {"zqvorpal", true}, {"kiln", false}, {"kiln -squeal", false}} {
+				var no []string
+				hits := c.e.SearchScope(context.Background(), c.libs, s.q, 10, search.ScopeOpts{Semantic: true, Passages: 2, DeadlineMs: -1, NoWords: &no})
+				note := search.MeaningNote(hits, no, false)
+				if s.none != (note != "") || s.none != slices.Equal(no, []string{c.libs[0].ID}) {
+					t.Errorf("%q: %v %q", s.q, no, note)
+				}
+				if s.none && (len(hits) == 0 || !strings.HasPrefix(note, "No file matches the words searched")) {
+					t.Errorf("%q: %d hits, %q", s.q, len(hits), note)
+				}
+			}
+		})
+	}
+}

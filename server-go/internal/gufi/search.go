@@ -3,6 +3,7 @@ package gufi
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -876,6 +877,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// x: what an excluded word leaves out (exclude.go); nil for a
 	// refined search, which has its own filter, or one without.
 	var x *exclusion
+	var signed []string
 	if refine != nil {
 		groups := ParseNameFilter(refine.Name)
 		text := JSTrim(refine.Text)
@@ -916,6 +918,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		}
 		if lim.Words > 0 {
 			expr, anyExpr, near = FtsExprFor(parsed), AnyWordsExpr(parsed), NearExprFor(parsed)
+			signed = signedNumbers(parsed)
 			every = near == "" && OneWordSearch(parsed)
 		}
 		rank = NameRank(parsed)
@@ -1026,7 +1029,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		// tables give theirs in the first statement that reads each
 		// (commonExternal), this adds those left out by their names,
 		// and the Studio's words give theirs below.
-		E = append(E, x.start(entries))
+		E = append(E, x.start(entries, lim.Guard))
 	}
 	names, paths := "", ""
 	// left: the condition that leaves out the names and paths of the
@@ -1064,8 +1067,8 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if x != nil && lim.Guard {
 		// The statements here read xt where the folder has the
 		// Studio's tables, words or not, before -E: it is made this
-		// folder's first.
-		guarded = append(guarded, "--internal-copy", "SELECT 1;", others())
+		// folder's first, with its names, in every folder.
+		guarded = append(guarded, "--internal-copy", "SELECT 1;", x.head(entries))
 	}
 	own := func(test, stmt string) {
 		if lim.Guard {
@@ -1079,7 +1082,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		own(HasWordsSQL, x.studioFiles(entries))
 	}
 	if studioWords {
-		own(HasWordsSQL, bestWords("words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, lim.WordsPerDir, and, entries))
+		own(HasWordsSQL, bestWords("words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, signed, lim.WordsPerDir, and, entries))
 		if wh > 0 {
 			// Passages: the facts of each file's text found here so far, and
 			// the stretches of it that hold the words searched, so its
@@ -1098,7 +1101,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			st = append(st, x.extFiles("extdb.ext_bm25_by_file", "ext_bm25_by_file", "binode", "bmtime", entries))
 		}
 		if expr != "" {
-			st = append(st, bestWords("extdb.ext_bm25_by_file", "ext_bm25_by_file", "ext_bm25_by_file", -1, InodeText("binode"), "CAST(bmtime AS INT64)", expr, lim.WordsPerDir, and, entries))
+			st = append(st, bestWords("extdb.ext_bm25_by_file", "ext_bm25_by_file", "ext_bm25_by_file", -1, InodeText("binode"), "CAST(bmtime AS INT64)", expr, signed, lim.WordsPerDir, and, entries))
 		}
 		ext = append(ext, strings.Join(st, " "))
 	}
@@ -1129,7 +1132,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if extU {
 		extMark = mk
 	}
-	common := commonExternal(external, expr, x, extMark, perDir(len(combined) > 0), combined, per, perVec, lim, and, entries)
+	common := commonExternal(external, expr, signed, x, extMark, perDir(len(combined) > 0), combined, per, perVec, lim, and, entries)
 	if studioVecs {
 		// A folder with no passages has no gvec, where the long statement
 		// below fails after it is parsed; this one fails there first. A
@@ -1261,10 +1264,16 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		}
 	}
 	out := []string{"-I", strings.Join(I, " "), "-K", "CREATE TABLE agg (" + cols + ");"}
+	var extArgs []string
 	if len(ext) > 0 {
-		out = append(out, "--external-copy", external, strings.Join(ext, " "))
+		extArgs = append(extArgs, strings.Join(ext, " "))
 	}
-	for _, s := range common {
+	extArgs = append(extArgs, common...)
+	if x != nil && len(extArgs) > 0 {
+		// The first list of a folder with external databases.
+		extArgs[0] = x.head(entries) + " " + extArgs[0]
+	}
+	for _, s := range extArgs {
 		out = append(out, "--external-copy", external, s)
 	}
 	// Every statement of -E reads the folder's files, and compiling them is
@@ -1390,8 +1399,25 @@ func heldCases(per []modelVector) string {
 // bestWords is a folder's k best rows of the fts5 table from (named table)
 // for expr, matched on match, as rows of kind 'f'. inode and mtime are the
 // table's keys of a file; mtime is "" where it keeps none.
-func bestWords(from, table, match string, column int, inode, mtime, expr string, k int, and func(string) string, entries string) string {
-	return wordsBest("INSERT INTO t ", "'f', k.b, ", from, table, match, column, inode, mtime, expr, k, and("e."), entries)
+func bestWords(from, table, match string, column int, inode, mtime, expr string, signed []string, k int, and func(string) string, entries string) string {
+	return wordsBest("INSERT INTO t ", "'f', k.b, ", from, table, match, column, inode, mtime, expr, signed, k, and("e."), entries)
+}
+
+// signedNumbers are the quoted phrases of a parsed query that begin with
+// a sign and a digit, such as "-40": fts5 reads "40", which a file
+// holding "40 bar" matches as well as one holding "-40 C", so the words'
+// rank puts first the files whose text holds the phrase as written
+// (wordsBest).
+func signedNumbers(p ParsedQuery) []string {
+	var out []string
+	for _, g := range p.Groups {
+		for _, i := range g.Items {
+			if r := []rune(i.Text); i.Phrase && len(r) > 1 && (r[0] == '-' || r[0] == '+') && unicode.IsDigit(r[1]) && !slices.Contains(out, i.Text) {
+				out = append(out, i.Text)
+			}
+		}
+	}
+	return out
 }
 
 // WordsInit makes the tables wordsBest gathers a folder's matches in, each
@@ -1418,7 +1444,7 @@ const WordsInit = "CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTE
 // only for the rows kept, by rowid and the file's keys: a folder whose
 // words are written again between the two reads gives no snippet rather
 // than another file's.
-func wordsBest(into, sel, from, table, match string, column int, inode, mtime, expr string, k int, filter, entries string) string {
+func wordsBest(into, sel, from, table, match string, column int, inode, mtime, expr string, signed []string, k int, filter, entries string) string {
 	m, keys, cols, on, same := "wm_t", "r, i, b", inode, "m.i = e.inode", inode+" = k.i"
 	if mtime != "" {
 		// GUFI's external databases: inode is InodeText on both sides,
@@ -1434,7 +1460,18 @@ func wordsBest(into, sel, from, table, match string, column int, inode, mtime, e
 		b, by, ob = "min(m.b) AS b", " GROUP BY p", "b"
 	}
 	ex := "(SELECT e FROM wq)"
-	return fmt.Sprintf("DELETE FROM wq; INSERT INTO wq VALUES (%s); DELETE FROM %s; INSERT INTO %s (%s) SELECT rowid, %s, bm25(%s) FROM %s WHERE %s MATCH %s; ", q(expr), m, m, keys, cols, table, from, match, ex) +
+	// A signed number in quotes: a row whose text holds it as written
+	// ranks before those that hold the number alone (signedNumbers).
+	rank := "bm25(" + table + ")"
+	if len(signed) > 0 {
+		col := map[bool]string{true: "wordf", false: "content"}[table == "words"]
+		var has []string
+		for _, n := range signed {
+			has = append(has, "(instr("+col+", "+q(n)+") > 0)")
+		}
+		rank += " - 1000.0 * (" + strings.Join(has, " + ") + ")"
+	}
+	return fmt.Sprintf("DELETE FROM wq; INSERT INTO wq VALUES (%s); DELETE FROM %s; INSERT INTO %s (%s) SELECT rowid, %s, %s FROM %s WHERE %s MATCH %s; ", q(expr), m, m, keys, cols, rank, from, match, ex) +
 		fmt.Sprintf("%sWITH k AS (SELECT m.r, m.i, %s%s, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM %s e CROSS JOIN %s m ON %s WHERE EXISTS (SELECT 1 FROM %s)%s%s ORDER BY %s, p LIMIT %d) ", into, kt, b, entries, m, on, m, filter, by, ob, k) +
 		fmt.Sprintf("SELECT %sk.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(%s, %d, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM %s WHERE %s MATCH %s AND rowid = k.r AND %s) FROM k ORDER BY k.b, k.p;", sel, table, column, from, match, ex, same)
 }
@@ -1443,7 +1480,7 @@ func wordsBest(into, sel, from, table, match string, column int, inode, mtime, e
 // vrpentries, for the searches that build their own statements; they run
 // WordsInit first.
 func WordsBest(into, sel, expr string, k int) string {
-	return wordsBest(into, sel, "words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, k, "", "vrpentries")
+	return wordsBest(into, sel, "words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, nil, k, "", "vrpentries")
 }
 
 // commonExternal is the walk's reading of GUFI's common external database
@@ -1456,7 +1493,7 @@ func WordsBest(into, sel, expr string, k int) string {
 // an --external-copy of its own: GUFI attaches the file for each, so one
 // that holds the earlier schema, or text without vectors, fails only the
 // statements whose tables it lacks.
-func commonExternal(external, expr string, x *exclusion, mk mark, perDir int, combined []QueryVector, per []modelVector, perVec func(modelVector) string, lim WalkLimits, and func(string) string, entries string) []string {
+func commonExternal(external, expr string, signed []string, x *exclusion, mk mark, perDir int, combined []QueryVector, per []modelVector, perVec func(modelVector) string, lim WalkLimits, and func(string) string, entries string) []string {
 	if external == "" {
 		return nil
 	}
@@ -1471,7 +1508,7 @@ func commonExternal(external, expr string, x *exclusion, mk mark, perDir int, co
 		}
 	}
 	if expr != "" {
-		w := bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, InodeText("inode"), "CAST(mtime AS INT64)", expr, lim.WordsPerDir, and, entries)
+		w := bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, InodeText("inode"), "CAST(mtime AS INT64)", expr, signed, lim.WordsPerDir, and, entries)
 		if xs != "" {
 			w = xs + " " + w
 		}

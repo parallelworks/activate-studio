@@ -88,6 +88,9 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
   const [hits, setHits] = useState<SearchHit[] | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [omitted, setOmitted] = useState<Omission[] | null>(null)
+  // What the search says besides its hits, in search_kb's words: files
+  // listed by meaning where none holds the words, an excluded number.
+  const [notes, setNotes] = useState<string[]>([])
   // When the search answered, and whether the page was left since: it keeps
   // its results, and what they left out then need not be so now.
   const [answered, setAnswered] = useState<Date | null>(null)
@@ -120,6 +123,7 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
     setBusy(true)
     setNote(null)
     setOmitted(null)
+    setNotes([])
     setSel(new Set())
     setTagMenuOpen(false)
     setTransferOpen(false)
@@ -134,6 +138,7 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
       // stopped at the search time limit is among them, with a way to the
       // setting.
       setOmitted(r.omitted ?? null)
+      setNotes(r.notes ?? [])
       setAnswered(new Date())
       setLeft(!here.current)
       if (r.error) setNote(r.error)
@@ -291,6 +296,7 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
             )}
           </div>
           <OmittedLine omitted={omitted} at={left ? answered : null} />
+          {notes.map(n => <p key={n} className="muted search-note" role="status">{n}</p>)}
           {hits.length === 0 && (busy ? <p className="muted pad">Searching…</p> : <EmptyState variant="bare" title="No matches." />)}
           {hits.map(h => (
             <div key={`${h.library?.id ?? ''}/${h.path}`} className={`result-row ${sel.has(keyOf(h)) ? 'multi' : ''}`}

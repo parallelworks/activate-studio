@@ -1238,7 +1238,9 @@ export const api = {
   },
   stats: () => getJson<{ available: boolean; files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[]; nested?: string }>(`/api/kb/stats`),
   /** The single search box's `q`, or a refined search's name, text and
-   *  match; `library` is the page's scope ("all", an id, or ids with commas). */
+   *  match; `library` is the page's scope ("all", an id, or ids with commas).
+   *  `notes` are the lines search_kb's answer has too: files listed by
+   *  meaning where none holds the words, and an excluded number. */
   search: (q: string, tags?: string[], limit = 50, opts: SearchOpts = {}) => {
     const params = new URLSearchParams({ limit: String(limit) })
     if (q) params.set('q', q)
@@ -1247,7 +1249,7 @@ export const api = {
     if (opts.match && (opts.name || opts.text)) params.set('match', opts.match)
     if (tags?.length) params.set('tags', tags.join(','))
     if (opts.library) params.set('library', opts.library)
-    return getJson<{ hits: SearchHit[]; error?: string; gufi?: GufiCommand[]; slow?: string[]; omitted?: Omission[]; searched?: string[]; lastSearch?: LastSearches }>(`/api/search?${params}`, opts.signal)
+    return getJson<{ hits: SearchHit[]; error?: string; gufi?: GufiCommand[]; slow?: string[]; omitted?: Omission[]; searched?: string[]; lastSearch?: LastSearches; notes?: string[] }>(`/api/search?${params}`, opts.signal)
       .then(r => { tellLastSearch(r.lastSearch); return r })
   },
   health: () => getJson<{ ok: boolean; gufi: boolean }>(`/healthz`),

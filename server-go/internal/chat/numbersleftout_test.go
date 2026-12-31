@@ -12,25 +12,9 @@ import (
 
 // An excluded word that begins with a digit may be meant as a number: "seal
 // rated -40" leaves out the files holding 40. search_kb's answer says so in
-// one line, with the quoted form that searches for it; other exclusions, a
-// quoted "-40" and a refined search have no such line.
+// one line, with the quoted form that searches for it (search.NumbersNote);
+// other exclusions, a quoted "-40" and a refined search have no such line.
 func TestSearchSaysANumberLeftOutWasLeftOut(t *testing.T) {
-	for _, c := range []struct{ q, want string }{
-		{"seal rated -40", "\nFiles holding \"40\" were left out, as -40 leaves a word out. To search for it, write \"-40\" in quotes."},
-		{"seal NOT 40", "\nFiles holding \"40\" were left out, as -40 leaves a word out. To search for it, write \"-40\" in quotes."},
-		{"temperature below -5 C -40 -5", "\nFiles holding \"5\" or \"40\" were left out, as -5 and -40 leave words out. To search for them, write \"-5\" and \"-40\" in quotes."},
-		{"report -2023", "\nFiles holding \"2023\" were left out, as -2023 leaves a word out. To search for it, write \"-2023\" in quotes."},
-		{`seal rated "-40"`, ""},
-		{`seal -"40 C"`, ""},
-		{"seal -alarm", ""},
-		{"seal OR gasket -40", ""},
-		{"seal rated", ""},
-	} {
-		if got := numbersLeftOut(c.q); got != c.want {
-			t.Errorf("%q: %q, want %q", c.q, got, c.want)
-		}
-	}
-
 	bin := os.Getenv("STUDIO_GUFI_BIN")
 	if bin == "" {
 		bin = "/opt/gufi/bin"

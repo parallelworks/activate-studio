@@ -25,17 +25,18 @@ import (
 // adds a file then leaves those out, the nearest by meaning before they
 // are counted, so a folder whose nearest passages are of files left out
 // still gives its others. A file whose name holds the word as a whole
-// word (nameWord) is left out too, from the start of -E (start): the name
+// word (nameWord) is left out too, from the first list (head): the name
 // is what a person sees first, and alarm-list.txt is no answer to
 // "-alarm". A file with no text in the index (names only, or its text
 // could not be read) is judged by its name alone.
 //
 // gufi_query runs a folder's --external-copy statements first, then its
 // --internal-copy ones, then -E, each statement list until one fails. xt
-// is filled by the first that read each table, and each of those, -E and
-// a guarded walk's first --internal-copy first empty it where it is of
-// another folder (others): a list stopped by a folder that lacks a table
-// leaves none for the next. A
+// is filled by the first that read each table. The first --external-copy,
+// a guarded walk's first --internal-copy and -E first empty it where it is
+// of another folder (others) and add the files left out by their names
+// (head): a list stopped by a folder that lacks a table leaves none for
+// the next, and no statement reads xt before the names are in it. A
 // search with no excluded word sends none of this: its statements are
 // as before. The filter, in nearly every statement, is short (filter):
 // the whole command stays within what Windows starts.
@@ -158,18 +159,28 @@ func others() string {
 	return "DELETE FROM xt WHERE (SELECT p FROM xf) IS NOT " + thisFolder + "; REPLACE INTO xf VALUES (0, " + thisFolder + ");"
 }
 
-// start is -E's first statement: others, then the folder's files whose
-// names the search leaves out are added to xt, and the rows of the files
-// in xt that statements before -E added are dropped. The name clause is
-// sent once: the statements before -E leave out the files by their text
-// alone, and a file left out by its name alone loses the place it took
-// among a folder's nearest.
-func (x *exclusion) start(entries string) string {
+// head makes xt this folder's (others) and adds to it the folder's files
+// whose names the search leaves out: the start of the first list of a
+// folder that reads xt, the first --external-copy, a guarded walk's first
+// --internal-copy and -E, so a file left out by its name alone takes no
+// place among a folder's nearest.
+func (x *exclusion) head(entries string) string {
 	s := others()
 	if n := x.named(); n != "" {
 		s += " INSERT OR IGNORE INTO xt SELECT inode FROM " + entries + " WHERE " + n + ";"
 	}
-	return s + " " + dropFound(entries)
+	return s
+}
+
+// start is -E's first statement: head, then the rows of the files in xt
+// that statements before -E added are dropped. In a guarded walk the
+// first --internal-copy, which every folder runs before -E, has made xt
+// this folder's with its names: the drop alone.
+func (x *exclusion) start(entries string, guarded bool) string {
+	if guarded {
+		return dropFound(entries)
+	}
+	return x.head(entries) + " " + dropFound(entries)
 }
 
 // dropFound drops the rows of the folder's files in xt that statements
@@ -194,16 +205,16 @@ func (x *exclusion) files(from, match, key, entry, entries string) string {
 // compares them. It comes after the names (-E) and GUFI's tables, so the
 // rows those added of the files it finds are dropped, and after xt was
 // made this folder's: by start in -E, by a guarded walk's first
-// --internal-copy before it.
+// --internal-copy before it (head).
 func (x *exclusion) studioFiles(entries string) string {
 	return x.files("words", "wordf", "tinode", "e.inode", entries) + " " + dropFound(entries)
 }
 
 // extFiles is files for a table of GUFI's external databases, which key a
-// file by its inode as unsigned text and its mtime (inodeText). Each
-// external database's statements may be the folder's first: others first.
+// file by its inode as unsigned text and its mtime (inodeText). The first
+// --external-copy begins with head.
 func (x *exclusion) extFiles(from, match, inode, mtime, entries string) string {
-	return others() + " " + x.files(from, match, inodeText(inode)+", CAST("+mtime+" AS INT64)", "("+inodeText("e.inode")+", e.mtime)", entries)
+	return x.files(from, match, inodeText(inode)+", CAST("+mtime+" AS INT64)", "("+inodeText("e.inode")+", e.mtime)", entries)
 }
 
 // WithoutExcluded is the query with its excluded words and phrases taken

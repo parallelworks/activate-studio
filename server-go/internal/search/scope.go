@@ -70,8 +70,34 @@ type ScopeOpts struct {
 	// filter some out (search_kb asks for 5 more); 0 is the limit. The
 	// files that bring passages are counted from it.
 	Shown int
+	// NoWords, when set, is given the libraries whose words were searched,
+	// in full, and found no file (noWords): a caller that lists their
+	// files by meaning says those are the nearest, not matches.
+	NoWords *[]string
 	// heard is what the libraries of this search answered (noteLast).
 	heard *heard
+}
+
+// noWords adds to o.NoWords each library of libs that has a words index
+// and found no file by its words (found), where the search had words to
+// look for and the library was searched whole: one left out, stopped, or
+// searched in part is not said to hold none.
+func (e *Engine) noWords(libs []libraries.Library, q string, refine *gufi.RefineSpec, o ScopeOpts, found func(id string) bool) {
+	if o.NoWords == nil {
+		return
+	}
+	if refine != nil && refine.Text == "" || refine == nil && gufi.FtsExprFor(gufi.ParseSearchQuery(q)) == "" {
+		return
+	}
+	left := map[string]bool{}
+	for _, w := range o.Omitted.Items() {
+		left[w.ID] = true
+	}
+	for _, l := range libs {
+		if e.Reg.WordsSearched(l) && !left[l.ID] && !found(l.ID) {
+			*o.NoWords = append(*o.NoWords, l.ID)
+		}
+	}
 }
 
 // TimeLimitMs is how long each library's search runs before it is
@@ -636,6 +662,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			}
 		}
 	}
+	e.noWords(libs, q, refine, o, func(id string) bool { return found("fts", id) })
 	out := []ScopedHit{}
 	terms := gufi.QuoteTerms(q)
 	for _, h := range gufi.FuseRows(rows, caps, total) {
