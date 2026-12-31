@@ -175,10 +175,6 @@ func TestARootFolderAtTheLibrarysTopIsTheLibrarysUnlessTheComputerHasThePath(t *
 	}
 }
 
-// A library on another computer, whose top cannot be seen from here: a
-// path that starts with a computer's folder is refused as everywhere; one
-// that starts with another folder at this computer's root is read there as
-// before, and nothing is moved, deleted or written by it.
 // labOnAnotherComputer gives m's person a library on another computer,
 // Lab quotes (u-lab), whose top cannot be seen from here.
 func labOnAnotherComputer(t *testing.T, m *Module) {
@@ -200,6 +196,10 @@ func labOnAnotherComputer(t *testing.T, m *Module) {
 		Pool: pool, Remote: &remote.Runners{Pool: pool}}}
 }
 
+// A library on another computer, whose top cannot be seen from here: a
+// path that starts with a computer's folder is refused as everywhere; one
+// that starts with another folder at this computer's root is read there as
+// before, and nothing is moved, deleted or written by it.
 func TestARootFolderInALibraryOnAnotherComputer(t *testing.T) {
 	m, _ := listingStudio(t)
 	labOnAnotherComputer(t, m)

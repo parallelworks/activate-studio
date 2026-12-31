@@ -353,7 +353,8 @@ const LISTED_MAX = 200
 /**
  * The folder a list_kb_dir answer lists, read from its text, which is the
  * listing (searchtools.go, toolListKBDir): a line "d path/" for a folder and
- * "- path (12b)" for a file, then the links to cite. Only where every line
+ * "- path (12b)" for a file, then, each after a blank line, the Studio's
+ * notes and the links to cite. Only where every line
  * reads so and there are as many as the block's summary counts; else
  * undefined, and the row opens on the text.
  */
@@ -361,7 +362,9 @@ export function listedFolder(text: string, block: StudioBlock): FolderListing | 
   const total = /^(\d+) entries$/.exec(block.summary)
   if (!total) return undefined
   const n = Number(total[1])
-  const body = text.split('\n\nTo cite these files, copy their links:\n')[0]
+  // The listing is the text up to its first blank line: the Studio's notes
+  // and the links to cite come after it, each a paragraph of its own.
+  const body = text.split('\n\n')[0]
   if (n === 0 || body === '(empty)') return undefined
   const lines = body.split('\n')
   if (lines.length !== n) return undefined

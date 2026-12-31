@@ -212,25 +212,45 @@ func rootFolderWithFile(t *testing.T) (string, string) {
 }
 
 // A path from the root that is in the library and on the computer alike
-// is the library's, and a read of it says the computer has one there too.
-// Where only the library has it, nothing more is said.
+// is the library's, and a read of it says the computer has one there too,
+// in the Studio's note, a paragraph of its own after the file's text, which
+// ends as it is on the disk; after a listing of folders only, the listing
+// keeps its lines. Where only the library has it, nothing more is said.
 func TestAReadOfATieSaysTheComputerHasOneToo(t *testing.T) {
 	m, kb := listingStudio(t)
 	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
 	top, file := rootFolderWithFile(t)
 	os.MkdirAll(filepath.Join(kb, top), 0o755)
-	os.WriteFile(filepath.Join(kb, top, file), []byte("the library's copy\n"), 0o644)
-	os.WriteFile(filepath.Join(kb, top, "only-here.md"), []byte("only in the library\n"), 0o644)
 	place := "/" + top + "/" + file
-	o, _ := m.executeInGo(r, "read_original", callJSON(map[string]any{"path": place}), ToolCtx{})
-	if o == nil || o.Failed || !strings.Contains(o.Result, "the library's copy") {
-		t.Fatalf("read %s: %+v", place, o)
+	note := "[the Studio's note: the computer the Studio runs on has " + place + " too, outside every library; what is above is the library's.]"
+	for _, disk := range []string{"the library's copy\n", "the library's copy, no line break at its end"} {
+		os.WriteFile(filepath.Join(kb, top, file), []byte(disk), 0o644)
+		for _, tool := range []string{"read_original", "read_kb_file"} {
+			o, _ := m.executeInGo(r, tool, callJSON(map[string]any{"path": place}), ToolCtx{})
+			if o == nil || o.Failed {
+				t.Fatalf("%s %s: %+v", tool, place, o)
+			}
+			sep := "\n\n"
+			if strings.HasSuffix(disk, "\n") {
+				sep = "\n"
+			}
+			if !strings.HasSuffix(o.Result, "\n"+disk+sep+note) {
+				t.Errorf("%s %q: %q does not end with the file's text, a blank line and %q", tool, disk, o.Result, note)
+			}
+		}
 	}
-	if want := "The computer the Studio runs on has " + place + " too, outside every library; this is the library's."; !strings.Contains(o.Result, want) {
-		t.Errorf("read %s: %q does not say %q", place, o.Result, want)
-	}
-	o, _ = m.executeInGo(r, "read_original", callJSON(map[string]any{"path": "/" + top + "/only-here.md"}), ToolCtx{})
-	if o == nil || o.Failed || strings.Contains(o.Result, "The computer the Studio runs on has") {
+	os.WriteFile(filepath.Join(kb, top, "only-here.md"), []byte("only in the library\n"), 0o644)
+	o, _ := m.executeInGo(r, "read_original", callJSON(map[string]any{"path": "/" + top + "/only-here.md"}), ToolCtx{})
+	if o == nil || o.Failed || strings.Contains(o.Result, "the Studio's note") {
 		t.Errorf("read of the library's alone: %+v", o)
+	}
+	// A listing of folders only: its lines, then the note.
+	os.Remove(filepath.Join(kb, top, file))
+	os.Remove(filepath.Join(kb, top, "only-here.md"))
+	os.MkdirAll(filepath.Join(kb, top, "proj"), 0o755)
+	o, _ = m.executeInGo(r, "list_kb_dir", callJSON(map[string]any{"path": "/" + top}), ToolCtx{})
+	want := "d " + top + "/proj/\n\n[the Studio's note: the computer the Studio runs on has /" + top + " too, outside every library; what is above is the library's.]"
+	if o == nil || o.Failed || o.Result != want {
+		t.Errorf("list /%s: %+v, want %q", top, o, want)
 	}
 }

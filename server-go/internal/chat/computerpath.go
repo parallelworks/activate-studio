@@ -389,9 +389,12 @@ func (m *Module) outsidePaths(r *http.Request, name string, args map[string]any,
 	return m.outsideAnswer(r, name, place, found.own)
 }
 
-// tieNote is the sentence a read's answer ends with where its path from
-// the root is the library's and the computer's alike (outside, tie): the
-// computer the Studio runs on has one there too. "" for none.
+// tieNote is the note a read's answer ends with where its path from the
+// root is the library's and the computer's alike (outside, tie): the
+// computer the Studio runs on has one there too. It is the Studio's note,
+// in brackets as the read tools' other notes are ([source: ...],
+// [truncated; ...]), and goes in a paragraph of its own (withNote), so it
+// is not taken for the file's text or a listing's last line. "" for none.
 func (m *Module) tieNote(r *http.Request, name string, args map[string]any, ctx ToolCtx) string {
 	if changesFiles[name] {
 		return ""
@@ -400,12 +403,24 @@ func (m *Module) tieNote(r *http.Request, name string, args map[string]any, ctx 
 	for _, k := range pathArgsOf(name, args) {
 		eachPath(args, k, func(p string) string {
 			if note == "" && m.outside(r, name, k, args, ctx, p).tie {
-				note = " The computer the Studio runs on has " + jsTrim(p) + " too, outside every library; this is the library's."
+				note = "[the Studio's note: the computer the Studio runs on has " + jsTrim(p) + " too, outside every library; what is above is the library's.]"
 			}
 			return p
 		})
 	}
 	return note
+}
+
+// withNote is result with note after it in a paragraph of its own: one
+// blank line between, the result's own text as it is.
+func withNote(result, note string) string {
+	switch {
+	case note == "":
+		return result
+	case strings.HasSuffix(result, "\n"):
+		return result + "\n" + note
+	}
+	return result + "\n\n" + note
 }
 
 // changesFiles are the library tools that write, move or remove a file.

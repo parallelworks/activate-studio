@@ -105,6 +105,20 @@ describe("a listing's text", () => {
     expect(listedFolder(l.text, { ...l.block, library: 'archive' })?.library).toBe('archive')
   })
 
+  it("is the text up to its first blank line, so a note of the Studio's after it leaves the folders drawn", () => {
+    const note = "[the Studio's note: the computer the Studio runs on has /shared too, outside every library; what is above is the library's.]"
+    // Folders only: no links to cite, so the note is the last paragraph.
+    expect(listedFolder(`d shared/proj/\nd shared/old/\n\n${note}`, { summary: '2 entries' })).toEqual({ total: 2, entries: [
+      { path: 'shared/proj', dir: true },
+      { path: 'shared/old', dir: true },
+    ] })
+    // With a file, the links to cite come after the note.
+    expect(listedFolder(`d shared/proj/\n- shared/r.txt (4b)\n\n${note}\n\nTo cite these files, copy their links:\n- [shared/r.txt](#open=file:shared/r.txt)`, { summary: '2 entries' })?.entries).toEqual([
+      { path: 'shared/proj', dir: true },
+      { path: 'shared/r.txt', size: 4 },
+    ])
+  })
+
   it('is not drawn where a line reads otherwise or the count differs', () => {
     expect(listedFolder('- a.md (3b)\n- b.md', { summary: '2 entries' })).toBeUndefined()
     expect(listedFolder('- a.md (3b)', { summary: '2 entries' })).toBeUndefined()
