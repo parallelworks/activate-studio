@@ -568,6 +568,10 @@ On a Studio with My library, the assistant writes to the library you name ("save
 
 When you name none, it uses the library the chat has been working in, or asks **Where should this be saved?** with a button for each place. It writes to the shared library only when you ask for it there.
 
+The assistant writes in libraries only. Asked for a file in a folder on your computer, such as your desktop, it says so, writes nothing there and makes no folder for it. It can save the file in a library with a link to download it. Where the Studio runs on that computer, piko can write there after asking you.
+
+A path inside a library's own folder on the computer the Studio runs on is written in that library.
+
 Asked to write or copy into a library you may only read, such as a folder left **Read only**, it says so and writes nothing anywhere. It names the library that stops it: for a copy, the one it would write in, since copying out of a library you may only read is allowed; for a move, either side.
 
 ### Move, copy and delete

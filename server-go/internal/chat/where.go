@@ -645,6 +645,12 @@ func (m *Module) writeAsks(r *http.Request, ctx ToolCtx, raw string) *whereDecis
 	if json.Unmarshal([]byte(raw), &args) != nil || args == nil {
 		return nil
 	}
+	// The path as the tool will take it (computerpath.go); one outside
+	// the libraries is refused, not asked about.
+	args, wrong := m.libraryPaths(r, "write_kb_file", args, ctx)
+	if wrong != nil || m.outsidePaths(r, "write_kb_file", args, ctx) != nil {
+		return nil
+	}
 	rel := edgeSlashes.ReplaceAllString(argString(args, "path"), "")
 	if rel == "" || argTrue(args, "append") || argTrue(args, "overwrite") {
 		return nil

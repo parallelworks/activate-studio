@@ -147,10 +147,19 @@ func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx
 		return nil, false
 	}
 	args := callArgs(argsJSON)
+	// A path in a library's folder on this computer is that library's,
+	// for the gate as for the tool (computerpath.go).
+	args, wrong := m.libraryPaths(r, name, args, ctx)
+	if wrong != nil {
+		return wrong, true
+	}
 	if refused := m.folderRefusal(r, name, args, ctx, custom != nil, remote); refused != nil {
 		return refused, true
 	}
 	r, ctx = m.folderMark(r, name, ctx, custom != nil, remote)
+	if outside := m.outsidePaths(r, name, args, ctx); outside != nil {
+		return outside, true
+	}
 	var out *Outcome
 	var err error
 	switch {
@@ -364,9 +373,16 @@ func (m *Module) gateCall(r *http.Request, name, argsJSON string, ctx ToolCtx) (
 			}
 		}
 	}
-	if refused := m.folderRefusal(r, name, callArgs(argsJSON), ctx, custom, remote); refused != nil {
+	args, wrong := m.libraryPaths(r, name, callArgs(argsJSON), ctx)
+	if wrong != nil {
+		return r, ctx, wrong
+	}
+	if refused := m.folderRefusal(r, name, args, ctx, custom, remote); refused != nil {
 		return r, ctx, refused
 	}
 	r, ctx = m.folderMark(r, name, ctx, custom, remote)
+	if outside := m.outsidePaths(r, name, args, ctx); outside != nil {
+		return r, ctx, outside
+	}
 	return r, ctx, nil
 }
