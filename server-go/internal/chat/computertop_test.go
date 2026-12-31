@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -13,6 +15,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
+	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
@@ -240,5 +245,75 @@ func TestAPlaceOnAnotherComputerIsSaidOnce(t *testing.T) {
 	o, _ := m.executeInGo(r, "write_kb_file", `{"path":"/tmp/top5.csv","content":"x\n"}`, ToolCtx{})
 	if o == nil || !strings.Contains(o.Result, "/tmp/top5.csv is a place on the computer the Studio runs on, outside every library") {
 		t.Errorf("/tmp: %+v", o)
+	}
+}
+
+// A library named Home (as one made of a person's home folder may be): a
+// path from the root that starts with /home is still the computer's, not
+// that library's. Nothing is written or read in it, and the answer says to
+// name the library without the slash in front, which then is the
+// library's. A library with another name at the front stays as it is.
+func TestALibraryNamedHomeDoesNotTakeTheComputersHome(t *testing.T) {
+	dir := t.TempDir()
+	kb, src := filepath.Join(dir, "kb"), filepath.Join(dir, "lib")
+	os.MkdirAll(kb, 0o755)
+	os.MkdirAll(filepath.Join(src, "person", "notes"), 0o755)
+	os.WriteFile(filepath.Join(src, "person", "notes", "keep.md"), []byte("kept here\n"), 0o644)
+	t.Setenv("PW_CLI", filepath.Join(dir, "no-pw"))
+	cfg, _ := config.Load(func(k string) string {
+		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
+	})
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	mux := http.NewServeMux()
+	kbpkg.Register(mux, a)
+	Register(mux, a)
+	other := &spaceFake{files: map[string]string{}, dirs: map[string]bool{}, libs: []kbpkg.Library{
+		{ID: kbpkg.PrimaryID, Label: "kb", Writable: true, Primary: true},
+		{ID: "home-lib", Label: "Home", Local: true, Writable: true, SourceRoot: src, IndexRoot: filepath.Join(dir, "ix", "home-lib")},
+	}}
+	prevR, prevS := kbpkg.LibraryResolver, kbpkg.SpaceFiles
+	kbpkg.LibraryResolver, kbpkg.SpaceFiles = other, other
+	kbpkg.SetLocalHooks(&kbpkg.LocalHooks{Allowed: func() bool { return true }})
+	t.Cleanup(func() {
+		kbpkg.LibraryResolver, kbpkg.SpaceFiles = prevR, prevS
+		kbpkg.SetLocalHooks(nil)
+	})
+	m := Default
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	before := filesUnder(t, src)
+
+	o, _ := m.executeInGo(r, "write_kb_file", `{"path":"/home/person/out/top5.csv","content":"a,b\n"}`, ToolCtx{})
+	if o == nil || !o.Failed || !strings.Contains(o.Result, "outside every library") {
+		t.Errorf("write: not refused: %+v", o)
+	} else if !strings.Contains(o.Result, "Where the user means the library Home, name the path without the slash in front: home/person/out/top5.csv.") {
+		t.Errorf("write: %q does not say how to name the library", o.Result)
+	}
+	if got := filesUnder(t, src); strings.Join(got, "|") != strings.Join(before, "|") {
+		t.Fatalf("write changed the library Home: %v", got)
+	}
+	if got := filesUnder(t, kb); len(got) != 0 {
+		t.Fatalf("write changed the main library: %v", got)
+	}
+	for _, tool := range []string{"read_kb_file", "read_original"} {
+		o, _ := m.executeInGo(r, tool, `{"path":"/home/person/notes/keep.md"}`, ToolCtx{})
+		if o == nil || !o.Failed || !strings.Contains(o.Result, "outside every library") || strings.Contains(o.Result, "kept here") {
+			t.Errorf("%s: %+v", tool, o)
+		}
+	}
+
+	// Without the slash it is the library's, its name in any case.
+	// (The read tools find a library in the corpus's list, which this fake
+	// does not fill: the call's library and path are what they get.)
+	if got := m.libraryFromPath(r, map[string]any{"path": "home/person/notes/keep.md"}); got["library"] != "home-lib" || got["path"] != "person/notes/keep.md" {
+		t.Errorf("read without the slash: %v", got)
+	}
+	if o, _ := m.executeInGo(r, "write_kb_file", `{"path":"home/person/out/top5.csv","content":"a,b\n"}`, ToolCtx{}); o == nil || o.Failed {
+		t.Errorf("write without the slash: %+v", o)
+	}
+	if _, err := os.Stat(filepath.Join(src, "person", "out", "top5.csv")); err != nil {
+		t.Errorf("not written in the library Home: %v", err)
+	}
+	if got := filesUnder(t, kb); len(got) != 0 {
+		t.Errorf("the main library got %v", got)
 	}
 }

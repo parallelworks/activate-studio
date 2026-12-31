@@ -367,12 +367,12 @@ func (m *Module) sameLibrary(r *http.Request, ctx ToolCtx, named, id string) boo
 // library's folder is already that library's, and a look at the shared
 // library's top goes no further than the person may.
 func (m *Module) outsidePaths(r *http.Request, name string, args map[string]any, ctx ToolCtx) *Outcome {
-	var place, bare string
+	var place, own string
 	for _, k := range pathArgsOf(name, args) {
 		eachPath(args, k, func(p string) string {
 			if place == "" {
-				if out, b := m.outside(r, name, args, ctx, p); out {
-					place, bare = jsTrim(p), b
+				if out, o := m.outside(r, name, args, ctx, p); out {
+					place, own = jsTrim(p), o
 				}
 			}
 			return p
@@ -381,7 +381,7 @@ func (m *Module) outsidePaths(r *http.Request, name string, args map[string]any,
 	if place == "" {
 		return nil
 	}
-	return m.outsideAnswer(r, name, place, bare)
+	return m.outsideAnswer(r, name, place, own)
 }
 
 // changesFiles are the library tools that write, move or remove a file.
@@ -391,22 +391,23 @@ var changesFiles = map[string]bool{
 }
 
 // outside says whether p names a place on the computer outside every
-// library, and, where the library the call works in has (or may have) a
-// folder of the same name at its top, that folder's path in it: p without
-// the slash in front.
+// library, and, where a library of the same name, or a folder of that name
+// at the top of the library the call works in, is (or may be) there, how
+// to name it: p without the slash in front (ownName).
 //
 //   - A folder at a computer's root on the systems a person's computer may
 //     be (computerTops: /home, /Users, /var, ...) is the computer's even
 //     where the library has a folder of that name, as some have from the
-//     old fault: such a path is the computer's far more often than not, and
-//     the library's folder is named without the slash.
+//     old fault, or a library has that name (one made of a home folder):
+//     such a path is the computer's far more often than not, and the
+//     library or its folder is named without the slash.
 //   - Another folder at this computer's root (/data, /shared, ...) is the
 //     library's where its top has one of that name, unless more of the path
 //     is there on the computer than in the library. Where the library's top
 //     cannot be seen from here (another computer), a read goes there as
 //     before, and a call that changes files is refused.
-//   - A library named at the front of the path ("/My library/a.md") is that
-//     library's.
+//   - A library with another name at the front of the path ("/My
+//     library/a.md") is that library's.
 func (m *Module) outside(r *http.Request, name string, args map[string]any, ctx ToolCtx, p string) (bool, string) {
 	kind, abs := computerPath(p)
 	switch kind {
@@ -428,24 +429,48 @@ func (m *Module) outside(r *http.Request, name string, args map[string]any, ctx 
 	if !computer && !rootHas(first) {
 		return false, ""
 	}
-	if _, _, ok := m.splitNamed(r, abs); ok {
-		return false, ""
+	if !computer {
+		if _, _, ok := m.splitNamed(r, abs); ok {
+			return false, ""
+		}
 	}
-	bare := strings.Join(parts, "/")
 	tops, unknown := m.atLibraryTop(r, args, ctx)
 	has := unknown || anyHas(tops, first, true)
-	if !has {
-		bare = ""
+	library := ""
+	if computer {
+		if q, ok := m.libraryNameAt(r, first); ok && !q.lib.Primary {
+			library = q.label()
+		}
 	}
+	own := ownName(strings.Join(parts, "/"), library, has)
 	switch {
 	case computer:
-		return true, bare
+		return true, own
 	case unknown:
-		return changesFiles[name], bare
+		return changesFiles[name], own
 	case !has:
 		return true, ""
 	}
-	return depthOnComputer(parts) > depthIn(tops, parts), bare
+	return depthOnComputer(parts) > depthIn(tops, parts), own
+}
+
+// ownName is how to name bare's first part, a library's name or a folder at
+// the library's top, rather than the place on the computer: the path
+// without the slash in front. "" where there is neither.
+func ownName(bare, library string, folder bool) string {
+	first, _, _ := strings.Cut(bare, "/")
+	var means string
+	switch {
+	case library != "" && folder:
+		means = "the library " + library + " or the folder " + first + " at the library's top"
+	case library != "":
+		means = "the library " + library
+	case folder:
+		means = "the folder " + first + " at the library's top"
+	default:
+		return ""
+	}
+	return " Where the user means " + means + ", name the path without the slash in front: " + bare + "."
 }
 
 // topHas says whether a library has something at rel, a path from its top:
@@ -599,12 +624,12 @@ func onThisComputer(abs string) bool {
 
 // outsideAnswer is a tool's answer to a path that names place, a place on
 // a computer outside every library: what the tool does, that nothing was
-// done, and what can be. bare, where set, is the path of the library's own
-// folder of the same name. piko is offered only where the place is on the
+// done, and what can be. own, where set, says how to name a library or a
+// library's folder of the same name (ownName). piko is offered only where the place is on the
 // computer the Studio runs on and piko works there; a caller on the
 // Studio's MCP route (piko's Studio tools) is told to use its own file
 // tools.
-func (m *Module) outsideAnswer(r *http.Request, name, place, bare string) *Outcome {
+func (m *Module) outsideAnswer(r *http.Request, name, place, own string) *Outcome {
 	_, abs := computerPath(place)
 	here := onThisComputer(abs)
 	viaMCP := r != nil && r.URL != nil && r.URL.Path == "/api/mcp"
@@ -620,11 +645,6 @@ func (m *Module) outsideAnswer(r *http.Request, name, place, bare string) *Outco
 	where := place + " is a place on a computer other than the one the Studio runs on, outside every library"
 	if here {
 		where = place + " is a place on the computer the Studio runs on, outside every library"
-	}
-	own := ""
-	if bare != "" {
-		first, _, _ := strings.Cut(bare, "/")
-		own = " Where the user means the folder " + first + " at the library's top, name the path without the slash in front: " + bare + "."
 	}
 	var says string
 	switch name {

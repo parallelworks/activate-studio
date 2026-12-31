@@ -570,7 +570,9 @@ When you name none, it uses the library the chat has been working in, or asks **
 
 The assistant writes in libraries only. Asked for a file in a folder on your computer, such as your desktop, it says so, writes nothing there and makes no folder for it. It can save the file in a library with a link to download it. Where the Studio runs on that computer, piko can write there after asking you.
 
-A path inside a library's own folder on the computer the Studio runs on is written in that library. A path such as /home/you/out is a place on the computer even where a library has a folder named home at its top: to name that folder, leave out the slash in front, as in home/you/out.
+A path inside a library's own folder on the computer the Studio runs on is written in that library.
+
+A path such as /home/you/out is a place on the computer even where a library is named home or has a folder named home at its top: to name that library or folder, leave out the slash in front, as in home/you/out.
 
 Asked to write or copy into a library you may only read, such as a folder left **Read only**, it says so and writes nothing anywhere. It names the library that stops it: for a copy, the one it would write in, since copying out of a library you may only read is allowed; for a move, either side.
 
