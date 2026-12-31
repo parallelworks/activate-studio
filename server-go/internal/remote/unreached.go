@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 )
 
 // A system that refused the sign-in is not tried again by anything the
@@ -169,6 +171,94 @@ func (p *Pool) mayTry(ctx context.Context, site, key string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.mayTryLocked(ctx, gateID(site, key))
+}
+
+// MayTry is nil where a call made with ctx may try site with key now, and
+// otherwise what the last try there was told. It is for a program that
+// signs in there on its own (rsync's -e, a command whose output is
+// streamed), whose logins the pool does not start.
+func (p *Pool) MayTry(ctx context.Context, site, key string) error {
+	return p.mayTry(ctx, site, key)
+}
+
+// NoteSaid keeps what a program that signed in on its own (rsync's -e, a
+// streamed command) said as it failed, where that is ssh refusing the
+// sign-in or not reaching the system: the next call the Studio makes by
+// itself there is told it, as after a try of the pool's own. A command's
+// standard error also holds what the far end's own tools say ("Connection
+// timed out" from a write onto a network folder there), so over ssh it is
+// kept only where ssh itself ended the program (sshEnded: its exit 255, as
+// the pool's own calls go by). Over pw ssh the words decide, and the caller
+// leaves out a command that had begun to answer. Anything else leaves the
+// gate as it was.
+func (p *Pool) NoteSaid(site, key, said string, sshEnded bool) {
+	said = QuietStderr(said)
+	if !UnreachedText(said) || IsSSH(site) && !sshEnded {
+		return
+	}
+	p.noteUnreached(site, key, apierr.New(502, "%s", siteSaid(site, lastLine(said))))
+}
+
+// A Login is a login a program the pool does not start makes (an sftp
+// session): BeginLogin asks the gate with the call's ctx, so a press tries
+// a system that refused and a call the Studio makes by itself does not,
+// and holds other first tries there as a login of the pool's own would.
+// End it with Reached once the program is past the login, or with Failed
+// and what ssh said.
+type Login struct {
+	p         *Pool
+	site, key string
+	t         *try
+	hold      *time.Timer
+	once      sync.Once
+}
+
+// BeginLogin is a Login about to start at site with key, or what the last
+// try there was told where ctx may not try it now.
+func (p *Pool) BeginLogin(ctx context.Context, site, key string) (*Login, error) {
+	t, err := p.startTry(ctx, site, key)
+	if err != nil {
+		return nil, err
+	}
+	l := &Login{p: p, site: site, key: key, t: t}
+	if t != nil {
+		// As in run: other logins there wait no longer than a refused
+		// login can take.
+		l.hold = time.AfterFunc(time.Duration(tryHold.Load()), t.done)
+	}
+	return l, nil
+}
+
+// Reached ends l: the login went through.
+func (l *Login) Reached() {
+	if l == nil {
+		return
+	}
+	l.once.Do(func() {
+		l.p.noteReached(l.site, l.key)
+		l.end()
+	})
+}
+
+// Failed ends l: the program ended before it was past the login, saying
+// said on standard error, with exit code (-1 where it is not known). A
+// refusal or no answer is kept where ssh itself ended it, with 255
+// (NoteSaid).
+func (l *Login) Failed(said string, code int) {
+	if l == nil {
+		return
+	}
+	l.once.Do(func() {
+		l.p.NoteSaid(l.site, l.key, said, code == 255)
+		l.end()
+	})
+}
+
+func (l *Login) end() {
+	if l.hold != nil {
+		l.hold.Stop()
+	}
+	l.t.done()
 }
 
 // A try is one login under way to a system that has not answered since

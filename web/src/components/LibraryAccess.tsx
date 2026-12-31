@@ -71,7 +71,10 @@ function Shares({ id, name, onChanged }: { id: string; name: string; onChanged: 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [sharing, setSharing] = useState(false)
-  const load = () => api.spaceShares(id).then(r => { setList(r.shares); setError('') }, e => setError(errText(e)))
+  const [trying, setTrying] = useState(false)
+  // Asked by the page itself as the card opens; Try again asks as the
+  // person, which tries a computer that refused the sign-in once.
+  const load = (auto = true) => api.spaceShares(id, auto).then(r => { setList(r.shares); setError('') }, e => setError(errText(e)))
   useEffect(() => { void load() }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
   const stop = async (s: FolderShare) => {
     setBusy(s.id)
@@ -95,7 +98,11 @@ function Shares({ id, name, onChanged }: { id: string; name: string; onChanged: 
           ))}
         </ul>
       )}
-      {error && <p className="muted">What is shared from it could not be read: {error}</p>}
+      {error && (
+        <p className="muted">What is shared from it could not be read: {error}{' '}
+          <Button variant="ghost" size="sm" loading={trying} disabled={trying} onClick={() => { setTrying(true); void load(false).finally(() => setTrying(false)) }}>Try again</Button>
+        </p>
+      )}
       <div><Button variant="secondary" size="sm" aria-label={`Share ${name}…`} onClick={() => setSharing(true)}>Share…</Button></div>
       {sharing && <ShareDialog open library={id} path="" onClose={() => { setSharing(false); void load(); onChanged() }} />}
     </>

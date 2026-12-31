@@ -125,27 +125,70 @@ func (s *sftpConn) Close() error {
 	return nil
 }
 
+// loginGate is the part of a Runner that asks the pool's gate for a
+// login it does not start itself, and notes how it went (PoolRunner).
+type loginGate interface {
+	BeginLogin(ctx context.Context, site, key string) (*remote.Login, error)
+}
+
+// saidNoter is the part of a Runner that keeps a refusal or no answer a
+// program which signed in on its own said as it failed (PoolRunner).
+type saidNoter interface {
+	NoteSaid(site, key, said string, sshEnded bool)
+}
+
+// noteSaid tells run's gate what a command that signed in on its own said
+// as it failed, where run has one: sshEnded where ssh itself ended it (its
+// exit 255), began where it had begun to answer (its first output read).
+// Over ssh only sshEnded counts; over pw ssh the words do, but not for a
+// command that had begun to answer, which was signed in.
+func noteSaid(run Runner, site, key, said string, sshEnded, began bool) {
+	if began && !remote.IsSSH(site) {
+		return
+	}
+	if n, ok := run.(saidNoter); ok && said != "" {
+		n.NoteSaid(site, key, said, sshEnded)
+	}
+}
+
 // dialSFTP opens an SFTP session on a site; the context's end closes it.
+// Its login goes through the pool's gate with ctx: a call the person made
+// may try a system that refused the sign-in, one the page made by itself
+// is told what the last try was told, and two sessions opened at once on
+// a system not yet answered make one login before the other.
 func dialSFTP(ctx context.Context, run Runner, site, key string) (*sftpConn, error) {
 	sub, ok := run.(Subsystemer)
 	if !ok {
 		return nil, apierr.New(502, "%s: SFTP is not available", remote.SiteName(site))
 	}
+	var login *remote.Login
+	if g, ok := run.(loginGate); ok {
+		l, err := g.BeginLogin(ctx, site, key)
+		if err != nil {
+			return nil, err
+		}
+		login = l
+	}
 	cmd, err := sub.Subsystem(site, key, "sftp")
 	if err != nil {
+		login.Failed("", -1)
 		return nil, err
 	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
+		login.Failed("", -1)
 		return nil, err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
+		login.Failed("", -1)
 		return nil, err
 	}
 	var stderr bytes.Buffer
-	cmd.SetStderr(&lockedWriter{w: &stderr})
+	errw := &lockedWriter{w: &stderr}
+	cmd.SetStderr(errw)
 	if err := cmd.Start(); err != nil {
+		login.Failed("", -1)
 		return nil, apierr.New(502, "%s: %s", remote.SiteName(site), err.Error())
 	}
 	stop := context.AfterFunc(ctx, cmd.Kill)
@@ -155,19 +198,26 @@ func dialSFTP(ctx context.Context, run Runner, site, key string) (*sftpConn, err
 		// ssh says why on standard error as it ends: let it.
 		in.Close()
 		ended := make(chan struct{})
-		go func() { cmd.Wait(); close(ended) }()
+		var werr error
+		go func() { werr = cmd.Wait(); close(ended) }()
+		code := -1
 		select {
 		case <-ended:
+			code = exitOf(werr)
 		case <-time.After(5 * time.Second):
 			cmd.Kill()
 			<-ended
 		}
-		msg := lastLine(remote.QuietStderr(stderr.String()))
+		said := errw.String()
+		login.Failed(said, code)
+		msg := lastLine(remote.QuietStderr(said))
 		if msg == "" {
 			msg = "the SFTP session could not start: " + err.Error()
 		}
 		return nil, apierr.New(502, "%s: %s", remote.SiteName(site), msg)
 	}
+	// The sftp server answered: the login went through.
+	login.Reached()
 	return &sftpConn{Client: c, cmd: cmd, stderr: &stderr, stop: stop}, nil
 }
 
@@ -180,6 +230,16 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+// String is what was written, where w is a bytes.Buffer.
+func (l *lockedWriter) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b, ok := l.w.(*bytes.Buffer); ok {
+		return b.String()
+	}
+	return ""
 }
 
 // sftpOp is one operation's session with the location's real root and

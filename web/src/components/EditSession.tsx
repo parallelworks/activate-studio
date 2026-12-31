@@ -54,7 +54,7 @@ export function useEditSession(o: {
   useEffect(() => {
     if (!outside) return
     let live = true
-    api.textFile(path).then(
+    api.textFile(path, true).then(
       t => { if (live) setElsewhere(t.version === base.current.version ? null : 'changed') },
       e => { if (live && (e as { status?: number })?.status === 404) setElsewhere('missing') },
     )

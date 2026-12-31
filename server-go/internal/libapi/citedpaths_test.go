@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -36,6 +37,9 @@ type citedBed struct {
 	outside         string
 	remoteCalls     atomic.Int32
 	remoteArguments string
+	// refuse: the ssh host refuses the sign-in; refused counts those logins.
+	refuse  atomic.Bool
+	refused atomic.Int32
 }
 
 func newCitedBed(t *testing.T) *citedBed {
@@ -78,6 +82,10 @@ func newCitedBed(t *testing.T) *citedBed {
 		return remote.Options{IndexBase: ix, Getenv: func(string) string { return "" },
 			Spawn: func(site, key, command string) *exec.Cmd {
 				b.remoteCalls.Add(1)
+				if b.refuse.Load() {
+					b.refused.Add(1)
+					return exec.Command("/bin/sh", "-c", "echo 'me@box: Permission denied (publickey).' >&2; exit 255")
+				}
 				c := exec.Command("/bin/sh", "-c", command)
 				c.Env = []string{"HOME=" + dir, "PATH=/usr/bin:/bin"}
 				return c
@@ -105,6 +113,29 @@ func (b *citedBed) ask(body map[string]any) map[string]citedFile {
 		b.t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	return out.Files
+}
+
+// asked is POST /api/libraries/cited as the server's dispatch marks it:
+// the person's, or, auto, the page's own (X-Studio-Auto).
+func (b *citedBed) asked(body map[string]any, auto bool) (files map[string]citedFile, unasked map[string][]string) {
+	b.t.Helper()
+	raw, _ := json.Marshal(body)
+	r := httptest.NewRequest("POST", "/api/libraries/cited", bytes.NewReader(raw))
+	r.Header.Set("Content-Type", "application/json")
+	if auto {
+		r.Header.Set("X-Studio-Auto", "1")
+	}
+	r = r.WithContext(remote.ActOfRequest(r.Context(), r.Header))
+	w := httptest.NewRecorder()
+	b.mux.ServeHTTP(w, r)
+	var out struct {
+		Files   map[string]citedFile
+		Unasked map[string][]string
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+		b.t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	return out.Files, out.Unasked
 }
 
 func paths(ps ...string) []map[string]any {
@@ -196,16 +227,16 @@ func TestCitedPathsOnlyInTheViewersLibraries(t *testing.T) {
 	b := newCitedBed(t)
 	ps := []citedAsk{{Path: filepath.Join(b.proj, "run/results.csv")}, {Path: "Runs/run/results.csv"}, {Path: "u-runs:run/results.csv"}, {Path: "results.csv", Also: []citedAlso{{"run/results.csv", "u-runs"}}}}
 	body := citedBody{Paths: ps, Machine: &citedMachine{ID: "m2", Name: "box"}, Cwd: filepath.Join(b.proj, "run")}
-	if got := b.s.citing(t.Context(), body, libraries.ViewerOf("someone-else")).find(t.Context()); len(got) != 0 {
+	if got, _ := b.s.citing(t.Context(), body, libraries.ViewerOf("someone-else")).find(t.Context()); len(got) != 0 {
 		t.Errorf("another person got %v", got)
 	}
-	if got := b.s.citing(t.Context(), body, libraries.Deployment).find(t.Context()); len(got) != 0 {
+	if got, _ := b.s.citing(t.Context(), body, libraries.Deployment).find(t.Context()); len(got) != 0 {
 		t.Errorf("nobody got %v", got)
 	}
 	if n := b.remoteCalls.Load(); n != 0 {
 		t.Errorf("%d connections for a library that is not theirs", n)
 	}
-	if got := b.s.citing(t.Context(), body, libraries.ViewerOf("")).find(t.Context()); len(got) != 4 {
+	if got, _ := b.s.citing(t.Context(), body, libraries.ViewerOf("")).find(t.Context()); len(got) != 4 {
 		t.Errorf("its owner got %v", got)
 	}
 }
@@ -220,7 +251,7 @@ func TestCitedPathsWhereTheSharedLibraryIsClosed(t *testing.T) {
 	for _, st := range []app.FolderState{app.FoldersOn, app.FoldersNotKnown} {
 		b.s.a.SetFolderState(st)
 		for label, ctx := range map[string]context.Context{"closed": closed, "unmarked": t.Context()} {
-			got := b.s.citing(ctx, body, libraries.ViewerOf("")).find(ctx)
+			got, _ := b.s.citing(ctx, body, libraries.ViewerOf("")).find(ctx)
 			if _, ok := got["notes.md"]; ok {
 				t.Errorf("%v %s: a file of the shared library is found: %v", st, label, got)
 			}
@@ -228,12 +259,64 @@ func TestCitedPathsWhereTheSharedLibraryIsClosed(t *testing.T) {
 				t.Errorf("%v %s: another library's file is not found: %v", st, label, got)
 			}
 		}
-		if got := b.s.citing(foldergate.Open(t.Context()), body, libraries.ViewerOf("")).find(t.Context()); got["notes.md"].rel == "" {
+		if got, _ := b.s.citing(foldergate.Open(t.Context()), body, libraries.ViewerOf("")).find(t.Context()); got["notes.md"].rel == "" {
 			t.Errorf("%v let through: the shared library's file is not found: %v", st, got)
 		}
 	}
 	b.s.a.SetFolderState(app.FoldersOff)
-	if got := b.s.citing(t.Context(), body, libraries.ViewerOf("")).find(t.Context()); len(got) != 2 {
+	if got, _ := b.s.citing(t.Context(), body, libraries.ViewerOf("")).find(t.Context()); len(got) != 2 {
 		t.Errorf("off: got %v, want notes.md and docs/plan/one.md", got)
+	}
+}
+
+// The page asks for a chat's paths by itself, each time the chat is shown
+// again: a computer that refused the sign-in is not tried for it, and the
+// answer says which paths its library could not be asked about, so the
+// page asks again once it answers. A press (here the person's own ask, as
+// a Check would) tries it.
+func TestCitedPathsThePageAsksTryNoComputerThatRefused(t *testing.T) {
+	b := newCitedBed(t)
+	body := map[string]any{"paths": paths("run/results.csv", "notes.md"), "libraries": []string{"u-runs", "kb"}}
+	b.refuse.Store(true)
+	files, unasked := b.asked(body, false)
+	if n := b.refused.Load(); n != 1 {
+		t.Fatalf("the person's ask: %d refused logins, want 1", n)
+	}
+	want := map[string][]string{"run/results.csv": {"u-runs"}}
+	if files["notes.md"].Path != "notes.md" || len(files) != 1 || !reflect.DeepEqual(unasked, want) {
+		t.Fatalf("the person's ask, refused: %v, unasked %v", files, unasked)
+	}
+	// The chat shown again, twice.
+	for i := range 2 {
+		files, unasked = b.asked(body, true)
+		if !reflect.DeepEqual(unasked, want) || len(files) != 1 {
+			t.Errorf("shown again %d: %v, unasked %v", i+1, files, unasked)
+		}
+	}
+	if n := b.refused.Load(); n != 1 {
+		t.Errorf("the chat shown again twice: %d refused logins in all, want 1", n)
+	}
+	// Put right, and tried by a press: the page's next ask finds it.
+	b.refuse.Store(false)
+	b.asked(map[string]any{"paths": paths("run/missing.csv"), "libraries": []string{"u-runs"}}, false)
+	files, unasked = b.asked(body, true)
+	if files["run/results.csv"] != (citedFile{"run/results.csv", "u-runs"}) || len(unasked) != 0 {
+		t.Errorf("after the sign-in was put right: %v, unasked %v", files, unasked)
+	}
+}
+
+// A library on another system with no connection open is not asked by
+// the page (near), and the answer says so of the paths it may hold.
+func TestCitedPathsSayWhatALibraryWithNoConnectionWasNotAskedAbout(t *testing.T) {
+	b := newCitedBed(t)
+	files, unasked := b.asked(map[string]any{"paths": paths("run/results.csv", "notes.md", "missing.md")}, true)
+	if n := b.remoteCalls.Load(); n != 0 {
+		t.Errorf("%d connections opened by the page's own ask", n)
+	}
+	if files["notes.md"].Path != "notes.md" || len(files) != 1 {
+		t.Errorf("files %v", files)
+	}
+	if want := map[string][]string{"run/results.csv": {"u-runs"}, "missing.md": {"u-runs"}}; !reflect.DeepEqual(unasked, want) {
+		t.Errorf("unasked %v, want %v", unasked, want)
 	}
 }

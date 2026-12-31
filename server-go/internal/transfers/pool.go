@@ -21,7 +21,15 @@ func (p PoolRunner) Run(ctx context.Context, site, key string, argv []string, ti
 	return p.P.Run(ctx, site, key, argv, timeout)
 }
 
+// Command and RemoteShell start a program that signs in on its own,
+// after the plan's calls over the pool: a system that refused the sign-in
+// since, or did not answer, is not tried again by them
+// (remote.Pool.MayTry), whatever press started the transfer. An sftp
+// session asks the gate itself, with its call's own context (BeginLogin).
 func (p PoolRunner) Command(site, key string, argv []string) (Cmd, error) {
+	if err := p.P.MayTry(remote.Auto(context.Background()), site, key); err != nil {
+		return nil, err
+	}
 	c, err := p.P.Command(site, key, argv)
 	if err != nil {
 		return nil, err
@@ -40,7 +48,22 @@ func (p PoolRunner) Subsystem(site, key, name string) (Cmd, error) {
 
 // RemoteShell is how rsync's -e reaches the site.
 func (p PoolRunner) RemoteShell(site, key string) ([]string, []string, error) {
+	if err := p.P.MayTry(remote.Auto(context.Background()), site, key); err != nil {
+		return nil, nil, err
+	}
 	return p.P.RemoteShell(site, key)
+}
+
+// BeginLogin holds and asks the pool's gate for an sftp session's login
+// (dialSFTP).
+func (p PoolRunner) BeginLogin(ctx context.Context, site, key string) (*remote.Login, error) {
+	return p.P.BeginLogin(ctx, site, key)
+}
+
+// NoteSaid keeps a refusal or no answer that a program which signed in on
+// its own said as it failed (remote.Pool.NoteSaid).
+func (p PoolRunner) NoteSaid(site, key, said string, sshEnded bool) {
+	p.P.NoteSaid(site, key, said, sshEnded)
 }
 
 type execCmd struct{ *exec.Cmd }

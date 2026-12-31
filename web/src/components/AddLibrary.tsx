@@ -332,15 +332,18 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   useEffect(() => {
     if (!asksStatus) return
     let live = true
-    api.spaceStatus().then(s => { if (live) { setStatus(s); setStatusError('') } }, e => { if (live) setStatusError(say(e)) })
+    // Asked as the form opens by itself; again after a sign-in, the person's.
+    api.spaceStatus(statusRound === 0).then(s => { if (live) { setStatus(s); setStatusError('') } }, e => { if (live) setStatusError(say(e)) })
     return () => { live = false }
   }, [asksStatus, statusRound])
   const signedIn = () => { setError(''); setStatusRound(n => n + 1); onSignedIn() }
   // On a cloud cluster home can be lost, and is noted. My library goes in
   // the viewer's folder in /shared, where there is one; until that is known,
   // and where it could not be told, no folder is named.
-  const cloud = useCloudHome(cluster && !connect ? cluster : null)
-  const my = useMyFolder(signIn && cluster && !connect && status?.available ? cluster : null)
+  // A Try again on what is shared there asks these again too, as the person.
+  const [tryRound, setTryRound] = useState(0)
+  const cloud = useCloudHome(cluster && !connect ? cluster : null, tryRound)
+  const my = useMyFolder(signIn && cluster && !connect && status?.available ? cluster : null, tryRound)
   const onStorage = cloud?.cloud && !cloud.homeShared && my.folder.startsWith('/') ? my.folder : ''
 
   const [typedFolder, setFolder] = useState<string | null>(null)
@@ -690,7 +693,7 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
       {error && <Callout tone="error" live>{error}</Callout>}
       {cluster && !asIndex && options.space && (
         <section className="lib-add-shared" aria-label={`Shared with me on ${place}`}>
-          <SharedWithMe compact system={cluster} where={place} title="Shared with me" onAdded={lib => onAdded(lib, true)} />
+          <SharedWithMe compact system={cluster} where={place} title="Shared with me" onAdded={lib => onAdded(lib, true)} onTryAgain={() => setTryRound(n => n + 1)} />
         </section>
       )}
       <div className="query-actions">

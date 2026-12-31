@@ -174,7 +174,7 @@ When a library is left out or searched only in part, a line names it and says wh
 
 When you leave the Search page and open it again, the line starts with the time of that search.
 
-Where no file in a library was found with the word or phrase searched, its files found by meaning are still listed, and a line says they are the nearest to it. Not for Chinese, Japanese, Korean, Thai and other scripts written without spaces, whose words the index does not split.
+Where no file in a library was found with the word searched, its files found by meaning are still listed, and a line says they are the nearest to it. Not for Chinese, Japanese, Korean, Thai and other scripts written without spaces, whose words the index does not split.
 
 `-40` leaves out the files holding 40, and a line says so. To search for the number, write `"-40"` in quotes: files holding it with its sign come first.
 
@@ -815,7 +815,7 @@ A folder that is in a library already, such as the main one, says so before you 
 
 If the folder is moved, renamed or deleted, or its drive is not connected, its card, **Details** and **Status** say **Folder not found**, with the folder. Put it back or connect the drive, or remove the library. Until then it is not synced, nothing is written in it, and search finds its files as they were.
 
-If a sync finds the folder empty and it is not the folder that was indexed, its card and **Status** say **Folder empty**. That is most often a drive that is not connected. The index is kept, and nothing is written in the folder. Once the drive is back, the next sync goes on by itself.
+If a sync finds the folder empty and it is not the folder that was indexed, its card and **Status** say **Folder empty**. Most often the drive is not connected. The index is kept, and nothing is written in the folder. Once the drive is back, the next sync goes on by itself.
 
 A folder you emptied yourself is the same folder, so the index follows it. If the drive is not coming back, **Rebuild** uses the folder as it is, after asking. The main library does this with **Update index**, and says **Folder not found** when its folder is gone.
 
@@ -827,7 +827,7 @@ A drive mounted inside a library is treated the same way when it is not connecte
 
 ### Folders shared with you
 
-After you choose a cluster, folders others shared with you there are listed under **Shared with me**, each with **Add**. Such a folder is indexed and read as you.
+After you choose a cluster, folders others shared with you there are listed under **Shared with me**, each with **Add**. Where the cluster could not be checked, **Try again** tries it once more.
 
 ### What others see
 
@@ -912,7 +912,9 @@ After a refused sign-in the Studio does not sign in there by itself, as some com
 
 Once any of these gets through, all your libraries on that computer are looked at again, without another sign-in.
 
-What the page reads by itself does not try: results shown as you type, the **@** list, a file still selected when you come back to the Library, a new chat's folder shortcuts, the folders a new transfer opens on, and pictures in a chat. The **@** list says which libraries it left out.
+What the page reads by itself does not try: results shown as you type, the **@** list, a file still selected when you come back to the Library, a new chat's folder shortcuts, the folders a new transfer opens on, and the files and pictures a chat's replies name. The **@** list says which libraries it left out.
+
+A file a reply names on a computer that was not asked shows as plain text until that computer is reached again.
 
 A computer that does not answer is tried again at most once a minute.
 
@@ -1201,7 +1203,7 @@ For the shared library, administrators choose **Who may change files**:
 
 Administrators always may. What people add or change is written by the Studio's account, and everyone who signs in can read it. Each change is in the app log with the account that made it.
 
-For My library and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library. See [Share a folder or send a link](#view=help:share-a-folder-or-send-a-link).
+For My library and other folders of your own on a cluster, **Access** lists the folders you shared and with whom, each with **Stop sharing**, and **Share…** shares the whole library. If it could not be read, **Try again** asks again. See [Share a folder or send a link](#view=help:share-a-folder-or-send-a-link).
 
 ## Folder permissions (preview)
 

@@ -87,7 +87,7 @@ export function useLibraryAddOffer(): LibraryAddOffer {
       json<SetupStatus>('/api/setup/status').then(s => !!s?.standalone, () => false),
       // A folder of one's own is offered where one can be made, or where
       // the form can say what is missing (the Studio knows its cluster).
-      api.spaceStatus().then(s => ({ space: !!(s?.available || s?.cluster), home: s?.cluster ?? '' }), () => ({ space: false, home: '' })),
+      api.spaceStatus(true).then(s => ({ space: !!(s?.available || s?.cluster), home: s?.cluster ?? '' }), () => ({ space: false, home: '' })),
     ]).then(([b, u, s, sp]) => {
       if (!live) return
       setHere(b); setUser(u && { ...u, ...sp }); setBrowse(s); setLoaded(true)

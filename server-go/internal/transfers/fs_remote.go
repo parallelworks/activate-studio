@@ -973,10 +973,15 @@ func (r *RemoteFS) Read(ctx context.Context, rel string) (io.ReadCloser, error) 
 		}
 		if rerr != nil || len(head) > maxPreamble {
 			cmd.Kill()
-			if werr := cmd.Wait(); w != nil && exitOf(werr) == ToolGone {
+			code := exitOf(cmd.Wait())
+			if w != nil && code == ToolGone {
 				lost(w)
 				return nil, errToolGone(r.Name)
 			}
+			// It ended before the file began: ssh may have refused the
+			// sign-in, which the pool's gate keeps (where ssh ended it, or
+			// over pw ssh where nothing came at all).
+			noteSaid(r.R, r.SiteID, r.KeyText, stderr.String(), code == 255, len(head) > 0)
 			msg := lastLine(remote.QuietStderr(stderr.String()))
 			if msg == "" {
 				msg = "the host did not start sending the file"
@@ -1088,6 +1093,11 @@ func waitOrKill(cmd Cmd, d time.Duration) error {
 // helper was not there, what it said with the status of its code, or, with
 // nothing said and no code the helper gives, that the connection ended.
 func (r *RemoteFS) ended(ctx context.Context, w *WriteTool, code int, err error, stderr string) error {
+	// ssh refusing the sign-in, or not reaching the system, is kept in the
+	// pool's gate, as a refusal its own calls see is: over ssh only where
+	// ssh itself ended the command, so a write helper's own "Connection
+	// timed out" is not taken for it.
+	noteSaid(r.R, r.SiteID, r.KeyText, stderr, code == 255, false)
 	if w != nil && code == ToolGone {
 		return errToolGone(r.Name)
 	}
