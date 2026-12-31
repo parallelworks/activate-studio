@@ -286,7 +286,7 @@ func TestNoFileWithTheWordsSaysTheNearestAreByMeaning(t *testing.T) {
 			} {
 				var no []string
 				hits := c.e.SearchScope(context.Background(), c.libs, s.q, 10, search.ScopeOpts{Semantic: true, Passages: 2, DeadlineMs: -1, NoWords: &no})
-				note := search.MeaningNote(hits, no, false, search.WordsOf(s.q, nil))
+				note := search.MeaningNote(hits, no, c.libs[:1], search.WordsOf(s.q, nil))
 				// The words found none of the files that hold the word: the
 				// line is left out by its script, not by what was found.
 				spaceless := s.q == "軸封" || s.q == "ซีล" || s.q == "축봉" || s.q == "pump 軸封"

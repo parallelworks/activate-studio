@@ -96,13 +96,15 @@ func TestAPathOnTheComputerIsNotWrittenInALibrary(t *testing.T) {
 	}
 }
 
-// "/notes/a.md", where a model means the library's top, is written there
-// as before. A path from the root that starts with a computer's folder
-// (/home) is the computer's even where the library has one
-// (computertop_test.go).
+// "/notes/a.md", where a model means the library's top and the library has
+// a folder notes, is written there as before. A path from the root that
+// starts with a computer's folder (/home) is the computer's even where the
+// library has one (computertop_test.go); one whose first folder neither
+// has makes no new folder (computernew_test.go).
 func TestAPathFromTheLibrarysTopIsStillTheLibrarys(t *testing.T) {
 	m, kb := listingStudio(t)
 	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	os.MkdirAll(filepath.Join(kb, "notes"), 0o755)
 	for _, c := range []struct{ path, at string }{
 		{"/notes/a.md", "notes/a.md"},
 		{"/top.md", "top.md"},
