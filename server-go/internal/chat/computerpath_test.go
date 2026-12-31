@@ -97,15 +97,14 @@ func TestAPathOnTheComputerIsNotWrittenInALibrary(t *testing.T) {
 }
 
 // "/notes/a.md", where a model means the library's top, is written there
-// as before; so is a path from the root whose first folder is at the
-// library's top, even where the computer has a folder of that name.
+// as before. A path from the root that starts with a computer's folder
+// (/home) is the computer's even where the library has one
+// (computertop_test.go).
 func TestAPathFromTheLibrarysTopIsStillTheLibrarys(t *testing.T) {
 	m, kb := listingStudio(t)
 	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
-	os.MkdirAll(filepath.Join(kb, "home"), 0o755)
 	for _, c := range []struct{ path, at string }{
 		{"/notes/a.md", "notes/a.md"},
-		{"/home/b.md", "home/b.md"},
 		{"/top.md", "top.md"},
 	} {
 		out, ok := m.executeInGo(r, "write_kb_file", callJSON(map[string]any{"path": c.path, "content": "x\n"}), ToolCtx{})
@@ -338,13 +337,13 @@ func TestPikoIsOfferedOnlyWhereItCanWrite(t *testing.T) {
 		pikoHere = func(*Module) bool { return offered }
 		for _, p := range []string{"/tmp/top5.csv", "~/Desktop/top5.csv"} {
 			got := write(r, p)
-			if strings.Contains(got, "piko can write it there") != offered || strings.Contains(got, "not on the computer the Studio runs on") {
+			if strings.Contains(got, "piko can write it there") != offered || strings.Contains(got, "other than the one the Studio runs on") {
 				t.Errorf("piko offered %v, %q: %s", offered, p, got)
 			}
 		}
 		for _, p := range []string{`C:\Users\person\Desktop\top5.csv`, "/Users/person/Desktop/top5.csv", `\\fileserver\share\top5.csv`, "~someone/top5.csv"} {
 			got := write(r, p)
-			if strings.Contains(got, "piko") || !strings.Contains(got, "not on the computer the Studio runs on") {
+			if strings.Contains(got, "piko") || !strings.Contains(got, "other than the one the Studio runs on") {
 				t.Errorf("piko offered %v, %q: %s", offered, p, got)
 			}
 		}
