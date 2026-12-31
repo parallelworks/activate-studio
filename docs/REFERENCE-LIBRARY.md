@@ -399,7 +399,7 @@ A hidden tab reads nothing and closes its socket after 10 seconds; when it shows
 - `format` `tsv`, the default, is the file the page's Export saves, with every row: a header row naming the columns, then tab-separated lines, each path as the page shows it, and each run of tabs and line breaks in a cell written as one space. It is made from gufi_query's `-o` text, on the host the query ran on.
 - `sqlite` is `-O`: a database whose `results` table holds the rows, the aggregation table being a temporary one kept out of the file.
 - The builder's limit and a canned query's `n` give way to SQLite's `LIMIT -1`, so the export has every row, in the query's order. A `path` or `directory` column holds the library's paths, as `POST /api/query` returns them.
-- A library's own top folder has no path within it, so a `directory` column names it by the library's name, in the answer and in an export. `POST /api/query` lists such rows, by their index in `rows`, in `topRows`: the page opens the library for one. SQL of your own returns what it selects.
+- A library's own top folder has no path within it, so a `directory` column names it `<library's name> (top folder)`, in the answer and in an export: the name alone would read as a folder of that name inside the library. `POST /api/query` lists such rows, by their index in `rows`, in `topRows`: the page opens the library for one. SQL of your own returns what it selects.
 - SQL of your own has no aggregation, so its `tsv` is written a file a thread (`<name>.0`, `<name>.1` and on) and joined into one file in thread order, a line break in a cell ends its row, and it has no SQLite form.
 - A run stops after 30 minutes.
 

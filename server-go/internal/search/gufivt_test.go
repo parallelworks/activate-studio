@@ -387,7 +387,7 @@ func TestFtsExprBareForGufiVt(t *testing.T) {
 }
 
 // A library's own top folder has no path within it: a query by folder names
-// it by the library's name, not the index's path, in one gufi_vt statement,
+// it by the library's name and what it is, not the index's path, in one gufi_vt statement,
 // merged here and of one library, and says which rows those are. SQL of
 // one's own returns what it selects.
 func TestTheTopOfALibraryIsNamedInAQueryByFolder(t *testing.T) {
@@ -408,7 +408,7 @@ func TestTheTopOfALibraryIsNamedInAQueryByFolder(t *testing.T) {
 				}
 				if slices.Contains(r.TopRows, i) {
 					got[row[at]] = true
-					if at == 1 && row[0] != row[1] {
+					if at == 1 && row[0]+" (top folder)" != row[1] {
 						t.Errorf("%s: the top of %q is named %q", what, row[0], row[1])
 					}
 				}
@@ -418,7 +418,7 @@ func TestTheTopOfALibraryIsNamedInAQueryByFolder(t *testing.T) {
 			}
 		}
 	}
-	both, one := map[string]bool{"Papers": true, "u-proj": true}, map[string]bool{"Papers": true}
+	both, one := map[string]bool{"Papers (top folder)": true, "u-proj (top folder)": true}, map[string]bool{"Papers (top folder)": true}
 	byFolder := `"builder":{"source":"files","groupBy":"directory","sort":"bytes","dir":"desc","limit":50}`
 	folders := `"builder":{"source":"directories","groupBy":"none","sort":"bytes","dir":"desc","limit":50}`
 	for _, q := range []string{byFolder, folders, `"canned":"big_directories","n":50`} {

@@ -1310,3 +1310,78 @@ func TestFullExportOfANameWithLineBreaks(t *testing.T) {
 		}
 	}
 }
+
+// A library that holds a folder of its own name has two rows a query by
+// folder tells apart: in the answer, in a text export and in SQLite, for a
+// library here and for one on another computer.
+func TestALibraryHoldingAFolderOfItsOwnName(t *testing.T) {
+	e, _ := exportRemoteEngine(t, 3)
+	for name, size := range map[string]int{"top.txt": 77, "Solver/in.txt": 88, "Remote/in.txt": 99} {
+		write(t, filepath.Join(e.KBRoot, name), size)
+	}
+	os.RemoveAll(e.GufiIndex)
+	if out, err := exec.Command(filepath.Join(e.GufiBin, "gufi_dir2index"), "-x", e.KBRoot, filepath.Dir(e.GufiIndex)).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	ctx, single, admin := context.Background(), libraries.ViewerOf(""), ExportAccess{Admin: true}
+	const q = `"builder":{"source":"files","groupBy":"directory","sort":"bytes","dir":"desc","limit":50}`
+	for library, want := range map[string]map[string]string{
+		"kb":       {"Solver (top folder)": "77", "Solver": "88"},
+		"u-remote": {"Remote (top folder)": "77", "Remote": "99"},
+	} {
+		check := func(what string, got map[string]string) {
+			t.Helper()
+			for name, bytes := range want {
+				if got[name] != bytes {
+					t.Errorf("%s, %s: %q has %q bytes, not %s, in %v", library, what, name, got[name], bytes, got)
+				}
+			}
+		}
+		page, err := e.QueryScope(ctx, []byte(`{`+q+`,"library":"`+library+`"}`), single, "Solver")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]string{}
+		for _, r := range page.Rows {
+			got[r[0]] = r[2]
+		}
+		check("the answer", got)
+
+		text, err := e.Export(ctx, []byte(`{`+q+`,"library":"`+library+`","name":"own-`+library+`.tsv"}`), single, "Solver", admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(text.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = map[string]string{}
+		for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			c := strings.Split(l, "\t")
+			got[c[0]] = c[2]
+		}
+		check("a text export", got)
+
+		db3, err := e.Export(ctx, []byte(`{`+q+`,"library":"`+library+`","name":"own-`+library+`.db","format":"sqlite"}`), single, "Solver", admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (library == "u-remote") != (text.Remote && db3.Remote) {
+			t.Errorf("%s: remote %v %v", library, text.Remote, db3.Remote)
+		}
+		db, err := sql.Open("sqlite", db3.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = map[string]string{}
+		for name := range want {
+			var bytes string
+			if err := db.QueryRow(`SELECT bytes FROM results WHERE directory = ?`, name).Scan(&bytes); err != nil {
+				t.Errorf("%s, SQLite, %q: %v", library, name, err)
+			}
+			got[name] = bytes
+		}
+		db.Close()
+		check("SQLite", got)
+	}
+}

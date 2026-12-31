@@ -31,7 +31,7 @@ type QueryFailure struct {
 
 // QueryResult is query.ts's QueryResult, in its key order. TopRows are the
 // rows whose folder is a library's own top, which has no path within the
-// library: they show the library's name, and open the library.
+// library: they are named by topName, and open the library.
 type QueryResult struct {
 	Columns       []string             `json:"columns"`
 	Rows          [][]string           `json:"rows"`
@@ -76,8 +76,13 @@ type QueryCommand struct {
 	Command string `json:"command"`
 }
 
+// topName is what a query's rows and exports call a library's own top
+// folder. The name alone would read as a folder of that name inside the
+// library, which it may well hold.
+func topName(label string) string { return label + " (top folder)" }
+
 func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) (*gufi.Planner, error) {
-	p := &gufi.Planner{IndexRoot: l.IndexRoot, Direct: libraries.ReadsEntries([]libraries.Library{l})}
+	p := &gufi.Planner{IndexRoot: l.IndexRoot, Top: topName(l.Label), Direct: libraries.ReadsEntries([]libraries.Library{l})}
 	if ext := ExternalPattern(); ext != nil {
 		switch {
 		case l.ExtText:
@@ -616,7 +621,7 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 			for i, row := range r.Rows {
 				rows[i] = row
 				if p.IsTop(cell(row, 0)) {
-					rows[i] = append([]string{l.Label}, row[1:]...)
+					rows[i] = append([]string{p.Top}, row[1:]...)
 					r.TopRows = append(r.TopRows, i)
 				}
 			}
@@ -838,7 +843,7 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		}
 		row := append([]string{name}, t.row...)
 		if p := planners[t.id]; p != nil && p.IsTop(cell(t.row, 0)) {
-			row[1] = name
+			row[1] = p.Top
 			res.TopRows = append(res.TopRows, i)
 		}
 		res.Rows = append(res.Rows, row)

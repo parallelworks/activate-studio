@@ -159,8 +159,8 @@ type Planner struct {
 	// Export plans every row a query matches, for ExportArgs: the builder's
 	// limit and a canned query's n become SQLite's LIMIT -1, no limit.
 	Export bool
-	// Top is the library's name, which an export writes for its own top
-	// folder: that folder has no path within the library.
+	// Top is what a row or an export calls the library's own top folder,
+	// which has no path within the library.
 	Top string
 }
 
