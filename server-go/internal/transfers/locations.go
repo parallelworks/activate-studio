@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -37,17 +36,117 @@ type loc struct {
 	// cluster's home folder); "" for the root.
 	home    string
 	cluster string
+	// ask is how a location on another computer is asked whether it is
+	// there (a saved location's folder listed, a library host's home folder
+	// found), nil for one with nothing to ask; askKey is what it asks, so an
+	// answer kept for it is not taken for a location changed since.
+	ask    func(ctx context.Context) answer
+	askKey string
+	// askName is its computer as messages name it.
+	askName string
+	// forget drops what the ask keeps of its computer beyond s.asks (a
+	// library host's home folder), nil for nothing.
+	forget func()
+	// shown is a library host's detail before its home folder is known.
+	shown string
 }
+
+// answer is what asking a location on another computer was told: nil, or
+// why it cannot be used; home is a library host's home folder.
+type answer struct {
+	err  error
+	home string
+	// quiet: the computer said nothing before probeWait ran out, which the
+	// pool's gate does not keep (ssh's own wait is longer).
+	quiet bool
+}
+
+// took is l as its computer answered a.
+func (l *loc) took(a answer) {
+	l.Unasked = false
+	switch l.Kind {
+	case KindSaved:
+		l.Available, l.Why = a.err == nil, ""
+		if a.err != nil {
+			l.Why = messageOf(a.err)
+		}
+	case KindHost:
+		if a.err != nil {
+			l.Why, l.fs = messageOf(a.err), nil
+			l.Detail = l.shown + ", home folder"
+			return
+		}
+		l.fs.(*RemoteFS).Dir = a.home
+		l.Detail = l.shown + ", " + a.home
+		l.Available, l.Browsable, l.Writable = true, true, true
+	}
+}
+
+// notAsked is l with no answer from its computer yet: neither reachable
+// nor gone.
+func (l *loc) notAsked() {
+	l.Available, l.Why, l.Unasked = false, "", true
+}
+
+// asking is the list's ask of one location: the one under way (done
+// closes as it ends; nil for none), and the last answer it had, from the
+// list or from a press that named it.
+type asking struct {
+	key  string
+	done chan struct{}
+	last *answer
+	at   time.Time
+	// heard counts the answers a press (or a Test) brought: an ask the list
+	// began before the last of them does not write over it.
+	heard int
+}
+
+// askOnce asks l's computer with ctx for up to wait. An answer that is
+// silence says so with the computer's name, in the words a library's card
+// uses for a host that did not answer (userlibs), rather than as the
+// deadline that ended it.
+func askOnce(ctx context.Context, l *loc, wait time.Duration) answer {
+	c, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	a := l.ask(c)
+	// An answer that came in as the time ran out is still an answer.
+	if a.err != nil && c.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		a.quiet = true
+		a.err = apierr.New(502, "%s did not answer in %s. Check the address, and that this machine can reach it (a VPN, for example).", l.askName, secondsText(wait))
+	}
+	return a
+}
+
+// secondsText is d as "10 seconds", or "1 second".
+func secondsText(d time.Duration) string {
+	n := int(d / time.Second)
+	if n == 1 {
+		return "1 second"
+	}
+	return itoa(n) + " seconds"
+}
+
+// quietRest is how long the list goes by a quiet answer before it asks
+// that computer again.
+const quietRest = time.Minute
 
 const (
 	clusterTTL = 30 * time.Second
 	homeTTL    = 10 * time.Minute
 	probeWait  = 10 * time.Second
+	// listWait is how long the list waits for the locations on other
+	// computers to answer. One slower is shown from its last answer, or as
+	// not asked yet, and its answer is kept for the next list.
+	listWait = 2 * time.Second
 )
 
-// Locations is every location the viewer may use, in kind order.
+// Locations is every location the viewer may use, in kind order. The
+// locations on other computers are asked as the Studio asks by itself
+// (listAsk), whoever asks for the list: a computer that refused the
+// sign-in is asked again only by a press that names one of its locations.
 func (s *Service) Locations(ctx context.Context, v Viewer) []Location {
 	ls := s.all(ctx, v, "")
+	s.listAsk(ctx, ls)
 	out := make([]Location, len(ls))
 	for i, l := range ls {
 		out[i] = l.Location
@@ -55,8 +154,19 @@ func (s *Service) Locations(ctx context.Context, v Viewer) []Location {
 	return out
 }
 
+// Location is one location by id, as a press that names it finds it: its
+// computer, if it is on another, asked with ctx (resolve).
+func (s *Service) Location(ctx context.Context, v Viewer, id string) (Location, error) {
+	l, err := s.resolve(ctx, v, id)
+	if err != nil {
+		return Location{}, err
+	}
+	return l.Location, nil
+}
+
 // resolve is one location by id, for the viewer; 404 for an id the viewer
-// has no location by.
+// has no location by. Of the locations on other computers only this one is
+// asked, with ctx: a press about one location tries no other computer.
 func (s *Service) resolve(ctx context.Context, v Viewer, id string) (*loc, error) {
 	kind, _, ok := strings.Cut(id, ":")
 	if !ok {
@@ -64,6 +174,7 @@ func (s *Service) resolve(ctx context.Context, v Viewer, id string) (*loc, error
 	}
 	for _, l := range s.all(ctx, v, kind) {
 		if l.ID == id {
+			s.askNamed(ctx, l)
 			if l.libID == libraries.PrimaryID {
 				// Where the request may not reach the shared library
 				// (foldergate), this is where it would.
@@ -132,12 +243,20 @@ func (s *Service) all(ctx context.Context, v Viewer, kind string) []*loc {
 			} else {
 				x.Detail = remote.SiteName(site) + ", " + sl.Root
 				x.site = site
-				x.fs = &RemoteFS{R: s.d.Runner, SiteID: site, Dir: sl.Root, Name: remote.SiteName(site), RsyncPath: sl.RsyncPath}
+				fs := &RemoteFS{R: s.d.Runner, SiteID: site, Dir: sl.Root, Name: remote.SiteName(site), RsyncPath: sl.RsyncPath}
+				x.fs = fs
 				x.Available = true
+				// The ask lists a copy of its own, read by no one else.
+				lister := *fs
+				x.ask = func(c context.Context) answer {
+					_, _, err := lister.List(c, "", 1)
+					return answer{err: err}
+				}
+				x.askKey = site + "\x00" + sl.Root + "\x00" + sl.RsyncPath
+				x.askName = remote.SiteName(site)
 			}
 			saved = append(saved, x)
 		}
-		s.probe(ctx, saved)
 		out = append(out, saved...)
 	}
 	if want(KindHost) && !v.AuthOn && set.HostLocations.Enabled {
@@ -273,7 +392,6 @@ func (s *Service) hostLocs(ctx context.Context, v Viewer, set Settings) []*loc {
 	for _, h := range hosts {
 		named[h.asAdded()]++
 	}
-	details := map[*loc]string{}
 	for _, h := range hosts {
 		if h.hidden(hidden) {
 			continue
@@ -291,53 +409,173 @@ func (s *Service) hostLocs(ctx context.Context, v Viewer, set Settings) []*loc {
 			id = base + "-" + itoa(n)
 		}
 		used[id] = true
-		x := &loc{Location: Location{ID: KindHost + ":" + id, Kind: KindHost, Label: name + " home"}}
+		x := &loc{Location: Location{ID: KindHost + ":" + id, Kind: KindHost, Label: name + " home", Detail: all + ", home folder"}, shown: all}
 		x.fs = &RemoteFS{R: s.d.Runner, SiteID: r.SiteID, KeyText: r.KeyText, Name: name}
-		details[x] = all
+		site, key := r.SiteID, r.KeyText
+		x.ask = func(c context.Context) answer {
+			h, err := s.homeAbs(c, site, key)
+			return answer{err: err, home: h}
+		}
+		x.askKey = site + "\x00" + keyTag(key)
+		x.askName = remote.SiteName(site)
+		x.forget = func() {
+			s.mu.Lock()
+			delete(s.homes, site+"|"+keyTag(key))
+			s.mu.Unlock()
+		}
 		out = append(out, x)
 	}
-	var wg sync.WaitGroup
-	for _, l := range out {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c, cancel := context.WithTimeout(ctx, probeWait)
-			defer cancel()
-			r := l.fs.(*RemoteFS)
-			h, err := s.homeAbs(c, r.SiteID, r.KeyText)
-			if err != nil {
-				l.Why, l.fs = messageOf(err), nil
-				l.Detail = details[l] + ", home folder"
-				return
-			}
-			r.Dir = h
-			l.Detail = details[l] + ", " + h
-			l.Available, l.Browsable, l.Writable = true, true, true
-		}()
-	}
-	wg.Wait()
 	return out
 }
 
-// probe marks a location unavailable when its folder cannot be listed in
-// a few seconds, all at once.
-func (s *Service) probe(ctx context.Context, ls []*loc) {
-	var wg sync.WaitGroup
+// awayErr is a browse's answer for a location whose computer refused or
+// did not answer when the browse asked it: 502 with away set, so the page
+// marks the location unavailable on that and nothing else.
+func awayErr(why string) error {
+	return &apierr.Error{Status: 502, Message: why, Fields: map[string]any{"away": true}}
+}
+
+// askNamed asks l's computer, for a press that names l, with ctx, for up
+// to askWait, and keeps the answer for the list.
+func (s *Service) askNamed(ctx context.Context, l *loc) {
+	if l.ask == nil {
+		return
+	}
+	a := askOnce(ctx, l, s.askWait)
+	l.took(a)
+	// A request that went away was told nothing of the computer.
+	if ctx.Err() != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.asks[l.ID]
+	if e == nil || e.key != l.askKey {
+		e = &asking{key: l.askKey}
+		s.asks[l.ID] = e
+	}
+	e.last, e.at = &a, s.now()
+	e.heard++
+}
+
+// heardAway keeps err, the computer's refusal or silence that a press
+// met after l's ask, as l's answer for the list, newer than any ask under
+// way.
+func (s *Service) heardAway(ctx context.Context, l *loc, err error) {
+	if ctx.Err() != nil || l.ask == nil {
+		return
+	}
+	if l.forget != nil {
+		l.forget()
+	}
+	a := answer{err: err}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.asks[l.ID]
+	if e == nil || e.key != l.askKey {
+		e = &asking{key: l.askKey}
+		s.asks[l.ID] = e
+	}
+	e.last, e.at = &a, s.now()
+	e.heard++
+}
+
+// tested keeps what a Test of the saved location at site and root (with
+// rsyncPath) found, for the list: for the saved locations it describes,
+// as their answer; for any other location on site, only as an answer newer
+// than the list's asks under way, which then write nothing.
+func (s *Service) tested(site, root, rsyncPath string, err error) {
+	key := site + "\x00" + root + "\x00" + rsyncPath
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.asks {
+		if e.key == key {
+			a := answer{err: err}
+			e.last, e.at = &a, s.now()
+			e.heard++
+		} else if strings.HasPrefix(e.key, site+"\x00") {
+			e.heard++
+		}
+	}
+}
+
+// listAsk asks the computers of the locations in ls, all at once, as a
+// call the Studio makes by itself (remote.Auto): one that refused the
+// sign-in is not asked and is told at once what it said, and one that did
+// not answer is asked again at most once a rest (the pool's gate). The
+// list waits no longer than listWait, and only for the asks it started of
+// locations that said something last time or were never asked (a refusal
+// the gate keeps is told at once; one a press cleared is asked afresh). A
+// location still asked then shows its last answer, or none yet
+// (notAsked), and its ask goes on, one at a time for each location. Its
+// answer is kept for the next list, unless a press or a Test brought one
+// since the ask began. One that said nothing before probeWait is not asked
+// again by the list for quietRest.
+func (s *Service) listAsk(ctx context.Context, ls []*loc) {
+	type pending struct {
+		l    *loc
+		e    *asking
+		done chan struct{}
+		wait bool
+	}
+	var ps []pending
+	// An ask outlives the request: it starts from no request's context,
+	// reads only what it was made with (a copy of the location's lister, or
+	// its host and key, and its computer's name, in a loc of its own), and
+	// writes only its entry, under s.mu.
+	bg := remote.Auto(context.Background())
+	s.mu.Lock()
 	for _, l := range ls {
-		if l.fs == nil {
+		if l.ask == nil {
 			continue
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c, cancel := context.WithTimeout(ctx, probeWait)
-			defer cancel()
-			if _, _, err := l.fs.List(c, "", 1); err != nil {
-				l.Available, l.Why = false, messageOf(err)
-			}
-		}()
+		e := s.asks[l.ID]
+		if e == nil || e.key != l.askKey {
+			e = &asking{key: l.askKey}
+			s.asks[l.ID] = e
+		}
+		wait := false
+		if e.done == nil && e.last != nil && e.last.quiet && s.now().Sub(e.at) < quietRest {
+			// Asked a moment ago and said nothing: it is not asked again
+			// yet.
+		} else if e.done == nil {
+			wait = e.last == nil || !e.last.quiet
+			done := make(chan struct{})
+			e.done = done
+			go func(l *loc, heard int, wait time.Duration) {
+				a := askOnce(bg, l, wait)
+				s.mu.Lock()
+				e.done = nil
+				if e.heard == heard {
+					e.last, e.at = &a, s.now()
+				}
+				s.mu.Unlock()
+				close(done)
+			}(&loc{ask: l.ask, askName: l.askName}, e.heard, s.askWait)
+		}
+		ps = append(ps, pending{l, e, e.done, wait})
 	}
-	wg.Wait()
+	s.mu.Unlock()
+	wait, cancel := context.WithTimeout(ctx, listWait)
+	defer cancel()
+	for _, p := range ps {
+		if !p.wait {
+			continue
+		}
+		select {
+		case <-p.done:
+		case <-wait.Done():
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range ps {
+		if p.e.last == nil {
+			p.l.notAsked()
+		} else {
+			p.l.took(*p.e.last)
+		}
+	}
 }
 
 // computer is the folders on this computer the viewer may use: with
@@ -501,6 +739,13 @@ func (s *Service) Browse(ctx context.Context, v Viewer, id string, path *string)
 	if err != nil {
 		return nil, err
 	}
+	if !l.Available && (l.Kind == KindSaved || l.Kind == KindHost) {
+		// Its computer was just asked (resolve) and did not answer or
+		// refused: that is the answer, with no second try. away says it is
+		// the computer's answer, for a saved and a host location alike;
+		// any other failure of a browse is about the folder asked for.
+		return nil, awayErr(l.Why)
+	}
 	if !l.Browsable || l.fs == nil {
 		why := l.Why
 		if why == "" {
@@ -520,6 +765,14 @@ func (s *Service) Browse(ctx context.Context, v Viewer, id string, path *string)
 	}
 	es, more, err := l.fs.List(ctx, rel, MaxBrowse)
 	if err != nil {
+		if (l.Kind == KindSaved || l.Kind == KindHost) && statusOf(err) == 502 && remote.UnreachedText(messageOf(err)) {
+			// The listing itself was refused, or not answered, by the
+			// computer: its ask may not have reached it (a host's home
+			// folder is kept a while), or it changed since. That is the
+			// computer's answer too, for the list as well.
+			s.heardAway(ctx, l, err)
+			return nil, awayErr(messageOf(err))
+		}
 		return nil, err
 	}
 	out := &Listing{Location: id, Path: rel, Entries: es, Truncated: more}

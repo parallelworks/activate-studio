@@ -420,6 +420,14 @@ func TestSFTPTransfers(t *testing.T) {
 	if err != nil || len(ls.Entries) != 0 {
 		t.Fatalf("browse %+v %v", ls, err)
 	}
+	// A path that is a file is the folder's answer, not the computer's:
+	// no away, so the page keeps the location available.
+	write(t, filepath.Join(drop, "note.txt"), "n")
+	file := "note.txt"
+	if _, err := s.Browse(context.Background(), single, "saved:drop", &file); statusOf(err) != 400 || awayOf(err) || !strings.Contains(messageOf(err), "is not a folder") {
+		t.Fatalf("browse a file over SFTP: %d away=%v %v", statusOf(err), awayOf(err), err)
+	}
+	os.Remove(filepath.Join(drop, "note.txt"))
 	p := r.mustPlan(single, req(ActionCopy, "library:kb", []string{"batch"}, "saved:drop", ""))
 	if p.Mover != MoverCopy {
 		t.Fatalf("mover %s", p.Mover)

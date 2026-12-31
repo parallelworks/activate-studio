@@ -149,7 +149,7 @@ func (m *Module) toolTransferLocations(r *http.Request, _ map[string]any, tc Too
 	if len(locs) == 0 {
 		return &Outcome{Result: "No transfer locations are available.", Summary: "no locations"}, nil
 	}
-	lines := []string{"Transfer locations (id, kind: label, where; writable, indexed, reachable):"}
+	lines := []string{"Transfer locations (id, kind: label, where; writable, indexed, reachable or not checked yet):"}
 	usable := 0
 	for _, l := range locs {
 		line := l.ID + ", " + l.Kind + ": " + l.Label
@@ -163,6 +163,8 @@ func (m *Module) toolTransferLocations(r *http.Request, _ map[string]any, tc Too
 		if l.Available {
 			usable++
 			line += ", reachable"
+		} else if l.Unasked {
+			line += ", not checked yet (browse_location or a transfer asks its computer)"
 		} else {
 			line += ", not reachable"
 			if l.Why != "" {

@@ -158,9 +158,14 @@ type Service struct {
 	listeners []func(Transfer)
 	homes     map[string]homeEntry
 	clusters  map[string]clusterEntry
-	slots     chan struct{}
-	runs      map[string]*run
-	now       func() time.Time
+	// asks is the list's asks of locations on other computers, by id.
+	asks map[string]*asking
+	// askWait is how long one ask of a location on another computer waits
+	// (probeWait; shorter in tests).
+	askWait time.Duration
+	slots   chan struct{}
+	runs    map[string]*run
+	now     func() time.Time
 	// viewerFor is the viewer a transfer's owner acts as with no request
 	// (clearing staging after a restart); nil: the owner without a key.
 	viewerFor func(owner string) Viewer
@@ -197,7 +202,7 @@ func New(d Deps) *Service {
 	if d.Index == nil {
 		d.Index = noIndex{}
 	}
-	s := &Service{d: d, plans: map[string]*planRec{}, homes: map[string]homeEntry{}, clusters: map[string]clusterEntry{},
+	s := &Service{d: d, plans: map[string]*planRec{}, homes: map[string]homeEntry{}, clusters: map[string]clusterEntry{}, asks: map[string]*asking{}, askWait: probeWait,
 		slots: make(chan struct{}, 3), runs: map[string]*run{}, now: time.Now,
 		rc: &rcloneState{remotes: map[string]rcloneRemotesEntry{}, features: map[string]rcloneFeaturesEntry{}}}
 	s.store = openStore(d.IndexBase, d.Log)

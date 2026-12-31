@@ -6,7 +6,7 @@ import { TransferPane, type PaneState } from './TransferPane'
 import { TransferPlanDialog } from './TransferPlanDialog'
 import { ACTIVITY_HASH, transferHash } from '../views/TransfersView'
 import {
-  destinationWhy, libraryLocation, plural, sourceWhy, transferApi, transferTitle, transfersPresent,
+  destinationWhy, heardAt, libraryLocation, plural, sourceWhy, transferApi, transferTitle, transfersPresent,
   type Plan, type PlanOptions, type PlanRequest, type Transfer, type TransferLocation, endName,
 } from '../transferApi'
 
@@ -286,7 +286,8 @@ export function ResultsTransferDialog({
           ? <div className="muted xfer-pad"><Loader inline size={16} label="Reading locations…" /></div>
           : (
             <TransferPane name="Destination" locations={locations} state={dest} selectable={false}
-              onChange={next => { setDest(next); changed() }} onLoaded={noop} refreshKey={0} />
+              onChange={next => { setDest(next); changed() }} onLoaded={noop} refreshKey={0}
+              onAsked={(id, heard) => setLocations(ls => ls && heardAt(ls, id, heard))} />
           )}
         <label className="xfer-check"><Checkbox checked={replace} onCheckedChange={v => { setReplace(!!v); changed() }} />
           Replace files that already exist at the destination</label>

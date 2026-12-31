@@ -242,7 +242,13 @@ func (s *Service) TestSettings(ctx context.Context, v Viewer, in TestRequest) (T
 	fs := &RemoteFS{R: s.d.Runner, SiteID: site, Dir: root, Name: remote.SiteName(site), RsyncPath: in.RsyncPath, Timeout: 30 * time.Second}
 	// The first call opens the connection; the round trip is timed on the
 	// second, as later calls see it.
-	if _, _, err := fs.List(c, "", 1); err != nil {
+	_, _, err = fs.List(c, "", 1)
+	// The list shows what the Test found (tested), unless the request went
+	// away before it found anything.
+	if ctx.Err() == nil {
+		s.tested(site, root, in.RsyncPath, err)
+	}
+	if err != nil {
 		return TestResult{Why: messageOf(err)}, nil
 	}
 	out := TestResult{OK: true}
