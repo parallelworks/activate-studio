@@ -9,8 +9,10 @@ import { connectionLines, libraryLines } from '../src/components/StatusPanel'
 const pub = (id: string, site: string): PublicLibrary => ({ id, label: id, site, writable: false, primary: false, pinned: false, source: true, caps: { index: true, fullText: true, vectors: false } }) as PublicLibrary
 const own = (id: string, site: string, machine: string, state = 'ready'): UserLibrary =>
   ({ id, label: id, site, machine, reached: machine, destination: site, transport: 'ssh', existing: true, state, sourceDir: '', sourceRoot: null, indexRoot: '/search/' + id }) as UserLibrary
+// What the Studio knows of them has come, and nothing is wrong there.
+const known = { gone: [], unasked: [] }
 const rows = (libs: PublicLibrary[], userLibs: UserLibrary[]) =>
-  connectionLines({ platform: false, authEnabled: false, ai: null, mcp: null, libs, userLibs }).filter(r => r.kind === 'site').map(r => `${r.name}: ${r.meta}`)
+  connectionLines({ platform: false, authEnabled: false, ai: null, mcp: null, libs, userLibs, known }).filter(r => r.kind === 'site').map(r => `${r.name}: ${r.meta}`)
 
 describe('Machines with remote libraries', () => {
   it('lists a host added as host, user@host and an ssh config alias once, with each library once', () => {
@@ -36,7 +38,7 @@ describe('Machines with remote libraries', () => {
     const A = 'user@127.0.0.1'
     const listed = { ...pub('a1', A), access: { where: 'system', via: 'ssh', system: 'user@labhost' } } as PublicLibrary
     const lines = (libs: PublicLibrary[], userLibs: UserLibrary[]) =>
-      connectionLines({ platform: false, authEnabled: false, ai: null, mcp: null, libs, userLibs }).map(r => [r.name, r.meta, r.machine])
+      connectionLines({ platform: false, authEnabled: false, ai: null, mcp: null, libs, userLibs, known }).map(r => [r.name, r.meta, r.machine])
     const one = [['user@labhost', '1 library', { name: 'user@labhost', kind: 'ssh', hostname: A }]]
     expect(lines([listed], [{ ...own('a1', 'user@labhost', A), shown: 'user@labhost' }])).toEqual(one)
     // Before the person's own list has come.

@@ -7,7 +7,7 @@ import { TransferPlanDialog } from './TransferPlanDialog'
 import { ACTIVITY_HASH, transferHash } from '../views/TransfersView'
 import {
   destinationWhy, libraryLocation, plural, sourceWhy, transferApi, transferTitle, transfersPresent,
-  type Plan, type PlanOptions, type PlanRequest, type Transfer, type TransferLocation,
+  type Plan, type PlanOptions, type PlanRequest, type Transfer, type TransferLocation, endName,
 } from '../transferApi'
 
 /** One selected Search hit or Query row: its library and its path there,
@@ -76,14 +76,14 @@ export function startedToast(all: Transfer[], id: string): void {
   if (all.length === 1) {
     // Named by what it does and where, not by the server's label, which
     // names the destination already.
-    toast.success(`${transferTitle({ ...t, label: '' })} from ${t.source.label} to ${t.destination.label}`, {
+    toast.success(`${transferTitle({ ...t, label: '' })} from ${endName(t.source)} to ${endName(t.destination)}`, {
       id, title: 'Transfer started',
       action: { label: 'Open in Transfers', href: transferHash(t.id) },
     })
     return
   }
-  const to = [...new Set(all.map(x => x.destination.label))]
-  toast.success(`From ${[...new Set(all.map(x => x.source.label))].join(', ')} to ${to.join(', ')}`, {
+  const to = [...new Set(all.map(x => endName(x.destination)))]
+  toast.success(`From ${[...new Set(all.map(x => endName(x.source)))].join(', ')} to ${to.join(', ')}`, {
     id, title: `${plural(all.length, 'transfer')} started`,
     action: { label: 'Open Transfers', href: ACTIVITY_HASH },
   })

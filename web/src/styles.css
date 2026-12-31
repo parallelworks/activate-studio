@@ -3908,6 +3908,7 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
 .xfer-line-open:hover .xfer-line-title { text-decoration: underline; }
 .xfer-line-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xfer-line-route { font-size: var(--t-meta); }
+.xfer-row-route.xfer-route-whole, .xfer-line > .xfer-line-route.xfer-route-whole { white-space: normal; overflow-wrap: anywhere; }
 .xfer-line-time, .xfer-line-size { text-align: right; font-variant-numeric: tabular-nums; }
 .xfer-line a { color: var(--pw-link); text-decoration: underline; text-underline-offset: 2px; }
 .xfer-sentinel { height: 1px; }

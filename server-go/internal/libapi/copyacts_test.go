@@ -188,3 +188,38 @@ func lookingNow(f *buildFixture, id string) bool {
 	on, _ := f.s.builds.copies.runningOf(id)
 	return on
 }
+
+// A copy library named as its location is says which is which on its card,
+// and in what a Rebuild that failed at the copy says.
+func TestACopyNamedAsItsLocationSaysWhichIsWhich(t *testing.T) {
+	f := copyFixture(t)
+	put(t, filepath.Join(f.dir, "Downloads", "seals", "a.md"), "x\n")
+	if code, b := f.call("POST", "/api/libraries/copy", map[string]any{"location": "computer:Downloads", "path": "seals", "label": "Downloads", "id": "seals", "every": 60}); code != 200 {
+		t.Fatalf("add: %d %v", code, b)
+	}
+	l := f.waitReady("seals")
+	c, _ := l["copyOf"].(map[string]any)
+	if c["label"] != "Downloads" || c["which"] != "folder on this computer" {
+		t.Fatalf("the card's location: %v", c)
+	}
+	fails := "no"
+	copyPull = func(b *builds, ctx context.Context, id string, wait, accept bool, look string, progress progressFn) (transfers.PullResult, bool, error) {
+		return transfers.PullResult{}, true, errors.New(fails)
+	}
+	t.Cleanup(func() { copyPull = (*builds).pull })
+	for _, x := range [][2]string{
+		{"no", "copying from Downloads (folder on this computer), seals: no"},
+		// Once, where the error says it too.
+		{"Downloads (folder on this computer) cannot be reached", "copying from Downloads, seals: Downloads (folder on this computer) cannot be reached"},
+	} {
+		fails = x[0]
+		if code := f.press("POST", "/api/libraries/seals/rebuild"); code != 200 {
+			t.Fatalf("rebuild: %d", code)
+		}
+		l = f.waitReady("seals")
+		b, _ := l["build"].(map[string]any)
+		if e, _ := b["error"].(string); !strings.HasPrefix(e, x[1]) {
+			t.Fatalf("the rebuild's error: %q, not %q", e, x[1])
+		}
+	}
+}

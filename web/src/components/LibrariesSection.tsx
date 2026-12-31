@@ -4,7 +4,7 @@ import {
   ActionMenu, Button, Callout, Card, CopyButton, IconButton, Input, Loader, type MenuEntry, Modal, ProgressBar, Select, StatusBadge, toast, useConfirm,
 } from '@parallelworks/ui'
 import { AddIcon, CloseIcon, MoreIcon } from '@parallelworks/ui/icons'
-import { BUCKET_EVERY, COPY_EVERY, api, userMachineRef, userShown, bucketWhere, copyWhere, endpointItems, listingCost, textCost, type BucketTextEstimate, type BucketTextPass, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
+import { BUCKET_EVERY, COPY_EVERY, api, userMachineRef, userShown, bucketWhere, copyFrom, copyWhere, endpointItems, listingCost, textCost, type BucketTextEstimate, type BucketTextPass, type BuildProgress, type IndexDepth, type ReadThrough, type SettingsLibrary, type UserLibrary } from '../api'
 import { IndexDepthSelect, UNSTORED_LIBRARY_DEPTH, deeper, depthLabel } from './IndexDepth'
 import { knownLibraries, reloadAppConfig, useAppConfig } from '../config'
 import { onIndexSynced } from '../indexSynced'
@@ -528,7 +528,8 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
   // The viewer's libraries whose folder or index is gone from their system
   // (a cloud cluster destroyed and started again, say), or there and not
   // readable now, asked again as useLibrariesGone says.
-  const { gone, again: lookAgain } = useLibrariesGone(user.libraries, active)
+  const { gone, again: lookAgain } = useLibrariesGone(user.libraries, active, k => setUser(u => (u.libraries.some(l => k.lastSearch && l.id in k.lastSearch && JSON.stringify(k.lastSearch[l.id]) !== JSON.stringify(l.lastSearch ?? null))
+    ? { ...u, libraries: u.libraries.map(l => (l.id in k.lastSearch! ? { ...l, lastSearch: k.lastSearch![l.id] } : l)) } : u)))
   // A built library whose index or folder can be lost with home can be moved.
   const plans = useMovePlans(user.libraries.filter(l => l.built && l.transport !== 'ssh' && !isBuilding(l.state)
     && (underCloudHome(clouds[l.site], l.indexFolder) || (!l.shared && underCloudHome(clouds[l.site], l.sourceRoot)))).map(l => l.id))
@@ -734,7 +735,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         key: l.id, name: l.label, kind: `Copy of ${from}, kept in step with it`, access: libraryAccess(l),
         details: [
           // The folder at the location, as a path like Folder and Index: from the location's top.
-          { label: 'Copied from', host: c.label || c.location, path: `/${c.path.replace(/^\/+/, '')}`, what: `folder ${l.label} is copied from` },
+          { label: 'Copied from', host: copyFrom(c), path: `/${c.path.replace(/^\/+/, '')}`, what: `folder ${l.label} is copied from` },
           { label: 'Copy', path: l.sourceRoot ?? undefined },
           { label: 'Left out', value: <LibraryLeaveOut id={l.id} label={l.label} disabled={busy !== null} /> },
           { label: 'Look for changes', value: (

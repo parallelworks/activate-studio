@@ -363,8 +363,9 @@ func (h *thereHost) fail(at time.Time, why error, own bool) {
 // one found open or opened, so it adds no try to sign in. A system that
 // could not be reached is left alone for as long as the pool says so, and
 // an ask that failed though the system was reached is made again only once
-// a search there has gone through since, as the cards' own is.
-func (m *Module) lookOnce(w who, owner, site, key string) {
+// a search there has gone through since, as the cards' own is. The ask it
+// started, or found under way, is returned, nil for none.
+func (m *Module) lookOnce(w who, owner, site, key string) *thereRun {
 	var defs []libraries.UserDef
 	for _, d := range m.load(owner) {
 		if !checked(&d) {
@@ -375,7 +376,7 @@ func (m *Module) lookOnce(w who, owner, site, key string) {
 		}
 	}
 	if _, unreached := m.Pool.Unreached(site, key); unreached || len(defs) == 0 {
-		return
+		return nil
 	}
 	reached, _ := m.searchesHeard(owner, defs)
 	hk := owner + "|" + site + "|" + remote.KeyID(key)
@@ -384,10 +385,12 @@ func (m *Module) lookOnce(w who, owner, site, key string) {
 	again := h != nil && h.run == nil && h.failed != nil && (!h.own || reached.After(h.at))
 	asked := h != nil && (h.run != nil || !h.at.IsZero()) && !again
 	thereMu.Unlock()
-	if !asked {
-		// tried, with no act: the ask stays the Studio's own to the pool.
-		m.thereFor(hk, false, again, time.Time{}, time.Time{}, time.Time{}, site, key, defs)
+	if asked {
+		return nil
 	}
+	// tried, with no act: the ask stays the Studio's own to the pool.
+	run, _, _ := m.thereFor(hk, false, again, time.Time{}, time.Time{}, time.Time{}, site, key, defs)
+	return run
 }
 
 // errNotReached is why a system could not be asked where nothing more is

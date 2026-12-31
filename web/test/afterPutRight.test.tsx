@@ -3,6 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Explorer } from '../src/components/Explorer'
 import { MentionPalette } from '../src/components/MentionPalette'
+import { useLibrariesGone } from '../src/cloudHome'
+import { readNow, resetLiveForTests } from '../src/live'
+import { forgetAppConfigForTests } from '../src/config'
 import { tellAnswered, tellLastSearch } from '../src/lastSearch'
 
 // What the page says once a computer that refused the sign-in answers
@@ -15,9 +18,11 @@ const REFUSED = 'box refused the sign-in over ssh: press Check on its card in Se
 
 let calls: { url: string; auto: boolean }[] = []
 let refusing = true
+let libraries: object[] = []
 beforeEach(() => {
   calls = []
   refusing = true
+  libraries = []
   Element.prototype.scrollIntoView = () => {}
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -25,11 +30,13 @@ beforeEach(() => {
     const url = String(input)
     calls.push({ url, auto: new Headers(init?.headers).get('X-Studio-Auto') === '1' })
     const p = new URL(url, 'http://x').searchParams.get('path') ?? ''
-    if (url.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Projects', libraries: [] })
+    if (url.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Projects', libraries })
     if (url.startsWith('/api/kb/tree')) {
       if (p === 'far' && refusing) return json({ error: REFUSED }, 502)
       return json({ path: p, entries: p ? [{ type: 'file', name: 'letters.md', path: `${p}/letters.md` }] : [{ type: 'dir', name: 'far', path: 'far' }] })
     }
+    if (url.startsWith('/api/user-libraries/there')) return json({ gone: ['a', 'b'].map(id => ({ id, folderGone: false, indexGone: false, unreached: 'sign-in', line: REFUSED })) })
+    if (url === '/api/user-libraries/known') return json(refusing ? { gone: ['a', 'b'].map(id => ({ id, folderGone: false, indexGone: false, unreached: 'sign-in', line: REFUSED })), unasked: [] } : { gone: [], unasked: [], lastSearch: { a: null, b: null } })
     if (url.startsWith('/api/search')) {
       return json({ hits: [{ path: 'minutes.md', name: 'minutes.md', library: { id: 'kb', label: 'Projects' } }], omitted: [
         { id: 'letters', label: 'Letters', reason: REFUSED, partial: false },
@@ -101,5 +108,37 @@ describe('the @ list while a library is left out', () => {
     // Searched by name only is no omission for a name.
     expect(line.textContent).not.toContain('Flat')
     expect(calls.filter(c => c.url.startsWith('/api/search')).every(c => c.auto)).toBe(true)
+  })
+})
+
+describe('the @ list where two libraries have one name', () => {
+  it('says which of them it left out', async () => {
+    const lib = (id: string, label: string, over: object = {}) => ({ id, label, primary: id === 'kb', writable: true, pinned: false, source: true, caps: { index: true, fullText: true, vectors: false }, ...over })
+    libraries = [lib('kb', 'Projects'), lib('letters', 'Letters', { site: 'ada@storage-lab1' }), lib('copy', 'letters')]
+    forgetAppConfigForTests()
+    const canvas = { current: null as HTMLDivElement | null }
+    render(<><div ref={el => { canvas.current = el }}><textarea /></div><MentionPalette canvas={canvas} /></>)
+    await userEvent.type(document.querySelector('textarea')!, '@minutes')
+    expect(await screen.findByText(/^Left out: /)).toHaveTextContent(/^Left out: Letters \(on ada@storage-lab1\)\.$/)
+    forgetAppConfigForTests()
+  })
+})
+
+describe('the cards in Settings, once their computer is reached by something else', () => {
+  it('no longer say it refused the sign-in, and ask it nothing', async () => {
+    resetLiveForTests()
+    let last: unknown
+    const Cards = () => {
+      const { gone } = useLibrariesGone([{ id: 'a' }, { id: 'b' }], true, k => { last = k.lastSearch })
+      return <p>gone: {Object.keys(gone).join(' ')}.</p>
+    }
+    render(<Cards />)
+    await screen.findByText('gone: a b.')
+    const asks = calls.filter(c => c.url.includes('/there')).length
+    refusing = false
+    await act(async () => { await readNow('/api/user-libraries/known') })
+    expect(await screen.findByText('gone: .')).toBeInTheDocument()
+    expect(last).toEqual({ a: null, b: null })
+    expect(calls.filter(c => c.url.includes('/there')).length).toBe(asks)
   })
 })

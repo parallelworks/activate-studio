@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/live"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
 // nodeOnly are the Node server's routes outside /api/. They are passed to
@@ -110,6 +111,9 @@ func (s *Server) routes() {
 	// A write to a library reads again at once what the pages show of
 	// its files (the open file, its folder).
 	mainlib.Touched = s.live.Poke
+	// A computer reached again: the panels that show the libraries there
+	// read what the Studio knows of them now, not at their next reading.
+	userlibs.Of(s.App).SetReached(func() { s.live.PokeFor("", "/api/user-libraries/known") })
 	// A read that moved a piko chat's last turn reads the person's names
 	// again at once, which tell their pages to list the chats again.
 	chat.SetTurned(func(username string) { s.live.PokeFor(username, "/api/chat/pwcode/names") })

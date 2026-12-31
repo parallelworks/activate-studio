@@ -704,6 +704,7 @@ Every transfer is confirmed. The plan says what goes where, how many files and h
 - A library you may write to can be a destination. A read-only location is a source only.
 - An ACTIVATE bucket added as a library is not a place to transfer to or from. To copy files from a cluster to a bucket, use the ACTIVATE command `pw buckets cp`, or ACTIVATE itself. On your own computer, a bucket set up as an rclone remote is a location.
 - **Add a location**, here or in **Settings**, **Transfers**, takes a name, a host and a folder, and tests the connection before saving it.
+- Where two places have one name, each says after it what it is and where, as in **Lab seals (library on this computer)**.
 - On a Studio you sign in to, each person sees only their own transfers and reaches clusters with their own sign-in. Saved locations are not offered there.
 
 ### What others see
@@ -902,6 +903,8 @@ When the computer refuses the sign-in, its cards say **Sign-in refused**; when i
 A copy library whose last pass failed says so in **Status** beside its count: its files are here and searched as they were.
 
 After a refused sign-in the Studio does not sign in there by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, **Update now** or **Rebuild**, send a search with Enter, or open a file there.
+
+Once any of these gets through, all your libraries on that computer are looked at again, without another sign-in.
 
 What the page reads by itself does not try: results shown as you type, the **@** list, a file still selected when you come back to the Library, a new chat's folder shortcuts, the folders a new transfer opens on, and pictures in a chat. The **@** list says which libraries it left out.
 

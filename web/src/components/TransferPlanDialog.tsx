@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Callout, Modal } from '@parallelworks/ui'
 import {
-  ACTION_TEXT, TransferError, bytesText, confirmText, countWords, destLine, sourceLine, transferApi,
+  ACTION_TEXT, TransferError, bytesText, confirmText, countWords, destLine, endName, sourceLine, transferApi,
   type Plan, type PlanRequest, type Transfer,
 } from '../transferApi'
 import { TransferEnd } from './MachineLabel'
@@ -96,7 +96,7 @@ export function TransferPlanDialog({
             : plan.action === 'move' ? 'Move: copy, check, then remove the originals' : 'Copy'}</dd>
           <dt>From</dt>
           <dd className="xfer-mono">{plan.source.paths.length > 1
-            ? <>{plan.source.label}<Names names={plan.source.paths} count={plan.source.paths.length} /></>
+            ? <>{endName(plan.source)}<Names names={plan.source.paths} count={plan.source.paths.length} /></>
             : <TransferEnd location={plan.source.location}>{sourceLine(plan.source)}</TransferEnd>}</dd>
           <dt>To</dt><dd className="xfer-mono"><TransferEnd location={plan.destination.location}>{destLine(plan.destination)}</TransferEnd></dd>
           <dt>Files</dt><dd>{what}</dd>
@@ -130,7 +130,7 @@ export function TransferPlanDialog({
         )}
         {plan.action === 'move' && (
           <Callout tone="warning" size="sm" title="The originals are removed">
-            Once every file is checked at the destination, Studio removes them from {plan.source.label}.
+            Once every file is checked at the destination, Studio removes them from {endName(plan.source)}.
           </Callout>
         )}
         {(plan.skipped.hidden > 0 || plan.skipped.links > 0) && (

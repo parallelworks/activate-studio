@@ -169,6 +169,8 @@ Active transfers are held in memory and in `INDEX_BASE/transfers/active.json`. A
 | `POST /api/transfers/settings/test` | `{ ok, why?, rsync?, rsyncVersion?, rsyncText?, writable?, freeBytes?, roundTripMs?, sftpOnly?, rclone?, rcloneVersion? }` |
 | `POST /api/transfers/settings/locations` with `{ label, host, root, rsyncPath?, port?, sshOptions? }` | `{ location, id }`: adds one saved location to the section as stored, checked as a PUT checks it, with its id made from the label; `id` is its location id (`saved:<id>`). It needs no revision and changes it. It does not test; the dialog tests first. 403 with sign-in on |
 
+The `source` and `destination` of a plan and of a transfer have `which` where two of the viewer's libraries, folders on this computer and saved locations have one name (whatever its case), or the two ends do: what the place is and where, as `library on this computer` or `saved location on ada@storage-lab1`. The page, the plan in the chat and a plan's errors say it after the name, in brackets. It is worked out as it is read, from the lists alone, and is not in the record. A copy library's `copyOf` has it too (`server-go/internal/transfers/which.go`).
+
 Errors are `{ "error": "..." }` with the status. With sign-in on every route acts for the signed-in user only, and another user's transfer is a 404.
 
 ## Settings

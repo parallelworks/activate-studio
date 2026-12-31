@@ -21,6 +21,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
+	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 )
 
 // A library the Studio builds of a folder on this computer may be written
@@ -560,6 +561,19 @@ type writeCheck struct {
 
 // overlap is a library here whose folder holds the folder, or is inside it.
 type overlap = libraries.Overlap
+
+// withPlace is v, for a copy library, with which place its location is where
+// another has its name too.
+func (s *Service) withPlace(ctx context.Context, v libraries.SettingsLibrary) libraries.SettingsLibrary {
+	if v.CopyOf == nil || v.CopyOf.Label == "" {
+		return v
+	}
+	xs := transfers.Of(s.a)
+	if o, ok := xs.OwnerViewer(); ok {
+		v.CopyOf.Which = xs.Named(ctx, o).Which(v.CopyOf.Location, v.CopyOf.Label)
+	}
+	return v
+}
 
 // withOverlap is v with the other libraries here its folder is in or
 // holds, for a library built here of a folder on this computer: its card

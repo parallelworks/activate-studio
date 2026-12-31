@@ -1,5 +1,6 @@
 import { Callout } from '@parallelworks/ui'
 import { TransferEnd } from './MachineLabel'
+import { endName } from '../transferApi'
 
 /** A transfer's plan as the server holds it with an assistant's transfer
  *  call (internal/transfers Plan): the fields the card shows. */
@@ -10,8 +11,8 @@ export interface ChatPlan {
   mover: string
   moverWhy: string
   movers: { name: string; ok: boolean; why?: string }[]
-  source: { location: string; label: string; paths?: string[] }
-  destination: { location: string; label: string; path?: string }
+  source: { location: string; label: string; which?: string; paths?: string[] }
+  destination: { location: string; label: string; which?: string; path?: string }
   files: number
   dirs: number
   bytes: number
@@ -90,10 +91,10 @@ export function ChatTransferPlan({ transfer }: { transfer: HeldTransfer }) {
         <dt>From</dt>
         <dd className="chat-xfer-mono">
           {paths.length > 1
-            ? <><TransferEnd location={plan.source.location}>{plan.source.label}</TransferEnd><Names names={paths} count={paths.length} /></>
-            : <TransferEnd location={plan.source.location}>{where(plan.source.label, paths[0])}</TransferEnd>}
+            ? <><TransferEnd location={plan.source.location}>{endName(plan.source)}</TransferEnd><Names names={paths} count={paths.length} /></>
+            : <TransferEnd location={plan.source.location}>{where(endName(plan.source), paths[0])}</TransferEnd>}
         </dd>
-        <dt>To</dt><dd className="chat-xfer-mono"><TransferEnd location={plan.destination.location}>{where(plan.destination.label, plan.destination.path)}</TransferEnd></dd>
+        <dt>To</dt><dd className="chat-xfer-mono"><TransferEnd location={plan.destination.location}>{where(endName(plan.destination), plan.destination.path)}</TransferEnd></dd>
         <dt>Files</dt><dd>{countText(plan.files, plan.dirs)}</dd>
         <dt>Size</dt><dd>{sizeText(plan.bytes)}</dd>
         <dt>Free space</dt><dd>{free === null ? 'Not reported by the destination' : sizeText(free)}</dd>
@@ -119,7 +120,7 @@ export function ChatTransferPlan({ transfer }: { transfer: HeldTransfer }) {
       )}
       {plan.action === 'move' && (
         <Callout tone="warning" size="sm" title="The originals are removed">
-          Once every file is checked at the destination, Studio removes them from {plan.source.label}.
+          Once every file is checked at the destination, Studio removes them from {endName(plan.source)}.
         </Callout>
       )}
       {short && <Callout tone="error" size="sm">The destination reports {sizeText(free!)} free, less than the {sizeText(plan.bytes)} to send.</Callout>}

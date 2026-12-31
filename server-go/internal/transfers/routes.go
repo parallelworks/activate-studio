@@ -125,6 +125,7 @@ func (s *Service) Routes(mux *http.ServeMux, log *slog.Logger, viewer func(*http
 		if err != nil {
 			return nil, err
 		}
+		s.Named(r.Context(), v).ends(&t.Source, &t.Destination)
 		return map[string]any{"transfer": t}, nil
 	})
 	h("GET /api/transfers", func(w http.ResponseWriter, r *http.Request, v Viewer) (any, error) {
@@ -162,7 +163,14 @@ func (s *Service) Routes(mux *http.ServeMux, log *slog.Logger, viewer func(*http
 			}
 			q.Since = at
 		}
-		return s.List(v, q)
+		p, err := s.List(v, q)
+		if err == nil && len(p.Transfers) > 0 {
+			n := s.Named(r.Context(), v)
+			for i := range p.Transfers {
+				n.ends(&p.Transfers[i].Source, &p.Transfers[i].Destination)
+			}
+		}
+		return p, err
 	})
 	h("GET /api/transfers/summary", func(w http.ResponseWriter, r *http.Request, v Viewer) (any, error) {
 		return s.Summary(v), nil
@@ -221,6 +229,7 @@ func (s *Service) Routes(mux *http.ServeMux, log *slog.Logger, viewer func(*http
 		if err != nil {
 			return nil, err
 		}
+		s.Named(r.Context(), v).ends(&t.Source, &t.Destination)
 		return map[string]any{"transfer": t}, nil
 	})
 	h("POST /api/transfers/{id}/cancel", func(w http.ResponseWriter, r *http.Request, v Viewer) (any, error) {

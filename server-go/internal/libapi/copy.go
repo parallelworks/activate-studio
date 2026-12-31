@@ -106,6 +106,19 @@ func (c *copies) runningOf(id string) (bool, *string) {
 	return c.looking[id] > 0, nil
 }
 
+// copyNamed is c with its location's name as it is read where another place
+// has it too, as the copy library itself may (transfers.Named).
+func (s *Service) copyNamed(ctx context.Context, c *libraries.CopyOf) *libraries.CopyOf {
+	xs := transfers.Of(s.a)
+	v, ok := xs.OwnerViewer()
+	if !ok || c.Label == "" {
+		return c
+	}
+	out := *c
+	out.Label = xs.Named(ctx, v).Label(c.Location, c.Label)
+	return &out
+}
+
 // copyWhere names a copy's source for messages: the location's label and
 // the folder in it.
 func copyWhere(c *libraries.CopyOf) string {
@@ -165,7 +178,7 @@ func (b *builds) pull(ctx context.Context, id string, wait, accept bool, look st
 	}
 	defer m.Unlock()
 	defer b.copies.setRunning(id, "")
-	c := d.CopyOf
+	c := b.s.copyNamed(ctx, d.CopyOf)
 	err = func() error {
 		xs := transfers.Of(b.s.a)
 		v, ok := xs.OwnerViewer()
@@ -357,7 +370,7 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(400, "location: %s is not in Transfers", locID)
 	}
 	if !where.Available {
-		return apierr.New(502, "%s cannot be reached: %s", where.Label, where.Why)
+		return apierr.New(502, "%s cannot be reached: %s", xs.Named(r.Context(), v).Label(where.ID, where.Label), where.Why)
 	}
 	// The folder must be there and listable before anything is kept.
 	if _, err := xs.Browse(r.Context(), v, locID, &path); err != nil {
