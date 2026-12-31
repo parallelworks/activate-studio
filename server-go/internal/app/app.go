@@ -13,6 +13,7 @@
 //	a.OnStop("index: cancel jobs", func() int { ... })                  // at stop, before draining
 //	done := a.Stream(); defer done()                                    // an answer that is streaming
 //	a.AddBusy(func() bool { ... })                                      // an update waits while true
+//	a.AddBusyAs("a transfer", func() bool { ... })                      // the same, said in Settings, Updates
 //	a.RequestRestart(app.RelaunchExitCode)                              // after an update
 //	a.Providers.Libraries = myLibraries                                 // fill a provider
 //	a.Node().ServeHTTP(w, r)                                            // not served here yet: Node, or 501 without it
@@ -73,7 +74,7 @@ type App struct {
 	indexers []hook
 	others   []hook
 	stops    []stopHook
-	busy     []func() bool
+	busy     []busyCheck
 	started  bool
 	ctx      context.Context
 	// endEarly ends the context of the jobs started before Start, once
@@ -105,6 +106,9 @@ type App struct {
 
 	// fallback is Node(): the reverse proxy to Node, set by the server.
 	fallback http.Handler
+
+	// terminals counts the open terminals (SetTerminals), nil before.
+	terminals func() (open, inUse, unseen int)
 }
 
 type hook struct {
@@ -310,26 +314,88 @@ func (a *App) StopReason() string {
 
 // AddBusy adds a check an automatic update waits on (main.ts:
 // setUpdateBusyCheck: an answer streaming, an index job running).
-func (a *App) AddBusy(fn func() bool) {
+func (a *App) AddBusy(fn func() bool) { a.AddBusyAs("", fn) }
+
+// AddBusyAs is AddBusy with the words Settings, Updates gives for what the
+// update waits on while fn is true ("a transfer"); "" is work under way.
+func (a *App) AddBusyAs(what string, fn func() bool) {
 	a.mu.Lock()
-	a.busy = append(a.busy, fn)
+	a.busy = append(a.busy, busyCheck{what, fn})
 	a.mu.Unlock()
 }
+
+// busyCheck is one check AddBusyAs added.
+type busyCheck struct {
+	what string
+	fn   func() bool
+}
+
+// streamWords is what a stream in flight is said as (BusyWith).
+const streamWords = "a chat reply"
 
 // Busy reports whether any busy check, or a stream in flight, says so.
 func (a *App) Busy() bool {
 	if a.streams.Load() > 0 {
 		return true
 	}
-	a.mu.Lock()
-	checks := append([]func() bool(nil), a.busy...)
-	a.mu.Unlock()
-	for _, c := range checks {
-		if c() {
+	for _, c := range a.busyChecks() {
+		if c.fn() {
 			return true
 		}
 	}
 	return false
+}
+
+// BusyWith is what an automatic update waits on now, in words, each once,
+// in the order the checks were added: empty when Busy is false. Every check
+// is asked, so it is read as often as Busy, not more.
+func (a *App) BusyWith() []string {
+	var out []string
+	add := func(w string) {
+		if w == "" {
+			w = "work under way"
+		}
+		if !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	if a.streams.Load() > 0 {
+		add(streamWords)
+	}
+	for _, c := range a.busyChecks() {
+		if c.fn() {
+			add(c.what)
+		}
+	}
+	return out
+}
+
+func (a *App) busyChecks() []busyCheck {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]busyCheck(nil), a.busy...)
+}
+
+// SetTerminals sets how the open terminals are counted (the terminal
+// package): every one open, those in use, where a program runs or the
+// Studio cannot tell, and of those the ones it cannot tell (unseen). Read
+// when someone who may update asks, never on a timer of its own.
+func (a *App) SetTerminals(count func() (open, inUse, unseen int)) {
+	a.mu.Lock()
+	a.terminals = count
+	a.mu.Unlock()
+}
+
+// Terminals is the open terminals, everyone's on this server: 0, 0 with no
+// terminal package.
+func (a *App) Terminals() (open, inUse, unseen int) {
+	a.mu.Lock()
+	count := a.terminals
+	a.mu.Unlock()
+	if count == nil {
+		return 0, 0, 0
+	}
+	return count()
 }
 
 // Stream counts an answer in flight until the returned function is called;

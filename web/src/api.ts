@@ -1805,6 +1805,10 @@ export interface UpdatesStatus {
   /** Preview was saved at the Studio's first start, from a Preview build,
    *  and the updates policy has not been saved since. */
   channelFromInstall?: boolean
+  /** An update is ready and installs by itself once the Studio is idle:
+   *  what it waited on at its last look, such as "a program running in an
+   *  open terminal". */
+  waitingFor?: string[]
   stateFormat?: number
   snapshots?: StateSnapshot[]
 }
@@ -1837,6 +1841,19 @@ export const updatesApi = {
   /** The app window's page on Windows holds text not saved (renewed), or no
    *  longer does; no file name is sent. */
   holdForText: (on: boolean) => fetch('/api/updates/held', { method: on ? 'PUT' : 'DELETE' }).then(() => undefined),
+  /** The open terminals, everyone's on this Studio, which a restart ends,
+   *  how many are in use, and of those how many the Studio cannot see into
+   *  (on another computer, piko, Windows); null for someone who may not
+   *  update it, or a server from before. */
+  terminals: async (): Promise<{ open: number; inUse: number; unseen: number } | null> => {
+    try {
+      const res = await fetch('/api/updates/terminals')
+      if (!res.ok) return null
+      const d = await res.json() as { open?: unknown; inUse?: unknown; unseen?: unknown }
+      if (typeof d.open !== 'number' || typeof d.inUse !== 'number') return null
+      return { open: d.open, inUse: d.inUse, unseen: typeof d.unseen === 'number' ? d.unseen : 0 }
+    } catch { return null }
+  },
   /** Saved with the other settings. */
   savePolicy: (updates: UpdatePolicy) => sendUpdates('/api/settings', 'PUT', { updates }).then(() => undefined),
 }

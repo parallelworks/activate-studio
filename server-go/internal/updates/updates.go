@@ -109,6 +109,14 @@ type Options struct {
 	// Busy: a chat is answering or indexing runs; an automatic install
 	// waits until it has been false for Timings.Idle.
 	Busy func() bool
+	// BusyWith is what Busy waits on, in words ("a transfer"), empty when
+	// Busy would be false; where set, the wait reads it instead of Busy,
+	// and the status says what an automatic install waits for.
+	BusyWith func() []string
+	// Terminals is the open terminals on this server, how many are in use,
+	// and how many of those cannot say whether a program runs
+	// (app.Terminals), for GET /api/updates/terminals.
+	Terminals func() (open, inUse, unseen int)
 	// Version is the running build's version and build time (version.ts).
 	Version func() (string, *string)
 	Client  *http.Client
@@ -173,6 +181,9 @@ type Updater struct {
 	stop       chan struct{}
 	idleStop   chan struct{}
 	changelogs changelogCache
+	// waitingFor is what the automatic install waited on at its last look
+	// (Options.BusyWith), while it waits.
+	waitingFor []string
 
 	// rollbackErr is the status's error where Roll back failed: the status
 	// says so while it is the error shown (RollbackFailed).
@@ -322,6 +333,9 @@ func New(o Options) *Updater {
 	}
 	if o.Busy == nil {
 		o.Busy = func() bool { return false }
+	}
+	if o.Terminals == nil {
+		o.Terminals = func() (int, int, int) { return 0, 0, 0 }
 	}
 	if o.Client == nil {
 		o.Client = &http.Client{Transport: http.DefaultTransport}
@@ -1208,6 +1222,11 @@ type Status struct {
 	// from a Preview build (firstchannel.go), and the updates policy has
 	// not been saved since.
 	ChannelFromInstall bool `json:"channelFromInstall,omitempty"`
+	// WaitingFor: an update is ready and installs by itself once the Studio
+	// is idle; this is what it waited on at its last look ("a transfer",
+	// "a program running in an open terminal"), which the page says, so an
+	// update that does not come by itself is explained.
+	WaitingFor []string `json:"waitingFor,omitempty"`
 }
 
 // Status is the update status (the caller holds no lock).
@@ -1256,6 +1275,9 @@ func (u *Updater) status() Status {
 	}
 	s.RollbackFailed = u.rollbackErr != nil && u.st.Error == u.rollbackErr && u.st.State == "error"
 	s.HeldForText = u.heldWait
+	if u.idleStop != nil && len(u.waitingFor) > 0 {
+		s.WaitingFor = append([]string(nil), u.waitingFor...)
+	}
 	if s.CanInstall && pol.Install == "auto" {
 		var back struct {
 			From string `json:"from"`
@@ -2615,7 +2637,15 @@ func (u *Updater) autoInstall() {
 				return
 			}
 			u.mu.Unlock()
-			if u.o.Busy() {
+			// Read here only, every IdlePoll: the status says what was
+			// found at the last look.
+			busy := u.busyWith()
+			u.mu.Lock()
+			if u.idleStop == stop {
+				u.waitingFor = busy
+			}
+			u.mu.Unlock()
+			if len(busy) > 0 {
 				quietSince = time.Now()
 				continue
 			}
@@ -2632,11 +2662,24 @@ func (u *Updater) autoInstall() {
 	})
 }
 
+// busyWith is what an automatic install waits on now (Options.BusyWith),
+// or Busy's answer where no words are given.
+func (u *Updater) busyWith() []string {
+	if u.o.BusyWith != nil {
+		return u.o.BusyWith()
+	}
+	if u.o.Busy() {
+		return []string{"work under way"}
+	}
+	return nil
+}
+
 func (u *Updater) stopIdleWait() {
 	if u.idleStop != nil {
 		close(u.idleStop)
 		u.idleStop = nil
 	}
+	u.waitingFor = nil
 }
 
 // ---- schedule ----

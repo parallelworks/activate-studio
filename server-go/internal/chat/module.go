@@ -553,7 +553,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 			changed(ctx, what...)
 		}
 	}
-	a.AddBusy(func() bool { return a.StreamsInFlight() > 0 })
+	a.AddBusyAs("a chat reply", func() bool { return a.StreamsInFlight() > 0 })
 
 	// Node reads the viewer's key from Go while routes that use it remain
 	// there; only where the front verifies identity does Go hold sessions.

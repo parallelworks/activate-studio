@@ -31,6 +31,8 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 		Log:         func(m string) { a.Log.Info(m) },
 		Restart:     a.RequestRestart,
 		Busy:        a.Busy,
+		BusyWith:    a.BusyWith,
+		Terminals:   a.Terminals,
 		Administers: func(r *http.Request) bool {
 			p := mainlib.Of(a, r)
 			p.AuthEnabled = true // asked only where people sign in
@@ -59,7 +61,7 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 	// through the proxy count in a.Busy. Node is attached after Register,
 	// so its handler is looked up at each check; without Node it answers
 	// 501 and nothing is busy there.
-	a.AddBusy(func() bool { return nodeBusy(a.Node()) })
+	a.AddBusyAs("a chat reply or indexing", func() bool { return nodeBusy(a.Node()) })
 	// The Node this server spawns leaves the update check to Go.
 	nodeEnvOnce.Do(func() {
 		bridge.RegisterNodeEnv("updates", func(string) map[string]string {
@@ -139,6 +141,19 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 		}
 		u.mu.Unlock()
 		apierr.JSON(w, 200, u.Status())
+		return nil
+	}))
+
+	// The open terminals, everyone's on this server, which a restart ends:
+	// asked by the page before a button that restarts the Studio, only by
+	// someone who may update it. A number only: not whose, where or what
+	// runs in them.
+	mux.HandleFunc("GET /api/updates/terminals", h(func(w http.ResponseWriter, r *http.Request) error {
+		if err := refuse(r); err != nil {
+			return err
+		}
+		open, inUse, unseen := u.o.Terminals()
+		apierr.JSON(w, 200, map[string]int{"open": open, "inUse": inUse, "unseen": unseen})
 		return nil
 	}))
 

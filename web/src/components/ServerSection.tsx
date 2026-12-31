@@ -5,6 +5,7 @@ import { useStudioAddress } from '../studioAddress'
 import { leavePage, unsavedPath } from '../unsaved'
 import { errText, json, post, type SetupStatus } from './PrimaryFolder'
 import { AddressCopy } from './StudioAddress'
+import { askTerminalsEnd, TerminalsEndNote } from '../terminalsEnd'
 
 /**
  * Settings, General, Server: the port the Studio listens on, which its MCP
@@ -83,6 +84,7 @@ export function ServerSection({ pollMs = 1000, stillHereMs = 3000, navigate = (u
     // The restart takes this page away: text not saved in the Library is
     // asked about first, and keeping it posts nothing.
     if (!(await leavePage()) || !alive.current) return
+    if (!(await askTerminalsEnd('A new port', 'Save and restart')) || !alive.current) return
     setBusy(true)
     try {
       const r = await post<{ saved: boolean; restarting: boolean; port: number; note?: string }>('/api/setup/port', { port })
@@ -142,6 +144,7 @@ export function ServerSection({ pollMs = 1000, stillHereMs = 3000, navigate = (u
               </Button>
             </div>
           )}
+          {moving === null && moved === null && <TerminalsEndNote />}
           {status.portNext && moving === null && moved === null && (
             <p className="muted key-note">Port {status.portNext} is saved for the next start.</p>
           )}

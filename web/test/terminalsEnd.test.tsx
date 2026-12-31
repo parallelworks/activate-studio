@@ -1,0 +1,218 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { UpdatesStatus } from '../src/api'
+import { UpdatesSection } from '../src/components/UpdatesSection'
+import { NEW_SHELL_LINE, openTerminal, STUDIO_RESTARTED, takeRestarted } from '../src/terminal/socket'
+import { resetTerminalsEnd, TerminalsEndAsk, terminalsEndText } from '../src/terminalsEnd'
+
+// A restart ends every open terminal on the Studio. Update now, Roll back
+// and the other buttons that restart it say so where one is open, and ask
+// first where one is in use, naming how many; with none open, or for
+// someone who may not update (the count is refused), nothing changes. An
+// automatic install that waits says what for. A pane whose shell the
+// Studio's stop ended says so, and the next shell says it is a new one.
+
+function status(over: Partial<UpdatesStatus> = {}): UpdatesStatus {
+  return {
+    mode: 'app',
+    current: { version: 'v1.140', builtAt: '2026-10-01T12:00:00Z' },
+    policy: { check: true, install: 'manual', channel: 'stable' },
+    latest: { version: 'v1.141', publishedAt: '2026-10-20T12:00:00Z', notes: '- Faster search.', url: 'https://example.org/releases/v1.141' },
+    available: true,
+    canInstall: true,
+    reason: null,
+    state: 'idle',
+    progress: null,
+    error: null,
+    checkedAt: '2026-10-21T08:00:00Z',
+    previous: { version: 'v1.139' },
+    ...over,
+  } as UpdatesStatus
+}
+
+const reply = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json' } })
+
+/** The server: the update status, and the open terminals, or the refusal
+ *  someone who may not update gets (null). */
+function stub(terminals: { open: number; inUse: number; unseen: number } | null, updates = status()) {
+  const calls: { method: string; url: string }[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    calls.push({ method, url })
+    if (url === '/api/updates') return reply(updates)
+    if (url === '/api/updates/terminals') return terminals ? reply(terminals) : reply({ error: "Only this Studio's administrators install updates." }, 403)
+    if (url.startsWith('/api/updates/') && method === 'POST') return reply(updates)
+    if (url === '/api/version') return reply({ version: 'v1.140', startedAt: '2026-10-21T08:00:00Z' })
+    return reply({ error: 'not found' }, 404)
+  }))
+  return calls
+}
+
+const posted = (calls: { method: string; url: string }[], url: string) => calls.some(c => c.method === 'POST' && c.url === url)
+
+function renderUpdates() {
+  return render(<><UpdatesSection /><TerminalsEndAsk /></>)
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  resetTerminalsEnd()
+  sessionStorage.clear()
+})
+
+describe('a restart and the open terminals', () => {
+  it('with none open, Update now installs as before and says nothing of terminals', async () => {
+    const calls = stub({ open: 0, inUse: 0, unseen: 0 })
+    renderUpdates()
+    fireEvent.click(await screen.findByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(posted(calls, '/api/updates/install')).toBe(true))
+    expect(screen.queryByTestId('terminals-end')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('with terminals open and none in use, says they end, and Update now asks nothing', async () => {
+    const calls = stub({ open: 2, inUse: 0, unseen: 0 })
+    renderUpdates()
+    expect(await screen.findByTestId('terminals-end')).toHaveTextContent('2 open terminals on this Studio end when it restarts.')
+    fireEvent.click(screen.getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(posted(calls, '/api/updates/install')).toBe(true))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('with a program running in one, asks first, naming how many, and Not now installs nothing', async () => {
+    const calls = stub({ open: 3, inUse: 2, unseen: 0 })
+    renderUpdates()
+    expect(await screen.findByTestId('terminals-end')).toHaveTextContent('3 open terminals on this Studio end when it restarts. A program is running in 2 of them.')
+    fireEvent.click(screen.getByRole('button', { name: 'Update now' }))
+    const ask = await screen.findByRole('dialog', { name: 'End 2 terminals in use?' })
+    expect(ask).toHaveTextContent('Updating restarts the Studio, which ends every open terminal on it. A program is running in 2 of them')
+    // A number only: nothing of whose, which folder or which program.
+    expect(ask.textContent).not.toMatch(/alice|home|sleep|\//i)
+    fireEvent.click(within(ask).getByRole('button', { name: 'Not now' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posted(calls, '/api/updates/install')).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Update now' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'End 2 terminals in use?' })).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(posted(calls, '/api/updates/install')).toBe(true))
+  })
+
+  it('says a program may be running where the Studio cannot see into a terminal', () => {
+    expect(terminalsEndText({ open: 2, inUse: 2, unseen: 2 })).toBe('2 open terminals on this Studio end when it restarts. A program may be running in both.')
+    expect(terminalsEndText({ open: 1, inUse: 1, unseen: 1 })).toBe('An open terminal on this Studio ends when it restarts. A program may be running in it.')
+    expect(terminalsEndText({ open: 4, inUse: 2, unseen: 1 })).toBe('4 open terminals on this Studio end when it restarts. A program is running in 1 of them, and may be in 1 more.')
+    expect(terminalsEndText({ open: 3, inUse: 1, unseen: 0 })).toBe('3 open terminals on this Studio end when it restarts. A program is running in 1 of them.')
+    expect(terminalsEndText({ open: 0, inUse: 0, unseen: 0 })).toBe('')
+  })
+
+  it('Roll back says in its own question what happens to the terminals, and asks no second one', async () => {
+    const calls = stub({ open: 1, inUse: 1, unseen: 0 })
+    renderUpdates()
+    fireEvent.click(await screen.findByRole('button', { name: 'Roll back to v1.139' }))
+    const ask = await screen.findByRole('dialog', { name: 'Roll back to v1.139?' })
+    await waitFor(() => expect(ask).toHaveTextContent('An open terminal on this Studio ends when it restarts. A program is running in it.'))
+    fireEvent.click(within(ask).getByRole('button', { name: 'Roll back' }))
+    await waitFor(() => expect(posted(calls, '/api/updates/rollback')).toBe(true))
+    expect(screen.queryByRole('dialog', { name: /terminal/ })).toBeNull()
+  })
+
+  it('someone who may not update the Studio sees nothing new: the count is refused', async () => {
+    const calls = stub(null)
+    renderUpdates()
+    await screen.findByRole('button', { name: 'Update now' })
+    await waitFor(() => expect(calls.some(c => c.url === '/api/updates/terminals')).toBe(true))
+    expect(screen.queryByTestId('terminals-end')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(posted(calls, '/api/updates/install')).toBe(true))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('an automatic install that waits says what for, and that Update now installs at once', async () => {
+    stub({ open: 1, inUse: 1 }, status({ policy: { check: true, install: 'auto', channel: 'stable' }, waitingFor: ['a program running in an open terminal', 'a transfer'] }))
+    renderUpdates()
+    expect(await screen.findByTestId('update-waits')).toHaveTextContent(
+      'It installs by itself once the Studio has been idle for ten minutes, and now waits for a program running in an open terminal and a transfer. Update now installs it at once.')
+  })
+})
+
+/** A WebSocket the test plays the server's side of. */
+class FakeWS {
+  static CONNECTING = 0
+  static OPEN = 1
+  static CLOSED = 3
+  static last: FakeWS
+  readyState = FakeWS.CONNECTING
+  binaryType = ''
+  onopen: (() => void) | null = null
+  onmessage: ((ev: { data: ArrayBuffer }) => void) | null = null
+  onerror: (() => void) | null = null
+  onclose: (() => void) | null = null
+  constructor(public url: string) { FakeWS.last = this }
+  send() {}
+  close() { this.readyState = FakeWS.CLOSED; this.onclose?.() }
+  open() { this.readyState = FakeWS.OPEN; this.onopen?.() }
+  message(bytes: Uint8Array) { this.onmessage?.({ data: new Uint8Array(bytes).buffer as ArrayBuffer }) }
+}
+
+const read = (link: ReturnType<typeof openTerminal>) => {
+  const seen: string[] = []
+  link.onData(d => seen.push(typeof d === 'string' ? d : new TextDecoder().decode(d)))
+  return seen
+}
+const prompt = () => { FakeWS.last.open(); FakeWS.last.message(Uint8Array.from([0x03, ...new TextEncoder().encode('alex@studio:~$ ')])) }
+
+describe('a shell the Studio\'s restart ended', () => {
+  it('says the Studio restarted; Reconnect in its place says the new shell is new, and + says nothing', () => {
+    vi.stubGlobal('WebSocket', FakeWS)
+    const link = openTerminal({ kind: 'local' }, 80, 24)
+    FakeWS.last.open()
+    let code: number | null | undefined
+    link.onExit(c => { code = c })
+    FakeWS.last.message(Uint8Array.from([0x04, ...new TextEncoder().encode('{"code":null,"studio":"restart"}')]))
+    expect(code).toBeNull()
+    expect(link.state).toBe('closed')
+    expect(link.reason).toBe(STUDIO_RESTARTED)
+
+    // A shell opened with + on the same page had none before it.
+    const plus = openTerminal({ kind: 'local' }, 80, 24)
+    const plusSeen = read(plus)
+    prompt()
+    expect(plusSeen.join('')).toBe('alex@studio:~$ ')
+
+    // Reconnect: the panel's own watcher reads first, then the view; both
+    // get the line, before the shell's prompt.
+    const again = openTerminal({ kind: 'local' }, 80, 24, { afterStop: true })
+    const watcher = read(again), view = read(again)
+    prompt()
+    expect(view.join('')).toBe(`\x1b[2m${NEW_SHELL_LINE}\x1b[0m\r\nalex@studio:~$ `)
+    expect(watcher.join('')).toContain(NEW_SHELL_LINE)
+  })
+
+  it('the page reloaded after the stop: its first shell says it is new, the next says nothing', () => {
+    vi.stubGlobal('WebSocket', FakeWS)
+    const link = openTerminal({ kind: 'local' }, 80, 24)
+    FakeWS.last.open()
+    FakeWS.last.message(Uint8Array.from([0x04, ...new TextEncoder().encode('{"code":null,"studio":"restart"}')]))
+    window.dispatchEvent(new Event('pagehide'))
+    expect(link.reason).toBe(STUDIO_RESTARTED)
+    const first = read(openTerminal({ kind: 'local' }, 80, 24))
+    prompt()
+    expect(first.join('')).toContain(NEW_SHELL_LINE)
+    const second = read(openTerminal({ kind: 'local' }, 80, 24))
+    prompt()
+    expect(second.join('')).not.toContain(NEW_SHELL_LINE)
+    // Long after the stop, nothing is said.
+    sessionStorage.setItem('ade:terminal-restarted', String(Date.now() - 11 * 60_000))
+    expect(takeRestarted()).toBe(false)
+  })
+
+  it('a shell that exited by itself says nothing of a restart', () => {
+    vi.stubGlobal('WebSocket', FakeWS)
+    const link = openTerminal({ kind: 'local' }, 80, 24)
+    FakeWS.last.open()
+    FakeWS.last.message(Uint8Array.from([0x04, ...new TextEncoder().encode('{"code":0}')]))
+    expect(link.reason).toBeNull()
+    expect(takeRestarted()).toBe(false)
+  })
+})

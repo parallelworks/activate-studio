@@ -37,7 +37,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		return "", false
 	})
-	a.AddBusy(s.Active)
+	a.AddBusyAs("a transfer", s.Active)
 	a.OnStart("transfers: interrupted jobs", func(ctx context.Context) { s.Restore(ctx) })
 	a.OnStop("transfers", s.Stop)
 }

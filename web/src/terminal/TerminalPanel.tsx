@@ -13,7 +13,7 @@ import { useEffectiveTheme } from '../theme'
 import { Terminal, type TermHandle } from './Terminal'
 import { TouchKeys, touchKeysShown } from './TouchKeys'
 import { termLook, type TermThemeChoice } from './palettes'
-import { checkTerminal, END_SHELLS_EVENT, OPEN_PIKO_EVENT, openTerminal, setRunningShells, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
+import { checkTerminal, END_SHELLS_EVENT, OPEN_PIKO_EVENT, openTerminal, setRunningShells, STUDIO_RESTARTED, STUDIO_STOPPED, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
 import { libraryPicks, LOCAL_PICK, PIKO_LIST_PICK, pikoPick, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
 
 /**
@@ -218,7 +218,8 @@ export function TerminalPanel({ page = false, onPlace, lead, tail }: {
   const reopen = useCallback((p: Pane) => {
     p.link.close()
     output.current.delete(p.id)
-    const link = openTerminal(p.pick.target, 80, 24)
+    // In place of a shell the Studio's stop ended: the new one says so.
+    const link = openTerminal(p.pick.target, 80, 24, { afterStop: p.reason === STUDIO_RESTARTED || p.reason === STUDIO_STOPPED })
     setTabs(ts => ts.map(x => ({ ...x, panes: x.panes.map(y => (y.id === p.id ? { ...y, link, state: 'connecting', reason: null, exited: false } : y)) })))
     watch(link, p.id)
   }, [watch])

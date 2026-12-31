@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button } from '@parallelworks/ui'
 import { inAppWindow, reopenApp } from '../nativeShell'
 import { leavePage } from '../unsaved'
+import { askTerminalsEnd } from '../terminalsEnd'
 
 const BY_HAND = 'Quit and reopen ACTIVATE Studio to finish.'
 
@@ -24,6 +25,7 @@ export function ReopenApp({ compact = false }: { compact?: boolean }) {
     // The window quits and opens again, without this page: text not saved
     // in the Library is asked about first, and keeping it reopens nothing.
     if (!(await leavePage())) return
+    if (!(await askTerminalsEnd('Reopening the app', 'Reopen now'))) return
     setBusy(true)
     if (!(await reopenApp())) { setByHand(true); setBusy(false) }
   }
