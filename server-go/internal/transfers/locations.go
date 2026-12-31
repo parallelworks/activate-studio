@@ -42,6 +42,8 @@ type loc struct {
 	// answer kept for it is not taken for a location changed since.
 	ask    func(ctx context.Context) answer
 	askKey string
+	// askName is its computer as messages name it.
+	askName string
 	// shown is a library host's detail before its home folder is known.
 	shown string
 }
@@ -91,6 +93,33 @@ type asking struct {
 	done chan struct{}
 	last *answer
 	at   time.Time
+	// heard counts the answers a press (or a Test) brought: an ask the list
+	// began before the last of them does not write over it.
+	heard int
+}
+
+// askOnce asks l's computer with ctx for up to wait. An answer that is
+// silence says so with the computer's name, in the words a library's card
+// uses for a host that did not answer (userlibs), rather than as the
+// deadline that ended it.
+func askOnce(ctx context.Context, l *loc, wait time.Duration) answer {
+	c, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	a := l.ask(c)
+	if c.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+		a.quiet = true
+		a.err = apierr.New(502, "%s did not answer in %s. Check the address, and that this machine can reach it (a VPN, for example).", l.askName, secondsText(wait))
+	}
+	return a
+}
+
+// secondsText is d as "10 seconds", or "1 second".
+func secondsText(d time.Duration) string {
+	n := int(d / time.Second)
+	if n == 1 {
+		return "1 second"
+	}
+	return itoa(n) + " seconds"
 }
 
 // quietRest is how long the list goes by a quiet answer before it asks
@@ -220,6 +249,7 @@ func (s *Service) all(ctx context.Context, v Viewer, kind string) []*loc {
 					return answer{err: err}
 				}
 				x.askKey = site + "\x00" + sl.Root + "\x00" + sl.RsyncPath
+				x.askName = remote.SiteName(site)
 			}
 			saved = append(saved, x)
 		}
@@ -383,21 +413,19 @@ func (s *Service) hostLocs(ctx context.Context, v Viewer, set Settings) []*loc {
 			return answer{err: err, home: h}
 		}
 		x.askKey = site + "\x00" + keyTag(key)
+		x.askName = remote.SiteName(site)
 		out = append(out, x)
 	}
 	return out
 }
 
 // askNamed asks l's computer, for a press that names l, with ctx, for up
-// to probeWait, and keeps the answer for the list.
+// to askWait, and keeps the answer for the list.
 func (s *Service) askNamed(ctx context.Context, l *loc) {
 	if l.ask == nil {
 		return
 	}
-	c, cancel := context.WithTimeout(ctx, probeWait)
-	a := l.ask(c)
-	a.quiet = c.Err() == context.DeadlineExceeded
-	cancel()
+	a := askOnce(ctx, l, s.askWait)
 	l.took(a)
 	// A request that went away was told nothing of the computer.
 	if ctx.Err() != nil {
@@ -411,6 +439,26 @@ func (s *Service) askNamed(ctx context.Context, l *loc) {
 		s.asks[l.ID] = e
 	}
 	e.last, e.at = &a, s.now()
+	e.heard++
+}
+
+// tested keeps what a Test of the saved location at site and root (with
+// rsyncPath) found, for the list: for the saved locations it describes,
+// as their answer; for any other location on site, only as an answer newer
+// than the list's asks under way, which then write nothing.
+func (s *Service) tested(site, root, rsyncPath string, err error) {
+	key := site + "\x00" + root + "\x00" + rsyncPath
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.asks {
+		if e.key == key {
+			a := answer{err: err}
+			e.last, e.at = &a, s.now()
+			e.heard++
+		} else if strings.HasPrefix(e.key, site+"\x00") {
+			e.heard++
+		}
+	}
 }
 
 // listAsk asks the computers of the locations in ls, all at once, as a
@@ -419,12 +467,12 @@ func (s *Service) askNamed(ctx context.Context, l *loc) {
 // not answer is asked again at most once a rest (the pool's gate). The
 // list waits no longer than listWait, and only for the asks it started of
 // locations that said something last time or were never asked (a refusal
-// the gate keeps is told at once; one a press cleared is asked afresh): a
-// location still asked
-// then shows its last answer, or none yet (notAsked), and its ask goes on,
-// one at a time for each location, its answer kept for the next list. One
-// that said nothing before probeWait is not asked again by the list for
-// quietRest.
+// the gate keeps is told at once; one a press cleared is asked afresh). A
+// location still asked then shows its last answer, or none yet
+// (notAsked), and its ask goes on, one at a time for each location. Its
+// answer is kept for the next list, unless a press or a Test brought one
+// since the ask began. One that said nothing before probeWait is not asked
+// again by the list for quietRest.
 func (s *Service) listAsk(ctx context.Context, ls []*loc) {
 	type pending struct {
 		l    *loc
@@ -435,7 +483,8 @@ func (s *Service) listAsk(ctx context.Context, ls []*loc) {
 	var ps []pending
 	// An ask outlives the request: it starts from no request's context,
 	// reads only what it was made with (a copy of the location's lister, or
-	// its host and key), and writes only its entry, under s.mu.
+	// its host and key, and its computer's name, in a loc of its own), and
+	// writes only its entry, under s.mu.
 	bg := remote.Auto(context.Background())
 	s.mu.Lock()
 	for _, l := range ls {
@@ -455,16 +504,16 @@ func (s *Service) listAsk(ctx context.Context, ls []*loc) {
 			wait = e.last == nil || !e.last.quiet
 			done := make(chan struct{})
 			e.done = done
-			go func(ask func(context.Context) answer) {
-				c, cancel := context.WithTimeout(bg, probeWait)
-				a := ask(c)
-				a.quiet = c.Err() == context.DeadlineExceeded
-				cancel()
+			go func(l *loc, heard int, wait time.Duration) {
+				a := askOnce(bg, l, wait)
 				s.mu.Lock()
-				e.last, e.done, e.at = &a, nil, s.now()
+				e.done = nil
+				if e.heard == heard {
+					e.last, e.at = &a, s.now()
+				}
 				s.mu.Unlock()
 				close(done)
-			}(l.ask)
+			}(&loc{ask: l.ask, askName: l.askName}, e.heard, s.askWait)
 		}
 		ps = append(ps, pending{l, e, e.done, wait})
 	}

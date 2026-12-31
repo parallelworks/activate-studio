@@ -48,9 +48,19 @@ export function heardOf(e: TransferError): Heard {
   return e.status === 502 || e.status === 400 ? { available: false, why: e.message } : { available: true }
 }
 
-/** The list with location id as its computer was heard. */
+/** A saved location, or a library host's home folder: on another
+ *  computer, which only a press that names it asks again once it refused
+ *  or did not answer, so it can always be chosen. */
+export function isRemoteLocation(l: TransferLocation | null | undefined): boolean {
+  return !!l && (l.kind === 'saved' || l.kind === 'host')
+}
+
+/** The list with location id as a listing found its computer: a location
+ *  not checked yet, or one on another computer (isRemoteLocation). */
 export function heardAt(locations: TransferLocation[], id: string, heard: Heard): TransferLocation[] {
-  return locations.map(l => (l.id === id && l.unasked ? { ...l, available: heard.available, why: heard.why, unasked: false } : l))
+  return locations.map(l => (l.id === id && (l.unasked || isRemoteLocation(l))
+    ? { ...l, available: heard.available, why: heard.why, unasked: false, ...(heard.available ? { browsable: true } : {}) }
+    : l))
 }
 
 export interface LocationSuggest { label: string; host?: string; root?: string; port?: number; sshOptions?: string }

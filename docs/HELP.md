@@ -714,6 +714,7 @@ Every transfer is confirmed. The plan says what goes where, how many files and h
 - **Add a location**, here or in **Settings**, **Transfers**, takes a name, a host and a folder, and tests the connection before saving it.
 - If a saved location refuses the sign-in, the plan says so and what to do: add this computer's public key to the account there, or name a key in the location's ssh options, then start the transfer again or press **Test** on the location in **Settings**, **Transfers**.
 - The list of locations asks each computer it has no answer from, but not one that refused the sign-in: its locations keep what they were told until you choose one or press **Test**. A location whose computer has not answered yet says **Not checked yet**; choosing it asks that computer.
+- A location on another computer can always be chosen, even one marked **Unavailable**. Choosing it asks its computer once, and the pane says **Asking its computer…** meanwhile. If it is refused again, or does not answer in 10 seconds, the pane says so and has **Try again**, which asks once more.
 - Where two places have one name, each says after it what it is and where, as in **Lab seals (library on this computer)**.
 - On a Studio you sign in to, each person sees only their own transfers and reaches clusters with their own sign-in. Saved locations are not offered there.
 

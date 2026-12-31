@@ -96,6 +96,13 @@ func (s *anSSHD) refuse() {
 	}
 }
 
+// allow has it take the key again, as once a person puts it right.
+func (s *anSSHD) allow() {
+	if err := os.Chmod(s.keys, 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
 // sshdRig is three saved locations on two computers, over plain ssh with
 // connection sharing, as the Studio reaches them by default: File drop on
 // one, Lab disk and Scratch on the other.
@@ -223,6 +230,25 @@ func TestEachPressOverRealSSHD(t *testing.T) {
 		if l := byID(ls, id); !l.Available {
 			t.Errorf("%s: %+v", id, l)
 		}
+	}
+
+	// The key is put right. The list still has File drop as refused, and
+	// asks nobody; choosing it asks once, and finds it.
+	r.box.allow()
+	b0, _ := r.settledLogins()
+	if l := byID(r.s.Locations(press(), single), "saved:drop"); l.Available || !strings.Contains(l.Why, "Permission denied") {
+		t.Errorf("the list once the key is right: %+v", l)
+	}
+	b1, _ := r.settledLogins()
+	if _, err := r.s.Browse(press(), single, "saved:drop", nil); err != nil {
+		t.Errorf("choosing File drop once the key is right: %v", err)
+	}
+	b2, _ := r.settledLogins()
+	l := byID(r.s.Locations(press(), single), "saved:drop")
+	b3, _ := r.settledLogins()
+	t.Logf("key put right: the list %d logins, still refused; File drop chosen %d, listed; the next list %d, available %v", b1-b0, b2-b1, b3-b2, l.Available)
+	if b1 != b0 || b2-b1 != 1 || !l.Available || l.Why != "" {
+		t.Errorf("key put right: list %d, chosen %d, next list %d, %+v", b1-b0, b2-b1, b3-b2, l)
 	}
 }
 

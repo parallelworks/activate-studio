@@ -277,7 +277,7 @@ const ON_MOUNT: Record<string, ['page' | 'person' | 'here', string]> = {
   'components/SheetGrid.tsx': ['here', 'it draws a sheet it is given; nothing is read'],
   'components/StatusFooter.tsx': ['page', 'the counts are followed reads (live.ts)'],
   'components/TagMenu.tsx': ['person', 'the labels of what is selected, as the person opens the menu'],
-  'components/TransferPane.tsx': ['page', 'a location the page picked lists by itself (picked); a folder or a location the person goes to, and Refresh, are the person\'s'],
+  'components/TransferPane.tsx': ['page', 'a location the page picked lists by itself (picked); a folder or a location the person goes to, Refresh and Try again are the person\'s; a location on another computer that refused or did not answer is listed only on such a press'],
   'components/TransfersReady.tsx': ['page', 'the places transfers can use, read once (AUTO)'],
   'components/TransfersSettingsSection.tsx': ['page', 'read as the section shows (AUTO)'],
   'components/Viewer.tsx': ['person', 'a file opened (a click, a result, a link, the address it was left at); the reads again are AUTO'],

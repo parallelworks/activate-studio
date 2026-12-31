@@ -233,3 +233,76 @@ func TestTheListDoesNotWaitForAComputerThatDoesNotAnswer(t *testing.T) {
 		t.Fatalf("the lists made %d logins at the quiet computer", n)
 	}
 }
+
+// heldLoc is a saved location at site "site", folder "root", whose ask
+// waits for release (or its context) and then gives err.
+func heldLoc(release <-chan struct{}, err error) *loc {
+	return &loc{Location: Location{ID: "saved:drop", Kind: KindSaved, Label: "File drop", Available: true}, askKey: "site\x00root\x00", askName: "box.example.com",
+		ask: func(c context.Context) answer {
+			select {
+			case <-release:
+			case <-c.Done():
+				return answer{err: c.Err()}
+			}
+			return answer{err: err}
+		}}
+}
+
+// An ask the list began does not write over what a press, or a Test,
+// found after it began: the location found reachable stays so, though the
+// older ask then ends in silence.
+func TestAnOlderAskDoesNotWriteOverANewerPress(t *testing.T) {
+	for _, by := range []string{"a press", "a Test"} {
+		r := newTwoComputers(t)
+		r.s.askWait = 300 * time.Millisecond
+		// The list's ask: no answer before it gives up. The list itself
+		// stops waiting at once (its request ends), and the ask goes on.
+		gone, cancel := context.WithTimeout(press(), 20*time.Millisecond)
+		r.s.listAsk(gone, []*loc{heldLoc(make(chan struct{}), nil)})
+		cancel()
+		// The press, or the Test, finds it reachable meanwhile.
+		if by == "a press" {
+			open := make(chan struct{})
+			close(open)
+			r.s.askNamed(press(), heldLoc(open, nil))
+		} else {
+			r.s.tested("site", "root", "", nil)
+		}
+		time.Sleep(600 * time.Millisecond)
+		r.s.mu.Lock()
+		e := r.s.asks["saved:drop"]
+		last, busy := e.last, e.done != nil
+		r.s.mu.Unlock()
+		if busy || last == nil || last.err != nil {
+			t.Fatalf("%s: the older ask wrote over it: busy %v, last %+v", by, busy, last)
+		}
+		ls := []*loc{heldLoc(make(chan struct{}), nil)}
+		ls[0].ask = func(context.Context) answer { return answer{} }
+		r.s.listAsk(remote.Auto(context.Background()), ls)
+		if !ls[0].Available || ls[0].Why != "" {
+			t.Fatalf("%s: the next list: %+v", by, ls[0].Location)
+		}
+	}
+}
+
+// A computer that says nothing is named as the other places name one that
+// does not answer, not by the deadline that ended the ask: by a press, and
+// in the list once the list's own ask has ended.
+func TestAQuietComputerIsSaidNotToAnswer(t *testing.T) {
+	r := newTwoComputers(t)
+	r.s.askWait = time.Second
+	l := heldLoc(make(chan struct{}), nil)
+	r.s.askNamed(press(), l)
+	if l.Available || l.Why != "box.example.com did not answer in 1 second. Check the address, and that this machine can reach it (a VPN, for example)." {
+		t.Fatalf("a press: %+v", l.Location)
+	}
+	r2 := newTwoComputers(t)
+	r2.s.askWait = time.Second
+	r2.s.listAsk(press(), []*loc{heldLoc(make(chan struct{}), nil)})
+	time.Sleep(1500 * time.Millisecond)
+	ls := []*loc{heldLoc(make(chan struct{}), nil)}
+	r2.s.listAsk(press(), ls)
+	if ls[0].Available || ls[0].Why != "box.example.com did not answer in 1 second. Check the address, and that this machine can reach it (a VPN, for example)." {
+		t.Fatalf("the list: %+v", ls[0].Location)
+	}
+}

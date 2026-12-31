@@ -1,9 +1,10 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TransferPane, locationLines } from '../src/components/TransferPane'
+import { TransferPane, locationLines, type PaneState } from '../src/components/TransferPane'
 import { ReadySummary } from '../src/components/TransfersReady'
-import { copyLocationItems } from '../src/components/CopyLibraryForm'
+import { CopyLibraryForm, copyLocationItems } from '../src/components/CopyLibraryForm'
 import {
   NOT_ASKED, TransferError, destinationWhy, heardAt, heardOf, placesReady, sourceWhy, type TransferLocation,
 } from '../src/transferApi'
@@ -11,7 +12,17 @@ import {
 // A location on another computer the list has no answer from yet (the
 // server's Location.Unasked), beside one that answered.
 const unasked: TransferLocation = { id: 'saved:drop', kind: 'saved', label: 'File drop', detail: 'box.example.com, /data', writable: true, indexed: false, browsable: true, available: false, unasked: true }
+const refused: TransferLocation = { id: 'saved:drop', kind: 'saved', label: 'File drop', detail: 'box.example, /data', writable: true, indexed: false, browsable: true, available: false, why: 'ada@box.example: Permission denied (publickey).' }
 const answered: TransferLocation = { id: 'saved:disk', kind: 'saved', label: 'Lab disk', detail: 'disk.example.com, /data', writable: true, indexed: false, browsable: true, available: true }
+
+// The chooser opens on a PointerEvent, which jsdom lacks.
+if (!('PointerEvent' in window)) {
+  class PointerEventShim extends MouseEvent {
+    pointerType: string
+    constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerType = init.pointerType ?? '' }
+  }
+  Object.assign(window, { PointerEvent: PointerEventShim })
+}
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
@@ -62,8 +73,9 @@ describe('a location not checked yet', () => {
     serveBrowse(true)
     let list: TransferLocation[] = []
     render(<Page onList={ls => { list = ls }} />)
-    expect(await screen.findByText('File drop is not reachable')).toBeInTheDocument()
+    expect(await screen.findByText('Cannot reach File drop')).toBeInTheDocument()
     expect(screen.getByText('ada@box.example.com: Permission denied (publickey).')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     expect(list.find(l => l.id === unasked.id)).toMatchObject({ available: false, unasked: false, why: 'ada@box.example.com: Permission denied (publickey).' })
   })
 
@@ -80,7 +92,111 @@ describe('a location not checked yet', () => {
     expect(heardOf(new TransferError('refused', 502))).toEqual({ available: false, why: 'refused' })
     expect(heardOf(new TransferError('not a folder', 400))).toEqual({ available: false, why: 'not a folder' })
     expect(heardOf(new TransferError('no such folder', 404))).toEqual({ available: true })
-    // Only a location not checked yet takes it.
-    expect(heardAt([answered], answered.id, { available: false, why: 'x' })).toEqual([answered])
+    // A cluster, reached otherwise, does not take it.
+    const cluster: TransferLocation = { ...answered, id: 'cluster:c', kind: 'cluster' }
+    expect(heardAt([cluster], cluster.id, { available: false, why: 'x' })).toEqual([cluster])
+  })
+})
+
+/** The server's browse, answered in turn from answers: refused or listed.
+ *  Each call is kept with whether the page made it by itself. */
+function serveInTurn(answers: ('refused' | 'listed')[]) {
+  const calls: { url: string; auto: boolean }[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    const auto = !!(init?.headers && (init.headers as Record<string, string>)['X-Studio-Auto'])
+    calls.push({ url: String(input), auto })
+    const next = answers.shift() ?? 'listed'
+    if (next === 'refused') return new Response(JSON.stringify({ error: 'ada@box.example: Permission denied (publickey).' }), { status: 502, headers: { 'Content-Type': 'application/json' } })
+    return new Response(JSON.stringify({ location: refused.id, path: '', parent: null, entries: [{ name: 'notes.txt', type: 'file', size: 4, mtime: '2026-12-01T09:00:00Z' }], truncated: false }), { headers: { 'Content-Type': 'application/json' } })
+  }))
+  return calls.filter.bind(calls, c => c.url.startsWith('/api/transfers/browse')) as () => { url: string; auto: boolean }[]
+}
+
+/** A pane over a list holding a location that refused, as the page holds
+ *  them; `state` is how the pane came to it. */
+function RefusedPage({ state, refreshKey = 0, onList }: { state: PaneState; refreshKey?: number; onList?: (ls: TransferLocation[]) => void }) {
+  const [locs, setLocs] = useState([answered, refused])
+  return <TransferPane name="First location" locations={locs} state={state} onChange={() => {}} onLoaded={() => {}} refreshKey={refreshKey}
+    onAsked={(id, heard) => setLocs(ls => { const next = heardAt(ls, id, heard); onList?.(next); return next })} />
+}
+
+describe('a location on another computer that refused', () => {
+  it('can be chosen, and its row still says why it is unavailable', () => {
+    expect(locationLines(refused).description).toBe('box.example, /data. Unavailable: ada@box.example: Permission denied (publickey).')
+    const item = copyLocationItems([refused]).flatMap(g => g.items).find(i => i.value === refused.id)!
+    expect(item.disabled).toBe(false)
+    expect(item.description).toBe('Unavailable: ada@box.example: Permission denied (publickey).')
+    // A library keeps its rule.
+    const lib: TransferLocation = { ...refused, id: 'library:far', kind: 'library' }
+    expect(heardAt([lib], lib.id, { available: true })).toEqual([lib])
+  })
+
+  it('chosen, asks its computer once as a press; refused again, Try again asks once more; the answer is the list\'s', async () => {
+    const browses = serveInTurn(['refused', 'listed'])
+    let list: TransferLocation[] = []
+    render(<RefusedPage state={{ locationId: refused.id, path: '', selected: [] }} onList={ls => { list = ls }} />)
+    expect(await screen.findByText('Cannot reach File drop')).toBeInTheDocument()
+    expect(browses()).toEqual([{ url: '/api/transfers/browse?location=saved%3Adrop&path=', auto: false }])
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+    expect(browses()).toHaveLength(2)
+    expect(browses()[1].auto).toBe(false)
+    await waitFor(() => expect(list.find(l => l.id === refused.id)).toMatchObject({ available: true, why: undefined }))
+    // Taking the answer lists nothing again.
+    await new Promise(r => setTimeout(r, 50))
+    expect(browses()).toHaveLength(2)
+  })
+
+  it('restored as the page picked it, or listed again after a transfer, asks nothing by itself', async () => {
+    const browses = serveInTurn([])
+    const { rerender } = render(<RefusedPage state={{ locationId: refused.id, path: '', selected: [], picked: true }} />)
+    expect(await screen.findByText('File drop is not reachable')).toBeInTheDocument()
+    expect(screen.getByText('ada@box.example: Permission denied (publickey).')).toBeInTheDocument()
+    rerender(<RefusedPage state={{ locationId: refused.id, path: '', selected: [], picked: true }} refreshKey={1} />)
+    await new Promise(r => setTimeout(r, 50))
+    expect(browses()).toEqual([])
+    // Try again is the person's press.
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+    expect(browses()).toEqual([{ url: '/api/transfers/browse?location=saved%3Adrop&path=', auto: false }])
+  })
+})
+
+describe('the copy library form', () => {
+  // The chooser shows the rows that fit, and jsdom measures everything as
+  // zero (as in pickerSearchPosix.test.tsx).
+  const sizes = ['offsetHeight', 'clientHeight', 'offsetWidth', 'clientWidth'] as const
+  const rect = Element.prototype.getBoundingClientRect
+  beforeEach(() => {
+    for (const k of sizes) Object.defineProperty(HTMLElement.prototype, k, { configurable: true, get: () => 400 })
+    Element.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, left: 0, width: 400, height: 400, right: 400, bottom: 400, toJSON() {} }) as DOMRect
+  })
+  afterEach(() => {
+    Element.prototype.getBoundingClientRect = rect
+    for (const k of sizes) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k]
+  })
+  it('lets a location that refused be chosen, asks it once, and has Try again', async () => {
+    const answers: ('refused' | 'listed')[] = ['refused', 'listed']
+    const browses: boolean[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
+      if (url.startsWith('/api/transfers/locations')) return json({ locations: [refused] })
+      if (url.startsWith('/api/transfers/browse')) {
+        browses.push(!!(init?.headers && (init.headers as Record<string, string>)['X-Studio-Auto']))
+        return answers.shift() === 'refused'
+          ? json({ error: 'ada@box.example: Permission denied (publickey).' }, 502)
+          : json({ location: refused.id, path: '', parent: null, entries: [{ name: 'runs', type: 'dir', size: 0, mtime: '2026-12-01T09:00:00Z' }], truncated: false })
+      }
+      return json({})
+    }))
+    render(<CopyLibraryForm />)
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('combobox', { name: 'Location' }))
+    await u.click(await screen.findByRole('option', { name: /File drop/ }))
+    expect(await screen.findByText('ada@box.example: Permission denied (publickey).')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('button', { name: 'runs/' })).toBeInTheDocument()
+    expect(browses).toEqual([false, false])
   })
 })
