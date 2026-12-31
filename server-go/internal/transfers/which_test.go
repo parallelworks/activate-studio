@@ -105,14 +105,11 @@ func TestAnEndedUpdateNoLongerSaysWhenItEnds(t *testing.T) {
 	}
 }
 
-// Why a copy library takes no files names where they go instead, never by
-// the library's own name alone.
-func TestACopyNamedAsItsLocationSaysWhereFilesGo(t *testing.T) {
-	c := &libraries.CopyOf{Location: "saved:lab", Label: "Lab seals"}
-	if s := copyReadOnly("lab seals", c); !strings.HasPrefix(s, "it is a copy of Lab seals (saved location) that") {
-		t.Fatal(s)
-	}
-	if s := copyReadOnly("Seals here", c); !strings.HasPrefix(s, "it is a copy of Lab seals that") {
+// Why a copy library takes no files names where they go instead and what
+// that is, whether or not the library has the location's name.
+func TestACopySaysWhatItsLocationIs(t *testing.T) {
+	c := &libraries.CopyOf{Location: "saved:lab", Label: "Lab seals", Path: "2026"}
+	if s := copyReadOnly(c); s != "it is a copy of Lab seals (saved location), 2026 that Studio keeps in step, so put files there instead" {
 		t.Fatal(s)
 	}
 }

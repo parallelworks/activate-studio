@@ -71,6 +71,7 @@ func onItsOwn[T any](req context.Context, ask func(ctx context.Context) (T, erro
 
 // checkThere is check for a library built on site, reached with key.
 func (m *Module) checkThere(ctx context.Context, w who, owner string, d *libraries.UserDef, site, key string) (any, error) {
+	defer m.checkBegins(owner, d.ID)()
 	defs := m.onSameComputer(w, owner, d, site, key)
 	val, failed := m.askThere(ctx, owner+"|"+site+"|"+remote.KeyID(key), site, key, defs)
 	if failed != nil {
@@ -154,6 +155,33 @@ func (m *Module) askThere(ctx context.Context, hk, site, key string, defs []libr
 	}
 	close(run.done)
 	return val, failed
+}
+
+// checksNow counts the Checks under way of each library, by its root as the
+// registry has it, under thereMu.
+var checksNow = map[string]int{}
+
+// checkBegins notes a Check of the person's library id as under way, which
+// known says, and tells those who show it; what it returns ends it.
+func (m *Module) checkBegins(owner, id string) (ends func()) {
+	root := libraries.RemoteRootOf(owner, id)
+	add := func(n int) {
+		thereMu.Lock()
+		if checksNow[root] += n; checksNow[root] <= 0 {
+			delete(checksNow, root)
+		}
+		thereMu.Unlock()
+		m.tellKnown()
+	}
+	add(1)
+	return func() { add(-1) }
+}
+
+// checkRuns is whether a Check of the person's library id is under way.
+func checkRuns(owner, id string) bool {
+	thereMu.Lock()
+	defer thereMu.Unlock()
+	return checksNow[libraries.RemoteRootOf(owner, id)] > 0
 }
 
 // machineOf is the computer a card names for d.

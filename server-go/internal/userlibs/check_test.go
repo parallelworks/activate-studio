@@ -3,6 +3,7 @@ package userlibs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,5 +150,42 @@ func TestACheckOfAConnectedLibraryCutOffKeepsNoError(t *testing.T) {
 		if *d.Error != "an error from before" || time.Now().After(end) {
 			t.Fatalf("kept: %s", *d.Error)
 		}
+	}
+}
+
+// While a Check runs, also once its page was reloaded, what the Studio knows
+// says so of that library alone, tells it as it begins and ends, and a page
+// opened meanwhile makes no second try at a computer that refuses.
+func TestACheckUnderWayIsKnown(t *testing.T) {
+	forgetThere(t)
+	h, tries, asks, slow := thereHarness(t, "me@lab-box", "u-a", "u-b")
+	withRegistry(t, h)
+	told := make(chan string, 100)
+	checking := func() string {
+		return fmt.Sprint(h.do(http.MethodGet, "/api/user-libraries/known", nil).Body["checking"])
+	}
+	h.m.SetKnown(func() { told <- checking() })
+	becomes := func(want string) {
+		t.Helper()
+		for {
+			select {
+			case got := <-told:
+				if got == want {
+					return
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("never told of %s; it is %s", want, checking())
+			}
+		}
+	}
+	os.WriteFile(slow, nil, 0o644)
+	cutOff(t, h, "u-a", func() bool { return asks() == 1 }, func() { becomes("[u-a]") })
+	if got := checking(); got != "[u-a]" {
+		t.Fatalf("after the page was reloaded: %s", got)
+	}
+	h.do(http.MethodGet, "/api/user-libraries/there?fresh=1", nil)
+	becomes("[]")
+	if tries() != 1 || asks() != 1 {
+		t.Errorf("%d tries and %d asks, not one", tries(), asks())
 	}
 }

@@ -147,8 +147,8 @@ fi
 SECTION="$(awk '/^## v[0-9]/ { n++ } n == 1' <<<"$LOG")"
 head -n 1 <<<"$SECTION" | grep -Eq "^## ${VERSION//./\\.} \([0-9]{4}-[0-9]{2}-[0-9]{2}\)\$" ||
   fail "CHANGELOG.md at ${COMMIT:0:7} starts with \"$(head -n 1 <<<"$SECTION")\", not \"## $VERSION (YYYY-MM-DD)\"; merge the change log pull request first"
-grep -Eq '^###[[:space:]]+.*\(#[0-9]+\)[[:space:]]*$' <<<"$SECTION" ||
-  fail "the $VERSION section of CHANGELOG.md has no \"### Title (#N)\" entry"
+grep -Eq '^###[[:space:]]+.*\(#[0-9]+(, *#[0-9]+)*\)[[:space:]]*$' <<<"$SECTION" ||
+  fail "the $VERSION section of CHANGELOG.md has no \"### Title (#N)\" or \"### Title (#N, #M)\" entry"
 PRS="$(git log --format=%s "$STABLE..$COMMIT" | grep -v '^Change log through' | sed -n 's/.*(#\([0-9][0-9]*\))$/\1/p' | sort -n)"
 [ -n "$PRS" ] || fail "no pull request merged between $STABLE and ${COMMIT:0:7}"
 missing=

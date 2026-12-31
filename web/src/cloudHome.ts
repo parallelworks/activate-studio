@@ -178,11 +178,15 @@ const LOOK_AGAIN_MS = 5_000
  * is reached again, whatever got there (GET /api/user-libraries/known, which
  * asks none), its cards stop saying it is not, with no ask of their own,
  * and once it knows that one is not reached, they say so;
- * `known` is given each reading.
+ * `known` is given each reading. `checking` has the libraries whose Check is
+ * under way, pressed on any page, also one reloaded since; as one ends, what
+ * it found is asked for, and `checked` is told.
  */
-export function useLibrariesGone(libs: readonly { id: string; builtAt?: string | null }[], active = true, known?: (k: LibrariesKnown) => void): { gone: Record<string, LibraryGone>; again: (id?: string) => void } {
+export function useLibrariesGone(libs: readonly { id: string; builtAt?: string | null }[], active = true, known?: (k: LibrariesKnown) => void, checked?: () => void): { gone: Record<string, LibraryGone>; checking: readonly string[]; again: (id?: string) => void } {
   const [gone, setGone] = useState<Record<string, LibraryGone>>({})
   const goneNow = useRef<Record<string, LibraryGone>>({})
+  const [checking, setChecking] = useState<readonly string[]>([])
+  const checkingNow = useRef<readonly string[]>([])
   const key = libs.map(l => `${l.id}\n${l.builtAt ?? ''}`).join('\n\n')
   const ids = useRef(new Set<string>())
   ids.current = new Set(libs.map(l => l.id))
@@ -225,6 +229,11 @@ export function useLibrariesGone(libs: readonly { id: string; builtAt?: string |
   useWatch<Partial<LibrariesKnown>>('/api/user-libraries/known', KNOWN_MS, active && libs.length > 0, k => {
     if (!k.gone) return
     known?.({ gone: k.gone, unasked: k.unasked ?? [], lastSearch: k.lastSearch })
+    const under = k.checking ?? []
+    const over = checkingNow.current.some(id => !under.includes(id))
+    if (over || under.length !== checkingNow.current.length) setChecking(under)
+    checkingNow.current = under
+    if (over) { ask(); checked?.() }
     const now = new Map(k.gone.map(g => [g.id, g]))
     const was = goneNow.current
     const reached = Object.keys(was).filter(id => was[id].unreached && !now.get(id)?.unreached)
@@ -260,7 +269,7 @@ export function useLibrariesGone(libs: readonly { id: string; builtAt?: string |
     document.addEventListener('visibilitychange', looked)
     return () => { searched(); window.removeEventListener('focus', looked); document.removeEventListener('visibilitychange', looked) }
   }, [ask])
-  return { gone, again: useCallback((id?: string) => ask(id ? { try: [id] } : {}), [ask]) }
+  return { gone, checking, again: useCallback((id?: string) => ask(id ? { try: [id] } : {}), [ask]) }
 }
 
 /** gone without what it said of the indexes of the libraries in read, which

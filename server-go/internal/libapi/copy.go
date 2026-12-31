@@ -369,7 +369,7 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 	}
 	where := &found
 	if !where.Available {
-		return transfers.CannotReach(*where, xs.Named(r.Context(), v).Label(where.ID, where.Label))
+		return transfers.CannotReach(*where, xs.Named(r.Context(), v).Label(where.ID, where.Label), transfers.AgainAdd)
 	}
 	// The folder must be there and listable before anything is kept.
 	if _, err := xs.Browse(r.Context(), v, locID, &path); err != nil {

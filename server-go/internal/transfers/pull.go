@@ -138,6 +138,6 @@ func pullRequest(in PullRequest) Request {
 	q.Options.DeleteExtra = true
 	q.Options.Label = "Update " + in.Label
 	q.into = into
-	q.emptyAccepted = in.EmptyAccepted
+	q.emptyAccepted, q.again = in.EmptyAccepted, AgainUpdate
 	return q
 }

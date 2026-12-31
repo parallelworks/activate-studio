@@ -139,6 +139,9 @@ type Request struct {
 	// the mover already chosen; only that mover is asked, so a start does
 	// not wait on every mover's checks of both ends again.
 	confirming bool
+	// again is what a location not reached says to do again, in place of
+	// the plan or its start: a copy library's look has Update now.
+	again Again
 }
 
 // Options are a request's choices.

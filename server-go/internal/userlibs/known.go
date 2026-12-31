@@ -19,11 +19,14 @@ import (
 // the server started: that their computer answers says nothing of an index
 // deleted while the Studio was not running. "lastSearch" is what the last
 // search of each library searched since came to, null where it went through
-// or a Check has put it right.
+// or a Check has put it right. "checking" names the libraries whose Check is
+// under way, whichever page it was pressed on.
 
 func (m *Module) known(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
-	gone, unasked, searched := []any{}, []any{}, jsonv.NewObject()
-	answer := func() any { return jsonv.NewObject("gone", gone, "unasked", unasked, "lastSearch", searched) }
+	gone, unasked, checking, searched := []any{}, []any{}, []any{}, jsonv.NewObject()
+	answer := func() any {
+		return jsonv.NewObject("gone", gone, "unasked", unasked, "checking", checking, "lastSearch", searched)
+	}
 	owner := w.owner()
 	if owner == "" {
 		return answer(), nil
@@ -35,6 +38,9 @@ func (m *Module) known(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
 	by := map[string]*system{}
 	var order []string
 	for _, d := range m.load(owner) {
+		if checkRuns(owner, d.ID) {
+			checking = append(checking, d.ID)
+		}
 		if !checked(&d) {
 			continue
 		}
