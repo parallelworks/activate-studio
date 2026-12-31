@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UpdatesStatus } from '../src/api'
 import { UpdatesSection } from '../src/components/UpdatesSection'
@@ -58,6 +58,7 @@ function renderUpdates() {
 afterEach(() => {
   vi.unstubAllGlobals()
   resetTerminalsEnd()
+  localStorage.clear()
   sessionStorage.clear()
 })
 
@@ -134,6 +135,38 @@ describe('a restart and the open terminals', () => {
     expect(await screen.findByTestId('update-waits')).toHaveTextContent(
       'It installs by itself once the Studio has been idle for ten minutes, and now waits for a program running in an open terminal and a transfer. Update now installs it at once.')
   })
+
+  it('what an automatic install waits for comes and goes while the page is open, with the terminals line', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const auto = { policy: { check: true, install: 'auto' as const, channel: 'stable' as const } }
+      let updates = status(auto)
+      let terminals = { open: 1, inUse: 0, unseen: 0 }
+      vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+        const url = String(input)
+        if (url === '/api/updates') return reply(updates)
+        if (url === '/api/updates/terminals') return reply(terminals)
+        return reply({ error: 'not found' }, 404)
+      }))
+      renderUpdates()
+      expect(await screen.findByTestId('terminals-end')).toHaveTextContent(/^An open terminal on this Studio ends when it restarts\.$/)
+      expect(screen.queryByTestId('update-waits')).toBeNull()
+
+      // A program starts in the terminal; the server's next look sees it.
+      updates = status({ ...auto, waitingFor: ['a program running in an open terminal'] })
+      terminals = { open: 1, inUse: 1, unseen: 0 }
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
+      await waitFor(() => expect(screen.getByTestId('update-waits')).toHaveTextContent('now waits for a program running in an open terminal'))
+      await waitFor(() => expect(screen.getByTestId('terminals-end')).toHaveTextContent('A program is running in it.'))
+
+      // It ends.
+      updates = status(auto)
+      terminals = { open: 1, inUse: 0, unseen: 0 }
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
+      await waitFor(() => expect(screen.queryByTestId('update-waits')).toBeNull())
+      await waitFor(() => expect(screen.getByTestId('terminals-end')).toHaveTextContent(/^An open terminal on this Studio ends when it restarts\.$/))
+    } finally { vi.useRealTimers() }
+  })
 })
 
 /** A WebSocket the test plays the server's side of. */
@@ -160,6 +193,26 @@ const read = (link: ReturnType<typeof openTerminal>) => {
   link.onData(d => seen.push(typeof d === 'string' ? d : new TextDecoder().decode(d)))
   return seen
 }
+/** A tab's own session storage; local storage is the browser's, one for
+ *  every tab. */
+class TabStorage {
+  private m = new Map<string, string>()
+  get length() { return this.m.size }
+  key(i: number) { return [...this.m.keys()][i] ?? null }
+  getItem(k: string) { return this.m.get(k) ?? null }
+  setItem(k: string, v: string) { this.m.set(k, String(v)) }
+  removeItem(k: string) { this.m.delete(k) }
+  clear() { this.m.clear() }
+}
+
+/** The terminal code of a page loaded in a tab with that session storage. */
+async function inTab(tab: TabStorage) {
+  vi.stubGlobal('sessionStorage', tab)
+  vi.resetModules()
+  return import('../src/terminal/socket')
+}
+
+const stop = () => FakeWS.last.message(Uint8Array.from([0x04, ...new TextEncoder().encode('{"code":null,"studio":"restart"}')]))
 const prompt = () => { FakeWS.last.open(); FakeWS.last.message(Uint8Array.from([0x03, ...new TextEncoder().encode('alex@studio:~$ ')])) }
 
 describe('a shell the Studio\'s restart ended', () => {
@@ -189,22 +242,44 @@ describe('a shell the Studio\'s restart ended', () => {
     expect(watcher.join('')).toContain(NEW_SHELL_LINE)
   })
 
-  it('the page reloaded after the stop: its first shell says it is new, the next says nothing', () => {
+  it('two tabs with a shell each, both reloaded after the restart: the first shell in each says it is new, once', async () => {
     vi.stubGlobal('WebSocket', FakeWS)
-    const link = openTerminal({ kind: 'local' }, 80, 24)
+    const a = new TabStorage(), b = new TabStorage()
+    const first = await inTab(a)
+    first.openTerminal({ kind: 'local' }, 80, 24)
     FakeWS.last.open()
-    FakeWS.last.message(Uint8Array.from([0x04, ...new TextEncoder().encode('{"code":null,"studio":"restart"}')]))
+    stop()
+    const second = await inTab(b)
+    second.openTerminal({ kind: 'local' }, 80, 24)
+    FakeWS.last.open()
+    stop()
+    // Both tabs reload onto the new version.
     window.dispatchEvent(new Event('pagehide'))
-    expect(link.reason).toBe(STUDIO_RESTARTED)
-    const first = read(openTerminal({ kind: 'local' }, 80, 24))
-    prompt()
-    expect(first.join('')).toContain(NEW_SHELL_LINE)
-    const second = read(openTerminal({ kind: 'local' }, 80, 24))
-    prompt()
-    expect(second.join('')).not.toContain(NEW_SHELL_LINE)
+    for (const tab of [a, b]) {
+      const next = await inTab(tab)
+      const one = read(next.openTerminal({ kind: 'local' }, 80, 24))
+      prompt()
+      expect(one.join('')).toContain(NEW_SHELL_LINE)
+      const two = read(next.openTerminal({ kind: 'local' }, 80, 24))
+      prompt()
+      expect(two.join('')).not.toContain(NEW_SHELL_LINE)
+    }
     // Long after the stop, nothing is said.
-    sessionStorage.setItem('ade:terminal-restarted', String(Date.now() - 11 * 60_000))
-    expect(takeRestarted()).toBe(false)
+    const later = new TabStorage()
+    later.setItem('ade:terminal-restarted', String(Date.now() - 11 * 60_000))
+    expect((await inTab(later)).takeRestarted()).toBe(false)
+  })
+
+  it('a fresh tab beside one whose shell the restart ended says nothing', async () => {
+    vi.stubGlobal('WebSocket', FakeWS)
+    const stayed = await inTab(new TabStorage())
+    stayed.openTerminal({ kind: 'local' }, 80, 24)
+    FakeWS.last.open()
+    stop()
+    const fresh = await inTab(new TabStorage())
+    const seen = read(fresh.openTerminal({ kind: 'local' }, 80, 24))
+    prompt()
+    expect(seen.join('')).toBe('alex@studio:~$ ')
   })
 
   it('a shell that exited by itself says nothing of a restart', () => {

@@ -145,6 +145,13 @@ func (b *Bridge) Unsaved(held bool) (bool, error) {
 	return true, nil
 }
 
+// WindowClose: the page's answer to a close it was told of (closeask.go):
+// "close", "asking" while it asks the person, or "stay".
+func (b *Bridge) WindowClose(answer string) (bool, error) {
+	b.app.closing.answer(answer)
+	return true, nil
+}
+
 // Relaunch: on macOS the app quits and opens again so an updated copy
 // runs. Here the server is a child of the shell, so the shell restarts it
 // through the payload's run script, which is the updated copy, and reloads

@@ -112,6 +112,9 @@ type App struct {
 	// unsaved: the page's file editor holds text not saved, as the page
 	// last said (Bridge.Unsaved).
 	unsaved atomic.Bool
+	// closing: a person's close waiting for the page's answer, or the shell
+	// quitting by itself (closeask.go).
+	closing closeAsk
 	// place: where the window that reopened this one was (package reopenplace),
 	// for the start page's first open of the Studio.
 	place reopenplace.Place
@@ -169,7 +172,7 @@ func (a *App) startup(ctx context.Context) {
 	go func() {
 		<-sig
 		a.sup.Stop()
-		wruntime.Quit(a.ctx)
+		a.quit()
 	}()
 	// Windows: the session's end (a sign-out, a restart or shut down)
 	// stops the server this window runs, or waits for the background
@@ -419,7 +422,7 @@ func (a *App) onServerEvent(e ServerEvent) {
 		a.setState(ShellState{Phase: "starting", Message: e.Message})
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			wruntime.Quit(a.ctx)
+			a.quit()
 		}()
 	case "relaunch":
 		// The Windows updater put the new version beside the app and left a
@@ -433,7 +436,7 @@ func (a *App) onServerEvent(e ServerEvent) {
 		a.setState(ShellState{Phase: "starting", Message: "Installing the update…"})
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			wruntime.Quit(a.ctx)
+			a.quit()
 		}()
 	case "failed":
 		a.proxy.SetServer(e.Port, false)
@@ -455,7 +458,7 @@ func (a *App) relaunch(place reopenplace.Place) {
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		if a.reopenAt(place) {
-			wruntime.Quit(a.ctx)
+			a.quit()
 			return
 		}
 		a.whileStopping(stopRestart, func() { a.sup.Restart("relaunch") })
