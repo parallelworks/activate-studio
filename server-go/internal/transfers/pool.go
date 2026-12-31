@@ -62,7 +62,9 @@ func (p PoolRunner) BeginLogin(ctx context.Context, site, key string) (*remote.L
 
 // NoteSaid keeps a refusal or no answer that a program which signed in on
 // its own said as it failed (remote.Pool.NoteSaid).
-func (p PoolRunner) NoteSaid(site, key, said string) { p.P.NoteSaid(site, key, said) }
+func (p PoolRunner) NoteSaid(site, key, said string, sshEnded bool) {
+	p.P.NoteSaid(site, key, said, sshEnded)
+}
 
 type execCmd struct{ *exec.Cmd }
 

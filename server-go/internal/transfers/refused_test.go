@@ -82,7 +82,9 @@ func (g *gatedSFTP) BeginLogin(ctx context.Context, site, key string) (*remote.L
 	return g.run.BeginLogin(ctx, site, key)
 }
 
-func (g *gatedSFTP) NoteSaid(site, key, said string) { g.run.NoteSaid(site, key, said) }
+func (g *gatedSFTP) NoteSaid(site, key, said string, sshEnded bool) {
+	g.run.NoteSaid(site, key, said, sshEnded)
+}
 
 // refusedCmd is ssh whose login was refused: it says so on standard error
 // and ends, having started no sftp server.
@@ -121,9 +123,15 @@ func (c *refusedCmd) Start() error {
 }
 func (c *refusedCmd) Wait() error {
 	<-c.done
-	return errors.New("exit status 255")
+	return exit255{}
 }
-func (c *refusedCmd) Kill() { c.killed.Do(func() { c.outW.Close() }) }
+
+// exit255 is how ssh ends when it could not sign in.
+type exit255 struct{}
+
+func (exit255) Error() string { return "exit status 255" }
+func (exit255) ExitCode() int { return 255 }
+func (c *refusedCmd) Kill()   { c.killed.Do(func() { c.outW.Close() }) }
 
 func gatedSFTPFS(t *testing.T) (*RemoteFS, *gatedSFTP, *remote.Pool) {
 	t.Helper()
@@ -215,22 +223,96 @@ func TestTwoSFTPSessionsAtOnceMakeOneLogin(t *testing.T) {
 	}
 }
 
-// What a command that signed in on its own says as it fails is kept where
-// it is ssh refusing the sign-in or not reaching the system, and only then.
-func TestWhatACommandSaysOfTheSignInIsKept(t *testing.T) {
+// helperRunner runs every command as script, here, and keeps what it said
+// in a real pool's gate.
+type helperRunner struct {
+	run    PoolRunner
+	script string
+}
+
+func (h helperRunner) RunOnce(ctx context.Context, site, key string, argv []string, timeout time.Duration, input io.Reader) (remote.Result, error) {
+	return remote.Result{}, errors.New("not used")
+}
+
+func (h helperRunner) Command(site, key string, argv []string) (Cmd, error) {
+	return &execCmd{exec.Command("bash", "-c", h.script)}, nil
+}
+
+func (h helperRunner) NoteSaid(site, key, said string, sshEnded bool) {
+	h.run.NoteSaid(site, key, said, sshEnded)
+}
+
+func helperFS(t *testing.T, site, script string) (*RemoteFS, *remote.Pool) {
+	t.Helper()
 	p := remote.New(remote.Options{IndexBase: t.TempDir(), Getenv: func(string) string { return "" }})
 	t.Cleanup(p.Close)
+	return &RemoteFS{R: helperRunner{run: PoolRunner{P: p}, script: script}, SiteID: site, Dir: "/data", Name: "Box"}, p
+}
+
+// A write whose helper ends 1 saying "Connection timed out" (a network
+// folder there that did not answer) leaves the system reached: over ssh
+// only ssh's own exit 255 counts. The same words with 255 do.
+func TestAWriteHelpersOwnTimeoutIsNoRefusal(t *testing.T) {
 	site, _ := remote.SSHSite("ada@far.example.com", 0, nil)
-	run := PoolRunner{P: p}
-	noteSaid(run, site, "", "rsync: [sender] write error: Broken pipe\n")
-	if _, ok := p.Unreached(site, ""); ok {
-		t.Fatal("kept what is not ssh failing to sign in")
+	for _, c := range []struct {
+		code int
+		kept bool
+	}{{1, false}, {255, true}} {
+		fs, p := helperFS(t, site, "cat >/dev/null; echo 'write: /net/scratch/a.txt: Connection timed out' >&2; exit "+itoa(c.code))
+		if _, err := fs.Write(context.Background(), "a.txt", strings.NewReader("alpha"), 0, 0o644); err == nil {
+			t.Fatalf("exit %d: the write went through", c.code)
+		}
+		_, kept := p.Unreached(site, "")
+		if kept != c.kept {
+			t.Errorf("exit %d: kept as not reached %v, want %v", c.code, kept, c.kept)
+		}
+		if may := p.MayTry(remote.Auto(context.Background()), site, "") == nil; may == c.kept {
+			t.Errorf("exit %d: the page may try it %v", c.code, may)
+		}
 	}
-	noteSaid(run, site, "", "ada@far.example.com: Permission denied (publickey).\n")
-	if err, ok := p.Unreached(site, ""); !ok || !strings.Contains(err.Error(), "Permission denied") {
-		t.Fatalf("not kept: %v", err)
+}
+
+// Over pw ssh the words decide, but not for a command that had begun to
+// answer: it was signed in.
+func TestOverPwSSHACommandThatAnsweredIsNoRefusal(t *testing.T) {
+	for _, c := range []struct {
+		name, script string
+		kept         bool
+	}{
+		{"answered", "echo banner; echo 'Connection reset by peer' >&2; exit 1", false},
+		{"nothing came", "echo 'Connection reset by peer' >&2; exit 1", true},
+	} {
+		fs, p := helperFS(t, "gpu-cluster", c.script)
+		if rc, err := fs.Read(context.Background(), "a.txt"); err == nil {
+			rc.Close()
+			t.Fatalf("%s: the read went through", c.name)
+		}
+		if _, kept := p.Unreached("gpu-cluster", ""); kept != c.kept {
+			t.Errorf("%s: kept as not reached %v, want %v", c.name, kept, c.kept)
+		}
 	}
-	if err := p.MayTry(remote.Auto(context.Background()), site, ""); err == nil {
-		t.Error("the page may still try it")
+}
+
+// rsync's remote shell: the far rsync's own lines are not ssh's, and a run
+// that moved files was signed in.
+func TestTheFarRsyncsOwnTimeoutIsNoRefusal(t *testing.T) {
+	site, _ := remote.SSHSite("ada@far.example.com", 0, nil)
+	far := "rsync: [receiver] write failed on \"/net/scratch/a.txt\": Connection timed out (110)\nrsync error: error in file IO (code 11) at receiver.c(381)\n"
+	ssh := "ssh: connect to host far.example.com port 22: Connection timed out\n"
+	for _, c := range []struct {
+		name, said  string
+		moved, kept bool
+	}{
+		{"the far rsync's, after files moved", far, true, false},
+		{"the far rsync's, nothing moved", far, false, false},
+		{"ssh's, after files moved", ssh, true, false},
+		{"ssh's, nothing moved", ssh, false, true},
+	} {
+		p := remote.New(remote.Options{IndexBase: t.TempDir(), Getenv: func(string) string { return "" }})
+		noteRsh(PoolRunner{P: p}, site, "", c.said, c.moved)
+		if _, kept := p.Unreached(site, ""); kept != c.kept {
+			t.Errorf("%s: kept as not reached %v, want %v", c.name, kept, c.kept)
+		}
+		p.Close()
 	}
 }

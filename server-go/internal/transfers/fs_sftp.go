@@ -134,14 +134,20 @@ type loginGate interface {
 // saidNoter is the part of a Runner that keeps a refusal or no answer a
 // program which signed in on its own said as it failed (PoolRunner).
 type saidNoter interface {
-	NoteSaid(site, key, said string)
+	NoteSaid(site, key, said string, sshEnded bool)
 }
 
 // noteSaid tells run's gate what a command that signed in on its own said
-// as it failed, where run has one.
-func noteSaid(run Runner, site, key, said string) {
+// as it failed, where run has one: sshEnded where ssh itself ended it (its
+// exit 255), began where it had begun to answer (its first output read).
+// Over ssh only sshEnded counts; over pw ssh the words do, but not for a
+// command that had begun to answer, which was signed in.
+func noteSaid(run Runner, site, key, said string, sshEnded, began bool) {
+	if began && !remote.IsSSH(site) {
+		return
+	}
 	if n, ok := run.(saidNoter); ok && said != "" {
-		n.NoteSaid(site, key, said)
+		n.NoteSaid(site, key, said, sshEnded)
 	}
 }
 
@@ -165,24 +171,24 @@ func dialSFTP(ctx context.Context, run Runner, site, key string) (*sftpConn, err
 	}
 	cmd, err := sub.Subsystem(site, key, "sftp")
 	if err != nil {
-		login.Failed("")
+		login.Failed("", -1)
 		return nil, err
 	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		login.Failed("")
+		login.Failed("", -1)
 		return nil, err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		login.Failed("")
+		login.Failed("", -1)
 		return nil, err
 	}
 	var stderr bytes.Buffer
 	errw := &lockedWriter{w: &stderr}
 	cmd.SetStderr(errw)
 	if err := cmd.Start(); err != nil {
-		login.Failed("")
+		login.Failed("", -1)
 		return nil, apierr.New(502, "%s: %s", remote.SiteName(site), err.Error())
 	}
 	stop := context.AfterFunc(ctx, cmd.Kill)
@@ -192,15 +198,18 @@ func dialSFTP(ctx context.Context, run Runner, site, key string) (*sftpConn, err
 		// ssh says why on standard error as it ends: let it.
 		in.Close()
 		ended := make(chan struct{})
-		go func() { cmd.Wait(); close(ended) }()
+		var werr error
+		go func() { werr = cmd.Wait(); close(ended) }()
+		code := -1
 		select {
 		case <-ended:
+			code = exitOf(werr)
 		case <-time.After(5 * time.Second):
 			cmd.Kill()
 			<-ended
 		}
 		said := errw.String()
-		login.Failed(said)
+		login.Failed(said, code)
 		msg := lastLine(remote.QuietStderr(said))
 		if msg == "" {
 			msg = "the SFTP session could not start: " + err.Error()

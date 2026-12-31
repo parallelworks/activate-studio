@@ -184,11 +184,16 @@ func (p *Pool) MayTry(ctx context.Context, site, key string) error {
 // NoteSaid keeps what a program that signed in on its own (rsync's -e, a
 // streamed command) said as it failed, where that is ssh refusing the
 // sign-in or not reaching the system: the next call the Studio makes by
-// itself there is told it, as after a try of the pool's own. Anything else
-// it said leaves the gate as it was.
-func (p *Pool) NoteSaid(site, key, said string) {
+// itself there is told it, as after a try of the pool's own. A command's
+// standard error also holds what the far end's own tools say ("Connection
+// timed out" from a write onto a network folder there), so over ssh it is
+// kept only where ssh itself ended the program (sshEnded: its exit 255, as
+// the pool's own calls go by). Over pw ssh the words decide, and the caller
+// leaves out a command that had begun to answer. Anything else leaves the
+// gate as it was.
+func (p *Pool) NoteSaid(site, key, said string, sshEnded bool) {
 	said = QuietStderr(said)
-	if !UnreachedText(said) {
+	if !UnreachedText(said) || IsSSH(site) && !sshEnded {
 		return
 	}
 	p.noteUnreached(site, key, apierr.New(502, "%s", siteSaid(site, lastLine(said))))
@@ -236,13 +241,15 @@ func (l *Login) Reached() {
 }
 
 // Failed ends l: the program ended before it was past the login, saying
-// said on standard error. A refusal or no answer is kept (NoteSaid).
-func (l *Login) Failed(said string) {
+// said on standard error, with exit code (-1 where it is not known). A
+// refusal or no answer is kept where ssh itself ended it, with 255
+// (NoteSaid).
+func (l *Login) Failed(said string, code int) {
 	if l == nil {
 		return
 	}
 	l.once.Do(func() {
-		l.p.NoteSaid(l.site, l.key, said)
+		l.p.NoteSaid(l.site, l.key, said, code == 255)
 		l.end()
 	})
 }

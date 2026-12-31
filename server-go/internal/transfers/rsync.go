@@ -769,14 +769,13 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 		var said []byte
 		if rshErr != "" {
 			said, _ = os.ReadFile(rshErr)
-			// ssh refusing the sign-in, or not reaching the system, is kept
-			// in the pool's gate, as a refusal its own calls see is.
-			noteSaid(m.s.d.Runner, rshSite, r.key, string(said))
 		}
+		moved := base.files != 0 || base.bytes != 0 || pj.files.Load() != 0 || pj.bytes.Load() != 0
+		noteRsh(m.s.d.Runner, rshSite, r.key, string(said), moved)
 		err := rsyncFailedWith(stderr.String(), string(said), code)
 		// Nothing moved yet, in this group or before it: another mover
 		// may still carry the transfer (execute tries the next one).
-		if base.files == 0 && base.bytes == 0 && pj.files.Load() == 0 && pj.bytes.Load() == 0 {
+		if !moved {
 			return nothingMoved{err}
 		}
 		return err
@@ -784,6 +783,25 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 	pj.files.Store(base.files + int64(len(g.files)))
 	pj.bytes.Store(base.bytes + total)
 	return nil
+}
+
+// noteRsh keeps in the pool's gate what the remote shell said as an rsync
+// failed, where it is ssh refusing the sign-in or not reaching the system.
+// rsync's own exit says nothing of ssh's, so it goes by what can be told
+// is ssh's: the lines the far rsync wrote (beginning "rsync") are left
+// out, and only a run that had moved nothing counts, since one that moved
+// files was signed in.
+func noteRsh(run Runner, site, key, said string, moved bool) {
+	if site == "" || moved {
+		return
+	}
+	var ssh []string
+	for _, l := range strings.Split(said, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "rsync") {
+			ssh = append(ssh, l)
+		}
+	}
+	noteSaid(run, site, key, strings.Join(ssh, "\n"), true, false)
 }
 
 // rshQuote is a path as one word of rsync's --rsh: bare when it has no
