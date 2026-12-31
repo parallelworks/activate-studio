@@ -111,7 +111,7 @@ func (m *Module) known(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
 			switch {
 			case v != nil:
 				gone = append(gone, v)
-			case !m.indexRead(owner, d.ID) && (h.failed != nil || !h.of[d.ID]) && (last == nil || last.Partial):
+			case !m.indexRead(owner, d.ID) && !h.of[d.ID] && (last == nil || last.Partial):
 				unasked = append(unasked, d.ID)
 			}
 		}

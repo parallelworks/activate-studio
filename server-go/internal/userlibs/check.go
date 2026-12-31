@@ -2,7 +2,6 @@ package userlibs
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -40,8 +39,8 @@ func (m *Module) check(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 		return nil, err
 	}
 	defs := m.onSameComputer(w, owner, d, site, key)
-	val, failed := m.goneOn(r.Context(), site, key, defs)
-	m.keepThere(owner+"|"+site+"|"+remote.KeyID(key), defs, val, failed)
+	val, read, failed := m.goneOn(r.Context(), site, key, defs)
+	m.keepThere(owner+"|"+site+"|"+remote.KeyID(key), site, key, defs, val, read, failed)
 	if failed != nil {
 		_, line := unreachedLine(machineOf(d), site, failed)
 		return nil, apierr.New(502, "%s", line)
@@ -93,7 +92,7 @@ func (m *Module) computerWorks(owner string, defs []libraries.UserDef) {
 
 // keepThere keeps what a Check found of defs on the system at hk for the next
 // look at the cards, unless an ask of it is under way.
-func (m *Module) keepThere(hk string, defs []libraries.UserDef, val []any, failed error) {
+func (m *Module) keepThere(hk, site, key string, defs []libraries.UserDef, val []any, read bool, failed error) {
 	thereMu.Lock()
 	defer thereMu.Unlock()
 	h := thereHosts[hk]
@@ -102,7 +101,7 @@ func (m *Module) keepThere(hk string, defs []libraries.UserDef, val []any, faile
 		thereHosts[hk] = h
 	}
 	if h.run == nil {
-		h.at, h.of, h.val, h.failed = time.Now(), idsOf(defs), val, failed
+		h.told(m.Pool, site, key, defs, val, read, failed)
 	}
 }
 
