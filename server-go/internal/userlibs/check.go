@@ -1,6 +1,7 @@
 package userlibs
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -38,9 +39,40 @@ func (m *Module) check(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return onItsOwn(r.Context(), func(ctx context.Context) (any, error) {
+		return m.checkThere(ctx, w, owner, d, site, key)
+	})
+}
+
+// onItsOwn runs ask, which a person's request asks of a computer, on a
+// context of its own that tries as the request would (remote.Carry): it
+// goes on where the page is reloaded or closed meanwhile, as others wait
+// for it and what it finds is kept, and "context canceled" says nothing of
+// the computer. Each command it runs has its own time limit. The request
+// waits for it until it is cut off itself.
+func onItsOwn[T any](req context.Context, ask func(ctx context.Context) (T, error)) (T, error) {
+	type said struct {
+		val T
+		err error
+	}
+	done := make(chan said, 1)
+	go func() {
+		val, err := ask(remote.Carry(context.Background(), req))
+		done <- said{val, err}
+	}()
+	select {
+	case s := <-done:
+		return s.val, s.err
+	case <-req.Done():
+		var none T
+		return none, req.Err()
+	}
+}
+
+// checkThere is check for a library built on site, reached with key.
+func (m *Module) checkThere(ctx context.Context, w who, owner string, d *libraries.UserDef, site, key string) (any, error) {
 	defs := m.onSameComputer(w, owner, d, site, key)
-	val, read, failed := m.goneOn(r.Context(), site, key, defs)
-	m.keepThere(owner+"|"+site+"|"+remote.KeyID(key), site, key, defs, val, read, failed)
+	val, failed := m.askThere(ctx, owner+"|"+site+"|"+remote.KeyID(key), site, key, defs)
 	if failed != nil {
 		_, line := unreachedLine(machineOf(d), site, failed)
 		return nil, apierr.New(502, "%s", line)
@@ -77,32 +109,47 @@ func (m *Module) onSameComputer(w who, owner string, d *libraries.UserDef, site,
 }
 
 // computerWorks clears what the last search of each of defs was told
-// where the computer was the cause: it answers now.
-func (m *Module) computerWorks(owner string, defs []libraries.UserDef) {
+// where the computer was the cause: it answers now. It says whether any
+// was.
+func (m *Module) computerWorks(owner string, defs []libraries.UserDef) (cleared bool) {
 	if m.eng == nil || m.eng.Reg == nil {
-		return
+		return false
 	}
 	for _, d := range defs {
 		root := libraries.RemoteRootOf(owner, d.ID)
 		if _, said, ok := m.eng.Reg.SearchHeard(root); ok && said != nil && libraries.Unreached(said.Reason) {
 			m.eng.Reg.ComputerWorks(root)
+			cleared = true
 		}
 	}
+	return cleared
 }
 
-// keepThere keeps what a Check found of defs on the system at hk for the next
-// look at the cards, unless an ask of it is under way.
-func (m *Module) keepThere(hk, site, key string, defs []libraries.UserDef, val []any, read bool, failed error) {
+// askThere is goneOn for a Check, kept for the next look at the cards. It is
+// the ask under way there while it runs, unless one is: what else would look
+// (reachedAgain, as this one signs in) takes its answer.
+func (m *Module) askThere(ctx context.Context, hk, site, key string, defs []libraries.UserDef) ([]any, error) {
+	run := &thereRun{done: make(chan struct{})}
 	thereMu.Lock()
-	defer thereMu.Unlock()
 	h := thereHosts[hk]
 	if h == nil {
 		h = &thereHost{}
 		thereHosts[hk] = h
 	}
 	if h.run == nil {
+		h.run = run
+	}
+	thereMu.Unlock()
+	val, read, failed := m.goneOn(ctx, site, key, defs)
+	thereMu.Lock()
+	defer thereMu.Unlock()
+	if h.run == run {
+		run.val, run.failed = val, failed
+		h.run = nil
 		h.told(m.Pool, site, key, defs, val, read, failed)
 	}
+	close(run.done)
+	return val, failed
 }
 
 // machineOf is the computer a card names for d.

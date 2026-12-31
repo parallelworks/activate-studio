@@ -529,7 +529,7 @@ func (s *Service) settingsLibrary(ctx context.Context, id string) (libraries.Set
 	if err != nil {
 		return libraries.SettingsLibrary{}, err
 	}
-	return s.withOverlap(s.Reg.SettingsView(l)), nil
+	return s.withPlace(ctx, s.withOverlap(s.Reg.SettingsView(l))), nil
 }
 
 func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
@@ -1190,9 +1190,15 @@ func (b *builds) fullBuild(ctx context.Context, id string, own *index.OwnJob) (i
 	err := func() error {
 		// A copy library's folder is brought in step with its location first.
 		if d.CopyOf != nil {
-			progress("Copying from "+copyWhere(d.CopyOf), 0, nil)
+			named := b.s.copyNamed(ctx, d.CopyOf)
+			from := copyWhere(named)
+			progress("Copying from "+from, 0, nil)
 			if _, _, err := copyPull(b, ctx, id, true, false, "", progress); err != nil {
-				return fmt.Errorf("%s%s: %w", copyStepFailed, copyWhere(d.CopyOf), err)
+				// Which place it is, once: the error often says it too.
+				if strings.Contains(err.Error(), named.Label) {
+					from = copyWhere(d.CopyOf)
+				}
+				return fmt.Errorf("%s%s: %w", copyStepFailed, from, err)
 			}
 		}
 		if !isDir(src) {

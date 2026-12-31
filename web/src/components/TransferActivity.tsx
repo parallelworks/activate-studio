@@ -4,12 +4,16 @@ import {
   Button, Callout, Drawer, EmptyState, Loader, ProgressBar, SearchInput, Select, StatusDot, StatusLabel, Tabs, type BadgeVariant,
 } from '@parallelworks/ui'
 import {
-  ACTION_TEXT, KB_CHANGED_EVENT, STATE_TEXT, TRANSFERS_SEEN, bytesText, destLine, durationText, isActive, plural, sourceLine, touchesMainLibrary,
+  ACTION_TEXT, KB_CHANGED_EVENT, STATE_TEXT, TRANSFERS_SEEN, bytesText, destLine, durationText, endName, isActive, plural, sourceLine, touchesMainLibrary,
   transferApi, transferTitle,
   type Outcome, type Transfer, type TransferState,
 } from '../transferApi'
 import { ReadySummary, useTransfersReady } from './TransfersReady'
 import { TransferEnd } from './MachineLabel'
+
+/** An end said with which place it is: the line wraps, as cut short it would
+ *  lose the end it tells apart. */
+const toldApart = (t: Transfer) => !!(t.source.which || t.destination.which)
 
 /** Every 2 seconds while anything is under way, else every 15, as the
  *  contract asks. */
@@ -82,7 +86,7 @@ function Row({ t, highlight, onOpen }: { t: Transfer; highlight: boolean; onOpen
         <span className="xfer-row-title">{transferTitle(t)}</span>
       </button>
       <div className="xfer-row-state"><StateLabel state={t.state} /></div>
-      <div className="xfer-row-route xfer-mono" title={`${sourceLine(t.source)} → ${destLine(t.destination)}`}>
+      <div className={`xfer-row-route xfer-mono${toldApart(t) ? ' xfer-route-whole' : ''}`} title={`${sourceLine(t.source)} → ${destLine(t.destination)}`}>
         <TransferEnd location={t.source.location}>{sourceLine(t.source)}</TransferEnd> <span aria-label="to">→</span> <TransferEnd location={t.destination.location}>{destLine(t.destination)}</TransferEnd>
       </div>
       <div className="xfer-row-meta">
@@ -150,7 +154,7 @@ const Line = memo(function Line({ t, highlight, onOpen }: { t: Transfer; highlig
         <StatusDot variant={tone.variant} off={tone.off} title={STATE_TEXT[t.state]} />
         <span className="xfer-line-title" title={transferTitle(t)}>{transferTitle(t)}</span>
       </button>
-      <span className="xfer-line-route xfer-mono" title={`${sourceLine(t.source)} → ${destLine(t.destination)}`}>
+      <span className={`xfer-line-route xfer-mono${toldApart(t) ? ' xfer-route-whole' : ''}`} title={`${sourceLine(t.source)} → ${destLine(t.destination)}`}>
         <TransferEnd location={t.source.location}>{sourceLine(t.source)}</TransferEnd> → <TransferEnd location={t.destination.location}>{destLine(t.destination)}</TransferEnd>
       </span>
       <span className="xfer-line-mover">{t.mover}</span>
@@ -495,7 +499,7 @@ export function TransferDetail({
         <dl className="xfer-plan-facts">
           <dt>Action</dt><dd>{ACTION_TEXT[t.action]}</dd>
           <dt>From</dt>
-          <dd className="xfer-mono"><TransferEnd location={t.source.location}>{t.source.paths.length <= 1 ? sourceLine(t.source) : t.source.label}</TransferEnd>{t.source.paths.length > 1 && (
+          <dd className="xfer-mono"><TransferEnd location={t.source.location}>{t.source.paths.length <= 1 ? sourceLine(t.source) : endName(t.source)}</TransferEnd>{t.source.paths.length > 1 && (
             <ul className="xfer-names">{t.source.paths.slice(0, 20).map(p => <li key={p}>{p || '/'}</li>)}
               {t.source.paths.length > 20 && <li className="muted">and {t.source.paths.length - 20} more</li>}</ul>
           )}</dd>

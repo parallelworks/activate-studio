@@ -255,14 +255,36 @@ func (p *Pool) noteUnreached(site, key string, err error) {
 	defer p.mu.Unlock()
 	p.unreached[gateID(site, key)] = unreached{err: err, at: time.Now(), signIn: signInRe.MatchString(err.Error())}
 	delete(p.answered, site)
+	delete(p.signedIn, gateID(site, key))
 }
 
-// noteReached ends what was kept of a try at site with key that failed.
+// noteReached ends what was kept of a try at site with key that failed,
+// and tells who asked to be (OnReached) where that sign-in had failed, or
+// goes through for the first time.
 func (p *Pool) noteReached(site, key string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.unreached, gateID(site, key))
+	gid := gateID(site, key)
+	_, was := p.unreached[gid]
+	delete(p.unreached, gid)
 	p.answered[site] = true
+	if p.signedIn[gid] || p.closed {
+		return
+	}
+	p.signedIn[gid] = true
+	for _, f := range p.onReached {
+		go f(site, key, was)
+	}
+}
+
+// OnReached has f told, on a goroutine of its own, each time the sign-in
+// at site with key goes through after one that failed (was), and the first
+// time it does: whatever got there, a search, a transfer, a file opened or
+// a Check, f is told here. It says nothing of another person's key.
+func (p *Pool) OnReached(f func(site, key string, was bool)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onReached = append(p.onReached, f)
 }
 
 // Unreached is what the last try to open a session on site with key was

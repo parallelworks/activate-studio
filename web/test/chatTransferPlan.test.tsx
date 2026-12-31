@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ToolApproval } from '../src/components/ToolApproval'
+import { copyWhere } from '../src/api'
+import { destLine, sourceLine } from '../src/transferApi'
 import { sizeText, type ChatPlan } from '../src/components/ChatTransferPlan'
 
 const plan: ChatPlan = {
@@ -55,6 +57,17 @@ describe('the plan card of a held transfer', () => {
     expect(onAnswer).toHaveBeenLastCalledWith('call_1', { kind: 'confirm', allowed: true })
     fireEvent.click(screen.getByRole('button', { name: 'No, deny this call' }))
     expect(onAnswer).toHaveBeenLastCalledWith('call_1', { kind: 'confirm', allowed: false })
+  })
+
+  it('tells two places of one name apart, as the server says it', () => {
+    const twins: ChatPlan = { ...plan, action: 'move', source: { location: 'saved:a', label: 'Lab seals', which: 'saved location on ada@storage-lab1', paths: ['x'] }, destination: { location: 'library:copy', label: 'Lab seals', which: 'library on this computer', path: '' } }
+    render(<ToolApproval part={approval(twins)} message={message} onApprovalAnswer={vi.fn()} />)
+    expect(screen.getByText('Lab seals (saved location on ada@storage-lab1): x')).toBeInTheDocument()
+    expect(screen.getByText(/^Lab seals \(library on this computer\)/)).toBeInTheDocument()
+    expect(screen.getByText(/removes them from Lab seals \(saved location on ada@storage-lab1\)\./)).toBeInTheDocument()
+    expect(sourceLine(twins.source as never)).toBe('Lab seals (saved location on ada@storage-lab1): x')
+    expect(destLine({ label: 'Lab seals', which: 'library on this computer', path: '' })).toBe('Lab seals (library on this computer): /')
+    expect(copyWhere({ location: 'saved:a', label: 'Lab seals', which: 'saved location on ada@storage-lab1', path: 'x' })).toBe('Lab seals (saved location on ada@storage-lab1), x')
   })
 
   it('lists replacements as a warning and deletions in the error tone, with the first names', () => {

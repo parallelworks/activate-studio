@@ -325,6 +325,8 @@ export interface LibraryCopyOf {
   location: string; path: string
   /** The location's label when the library was added. */
   label?: string
+  /** What the location is and its computer, where another place has its name too. */
+  which?: string
   /** Minutes between looks for changes; 0 only when asked. */
   every: number
   checkedAt: string | null; changedAt: string | null; transfer: string | null
@@ -344,9 +346,12 @@ export const COPY_EVERY: { value: number; label: string }[] = [
   { value: 360, label: 'Every 6 hours' }, { value: 1440, label: 'Once a day' }, { value: 0, label: 'Only when I ask' },
 ]
 /** Where a copy library comes from, in words: the location and the folder. */
-export function copyWhere(c: Pick<LibraryCopyOf, 'location' | 'path' | 'label'>): string {
-  return `${c.label || c.location}${c.path ? `, ${c.path}` : ''}`
+export function copyWhere(c: Pick<LibraryCopyOf, 'location' | 'path' | 'label' | 'which'>): string {
+  return `${copyFrom(c)}${c.path ? `, ${c.path}` : ''}`
 }
+/** Its location alone, told from another place of the same name. */
+export const copyFrom = (c: Pick<LibraryCopyOf, 'location' | 'label' | 'which'>): string =>
+  c.label ? `${c.label}${c.which ? ` (${c.which})` : ''}` : c.location
 /** The host a library's originals are also read through, as Settings shows it. */
 export interface ReadThrough { destination: string; port: number | null; sshOptions: string | null; root: string | null }
 /** The fields of that host as typed. */

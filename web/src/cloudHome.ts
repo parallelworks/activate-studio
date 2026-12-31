@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type CloudHome, type LibraryGone, type MovePlan } from './api'
 import { onLastSearch, tellAnswered } from './lastSearch'
-import { tellLibrariesLooked } from './libraryState'
+import { tellLibrariesLooked, type LibrariesKnown } from './libraryState'
+import { useWatch } from './live'
 
 // Folders under home on a cloud cluster (docs/MULTI-USER.md, Home folders
 // on cloud clusters): home there is on the cluster's own disks, which can be
@@ -137,6 +138,9 @@ export function useMovePlans(ids: string[]): Record<string, MovePlan> {
   return plans
 }
 
+/** How often what the Studio knows is read, as the status panel does. */
+const KNOWN_MS = 10_000
+
 /** A window looked at again asks at most this often. */
 const LOOK_AGAIN_MS = 5_000
 
@@ -150,9 +154,12 @@ const LOOK_AGAIN_MS = 5_000
  * that could not be asked (the sign-in refused, no answer) is tried again
  * only for what the person did (see ask). A search of a library that went
  * through read its index, so whatever said its index is gone or cannot
- * be read goes at once, before the answer.
+ * be read goes at once, before the answer. Once the Studio knows a system
+ * is reached again, whatever got there (GET /api/user-libraries/known, which
+ * asks none), its cards stop saying it is not, with no ask of their own;
+ * `known` is given each reading.
  */
-export function useLibrariesGone(libs: readonly { id: string; builtAt?: string | null }[], active = true): { gone: Record<string, LibraryGone>; again: (id?: string) => void } {
+export function useLibrariesGone(libs: readonly { id: string; builtAt?: string | null }[], active = true, known?: (k: LibrariesKnown) => void): { gone: Record<string, LibraryGone>; again: (id?: string) => void } {
   const [gone, setGone] = useState<Record<string, LibraryGone>>({})
   const goneNow = useRef<Record<string, LibraryGone>>({})
   const key = libs.map(l => `${l.id}\n${l.builtAt ?? ''}`).join('\n\n')
@@ -191,6 +198,28 @@ export function useLibrariesGone(libs: readonly { id: string; builtAt?: string |
     if (active) ask({})
   }, [key, active, ask])
   useEffect(() => () => { asks.current++ }, [])
+  // The cards that said their system could not be reached and took what is
+  // known since: a look at their indexes may still be under way there.
+  const back = useRef(new Set<string>())
+  useWatch<Partial<LibrariesKnown>>('/api/user-libraries/known', KNOWN_MS, active && libs.length > 0, k => {
+    if (!k.gone) return
+    known?.({ gone: k.gone, unasked: k.unasked ?? [], lastSearch: k.lastSearch })
+    const now = new Map(k.gone.map(g => [g.id, g]))
+    const was = goneNow.current
+    const reached = Object.keys(was).filter(id => was[id].unreached && !now.get(id)?.unreached)
+    for (const id of reached) back.current.add(id)
+    const next = { ...was }
+    for (const id of back.current) {
+      const g = now.get(id)
+      if (g) next[id] = g
+      else delete next[id]
+      if (g || !k.unasked?.includes(id)) back.current.delete(id)
+    }
+    if (JSON.stringify(next) === JSON.stringify(was)) return
+    goneNow.current = next
+    setGone(next)
+    tellAnswered(reached.filter(id => !next[id]))
+  })
   useEffect(() => {
     const searched = onLastSearch(last => {
       const mine = Object.keys(last).filter(id => ids.current.has(id))

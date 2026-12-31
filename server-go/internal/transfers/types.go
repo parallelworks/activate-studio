@@ -152,6 +152,9 @@ type End struct {
 	Label    string   `json:"label"`
 	Paths    []string `json:"paths,omitempty"`
 	Path     *string  `json:"path,omitempty"`
+	// Which is what the place is and its computer, as it is read, where
+	// another place has the same name (which.go).
+	Which string `json:"which,omitempty"`
 }
 
 // MoverChoice is one mover as a plan offers it.

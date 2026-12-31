@@ -96,6 +96,14 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
   const chatLibKey = Array.isArray(chatLib) ? chatLib.join(',') : chatLib
   // A library's name with its mark (libraryLabel.tsx).
   const labelOf = (id: string) => labelOfId(id, libs, cfg.signIn)
+  // One left out by its name alone, unless another library has it too.
+  const fold = (s: string) => s.trim().toLowerCase()
+  const outName = (o: Omission) => {
+    if (!libs.some(l => l.id !== o.id && fold(l.label) === fold(o.label))) return o.label
+    const l = libs.find(x => x.id === o.id)
+    const name = l ? labelOf(o.id) : o.label
+    return name === o.label && l ? `${name} (on this computer)` : name
+  }
 
   // What the palette lists and looks up follows the typing, at each pause:
   // the page's own reads (AUTO_REQUEST), which try no computer that
@@ -267,8 +275,8 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
       {/* Under the list, not in it: seen without scrolling, with as many
           files over it as without it. */}
       {!loading && left.out.length > 0 && (
-        <div className="mention-left out muted" title={left.out.map(o => `${o.label}: ${o.reason}`).join('\n')}>
-          Left out: {left.out.map(o => o.label).join(', ')}.
+        <div className="mention-left out muted" title={left.out.map(o => `${outName(o)}: ${o.reason}`).join('\n')}>
+          Left out: {left.out.map(outName).join(', ')}.
         </div>
       )}
     </div>

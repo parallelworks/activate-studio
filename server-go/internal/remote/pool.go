@@ -302,6 +302,10 @@ type Pool struct {
 	// gateID) was told, where it could not sign in or reach it
 	// (unreached.go).
 	unreached map[string]unreached
+	// signedIn: whose sign-in (by gateID) has worked since it was last
+	// refused, and who is told once it does (OnReached).
+	signedIn  map[string]bool
+	onReached []func(site, key string, was bool)
 	// tries are the logins under way to systems not answered since they
 	// were last tried, and answered the systems that have (by site).
 	tries    map[string]chan struct{}
@@ -351,7 +355,7 @@ func New(o Options) *Pool {
 	if err != nil || n == 0 {
 		n = 3
 	}
-	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, allowed: map[string]time.Time{}, freed: make(chan struct{}),
+	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, signedIn: map[string]bool{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, allowed: map[string]time.Time{}, freed: make(chan struct{}),
 		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
 	p.loadDirect()
 	go p.sweep()
@@ -396,7 +400,7 @@ func (p *Pool) Close() {
 	// Readings that wait for a session end, and open none. The rests and
 	// counts of refused logins go with what was learned of the systems.
 	p.closes++
-	p.rests, p.refused, p.unreached, p.answered = map[string]rest{}, map[string]refusals{}, map[string]unreached{}, map[string]bool{}
+	p.rests, p.refused, p.unreached, p.answered, p.signedIn = map[string]rest{}, map[string]refusals{}, map[string]unreached{}, map[string]bool{}, map[string]bool{}
 	for _, pool := range p.channels {
 		for _, c := range pool {
 			c.kill()
@@ -1794,6 +1798,33 @@ func (p *Pool) Live(site, key string) bool {
 		}
 	}
 	return false
+}
+
+// Open reports whether something short may run on site without a try to sign
+// in: a session there is open (Live), or over plain ssh the shared
+// connection is, which a call run once leaves behind. free is whether no
+// session there is busy with something else, which a command now would open
+// another beside. It opens nothing.
+func (p *Pool) Open(site, key string) (open, free bool) {
+	p.mu.Lock()
+	for _, c := range p.channels[channelID(site, key)] {
+		c.mu.Lock()
+		if !c.dead && !c.killed {
+			open = true
+			free = free || c.started && len(c.queue)+c.picked == 0
+		}
+		c.mu.Unlock()
+	}
+	p.mu.Unlock()
+	if open {
+		return open, free
+	}
+	if h, err := ParseSSHSite(site); err != nil || h == nil || len(p.ControlArgs(*h)) == 0 {
+		return false, false
+	}
+	check, err := p.sshBase(site, "-O", "check")
+	open = err == nil && p.o.SSHLocal(check, 5*time.Second).Code == 0
+	return open, open
 }
 
 // pick is a session for the next request: an idle one, else a new one

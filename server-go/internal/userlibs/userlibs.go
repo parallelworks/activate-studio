@@ -82,10 +82,15 @@ type Module struct {
 	digests   map[string][2]string
 	sending   map[string]*sync.Mutex
 	followers map[string]*follower
-	sent      int
-	pinned    pinsFile
-	counts    bgCounts
-	eng       *search.Engine
+	// seen is each person as their last request came, by owner: whose
+	// libraries a computer reached again is asked of (reachedAgain).
+	seen map[string]who
+	// reached is called as SetReached says.
+	reached func()
+	sent    int
+	pinned  pinsFile
+	counts  bgCounts
+	eng     *search.Engine
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
 	// ortHere, in tests, stands in for embed.FindLibrary.
@@ -220,7 +225,7 @@ func New(p *platform.Platform, pool *remote.Pool, runners *remote.Runners, index
 		Settings:  libraries.NewFileIndexSettings(indexBase),
 		PollEvery: 3 * time.Second,
 		passed:    map[string]passedProbe{}, digests: map[string][2]string{}, sending: map[string]*sync.Mutex{},
-		followers: map[string]*follower{},
+		followers: map[string]*follower{}, seen: map[string]who{},
 	}
 	m.Jobs = m.ownJobs
 	// What earlier versions kept for each person under the index base
@@ -294,6 +299,7 @@ func (m *Module) whoOf(r *http.Request) (who, error) {
 	if m.OwnerKey != nil && w.ID != "" {
 		w.Own, _ = m.OwnerKey(w.ID, r.Header.Get("Cookie"))
 	}
+	m.saw(w)
 	return w, nil
 }
 
@@ -581,6 +587,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 
 // Routes registers the fifteen /api/user-libraries routes.
 func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
+	m.Pool.OnReached(m.reachedAgain)
 	h := func(read bool, fn func(r *http.Request, w who, body *jsonv.Object) (any, error)) http.HandlerFunc {
 		return platform.Handler(log, func(rw http.ResponseWriter, r *http.Request) (any, error) {
 			// Fastify parses a body on every route, so a malformed one fails
@@ -1248,7 +1255,13 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 // recheckExisting is Refresh for an index that was there already: the
 // connection test runs again and the counts and index time are brought up
 // to date.
-func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+func (m *Module) recheckExisting(req context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+	return onItsOwn(req, func(ctx context.Context) (*libraries.UserDef, error) {
+		return m.recheckNow(ctx, w, owner, d)
+	})
+}
+
+func (m *Module) recheckNow(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
 	var p *probe
 	key := ""
 	if d.IsSSH() {

@@ -65,8 +65,8 @@ export interface Plan {
   mover: string
   moverWhy: string
   movers: { name: string; ok: boolean; why?: string }[]
-  source: { location: string; label: string; paths: string[] }
-  destination: { location: string; label: string; path: string }
+  source: { location: string; label: string; which?: string; paths: string[] }
+  destination: { location: string; label: string; which?: string; path: string }
   files: number
   dirs: number
   bytes: number
@@ -92,8 +92,8 @@ export interface Transfer {
   label: string
   action: TransferAction
   mover: string
-  source: { location: string; label: string; paths: string[] }
-  destination: { location: string; label: string; path: string }
+  source: { location: string; label: string; which?: string; paths: string[] }
+  destination: { location: string; label: string; which?: string; path: string }
   state: TransferState
   /** `library`: Studio, bringing a copy library in step with its location. */
   startedBy: 'user' | 'assistant' | 'library'
@@ -387,13 +387,17 @@ export function baseName(p: string): string {
   return parts[parts.length - 1] ?? ''
 }
 
+/** A transfer's end by name, with what it is and its computer where the
+ *  server says another place has that name too (`which`). */
+export const endName = (e: { label: string; which?: string }) => (e.which ? `${e.label} (${e.which})` : e.label)
+
 /** Where a transfer reads from, in one line. */
-export function sourceLine(s: { label: string; paths: string[] }): string {
-  if (!s.paths.length) return s.label
+export function sourceLine(s: { label: string; which?: string; paths: string[] }): string {
+  if (!s.paths.length) return endName(s)
   const first = s.paths[0] || '/'
-  return s.paths.length === 1 ? `${s.label}: ${first}` : `${s.label}: ${first} and ${s.paths.length - 1} more`
+  return s.paths.length === 1 ? `${endName(s)}: ${first}` : `${endName(s)}: ${first} and ${s.paths.length - 1} more`
 }
-export const destLine = (d: { label: string; path: string }) => `${d.label}: ${d.path || '/'}`
+export const destLine = (d: { label: string; which?: string; path: string }) => `${endName(d)}: ${d.path || '/'}`
 
 /** A size the way the list shows it. */
 export function bytesText(n: number): string {

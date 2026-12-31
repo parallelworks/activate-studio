@@ -334,6 +334,37 @@ describe('a library on another computer', () => {
     expect(document.querySelector('[data-card=connections]')).toHaveTextContent('ada@storage-lab1.example.orgsign-in refused')
   })
 
+  // For the first second after the page opened each was green with its old
+  // count, a computer that refused the sign-in too.
+  it('is not checked yet until the Studio has said what it knows, never well before', async () => {
+    let list = (_: Response) => {}
+    let known = (_: Response) => {}
+    const base = fetch as unknown as (u: string) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/user-libraries') return new Promise<Response>(f => { list = f })
+      if (url === '/api/user-libraries/known') { asked.push(url); return new Promise<Response>(f => { known = f }) }
+      return base(url)
+    }))
+    openPanel()
+    const far = { ...lib, id: 'u-lab', label: 'u-lab', primary: false, site: 'ada@storage-lab1.example.org' }
+    render(<StatusPanel view="search" cfg={cfg({ libraries: [lib, far] })} />)
+    fireEvent.click(head('Libraries'))
+    fireEvent.click(head('Connections'))
+    const site = () => document.querySelector('[data-card=connections]')!.textContent
+    // Before the list of the person's own has come: asked beside it.
+    expect(meta('u-lab')).toBe('not checked yet')
+    expect(site()).toContain('ada@storage-lab1.example.orgnot checked yet')
+    expect(asked).toContain('/api/user-libraries/known')
+    await act(async () => { list(new Response(JSON.stringify({ libraries: [remote('u-lab')], available: true }))) })
+    await waitFor(() => expect(row('u-lab')).toHaveAttribute('title', expect.stringContaining('Last counted: 19 files.')))
+    expect(meta('u-lab')).toBe('not checked yet')
+    expect(site()).toContain('ada@storage-lab1.example.orgnot checked yet')
+    expect(meta('Knowledge base')).toBe('indexed')
+    await act(async () => { known(new Response(JSON.stringify({ gone: [], unasked: [] }))) })
+    await waitFor(() => expect(meta('u-lab')).toBe('19 files'))
+    expect(site()).toContain('1 library')
+  })
+
   it('follows a search made here at once', async () => {
     const known = { current: { gone: [] as object[], unasked: [] } }
     serve([remote('u-lab')], known)
@@ -341,7 +372,7 @@ describe('a library on another computer', () => {
     render(<StatusPanel view="search" cfg={cfg()} />)
     await waitFor(() => expect(asked).toContain('/api/user-libraries/known'))
     fireEvent.click(head('Libraries'))
-    expect(meta('u-lab')).toBe('19 files')
+    await waitFor(() => expect(meta('u-lab')).toBe('19 files'))
     known.current = { gone: [gone('u-lab', { indexGone: true })], unasked: [] }
     act(() => tellLastSearch({ 'u-lab': { at: ago(0), reason: 'its index is not there', partial: false } }))
     await waitFor(() => expect(meta('u-lab')).toBe('index gone'))

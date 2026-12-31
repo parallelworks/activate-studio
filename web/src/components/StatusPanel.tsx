@@ -15,7 +15,7 @@ import { openSessionWindow, showsInStudio, type SessionInfo } from './SessionVie
 import { DetailsBody, detailsSummary, useEntryDetails } from './LibraryDetails'
 import { plural } from '../plural'
 import { readNow, useWatch } from '../live'
-import { onLastSearch } from '../lastSearch'
+import { type LastSearch, onLastSearch } from '../lastSearch'
 import { builtWrong, type BuiltHere, LAST_SEARCH_FAILED, lastSearchFailed, lostText, onLibrariesLooked, type LibrariesKnown } from '../libraryState'
 import { onLibrariesChanged } from '../libraryWatch'
 import { keepMissing } from '../steady'
@@ -172,6 +172,7 @@ export function freshLibraries(cfg: PublicLibrary[], live: StatusData['libs']): 
 /** A card's words, inside a line. */
 const low = (s: string) => s.charAt(0).toLowerCase() + s.slice(1)
 const NOT_CHECKED = 'not checked yet'
+type Said = Pick<LibLine, 'state' | 'tone' | 'note'>
 
 /** `signIn`: the main library is the one people share; without it, the
  *  main library is the person's own, on this computer. */
@@ -180,6 +181,19 @@ export function libraryLines(libs: (PublicLibrary & Partial<BuiltHere>)[], userL
     const one = stats?.libraries?.find(l => l.id === id)
     if (one) return one.available ? one.files : undefined
     return !stats?.libraries && currentLibrary() === id ? stats?.files : undefined
+  }
+  // As a library's card has it (LibrariesSection.tsx), for one on another
+  // computer that is not being built: what is wrong there comes before its
+  // count, which is only what was last counted. Until the Studio has said
+  // what it knows (`known`), it is not checked yet.
+  const there = (id: string, on: string, last: LastSearch | null | undefined, n: number | null | undefined, well: Said): Said => {
+    const lost = known?.gone.find(g => g.id === id)
+    if (lost) return { state: low(lostText(lost)), tone: 'warning', note: lost.line }
+    if (well.tone !== 'success') return well
+    const said = known?.lastSearch && id in known.lastSearch ? known.lastSearch[id] : last
+    if (lastSearchFailed({ lastSearch: said })) return { state: low(LAST_SEARCH_FAILED), tone: 'warning', note: said?.reason ?? null }
+    if (known && !known.unasked.includes(id)) return well
+    return { state: NOT_CHECKED, tone: 'muted', note: `${known ? `Nothing has looked at its index on ${on} since the Studio started.` : `Whether its index is on ${on} is not known yet.`}${n != null ? ` Last counted: ${plural(n, 'file')}.` : ''}` }
   }
   const lines: LibLine[] = []
   for (const l of libs) {
@@ -195,6 +209,9 @@ export function libraryLines(libs: (PublicLibrary & Partial<BuiltHere>)[], userL
       continue
     }
     // One built here whose last pass failed, as its card has it.
+    // Until the list of the person's own libraries has come, one on another
+    // computer may be theirs.
+    const early = !userLibs && l.site && indexed && !l.empty && (!st || st.available) ? there(l.id, l.site, null, n, { state: 'indexed', tone: 'success', note: null }) : null
     const wrong = !l.primary && !(l.empty && indexed) && (!st || st.available) ? builtWrong(l) : null
     lines.push({
       id: l.id, label: l.label,
@@ -209,20 +226,14 @@ export function libraryLines(libs: (PublicLibrary & Partial<BuiltHere>)[], userL
         tone: wrong.tone, note: [l.copyOf?.error, l.bucket?.error, l.build?.error].filter(Boolean).join('\n') || null,
         ...(wrong.usable ? { kept: low(wrong.text) } : { state: low(wrong.text) }),
       }),
+      ...early,
     })
   }
   for (const u of userLibs ?? []) {
     const n = u.files ?? counted(u.id)
     const pulse = u.state === 'building' || u.state === 'updating'
-    // As its card has it (LibrariesSection.tsx): what is wrong there comes
-    // before its count, which is only what was last counted.
-    const lost = pulse ? undefined : known?.gone.find(g => g.id === u.id)
-    const last = known?.lastSearch && u.id in known.lastSearch ? known.lastSearch[u.id] : u.lastSearch
-    const is: Pick<LibLine, 'state' | 'tone' | 'note'> = lost ? { state: low(lostText(lost)), tone: 'warning', note: lost.line }
-      : u.state !== 'ready' ? { state: u.state, tone: u.state === 'failed' ? 'error' : 'info', note: u.error }
-      : lastSearchFailed({ lastSearch: last }) ? { state: low(LAST_SEARCH_FAILED), tone: 'warning', note: last?.reason ?? null }
-      : known?.unasked.includes(u.id) ? { state: NOT_CHECKED, tone: 'muted', note: `Nothing has looked at its index on ${userShown(u)} since the Studio started.${n != null ? ` Last counted: ${plural(n, 'file')}.` : ''}` }
-      : { state: u.state, tone: 'success', note: u.error }
+    const well: Said = u.state !== 'ready' ? { state: u.state, tone: u.state === 'failed' ? 'error' : 'info', note: u.error } : { state: u.state, tone: 'success', note: u.error }
+    const is = pulse ? well : there(u.id, userShown(u), u.lastSearch, n, well)
     lines.push({
       id: u.id, label: u.label, kind: `on ${userShown(u)}`, machine: u.transport === 'ssh' ? userMachineRef(u) : { name: userMachine(u) },
       pulse, count: n != null ? plural(n, 'file') : null, ...is,
@@ -328,7 +339,7 @@ export function connectionLines(o: {
       key: `site:${site}`, kind: 'site', name, machine: ssh.has(site) ? (name === site ? { name, kind: 'ssh' } : { name, kind: 'ssh', hostname: site }) : { name },
       ...(lost ? { meta: low(lostText(lost)), tone: 'warning' as const, title: lost.line }
         : failed ? { meta: 'a library build failed', tone: 'warning' as const }
-        : ids.every(id => o.known?.unasked.includes(id)) ? { meta: NOT_CHECKED, tone: 'muted' as const, title: 'Nothing has looked at the libraries there since the Studio started.' }
+        : ids.every(id => (o.known ? o.known.unasked.includes(id) : !o.userLibs || o.userLibs.some(u => u.id === id))) ? { meta: NOT_CHECKED, tone: 'muted' as const, title: o.known ? 'Nothing has looked at the libraries there since the Studio started.' : 'What the Studio knows of the libraries there has not come yet.' }
         : { meta: plural(states.length, 'library', 'libraries'), tone: 'success' as const }),
     })
   }
@@ -354,7 +365,7 @@ export function connectionsSummary(rows: ConnLine[]): Summary {
 
 // ---- what it reads ----
 
-function useStatusData(agents: boolean, delegated: boolean, runs: boolean, mcp = true): [StatusData, (p: Partial<StatusData>) => void] {
+function useStatusData(agents: boolean, delegated: boolean, runs: boolean, mcp = true, elsewhere = false): [StatusData, (p: Partial<StatusData>) => void] {
   const [data, setData] = useState<StatusData>(lastData)
   const patch = (p: Partial<StatusData>) => setData(d => (lastData = { ...d, ...p }))
   useWatch<{ sessions: DelegatedRow[] }>('/api/delegated', FAST_MS, delegated, d => patch({ tasks: (d.sessions ?? []).map(s => ({ id: s.session, objective: s.objective, state: delegatedState(s) })) }))
@@ -383,8 +394,10 @@ function useStatusData(agents: boolean, delegated: boolean, runs: boolean, mcp =
   useWatch<{ libraries: PublicLibrary[] }>('/api/libraries', SLOW_MS, true, d => patch({ libs: d.libraries ?? [] }), undefined, true)
   // What the cards in Settings would say of the libraries on other
   // computers, as far as the Studio knows it: no computer is asked. Read
-  // again once a card, a search or a build has told something new.
-  const remote = !!data.userLibs?.length
+  // again once a card, a search or a build has told something new. Asked
+  // beside the list of them, not after it, where the page's own list has
+  // one on another computer.
+  const remote = data.userLibs ? data.userLibs.length > 0 : elsewhere
   useWatch<LibrariesKnown>('/api/user-libraries/known', FAST_MS, remote, d => patch({ known: { gone: d.gone ?? [], unasked: d.unasked ?? [], lastSearch: d.lastSearch } }))
   useEffect(() => {
     const look = () => { if (lastData.userLibs?.length) readNow('/api/user-libraries/known').catch(() => {}) }
@@ -517,7 +530,7 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
   const runsOn = !!cfg.platform && shown('workflows')
   // Delegated work opens on the Code page, for people with ACTIVATE.
   const tasksOn = agentsOn && hasActivate(cfg)
-  const [data] = useStatusData(agentsOn, tasksOn, runsOn, ai)
+  const [data] = useStatusData(agentsOn, tasksOn, runsOn, ai, !!cfg.libraries?.some(l => l.site))
   const shared = useShared()
   // On the Library page, what is selected in its tree (LibraryDetails.tsx).
   const details = useEntryDetails(view === 'library')

@@ -79,6 +79,7 @@ func (s *Service) Plan(ctx context.Context, v Viewer, req Request) (*Plan, error
 	s.plans[p.ID] = p
 	s.mu.Unlock()
 	out := p.Plan
+	s.Named(ctx, v).ends(&out.Source, &out.Destination)
 	return &out, nil
 }
 
@@ -119,26 +120,28 @@ func (s *Service) plan(ctx context.Context, v Viewer, req Request) (*planRec, er
 			return nil, err
 		}
 	}
+	named := s.Named(ctx, v)
+	called := func(l *loc) string { return named.Label(l.ID, l.Label) }
 	if !dst.Available {
-		return nil, apierr.New(502, "%s cannot be reached: %s", dst.Label, dst.Why)
+		return nil, apierr.New(502, "%s cannot be reached: %s", called(dst), dst.Why)
 	}
 	if dst.fs == nil {
-		return nil, apierr.New(400, "%s cannot be a destination: Studio checks every file that lands, and cannot read this location itself. In Settings, Transfers, mount a location for it and choose that", dst.Label)
+		return nil, apierr.New(400, "%s cannot be a destination: Studio checks every file that lands, and cannot read this location itself. In Settings, Transfers, mount a location for it and choose that", called(dst))
 	}
 	if !dst.Writable {
-		return nil, apierr.New(400, "%s is read only%s", dst.Label, readOnlyWhy(dst))
+		return nil, apierr.New(400, "%s is read only%s", called(dst), readOnlyWhy(dst))
 	}
 	if !src.Available {
-		return nil, apierr.New(502, "%s cannot be reached: %s", src.Label, src.Why)
+		return nil, apierr.New(502, "%s cannot be reached: %s", called(src), src.Why)
 	}
 	if req.Action == ActionMove && !src.Writable {
-		return nil, apierr.New(400, "%s is read only%s, so nothing can be moved out of it; copy instead", src.Label, readOnlyWhy(src))
+		return nil, apierr.New(400, "%s is read only%s, so nothing can be moved out of it; copy instead", called(src), readOnlyWhy(src))
 	}
 	if req.Action == ActionMove && src.AddOnly {
-		return nil, apierr.New(403, "%s takes new files from you, but only its administrators move anything out of it; copy instead", src.Label)
+		return nil, apierr.New(403, "%s takes new files from you, but only its administrators move anything out of it; copy instead", called(src))
 	}
 	if dst.AddOnly && req.Options.Replace {
-		return nil, apierr.New(403, "%s takes new files from you, but only its administrators replace what is there; send it to another folder, or under another name", dst.Label)
+		return nil, apierr.New(403, "%s takes new files from you, but only its administrators replace what is there; send it to another folder, or under another name", called(dst))
 	}
 	dstPath, err := CleanRel(req.Destination.Path)
 	if err != nil {
@@ -168,7 +171,7 @@ func (s *Service) plan(ctx context.Context, v Viewer, req Request) (*planRec, er
 	}
 	if src.fs == nil {
 		if src.Kind != KindConduit || req.Action != ActionCopy {
-			return nil, apierr.New(400, "%s can only be copied from: Studio cannot read it to check a move or a sync", src.Label)
+			return nil, apierr.New(400, "%s can only be copied from: Studio cannot read it to check a move or a sync", called(src))
 		}
 		if err := s.planBare(p); err != nil {
 			return nil, err

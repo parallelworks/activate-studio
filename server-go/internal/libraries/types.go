@@ -689,6 +689,9 @@ type PublicCopyOf struct {
 	CopyState
 	Looking bool    `json:"looking"`
 	Running *string `json:"running"`
+	// Which is what the location is and its computer, where another place
+	// has its name too (transfers.Named).
+	Which string `json:"which,omitempty"`
 }
 
 // PublicBucket is what Settings shows of a bucket library: where its
