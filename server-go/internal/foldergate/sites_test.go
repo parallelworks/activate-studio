@@ -426,7 +426,7 @@ const (
 	// with the folders of the person's libraries to name it in its library
 	// (chat/computerpath.go).
 	whyPathOnComputer = "compares a path a tool call gave with the configured folders of the person's libraries (the main library's, and the others found on a request closed to the shared library), to name it as a path in its library before the gate decides on the call; follows the links in a folder's own path (EvalSymlinks) and opens nothing in it"
-	whyTopOther       = "looks whether one name is a folder at the top of a library other than the shared one (the shared library's top is looked at through place.folderAt, which asks the gate of the marked request); lists nothing"
+	whyTopOther       = "looks whether a path a tool call gave is there, folder by folder from the top, in a library other than the shared one (the shared library is looked at through place.folderAt and place.exists, which ask the gate of the marked request); stats each folder and lists nothing"
 	whyLooked         = "acts on a library its caller looked up for the request (kb libByID or allLibs, Registry.Get, Find or Scope, namedLibrary, transfers resolve), each of which asks Require for the shared library; the person's reading of it has no SourceRoot"
 	whyAsPerson       = "the shared library read as the person: its folder is on their system, reached with their own key"
 	whyRecord         = "copies, compares or shows the path in a library's record; opens nothing in the folder"

@@ -26,10 +26,17 @@ import (
 //   - a path inside a library's own folder on this computer is that
 //     library's path (libraryPaths, before the gate looks at the call);
 //   - a path that names a place on the computer outside every library (~, a
-//     home folder, a drive letter, a share, a folder at the computer's root
-//     that is not at the library's top) is refused before anything is read
-//     or written (outsidePaths), saying so and what can be done;
+//     home folder, a drive letter, a share, /home, /Users or /var even where
+//     the library has a folder of that name, another folder at the
+//     computer's root that is not at the library's top) is refused before
+//     anything is read or written (outsidePaths), saying so and what can be
+//     done;
 //   - every other path is the library's, as before.
+//
+// The Studio gives the model a library's paths without a slash in front
+// (list_kb_dir, search_kb, the answers of the tools that write, links), so
+// a model that hands one back names a library's folder "home" as
+// home/....
 //
 // The Studio may run on another computer than the person's, so a place
 // named the way another system names it (/Users/... on a Linux Studio) is
@@ -57,9 +64,10 @@ var pathKeys = map[string][]string{
 var noLibraryArg = map[string]bool{"delete_kb_files": true}
 
 // computerTops are folders at a computer's root on the systems a person's
-// computer may be, which a library tool's path names a place on the
-// computer by, where the library has no folder of that name at its top.
-// Folders at this computer's own root count too (rootHas).
+// computer may be: a library tool's path from the root that starts with one
+// names a place on the computer, even where the library has a folder of
+// that name at its top. Other folders at this computer's own root count
+// where the library has none of that name (rootHas, outside).
 var computerTops = map[string]bool{
 	"home": true, "users": true, "root": true, "tmp": true, "var": true, "etc": true, "opt": true, "mnt": true,
 	"volumes": true, "private": true, "usr": true, "srv": true, "cygdrive": true,
@@ -359,11 +367,13 @@ func (m *Module) sameLibrary(r *http.Request, ctx ToolCtx, named, id string) boo
 // library's folder is already that library's, and a look at the shared
 // library's top goes no further than the person may.
 func (m *Module) outsidePaths(r *http.Request, name string, args map[string]any, ctx ToolCtx) *Outcome {
-	var place string
+	var place, bare string
 	for _, k := range pathArgsOf(name, args) {
 		eachPath(args, k, func(p string) string {
-			if place == "" && m.outside(r, args, ctx, p) {
-				place = jsTrim(p)
+			if place == "" {
+				if out, b := m.outside(r, name, args, ctx, p); out {
+					place, bare = jsTrim(p), b
+				}
 			}
 			return p
 		})
@@ -371,35 +381,112 @@ func (m *Module) outsidePaths(r *http.Request, name string, args map[string]any,
 	if place == "" {
 		return nil
 	}
-	return m.outsideAnswer(r, name, place)
+	return m.outsideAnswer(r, name, place, bare)
+}
+
+// changesFiles are the library tools that write, move or remove a file.
+var changesFiles = map[string]bool{
+	"write_kb_file": true, "edit_kb_file": true, "copy_kb_files": true, "move_kb_files": true,
+	"rename_kb_file": true, "delete_kb_files": true, "apply_labels": true,
 }
 
 // outside says whether p names a place on the computer outside every
-// library.
-func (m *Module) outside(r *http.Request, args map[string]any, ctx ToolCtx, p string) bool {
+// library, and, where the library the call works in has (or may have) a
+// folder of the same name at its top, that folder's path in it: p without
+// the slash in front.
+//
+//   - A folder at a computer's root on the systems a person's computer may
+//     be (computerTops: /home, /Users, /var, ...) is the computer's even
+//     where the library has a folder of that name, as some have from the
+//     old fault: such a path is the computer's far more often than not, and
+//     the library's folder is named without the slash.
+//   - Another folder at this computer's root (/data, /shared, ...) is the
+//     library's where its top has one of that name, unless more of the path
+//     is there on the computer than in the library. Where the library's top
+//     cannot be seen from here (another computer), a read goes there as
+//     before, and a call that changes files is refused.
+//   - A library named at the front of the path ("/My library/a.md") is that
+//     library's.
+func (m *Module) outside(r *http.Request, name string, args map[string]any, ctx ToolCtx, p string) (bool, string) {
 	kind, abs := computerPath(p)
 	switch kind {
 	case inLibrary:
-		return false
+		return false, ""
 	case onComputer:
-		return true
+		return true, ""
 	case homeNamed:
 		t := jsTrim(p)
-		return !m.atLibraryTop(r, args, ctx, t[:strings.IndexAny(t, `/\`)])
+		tops, unknown := m.atLibraryTop(r, args, ctx)
+		return !unknown && !anyHas(tops, t[:strings.IndexAny(t, `/\`)], true), ""
 	}
-	first, _, _ := strings.Cut(strings.TrimLeft(abs, "/"), "/")
+	parts := strings.Split(strings.TrimLeft(abs, "/"), "/")
+	first := parts[0]
 	if first == "" {
-		return false
+		return false, ""
 	}
-	if !computerTops[strings.ToLower(first)] && !rootHas(first) {
-		return false
+	computer := computerTops[strings.ToLower(first)]
+	if !computer && !rootHas(first) {
+		return false, ""
 	}
-	// A library named at the front of the path ("/My library/a.md") is
-	// that library's.
 	if _, _, ok := m.splitNamed(r, abs); ok {
-		return false
+		return false, ""
 	}
-	return !m.atLibraryTop(r, args, ctx, first)
+	bare := strings.Join(parts, "/")
+	tops, unknown := m.atLibraryTop(r, args, ctx)
+	has := unknown || anyHas(tops, first, true)
+	if !has {
+		bare = ""
+	}
+	switch {
+	case computer:
+		return true, bare
+	case unknown:
+		return changesFiles[name], bare
+	case !has:
+		return true, ""
+	}
+	return depthOnComputer(parts) > depthIn(tops, parts), bare
+}
+
+// topHas says whether a library has something at rel, a path from its top:
+// a folder, where folder is set.
+type topHas func(rel string, folder bool) bool
+
+func anyHas(tops []topHas, rel string, folder bool) bool {
+	for _, has := range tops {
+		if has(rel, folder) {
+			return true
+		}
+	}
+	return false
+}
+
+// depthIn is how many of parts, from the front, the library that has the
+// most of them has.
+func depthIn(tops []topHas, parts []string) int {
+	most := 0
+	for _, has := range tops {
+		n := 0
+		for n < len(parts) && has(strings.Join(parts[:n+1], "/"), n+1 < len(parts)) {
+			n++
+		}
+		most = max(most, n)
+	}
+	return most
+}
+
+// depthOnComputer is how many of parts, from the front, are there from
+// this computer's root.
+func depthOnComputer(parts []string) int {
+	n := 0
+	for n < len(parts) {
+		st, err := os.Stat("/" + strings.Join(parts[:n+1], "/"))
+		if err != nil || (n+1 < len(parts) && !st.IsDir()) {
+			break
+		}
+		n++
+	}
+	return n
 }
 
 // rootHas says whether this computer has a folder named first at its root.
@@ -411,71 +498,81 @@ func rootHas(first string) bool {
 	return err == nil && st.IsDir()
 }
 
-// atLibraryTop says whether first is a folder at the top of the library
-// the call works in: the one it names, else the main library, the
-// person's own and the chat's libraries on this computer. A library whose
-// top cannot be looked at here (on another computer) counts as having it,
-// so a call naming one works as before.
-func (m *Module) atLibraryTop(r *http.Request, args map[string]any, ctx ToolCtx, first string) bool {
+// atLibraryTop is what the libraries the call works in have at their tops:
+// the one it names, else the main library, the person's own and the chat's
+// libraries on this computer. unknown is set where the call names a library
+// whose top cannot be looked at here (on another computer).
+func (m *Module) atLibraryTop(r *http.Request, args map[string]any, ctx ToolCtx) (tops []topHas, unknown bool) {
 	if named := jsTrim(argString(args, "library")); named != "" {
 		if p, ok := m.placeNamed(r, named); ok {
-			if has, known := placeTopHas(p, first); known {
-				return has
+			if has, known := placeTopHas(p); known {
+				return []topHas{has}, false
 			}
 		}
 		if m.Corpus != nil {
 			if l, err := m.namedLibrary(named, ctx); err == nil {
 				if l.Primary {
-					has, _ := placeTopHas(m.mainPlace(r), first)
-					return has
+					has, _ := placeTopHas(m.mainPlace(r))
+					return []topHas{has}, false
 				}
 				if l.Site == "" && l.SourceRoot != "" && l.Bucket == nil {
-					return folderIn(l.SourceRoot, first)
+					return []topHas{rootTopHas(l.SourceRoot)}, false
 				}
 			}
 		}
-		return true
+		return nil, true
 	}
-	if has, _ := placeTopHas(m.mainPlace(r), first); has {
-		return true
-	}
+	has, _ := placeTopHas(m.mainPlace(r))
+	tops = append(tops, has)
 	if own, ok := ownSpaceLib(r); ok {
-		if has, _ := placeTopHas(place{m: m, r: r, lib: own, space: true}, first); has {
-			return true
+		if has, known := placeTopHas(place{m: m, r: r, lib: own, space: true}); known {
+			tops = append(tops, has)
 		}
 	}
 	if m.Corpus != nil && m.Corpus.Reg != nil {
 		for _, l := range m.viewerLibraries(ctx) {
-			if !l.Primary && l.Site == "" && l.SourceRoot != "" && l.Bucket == nil && folderIn(l.SourceRoot, first) {
-				return true
+			if !l.Primary && l.Site == "" && l.SourceRoot != "" && l.Bucket == nil {
+				tops = append(tops, rootTopHas(l.SourceRoot))
 			}
 		}
 	}
-	return false
+	return tops, false
 }
 
-// placeTopHas says whether p has a folder named first at its top; known is
-// false where that cannot be seen from here.
-func placeTopHas(p place, first string) (has, known bool) {
+// placeTopHas is what p has at a path from its top; known is false where
+// that cannot be seen from here.
+func placeTopHas(p place) (has topHas, known bool) {
 	switch {
 	case p.lib.Primary:
-		return p.folderAt(first), true
+		return func(rel string, folder bool) bool {
+			if folder {
+				return p.folderAt(rel)
+			}
+			return p.exists(rel)
+		}, true
 	case p.space && kb.FilesOf(p.lib) != nil:
-		return p.isFolder(first), true
+		return func(rel string, folder bool) bool {
+			if folder {
+				return p.isFolder(rel)
+			}
+			return p.exists(rel)
+		}, true
 	case p.lib.SourceRoot != "" && !p.lib.Elsewhere():
-		return folderIn(p.lib.SourceRoot, first), true
+		return rootTopHas(p.lib.SourceRoot), true
 	}
-	return false, false
+	return func(string, bool) bool { return false }, false
 }
 
-// folderIn says whether root has a folder named first.
-func folderIn(root, first string) bool {
-	abs, err := kb.Resolve(first, root)
-	if err != nil {
-		return false
+// rootTopHas is what the folder root has at a path in it.
+func rootTopHas(root string) topHas {
+	return func(rel string, folder bool) bool {
+		abs, err := kb.Resolve(rel, root)
+		if err != nil {
+			return false
+		}
+		st, err := os.Stat(abs)
+		return err == nil && (!folder || st.IsDir())
 	}
-	st, err := os.Stat(abs)
-	return err == nil && st.IsDir()
 }
 
 // pikoHere says whether piko may be offered to work on this computer: the
@@ -502,11 +599,12 @@ func onThisComputer(abs string) bool {
 
 // outsideAnswer is a tool's answer to a path that names place, a place on
 // a computer outside every library: what the tool does, that nothing was
-// done, and what can be. piko is offered only where the place is on the
+// done, and what can be. bare, where set, is the path of the library's own
+// folder of the same name. piko is offered only where the place is on the
 // computer the Studio runs on and piko works there; a caller on the
 // Studio's MCP route (piko's Studio tools) is told to use its own file
 // tools.
-func (m *Module) outsideAnswer(r *http.Request, name, place string) *Outcome {
+func (m *Module) outsideAnswer(r *http.Request, name, place, bare string) *Outcome {
 	_, abs := computerPath(place)
 	here := onThisComputer(abs)
 	viaMCP := r != nil && r.URL != nil && r.URL.Path == "/api/mcp"
@@ -519,12 +617,15 @@ func (m *Module) outsideAnswer(r *http.Request, name, place string) *Outcome {
 		}
 		return ""
 	}
-	where := place + " is a place on the computer, outside every library"
-	away := ""
-	if !here && !viaMCP {
-		away = " It is not on the computer the Studio runs on."
+	where := place + " is a place on a computer other than the one the Studio runs on, outside every library"
+	if here {
+		where = place + " is a place on the computer the Studio runs on, outside every library"
 	}
-	top := " A path in a library is written from its top, such as notes/a.md."
+	own := ""
+	if bare != "" {
+		first, _, _ := strings.Cut(bare, "/")
+		own = " Where the user means the folder " + first + " at the library's top, name the path without the slash in front: " + bare + "."
+	}
 	var says string
 	switch name {
 	case "write_kb_file", "edit_kb_file":
@@ -532,19 +633,23 @@ func (m *Module) outsideAnswer(r *http.Request, name, place string) *Outcome {
 		if base == "" || base == "~" {
 			base = "the file's name"
 		}
-		says = "Not written: " + where + ", and " + name + " writes in libraries only. Nothing was made." + away + " Tell the user so, then save the file in a library instead (such as " + base +
+		says = "Not written: " + where + ", and " + name + " writes in libraries only. Nothing was made." + own + " Tell the user so, then save the file in a library instead (such as " + base +
 			" at its top) and give them its link, from which they can download it" + other("write it there") + ". Either way, tell them where the file is."
 	case "copy_kb_files", "move_kb_files", "rename_kb_file", "delete_kb_files", "apply_labels":
-		says = "Nothing was done: " + where + ", and " + name + " works in libraries only." + away + " To put a library's files there, the user can download them from the Library" + other("copy them there") + "."
+		says = "Nothing was done: " + where + ", and " + name + " works in libraries only." + own + " To put a library's files there, the user can download them from the Library" + other("copy them there") + "."
 	default:
-		says = where + ": " + name + " reads libraries only, so it was not read." + away
+		says = where + ": " + name + " reads libraries only, so it was not read."
 		switch {
 		case viaMCP:
 			says += " Where you run on that computer, read it with your own file tools, after asking the user."
 		case here && pikoHere(m):
 			says += " piko can read it there after asking the user."
 		}
-		says += top
+		if own != "" {
+			says += own
+		} else {
+			says += " A path in a library is written from its top, such as notes/a.md."
+		}
 	}
 	return &Outcome{Result: says, Summary: "outside the libraries: " + jsTrimTo(place, 80), Failed: true}
 }
