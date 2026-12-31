@@ -362,26 +362,50 @@ func (m *Module) sameLibrary(r *http.Request, ctx ToolCtx, named, id string) boo
 }
 
 // outsidePaths is the answer to a call one of whose paths names a place on
-// the computer outside every library, nil where none does. It runs after
-// libraryPaths, on the request the folder gate marked, so a path inside a
-// library's folder is already that library's, and a look at the shared
-// library's top goes no further than the person may.
+// the computer outside every library, or would make a new folder at a
+// library's top from a path with a slash in front; nil where none does. It
+// runs after libraryPaths, on the request the folder gate marked, so a
+// path inside a library's folder is already that library's, and a look at
+// the shared library's top goes no further than the person may.
 func (m *Module) outsidePaths(r *http.Request, name string, args map[string]any, ctx ToolCtx) *Outcome {
-	var place, own string
+	var place string
+	var found pathFound
 	for _, k := range pathArgsOf(name, args) {
 		eachPath(args, k, func(p string) string {
 			if place == "" {
-				if out, o := m.outside(r, name, args, ctx, p); out {
-					place, own = jsTrim(p), o
+				if f := m.outside(r, name, k, args, ctx, p); f.out || f.newTop != "" {
+					place, found = jsTrim(p), f
 				}
 			}
 			return p
 		})
 	}
-	if place == "" {
+	switch {
+	case place == "":
 		return nil
+	case found.newTop != "":
+		return m.newTopAnswer(r, name, args, place, found)
 	}
-	return m.outsideAnswer(r, name, place, own)
+	return m.outsideAnswer(r, name, place, found.own)
+}
+
+// tieNote is the sentence a read's answer ends with where its path from
+// the root is the library's and the computer's alike (outside, tie): the
+// computer the Studio runs on has one there too. "" for none.
+func (m *Module) tieNote(r *http.Request, name string, args map[string]any, ctx ToolCtx) string {
+	if changesFiles[name] {
+		return ""
+	}
+	note := ""
+	for _, k := range pathArgsOf(name, args) {
+		eachPath(args, k, func(p string) string {
+			if note == "" && m.outside(r, name, k, args, ctx, p).tie {
+				note = " The computer the Studio runs on has " + jsTrim(p) + " too, outside every library; this is the library's."
+			}
+			return p
+		})
+	}
+	return note
 }
 
 // changesFiles are the library tools that write, move or remove a file.
@@ -390,10 +414,41 @@ var changesFiles = map[string]bool{
 	"rename_kb_file": true, "delete_kb_files": true, "apply_labels": true,
 }
 
-// outside says whether p names a place on the computer outside every
-// library, and, where a library of the same name, or a folder of that name
-// at the top of the library the call works in, is (or may be) there, how
-// to name it: p without the slash in front (ownName).
+// makesAt says whether the argument key of tool name is where something
+// new is made (a file written, a copy's or a move's destination), and
+// whether it is a folder (one part is then a new folder) or a file (one
+// part is a file at the top).
+func makesAt(name, key string) (makes, folder bool) {
+	switch {
+	case name == "write_kb_file" && key == "path":
+		return true, false
+	case (name == "copy_kb_files" || name == "move_kb_files") && key == "dest":
+		return true, true
+	}
+	return false, false
+}
+
+// pathFound is what outside finds of a path.
+type pathFound struct {
+	// out: a place on the computer outside every library. own: how to name
+	// a library or a library's folder of the same name instead (ownName).
+	out bool
+	own string
+	// newTop: the call would make a new folder of this name at a library's
+	// top from a path with a slash in front, a folder neither the library
+	// nor this computer has; bare is the path without the slash, and
+	// unknown says the library's top cannot be seen from here.
+	newTop, bare string
+	unknown      bool
+	// tie: the path is the library's and the computer's alike, to its end.
+	tie bool
+}
+
+// outside is what p, the argument key of a call of tool name, names: a
+// place on the computer outside every library, and, where a library of
+// the same name or a folder of that name at the top of a library the call
+// works in is (or may be) there, how to name it: p without the slash in
+// front (ownName).
 //
 //   - A folder at a computer's root on the systems a person's computer may
 //     be (computerTops: /home, /Users, /var, ...) is the computer's even
@@ -408,91 +463,127 @@ var changesFiles = map[string]bool{
 //     before, and a call that changes files is refused.
 //   - A library with another name at the front of the path ("/My
 //     library/a.md") is that library's.
-func (m *Module) outside(r *http.Request, name string, args map[string]any, ctx ToolCtx, p string) (bool, string) {
+//   - Any other first folder: a call that makes something (makesAt) makes
+//     no new folder at a library's top from it, where no library the call
+//     works in has it (or its top cannot be seen); a file at the top
+//     ("/w.csv") is the library's. A read is the library's.
+func (m *Module) outside(r *http.Request, name, key string, args map[string]any, ctx ToolCtx, p string) pathFound {
 	kind, abs := computerPath(p)
 	switch kind {
 	case inLibrary:
-		return false, ""
+		return pathFound{}
 	case onComputer:
-		return true, ""
+		return pathFound{out: true}
 	case homeNamed:
 		t := jsTrim(p)
 		tops, unknown := m.atLibraryTop(r, args, ctx)
-		return !unknown && !anyHas(tops, t[:strings.IndexAny(t, `/\`)], true), ""
+		return pathFound{out: !unknown && topWith(tops, t[:strings.IndexAny(t, `/\`)]) == nil}
 	}
 	parts := strings.Split(strings.TrimLeft(abs, "/"), "/")
 	first := parts[0]
 	if first == "" {
-		return false, ""
+		return pathFound{}
 	}
+	bare := strings.Join(parts, "/")
 	computer := computerTops[strings.ToLower(first)]
 	if !computer && !rootHas(first) {
-		return false, ""
+		makes, folder := makesAt(name, key)
+		if !makes || !folder && len(parts) < 2 {
+			return pathFound{}
+		}
+		if _, _, ok := m.splitNamed(r, abs); ok {
+			return pathFound{}
+		}
+		tops, unknown := m.atLibraryTop(r, args, ctx)
+		if !unknown && topWith(tops, first) != nil {
+			return pathFound{}
+		}
+		return pathFound{newTop: first, bare: bare, unknown: unknown}
 	}
 	if !computer {
 		if _, _, ok := m.splitNamed(r, abs); ok {
-			return false, ""
+			return pathFound{}
 		}
 	}
 	tops, unknown := m.atLibraryTop(r, args, ctx)
-	has := unknown || anyHas(tops, first, true)
-	library := ""
+	folder := topWith(tops, first)
+	var library *place
 	if computer {
 		if q, ok := m.libraryNameAt(r, first); ok && !q.lib.Primary {
-			library = q.label()
+			library = &q
 		}
 	}
-	own := ownName(strings.Join(parts, "/"), library, has)
+	var in *libTop
+	switch {
+	case folder != nil:
+		in = folder
+	case unknown:
+		named := jsTrim(argString(args, "library"))
+		in = &libTop{id: named, label: m.libraryShown(r, named)}
+	}
+	own := m.ownName(r, args, bare, library, in)
 	switch {
 	case computer:
-		return true, own
+		return pathFound{out: true, own: own}
 	case unknown:
-		return changesFiles[name], own
-	case !has:
-		return true, ""
+		return pathFound{out: changesFiles[name], own: own}
+	case folder == nil:
+		return pathFound{out: true}
 	}
-	return depthOnComputer(parts) > depthIn(tops, parts), own
+	onComputer, inLib := depthOnComputer(parts), depthIn(tops, parts)
+	if onComputer > inLib {
+		return pathFound{out: true, own: own}
+	}
+	return pathFound{tie: onComputer == inLib && onComputer == len(parts)}
 }
 
-// ownName is how to name bare's first part, a library's name or a folder at
-// the library's top, rather than the place on the computer: the path
-// without the slash in front. "" where there is neither.
-func ownName(bare, library string, folder bool) string {
+// ownName is how to name bare's first part, a library of that name or a
+// folder of that name at the top of the library in, rather than the place
+// on the computer, each with what reaches it: the path without the slash
+// in front reaches the library of that name, and the folder where no such
+// library takes it first or the call names the folder's library; else the
+// call names the folder's library as well. "" where there is neither.
+func (m *Module) ownName(r *http.Request, args map[string]any, bare string, library *place, in *libTop) string {
 	first, _, _ := strings.Cut(bare, "/")
-	var means string
-	switch {
-	case library != "" && folder:
-		means = "the library " + library + " or the folder " + first + " at the library's top"
-	case library != "":
-		means = "the library " + library
-	case folder:
-		means = "the folder " + first + " at the library's top"
-	default:
-		return ""
+	s := ""
+	if library != nil {
+		s += " Where the user means the library " + library.label() + ", name the path without the slash in front: " + bare + "."
 	}
-	return " Where the user means " + means + ", name the path without the slash in front: " + bare + "."
-}
-
-// topHas says whether a library has something at rel, a path from its top:
-// a folder, where folder is set.
-type topHas func(rel string, folder bool) bool
-
-func anyHas(tops []topHas, rel string, folder bool) bool {
-	for _, has := range tops {
-		if has(rel, folder) {
-			return true
+	if in != nil {
+		named := jsTrim(argString(args, "library"))
+		if library == nil || named != "" && m.sameLibrary(r, ToolCtx{}, named, in.id) {
+			s += " Where the user means the folder " + first + " at the top of " + in.label + ", name the path without the slash in front: " + bare + "."
+		} else {
+			s += " Where the user means the folder " + first + " at the top of " + in.label + `, name that library in the call as well, library "` + in.id + `", with the same path: ` + bare + "."
 		}
 	}
-	return false
+	return s
+}
+
+// libTop is a library the call works in, and what it has at a path from
+// its top: a folder, where folder is set.
+type libTop struct {
+	id, label string
+	has       func(rel string, folder bool) bool
+}
+
+// topWith is the first of tops with a folder rel at its top, nil for none.
+func topWith(tops []libTop, rel string) *libTop {
+	for i := range tops {
+		if tops[i].has(rel, true) {
+			return &tops[i]
+		}
+	}
+	return nil
 }
 
 // depthIn is how many of parts, from the front, the library that has the
 // most of them has.
-func depthIn(tops []topHas, parts []string) int {
+func depthIn(tops []libTop, parts []string) int {
 	most := 0
-	for _, has := range tops {
+	for _, t := range tops {
 		n := 0
-		for n < len(parts) && has(strings.Join(parts[:n+1], "/"), n+1 < len(parts)) {
+		for n < len(parts) && t.has(strings.Join(parts[:n+1], "/"), n+1 < len(parts)) {
 			n++
 		}
 		most = max(most, n)
@@ -527,37 +618,37 @@ func rootHas(first string) bool {
 // the one it names, else the main library, the person's own and the chat's
 // libraries on this computer. unknown is set where the call names a library
 // whose top cannot be looked at here (on another computer).
-func (m *Module) atLibraryTop(r *http.Request, args map[string]any, ctx ToolCtx) (tops []topHas, unknown bool) {
+func (m *Module) atLibraryTop(r *http.Request, args map[string]any, ctx ToolCtx) (tops []libTop, unknown bool) {
 	if named := jsTrim(argString(args, "library")); named != "" {
 		if p, ok := m.placeNamed(r, named); ok {
-			if has, known := placeTopHas(p); known {
-				return []topHas{has}, false
+			if top, known := placeTopHas(p); known {
+				return []libTop{top}, false
 			}
 		}
 		if m.Corpus != nil {
 			if l, err := m.namedLibrary(named, ctx); err == nil {
 				if l.Primary {
-					has, _ := placeTopHas(m.mainPlace(r))
-					return []topHas{has}, false
+					top, _ := placeTopHas(m.mainPlace(r))
+					return []libTop{top}, false
 				}
 				if l.Site == "" && l.SourceRoot != "" && l.Bucket == nil {
-					return []topHas{rootTopHas(l.SourceRoot)}, false
+					return []libTop{rootTopHas(l.ID, l.Label, l.SourceRoot)}, false
 				}
 			}
 		}
 		return nil, true
 	}
-	has, _ := placeTopHas(m.mainPlace(r))
-	tops = append(tops, has)
+	top, _ := placeTopHas(m.mainPlace(r))
+	tops = append(tops, top)
 	if own, ok := ownSpaceLib(r); ok {
-		if has, known := placeTopHas(place{m: m, r: r, lib: own, space: true}); known {
-			tops = append(tops, has)
+		if top, known := placeTopHas(place{m: m, r: r, lib: own, space: true}); known {
+			tops = append(tops, top)
 		}
 	}
 	if m.Corpus != nil && m.Corpus.Reg != nil {
 		for _, l := range m.viewerLibraries(ctx) {
 			if !l.Primary && l.Site == "" && l.SourceRoot != "" && l.Bucket == nil {
-				tops = append(tops, rootTopHas(l.SourceRoot))
+				tops = append(tops, rootTopHas(l.ID, l.Label, l.SourceRoot))
 			}
 		}
 	}
@@ -566,38 +657,42 @@ func (m *Module) atLibraryTop(r *http.Request, args map[string]any, ctx ToolCtx)
 
 // placeTopHas is what p has at a path from its top; known is false where
 // that cannot be seen from here.
-func placeTopHas(p place) (has topHas, known bool) {
+func placeTopHas(p place) (top libTop, known bool) {
+	top = libTop{id: p.id(), label: p.label()}
 	switch {
 	case p.lib.Primary:
-		return func(rel string, folder bool) bool {
+		top.has = func(rel string, folder bool) bool {
 			if folder {
 				return p.folderAt(rel)
 			}
 			return p.exists(rel)
-		}, true
+		}
+		return top, true
 	case p.space && kb.FilesOf(p.lib) != nil:
-		return func(rel string, folder bool) bool {
+		top.has = func(rel string, folder bool) bool {
 			if folder {
 				return p.isFolder(rel)
 			}
 			return p.exists(rel)
-		}, true
+		}
+		return top, true
 	case p.lib.SourceRoot != "" && !p.lib.Elsewhere():
-		return rootTopHas(p.lib.SourceRoot), true
+		return rootTopHas(p.id(), p.label(), p.lib.SourceRoot), true
 	}
-	return func(string, bool) bool { return false }, false
+	top.has = func(string, bool) bool { return false }
+	return top, false
 }
 
-// rootTopHas is what the folder root has at a path in it.
-func rootTopHas(root string) topHas {
-	return func(rel string, folder bool) bool {
+// rootTopHas is what the folder root of library id has at a path in it.
+func rootTopHas(id, label, root string) libTop {
+	return libTop{id: id, label: label, has: func(rel string, folder bool) bool {
 		abs, err := kb.Resolve(rel, root)
 		if err != nil {
 			return false
 		}
 		st, err := os.Stat(abs)
 		return err == nil && (!folder || st.IsDir())
-	}
+	}}
 }
 
 // pikoHere says whether piko may be offered to work on this computer: the
@@ -622,26 +717,39 @@ func onThisComputer(abs string) bool {
 	return err == nil
 }
 
+// elsewhere is the way out offered for a place on a computer: piko, only
+// where the place is on the computer the Studio runs on and piko works
+// there; a caller on the Studio's MCP route (piko's Studio tools) is told
+// to use its own file tools. verb is what would be done there.
+func (m *Module) elsewhere(r *http.Request, place, verb string) string {
+	_, abs := computerPath(place)
+	switch {
+	case r != nil && r.URL != nil && r.URL.Path == "/api/mcp":
+		return ", or, where you run on that computer, " + verb + " with your own file tools, after asking the user"
+	case onThisComputer(abs) && pikoHere(m):
+		return ", or tell them piko can " + verb + " after asking them"
+	}
+	return ""
+}
+
+// saveInstead is what a write's answer says to do instead of writing on a
+// computer: a file in a library, with its link.
+func (m *Module) saveInstead(r *http.Request, place string) string {
+	base := strings.TrimSpace(place[strings.LastIndexAny(place, `/\`)+1:])
+	if base == "" || base == "~" {
+		base = "the file's name"
+	}
+	return "save the file in a library instead (such as " + base + " at its top) and give them its link, from which they can download it" + m.elsewhere(r, place, "write it there") + ". Either way, tell them where the file is."
+}
+
 // outsideAnswer is a tool's answer to a path that names place, a place on
 // a computer outside every library: what the tool does, that nothing was
 // done, and what can be. own, where set, says how to name a library or a
-// library's folder of the same name (ownName). piko is offered only where the place is on the
-// computer the Studio runs on and piko works there; a caller on the
-// Studio's MCP route (piko's Studio tools) is told to use its own file
-// tools.
+// library's folder of the same name (ownName).
 func (m *Module) outsideAnswer(r *http.Request, name, place, own string) *Outcome {
 	_, abs := computerPath(place)
 	here := onThisComputer(abs)
 	viaMCP := r != nil && r.URL != nil && r.URL.Path == "/api/mcp"
-	other := func(verb string) string {
-		switch {
-		case viaMCP:
-			return ", or, where you run on that computer, " + verb + " with your own file tools, after asking the user"
-		case here && pikoHere(m):
-			return ", or tell them piko can " + verb + " after asking them"
-		}
-		return ""
-	}
 	where := place + " is a place on a computer other than the one the Studio runs on, outside every library"
 	if here {
 		where = place + " is a place on the computer the Studio runs on, outside every library"
@@ -649,14 +757,9 @@ func (m *Module) outsideAnswer(r *http.Request, name, place, own string) *Outcom
 	var says string
 	switch name {
 	case "write_kb_file", "edit_kb_file":
-		base := strings.TrimSpace(place[strings.LastIndexAny(place, `/\`)+1:])
-		if base == "" || base == "~" {
-			base = "the file's name"
-		}
-		says = "Not written: " + where + ", and " + name + " writes in libraries only. Nothing was made." + own + " Tell the user so, then save the file in a library instead (such as " + base +
-			" at its top) and give them its link, from which they can download it" + other("write it there") + ". Either way, tell them where the file is."
+		says = "Not written: " + where + ", and " + name + " writes in libraries only. Nothing was made." + own + " Tell the user so, then " + m.saveInstead(r, place)
 	case "copy_kb_files", "move_kb_files", "rename_kb_file", "delete_kb_files", "apply_labels":
-		says = "Nothing was done: " + where + ", and " + name + " works in libraries only." + own + " To put a library's files there, the user can download them from the Library" + other("copy them there") + "."
+		says = "Nothing was done: " + where + ", and " + name + " works in libraries only." + own + " To put a library's files there, the user can download them from the Library" + m.elsewhere(r, place, "copy them there") + "."
 	default:
 		says = where + ": " + name + " reads libraries only, so it was not read."
 		switch {
@@ -672,6 +775,43 @@ func (m *Module) outsideAnswer(r *http.Request, name, place, own string) *Outcom
 		}
 	}
 	return &Outcome{Result: says, Summary: "outside the libraries: " + jsTrimTo(place, 80), Failed: true}
+}
+
+// newTopAnswer is the answer of a call that would make a new folder at a
+// library's top from place, a path with a slash in front whose first
+// folder neither the library nor this computer has (pathFound.newTop):
+// nothing is done; without the slash it is made in the library; a folder
+// on a computer is outside every library, with the ways out outsideAnswer
+// gives.
+func (m *Module) newTopAnswer(r *http.Request, name string, args map[string]any, place string, f pathFound) *Outcome {
+	neither := "neither the library nor the computer the Studio runs on has a folder " + f.newTop + " at its top"
+	if f.unknown {
+		neither = "the computer the Studio runs on has no folder " + f.newTop + " at its root, and the top of " + m.libraryShown(r, jsTrim(argString(args, "library"))) + " cannot be seen from here"
+	}
+	rule := ", and " + name + " makes no new folder at a library's top from a path with a slash in front."
+	var says string
+	switch name {
+	case "write_kb_file":
+		says = "Not written: " + neither + rule + " Nothing was made. To make it in the library, name the path without the slash in front: " + f.bare +
+			". If a folder on a computer was meant, it is outside every library: tell the user so, then " + m.saveInstead(r, place)
+	default:
+		says = "Nothing was done: " + neither + rule + " To make it in the library, name the destination without the slash in front: " + f.bare +
+			". If a folder on a computer was meant, it is outside every library: the user can download the files from the Library" + m.elsewhere(r, place, "copy them there") + "."
+	}
+	return &Outcome{Result: says, Summary: "no new folder at the top: " + jsTrimTo(f.newTop, 80), Failed: true}
+}
+
+// libraryShown is the name of the library a call names, as people see it.
+func (m *Module) libraryShown(r *http.Request, named string) string {
+	if p, ok := m.placeNamed(r, named); ok {
+		return p.label()
+	}
+	if m.Corpus != nil {
+		if l, err := m.namedLibrary(named, ToolCtx{}); err == nil && l.Label != "" {
+			return l.Label
+		}
+	}
+	return named
 }
 
 func jsTrimTo(s string, n int) string {

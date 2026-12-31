@@ -182,6 +182,10 @@ func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx
 		// is a failed one, as it is in a chat opened again (markNotes).
 		out.Failed = true
 	}
+	if builtin && out != nil && !out.Failed {
+		// A read of a path the computer has too (computerpath.go).
+		out.Result += m.tieNote(r, name, args, ctx)
+	}
 	return out, true
 }
 

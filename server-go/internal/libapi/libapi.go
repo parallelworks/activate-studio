@@ -432,7 +432,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	if cmds == nil {
 		cmds = []gufitrace.Command{}
 	}
-	notes := search.PageNotes(hits, noWords, len(libs) > 1, text, refine)
+	notes := search.PageNotes(hits, noWords, libs, text, refine)
 	apierr.JSON(w, 200, searchAnswer{Hits: hits, Gufi: cmds, Slow: slow, Omitted: om.Items(), Searched: searchedOf(libs, om.Items()), LastSearch: s.lastSearches(libs), Notes: notes})
 	return nil
 }

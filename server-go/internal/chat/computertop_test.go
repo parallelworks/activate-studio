@@ -179,8 +179,10 @@ func TestARootFolderAtTheLibrarysTopIsTheLibrarysUnlessTheComputerHasThePath(t *
 // path that starts with a computer's folder is refused as everywhere; one
 // that starts with another folder at this computer's root is read there as
 // before, and nothing is moved, deleted or written by it.
-func TestARootFolderInALibraryOnAnotherComputer(t *testing.T) {
-	m, _ := listingStudio(t)
+// labOnAnotherComputer gives m's person a library on another computer,
+// Lab quotes (u-lab), whose top cannot be seen from here.
+func labOnAnotherComputer(t *testing.T, m *Module) {
+	t.Helper()
 	dir := t.TempDir()
 	h := sha256.Sum256([]byte("single"))
 	ix := filepath.Join(dir, "ix")
@@ -196,6 +198,11 @@ func TestARootFolderInALibraryOnAnotherComputer(t *testing.T) {
 	reg := libraries.New(libraries.Options{KBRoot: filepath.Join(dir, "kb"), IndexBase: ix, GufiIndex: filepath.Join(ix, "gufi", "kb"), GufiBin: filepath.Join(dir, "no-gufi"), Getenv: getenv, SSHSite: remote.SSHSite})
 	m.Corpus = &Corpus{Reg: reg, Search: &search.Engine{Reg: reg, Keys: libraries.DeploymentKeys{Getenv: getenv}, IndexBase: ix, KBRoot: filepath.Join(dir, "kb"), GufiBin: filepath.Join(dir, "no-gufi"), Getenv: getenv,
 		Pool: pool, Remote: &remote.Runners{Pool: pool}}}
+}
+
+func TestARootFolderInALibraryOnAnotherComputer(t *testing.T) {
+	m, _ := listingStudio(t)
+	labOnAnotherComputer(t, m)
 	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
 	top, _ := rootFolderWithSub(t)
 	call := func(tool string, args map[string]any) *Outcome {

@@ -578,6 +578,8 @@ A path inside a library's own folder on the computer the Studio runs on is writt
 
 A path such as /home/you/out is a place on the computer even where a library is named home or has a folder named home at its top: to name that library or folder, leave out the slash in front, as in home/you/out.
 
+A path with a slash in front makes no new folder at the top of a library: asked for /data/proj/w.csv where neither the library nor the computer has a folder data, the assistant writes nothing and says so. To make the folder in the library, leave out the slash in front, as in data/proj/w.csv.
+
 Asked to write or copy into a library you may only read, such as a folder left **Read only**, it says so and writes nothing anywhere. It names the library that stops it: for a copy, the one it would write in, since copying out of a library you may only read is allowed; for a move, either side.
 
 ### Move, copy and delete

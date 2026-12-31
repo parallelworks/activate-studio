@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 )
 
 // The lines a search's answer gives besides its hits, the same in
@@ -69,10 +70,12 @@ func (w Words) One() bool { return w.most == 1 && w.groups == 1 && !w.excluding 
 // read yet or that could not be read), and those listed are the nearest;
 // where several words had to be held together, they may hold some of them.
 // It never says a listed file holds none of them, and says nothing for a
-// word of a script written without spaces (Words.spaceless). several: the
-// search covered more than one library, so the line names them. "" where
-// there is none to say.
-func MeaningNote(hits []ScopedHit, noWords []string, several bool, w Words) string {
+// word of a script written without spaces (Words.spaceless). libs: the
+// libraries searched; where there are several, the line names them by the
+// names people see (a hit may carry its library's id alone, as search_kb's
+// hits of the main library do). "" where there is none to say.
+func MeaningNote(hits []ScopedHit, noWords []string, libs []libraries.Library, w Words) string {
+	several := len(libs) > 1
 	var labels []string
 	for _, id := range noWords {
 		i := slices.IndexFunc(hits, func(h ScopedHit) bool { return h.Library.ID == id && byMeaning(h) })
@@ -80,6 +83,9 @@ func MeaningNote(hits []ScopedHit, noWords []string, several bool, w Words) stri
 			continue
 		}
 		label := hits[i].Library.Label
+		if j := slices.IndexFunc(libs, func(l libraries.Library) bool { return l.ID == id && l.Label != "" }); j >= 0 {
+			label = libs[j].Label
+		}
 		if label == "" {
 			label = id
 		}
@@ -117,10 +123,10 @@ func MeaningNote(hits []ScopedHit, noWords []string, several bool, w Words) stri
 // words, which no file holds whole, would have it nearly always (all 510
 // of the questions measured); then an excluded number. search_kb gives
 // the meaning line for any search.
-func PageNotes(hits []ScopedHit, noWords []string, several bool, q string, refine *gufi.RefineSpec) []string {
+func PageNotes(hits []ScopedHit, noWords []string, libs []libraries.Library, q string, refine *gufi.RefineSpec) []string {
 	var out []string
 	if w := WordsOf(q, refine); w.One() {
-		if n := MeaningNote(hits, noWords, several, w); n != "" {
+		if n := MeaningNote(hits, noWords, libs, w); n != "" {
 			out = append(out, n)
 		}
 	}
