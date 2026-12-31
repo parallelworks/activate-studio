@@ -124,8 +124,8 @@ func Register(mux *http.ServeMux, a *app.App) {
 		_, err := m.Tags.Apply(ctx, paths, add, remove)
 		return err
 	}
-	a.AddBusy(m.Jobs.Running)
-	a.AddBusy(m.up.active)
+	a.AddBusyAs("a file move, delete or indexing in a library", m.Jobs.Running)
+	a.AddBusyAs("an upload", m.up.active)
 	a.OnStopWait("files: end uploads", func() int { m.cutUploads(); return 0 }, m.waitUploads)
 	a.OnStopWait("files: writes under way", m.wr.stop, m.waitWrites)
 	a.OnIndexWork("files: clear ended uploads", func(context.Context) { m.clearUploads() })

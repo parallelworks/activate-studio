@@ -104,7 +104,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	ix.Hooks.InvalidateContext = func() { a.Providers.Changed(context.Background(), "context") }
 	ix.OnChange(func(string) { a.Providers.Changed(context.Background(), "dbList", "context") })
 	registerOverlay(a, ix)
-	a.AddBusy(ix.Running)
+	a.AddBusyAs("indexing", ix.Running)
 	a.OnIndexWork("index sync", func(ctx context.Context) {
 		ix.Start(ctx, func(ctx context.Context, log func(string)) {
 			if snap, err := ix.History.CaptureIfStale(ctx); err == nil && snap != nil {

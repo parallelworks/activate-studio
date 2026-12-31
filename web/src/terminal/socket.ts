@@ -8,7 +8,9 @@ import type { TerminalConnection } from './connection'
  *   0x01 resize  {"cols":N,"rows":N}   page -> server
  *   0x02 input   the bytes typed       page -> server
  *   0x03 output  the PTY's bytes       server -> page
- *   0x04 exit    {"code":N}            server -> page
+ *   0x04 exit    {"code":N}            server -> page; at a stop of the
+ *                                        Studio {"code":null,"studio":
+ *                                        "restart"} or "stop"
  *   0x05 error   a sentence            server -> page (a shell that could
  *                                        not start after the socket opened,
  *                                        as on a workspace started first)
@@ -120,6 +122,39 @@ export function openPikoInTerminal(detail: OpenPikoDetail): void {
   window.dispatchEvent(new CustomEvent<OpenPikoDetail>(OPEN_PIKO_EVENT, { detail }))
 }
 
+/** What a pane says when the Studio's stop ended its shell. */
+export const STUDIO_RESTARTED = 'The Studio restarted, so this shell ended.'
+export const STUDIO_STOPPED = 'The Studio stopped, so this shell ended.'
+/** The first line of a shell that takes the place of one a stop ended:
+ *  Reconnect on its pane (openTerminal's `afterStop`), or the first shell
+ *  opened on the page that reloads onto the new version. */
+export const NEW_SHELL_LINE = 'The Studio restarted, so this is a new shell. What ran in the one before has ended.'
+
+/** A page that saw a stop end a shell writes when to its tab's session
+ *  storage as it goes, so the first shell on the page it reloads to says
+ *  it is new; a page that stays writes nothing, and a shell it opens with +
+ *  says nothing. Not said ten minutes after the stop. */
+const RESTART_KEY = 'ade:terminal-restarted'
+const RESTART_SAID_FOR = 10 * 60_000
+let stoppedAt = 0
+
+function noteStopped(): void {
+  if (!stoppedAt) window.addEventListener('pagehide', () => {
+    try { sessionStorage.setItem(RESTART_KEY, String(stoppedAt)) } catch { /* private mode */ }
+  }, { once: true })
+  stoppedAt = Date.now()
+}
+
+/** Whether the page loaded just after a stop ended a shell on the page
+ *  before it; true once only. */
+export function takeRestarted(now = Date.now()): boolean {
+  try {
+    const at = Number(sessionStorage.getItem(RESTART_KEY))
+    sessionStorage.removeItem(RESTART_KEY)
+    return !!at && now - at <= RESTART_SAID_FOR
+  } catch { return false }
+}
+
 function frame(kind: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(1 + payload.length)
   out[0] = kind
@@ -132,7 +167,7 @@ const decoder = new TextDecoder()
 
 /** Open a terminal to a target. Throws only for a browser that cannot make
  *  a WebSocket; everything after that arrives through `onState`. */
-export function openTerminal(target: TerminalTarget, cols: number, rows: number): TerminalLink {
+export function openTerminal(target: TerminalTarget, cols: number, rows: number, opts: { afterStop?: boolean } = {}): TerminalLink {
   const q = new URLSearchParams({ cols: String(cols), rows: String(rows) })
   const url = terminalSocketUrl(target)
   const ws = new WebSocket(`${url}&${q.toString()}`)
@@ -148,6 +183,9 @@ export function openTerminal(target: TerminalTarget, cols: number, rows: number)
   const stateHandlers = new Set<(state: TerminalState, reason: string | null) => void>()
   const pendingOut: Uint8Array<ArrayBuffer>[] = []
   const pendingIn: (string | Uint8Array)[] = []
+  // Dim, just before the shell's first output, which every reader then
+  // has (what comes before a reader is the first reader's alone).
+  let restartLine = target.kind !== 'piko' && (takeRestarted() || !!opts.afterStop)
 
   const setState = (next: TerminalState, why: string | null) => {
     state = next
@@ -179,11 +217,17 @@ export function openTerminal(target: TerminalTarget, cols: number, rows: number)
     const body = bytes.subarray(1)
     switch (bytes[0]) {
       case OUTPUT:
+        if (restartLine) { restartLine = false; deliver(encoder.encode(`\x1b[2m${NEW_SHELL_LINE}\x1b[0m\r\n`)) }
         deliver(body)
         break
       case EXIT: {
         let code: number | null = null
-        try { code = (JSON.parse(decoder.decode(body)) as { code?: number }).code ?? null } catch { /* no code */ }
+        let studio: unknown
+        try { ({ code = null, studio } = JSON.parse(decoder.decode(body)) as { code?: number | null; studio?: unknown }) } catch { /* no code */ }
+        if (studio === 'restart' || studio === 'stop') {
+          noteStopped()
+          setState('closed', studio === 'restart' ? STUDIO_RESTARTED : STUDIO_STOPPED)
+        }
         finish(code)
         break
       }

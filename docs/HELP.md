@@ -1018,6 +1018,7 @@ The drawer stays open as you move between pages. Drag its top edge to resize it,
 - **Split** puts a second shell beside the first, and **Hide terminal** puts the drawer away. Shown again, each shell has its output, scrollback and size as before, with what it printed meanwhile. Each tab's **×** ends its shells.
 - On a touch screen a row of keys sits under the terminal: **esc**, **tab**, **ctrl**, the arrows, **/**, **~**, **|** and **-**. **ctrl** is down for the next key; press it twice to keep it down. Held, an arrow repeats. With a keyboard attached, **×** puts the row away; **…**, **Show the row of keys** brings it back.
 - Switching **Terminal** off under **Settings**, **General**, **Sidebar** while shells run asks first. **Switch off and end** ends them; **Keep it on** leaves the terminal on.
+- A restart of the Studio, for an update or a setting, ends every shell, and what ran in it is not started again. The pane says **The Studio restarted, so this shell ended.**, and the next shell you open says it is a new one.
 - **…**, **Terminal settings** picks the theme. **Match Studio**, the default, follows the Studio's light or dark; **Dark** and **Light** keep one. A switch recolors open terminals in place, shells and output kept, and piko redraws in the new colors. A **Dark** picked before **Match Studio** came reads as **Match Studio**: pick **Dark** again to keep it.
 - Shells on this computer are told the terminal draws full color. Over ssh or on a cluster they usually are not, as ssh does not pass it on unless both ends allow it, so piko there draws the band behind your messages in a plain grey.
 
@@ -1124,10 +1125,13 @@ When a newer version is out, the version at the foot of the sidebar says **Updat
 **Settings**, **General**, **Updates** has:
 
 - **Check now**, and **Check for updates automatically**;
+- **Install updates automatically when idle**, which waits while a chat replies, a library indexes, a file transfers or a program runs in an open terminal, and says what it waits for;
 - **Channel**: **Stable**, or **Preview**, which gets new versions first;
 - **Roll back**, which downloads the earlier version again, so it needs the network.
 
 An app first installed from a Preview starts on **Preview**, and gets each newer version, Stable ones too, until you choose **Stable**. Any other Studio starts on **Stable**.
+
+An update restarts the Studio, which ends every open terminal and what runs in it. Where a terminal is open, **Update now**, **Roll back** and the other buttons that restart the Studio say so first, and where a program runs in one they ask, naming how many.
 
 Your settings, chats and keys are saved before each change of version. If a new version fails to start three times, the app puts the earlier one back.
 
@@ -1314,11 +1318,13 @@ Where it cannot, **Settings**, **General**, **Updates** says why and what to do,
 
 **Settings**, **General**, **Updates** also has:
 
-- **Check for updates automatically**, and **Install updates automatically when idle**;
+- **Check for updates automatically**, and **Install updates automatically when idle**, which waits for chat replies, indexing, transfers and programs running in open terminals. A terminal on another computer, with piko or on Windows counts while it is open. **Updates** says what it waits for, and **Update now** installs at once;
 - **Channel**: **Stable** or **Preview**;
 - **Roll back**, which downloads the earlier version again. Where it cannot download it, it says so and nothing changes. The version rolled back from is not installed automatically; **Update now** still installs it, and the page says so.
 
 Before every change of version the Studio saves its settings, chats and keys, and puts them back if an older version cannot read them.
+
+Before a restart, an administrator is told how many terminals are open on the Studio, everyone's, and asked where a program runs in one. It gives a number only: not whose, where or what runs. Others see nothing of it.
 
 # If something goes wrong
 

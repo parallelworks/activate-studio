@@ -11,6 +11,7 @@ import { ReleaseList } from './ChangeList'
 import { ReopenApp } from './ReopenApp'
 import { useUnsavedPath } from '../unsaved'
 import { inWindowsAppWindow } from '../nativeShell'
+import { readTerminals, TerminalsEndNote, terminalsEndText, useTerminalsOpen } from '../terminalsEnd'
 
 export { bare } from '../updateFlow'
 
@@ -77,13 +78,18 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
 
   const check = () => updateActions.check()
   const install = () => updateActions.install()
-  const rollback = () => updateActions.rollback()
+  // Roll back and a picked version ask in a dialog of their own, which
+  // says what happens to the open terminals.
+  const rollback = () => updateActions.rollback(true)
+  const terminals = useTerminalsOpen()
+  const endsTerminals = terminalsEndText(terminals)
   /** Reads the picked version's signed manifest, then asks before installing. */
   const inspect = async (version: string) => {
     setInspecting(true)
     setPolicyError('')
     try {
       const c = await updatesApi.inspect(version)
+      void readTerminals(true)
       if (!c.readable && !c.snapshot) setPolicyError(`${c.version} cannot read this Studio's data, and no saved copy it can read is kept, so it cannot be installed.`)
       else setPicked(c)
     } catch (e) { setPolicyError(errText(e)) } finally { setInspecting(false) }
@@ -185,6 +191,12 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
               <Streamdown rehypePlugins={markdownRehypePlugins}>{latest.notes}</Streamdown>
             </div>
           ) : null}
+          {status.canInstall && !underWay && <TerminalsEndNote />}
+          {status.waitingFor?.length && policy.install === 'auto' && !underWay && !busy ? (
+            <p className="muted key-note" data-testid="update-waits">
+              It installs by itself once the Studio has been idle for ten minutes, and now waits for {listed(status.waitingFor)}. Update now installs it at once.
+            </p>
+          ) : null}
         </Callout>
       ) : status.checkedAt && status.state !== 'error' && !status.offline ? (
         <p className="muted key-note">This is the latest version{policy.channel === 'preview' ? ', Preview included' : ''}.</p>
@@ -218,7 +230,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       </Field>
       {status.mode === 'app' && (
         <Field className="settings-field" controlFirst label="Install updates automatically when idle"
-          description="Installs a new version once no chat reply or indexing has run for ten minutes.">
+          description="Installs a new version once nothing has run for ten minutes: no chat reply, indexing or transfer, and no program in an open terminal.">
           <Switch checked={policy.install === 'auto'} disabled={locked || !policy.check || policyBusy}
             onCheckedChange={v => void savePolicy({ ...policy, install: v ? 'auto' : 'manual' })} />
         </Field>
@@ -246,14 +258,14 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       {picked && (
         <ConfirmModal open onClose={() => setPicked(null)}
           title={`Install ${picked.version}?`}
-          description={pickDescription(picked, current.version, !!status.deployment)}
+          description={[pickDescription(picked, current.version, !!status.deployment), endsTerminals].filter(Boolean).join(' ')}
           confirmLabel="Install"
-          onConfirm={() => { const c = picked; setPicked(null); void updateActions.installVersion(c.version, !c.readable) }} />
+          onConfirm={() => { const c = picked; setPicked(null); void updateActions.installVersion(c.version, !c.readable, true) }} />
       )}
 
       {status.mode === 'app' && status.previous && (
         <div className="query-actions">
-          <Button variant="secondary" disabled={!!busy || policyBusy || underWay} onClick={() => setConfirmRollback(true)}>
+          <Button variant="secondary" disabled={!!busy || policyBusy || underWay} onClick={() => { void readTerminals(true); setConfirmRollback(true) }}>
             Roll back to {status.previous.version}
           </Button>
         </div>
@@ -263,12 +275,17 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       {status.previous && (
         <ConfirmModal open={confirmRollback} onClose={() => setConfirmRollback(false)}
           title={`Roll back to ${status.previous.version}?`}
-          description={`Rolling back downloads version ${status.previous.version}${status.previous.size ? ` (${formatBytes(status.previous.size)})` : ''} from the release server again and installs it, so this computer needs to be online. The Studio then restarts on it. Its settings and conversations as they are now, newer ones included, are saved in a snapshot first, so nothing made since the update is lost. This page reloads when it is running.`}
+          description={`Rolling back downloads version ${status.previous.version}${status.previous.size ? ` (${formatBytes(status.previous.size)})` : ''} from the release server again and installs it, so this computer needs to be online. The Studio then restarts on it. Its settings and conversations as they are now, newer ones included, are saved in a snapshot first, so nothing made since the update is lost. This page reloads when it is running.${endsTerminals ? ` ${endsTerminals}` : ''}`}
           confirmLabel="Roll back"
           onConfirm={rollback} />
       )}
     </section>
   )
+}
+
+/** Words in a list: "a, b and c". */
+function listed(words: string[]): string {
+  return words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
 }
 
 function RunningVersion({ current }: { current: UpdatesStatus['current'] }) {

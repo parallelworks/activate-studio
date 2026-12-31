@@ -27,12 +27,10 @@
 package terminal
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -41,6 +39,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -110,6 +109,13 @@ func shellInFront(p ptyProc) bool {
 	return ok && f.ForegroundIsOwn()
 }
 
+// canTell is whether the PTY can say who is in front (shellInFront): not
+// on Windows.
+func canTell(p ptyProc) bool {
+	_, ok := p.(interface{ ForegroundIsOwn() bool })
+	return ok
+}
+
 // Routes serves the terminal's routes.
 type Routes struct {
 	p    *platform.Platform
@@ -145,6 +151,10 @@ type Routes struct {
 	piko    func() pikoSide
 	pikoOff func() string
 	os      string
+	// live is the open terminals (live.go); pingEvery is how often a page
+	// is asked whether it is still there, pingEvery's constant where 0.
+	live      terminals
+	pingEvery time.Duration
 }
 
 // Register registers the terminal's WebSocket route.
@@ -160,6 +170,7 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 			return kb.Default.LibraryRoots(r)
 		}}
 	r.key = r.terminalKey
+	r.attach(a)
 	r.startAhead = func(key string) {
 		go func() {
 			_, _ = p.Exec(context.Background(), []string{"workspace", "start"}, platform.ExecOptions{Timeout: 2 * time.Minute, Env: map[string]string{"PW_API_KEY": key}})
@@ -572,6 +583,8 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	size := winsize{Cols: sizeOf(r, "cols", defaultCols, maxCols), Rows: sizeOf(r, "rows", defaultRows, maxRows)}
+	heard := new(atomic.Int64)
+	heard.Store(time.Now().UnixNano())
 	// A login shell on this computer, whose PTY says who is in front.
 	shellHere := t.local && t.piko == "" && !t.pikoThere
 	// open starts the shell, tied to the request: a page that goes away
@@ -623,7 +636,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 				_, _ = ws.Write(append([]byte{frameError}, "The terminal could not start: "+err.Error()...))
 				return
 			}
-			s.serve(ws, in, ptmx, shellHere)
+			s.serve(ws, in, ptmx, shellHere, heard)
 		}
 	} else {
 		ptmx, err := open()
@@ -633,14 +646,14 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		handler = func(ws *websocket.Conn) {
 			in, _ := readFrames(ws)
-			s.serve(ws, in, ptmx, shellHere)
+			s.serve(ws, in, ptmx, shellHere, heard)
 		}
 	}
 	srv := websocket.Server{
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
 		Handler:   handler,
 	}
-	srv.ServeHTTP(hijacker{w}, r)
+	srv.ServeHTTP(hijacker{w, heard}, r)
 }
 
 func sizeOf(r *http.Request, name string, def, max int) uint16 {
@@ -695,7 +708,9 @@ func readFrames(ws *websocket.Conn) (in <-chan []byte, gone <-chan struct{}) {
 
 // serve runs the socket over ptmx. shellHere is a login shell on this
 // computer, which a notice reaches only while another program is in front.
-func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shellHere bool) {
+// heard is when the page last sent anything (hijacker); the shell counts
+// among the open terminals while this runs (live.go).
+func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shellHere bool, heard *atomic.Int64) {
 	ws.PayloadType = websocket.BinaryFrame
 	var wmu sync.Mutex
 	sentExit := false
@@ -716,6 +731,38 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shell
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	began := time.Now().Add(-time.Second)
+
+	// Counted while the shell runs; told when the Studio stops, so the
+	// pane says why it ended.
+	defer s.live.add(&liveTerm{ptmx: ptmx, shellHere: shellHere, heard: heard, ended: func(reason string) {
+		send(frameExit, stoppedExit(reason))
+	}})()
+	// A page asked whether it is there (a WebSocket ping, which a browser
+	// answers by itself), so one that went away without closing stops
+	// counting as in use (live.go).
+	go func() {
+		every := s.pingEvery
+		if every <= 0 {
+			every = pingEvery
+		}
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				wmu.Lock()
+				if !sentExit {
+					ws.PayloadType = websocket.PingFrame
+					_ = ws.SetWriteDeadline(time.Now().Add(20 * time.Second))
+					_, _ = ws.Write([]byte{})
+					ws.PayloadType = websocket.BinaryFrame
+				}
+				wmu.Unlock()
+			}
+		}
+	}()
 
 	exited := make(chan int, 1)
 	go func() { exited <- ptmx.Wait() }()
@@ -800,12 +847,4 @@ func isWebSocket(r *http.Request) bool {
 		}
 	}
 	return false
-}
-
-// hijacker reaches the connection under the server's response wrappers,
-// which x/net/websocket asks for as an http.Hijacker.
-type hijacker struct{ http.ResponseWriter }
-
-func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return http.NewResponseController(h.ResponseWriter).Hijack()
 }

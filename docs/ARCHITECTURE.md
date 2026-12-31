@@ -249,10 +249,12 @@ The Studio's transport is a WebSocket at `/api/terminal/socket` (`web/src/termin
 | `0x01` | page → server | resize, `{"cols":N,"rows":N}` |
 | `0x02` | page → server | the bytes typed |
 | `0x03` | server → page | the PTY's output |
-| `0x04` | server → page | exit, `{"code":N}` |
+| `0x04` | server → page | exit, `{"code":N}`; at the Studio's stop `{"code":null,"studio":"restart"}` or `"stop"`, so the pane says the Studio restarted, and the next shell on the page says it is a new one |
 | `0x05` | server → page | an error sentence, for a shell that could not start after the socket opened |
 | `0x06` | page → server | a notice no key made: mode 2031's light or dark report. A shell on this computer gets it only while a program it started is the PTY's foreground process group, so a program killed with the mode on leaves nothing typed at the prompt |
 
 A page cannot read the answer to a WebSocket handshake, so before opening the socket it asks `GET /api/terminal/ready` with the same query, which makes the socket's checks and answers why a target is refused. For `kind=piko` it starts no daemon, and its refusal carries `standing`, true where no change in the chat would make it open (the terminal off, sign-in on, Windows), where the page offers no button. For every target but one, a refusal, or a shell that cannot start, is an HTTP answer before the socket opens. The exception is the person's workspace (`kind=pw&site=workspace`): starting it can take minutes, so the socket opens first, the shell says what it waits for, and a shell that then cannot start is reported with `0x05`. `POST /api/terminal/workspace/start` asks for the workspace to start as the page loads, where people sign in, and `GET /api/terminal/libraries` lists the libraries a shell can open in.
 
 The server owns the PTY (a pseudo console, ConPTY, on Windows; `server-go/internal/terminal`), so a different host may replace the transport without changing the view.
+
+The server keeps a list of the open terminals, everyone's, from when a shell starts until its socket ends (`server-go/internal/terminal/live.go`). One is in use while a program is the foreground process group of a login shell on this computer; any other is in use whenever it is open, since it cannot say: a shell on Windows, over ssh or `pw ssh`, and piko. The server sends a WebSocket ping every 30 seconds, which a browser answers by itself, and a terminal whose page sent nothing for 75 seconds, as a laptop asleep, is not in use until it answers again. An automatic update waits while one is in use (`app.AddBusyAs`), and `GET /api/updates/terminals`, for those who may update only, gives the number open and in use, and nothing else.

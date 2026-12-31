@@ -3,6 +3,7 @@ import { updatesApi, type UpdatePolicy, type UpdateState, type UpdatesStatus } f
 import { reopenApp } from './nativeShell'
 import { reloadOntoNewest } from './shellWorker'
 import { leavePage, unsavedPath, whenSaved } from './unsaved'
+import { askTerminalsEnd } from './terminalsEnd'
 
 /**
  * The page's one view of updates: the status the server reports, a check,
@@ -318,23 +319,28 @@ export const updateActions = {
   check: () => act('check', updatesApi.check),
   // An install or rollback ends in a restart and a reload: text not saved
   // in the Library is asked about first, and keeping it starts nothing.
-  install: async () => {
+  // A terminal in use is asked about too, unless the person already said
+  // yes to a question that named it (`terminalsAsked`).
+  install: async (terminalsAsked = false) => {
     if (!(await leavePage())) return false
+    if (!terminalsAsked && !(await askTerminalsEnd('Updating', 'Update now'))) return false
     target = flow.status?.latest?.version ?? null
     asked = true
     return act('install', updatesApi.install)
   },
   /** A version the person picked, which may be older than the one running. */
-  installVersion: async (version: string, restoreState = false) => {
+  installVersion: async (version: string, restoreState = false, terminalsAsked = false) => {
     if (!(await leavePage())) return false
+    if (!terminalsAsked && !(await askTerminalsEnd('Installing it', 'Install'))) return false
     target = version
     asked = true
     return act('install', () => updatesApi.installVersion(version, restoreState))
   },
   /** The version the last update replaced, downloaded and installed as a
    *  picked version is, then the restart; followed as an install is. */
-  rollback: async () => {
+  rollback: async (terminalsAsked = false) => {
     if (!(await leavePage())) return false
+    if (!terminalsAsked && !(await askTerminalsEnd('Rolling back', 'Roll back'))) return false
     target = flow.status?.previous?.version ?? null
     asked = true
     return act('rollback', updatesApi.rollback)

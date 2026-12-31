@@ -25,6 +25,7 @@ import { unsavedPath, whenSaved } from '../unsaved'
 import { forgetHash } from '../lastLocation'
 import { forgetWindowPlace } from '../windowPlace'
 import { footLine, type FootLine } from '../footLine'
+import { TerminalsEndNote } from '../terminalsEnd'
 
 /** The sync row's words: when the background sync last finished, or that
  *  there is no index yet (indexed false), which no sync has made. */
@@ -256,6 +257,7 @@ function BuildUpdates({ flow, onDetails }: { flow: UpdateFlow; onDetails: () => 
             <PopoverClose render={<Button variant="secondary" size="sm" />} onClick={openUpdates}>Changes</PopoverClose>
             {check}
           </div>
+          {status.mode === 'app' && status.canInstall && <TerminalsEndNote className="identity-note" />}
           {status.command && (
             <CopyCodeBlock className="mcp-snippet" text={status.command} label="update commands">{status.command}</CopyCodeBlock>
           )}
