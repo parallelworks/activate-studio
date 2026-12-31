@@ -248,6 +248,7 @@ var Routes = map[string]Entry{
 	"GET /api/settings":               {},
 	"GET /api/settings/mcp-servers":   {},
 	"GET /api/updates":                {},
+	"GET /api/updates/terminals":      {},
 	"GET /api/version":                {},
 	"GET /apple-touch-icon.png":       {},
 	"GET /healthz":                    {},
