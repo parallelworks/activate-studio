@@ -62,6 +62,10 @@
         // sign-out on Windows says so (sessionend.go).
         case 'unsaved':
           return call('Unsaved', [!!msg.held]);
+        // The answer to a close of the window (closeask.go): close,
+        // asking, or stay.
+        case 'windowClose':
+          return call('WindowClose', [String(msg.answer || '')]);
         // Where the page is, as it moves, on Windows: an update there opens
         // the window again at it (reopenplace.BeforeSwap).
         case 'place':

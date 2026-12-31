@@ -130,28 +130,39 @@ export const STUDIO_STOPPED = 'The Studio stopped, so this shell ended.'
  *  opened on the page that reloads onto the new version. */
 export const NEW_SHELL_LINE = 'The Studio restarted, so this is a new shell. What ran in the one before has ended.'
 
-/** A page that saw a stop end a shell writes when to its tab's session
- *  storage as it goes, so the first shell on the page it reloads to says
- *  it is new; a page that stays writes nothing, and a shell it opens with +
- *  says nothing. Not said ten minutes after the stop. */
+/** A stop that ended a shell on this page, or a restart this page asked
+ *  for while a shell was open on it (Reopen now: the app's window quits
+ *  before the stop could say so), is written to local storage with this
+ *  page's mark. The first shell opened on a page loaded after it (the page
+ *  reloaded onto the new version, or the app's window opened again) says it
+ *  is new; a shell this page opens with + says nothing. Not said ten minutes
+ *  after. */
 const RESTART_KEY = 'ade:terminal-restarted'
 const RESTART_SAID_FOR = 10 * 60_000
-let stoppedAt = 0
+const PAGE = Math.random().toString(36).slice(2)
+/** Shells open on this page (piko is not a shell here). */
+let shellsOpen = 0
 
 function noteStopped(): void {
-  if (!stoppedAt) window.addEventListener('pagehide', () => {
-    try { sessionStorage.setItem(RESTART_KEY, String(stoppedAt)) } catch { /* private mode */ }
-  }, { once: true })
-  stoppedAt = Date.now()
+  try { localStorage.setItem(RESTART_KEY, JSON.stringify({ at: Date.now(), page: PAGE })) } catch { /* private mode */ }
 }
 
-/** Whether the page loaded just after a stop ended a shell on the page
+/** Before a restart this page asked for that may end the page with it:
+ *  noted where a shell is open on it. */
+export function noteRestartAsked(): void {
+  if (shellsOpen > 0) noteStopped()
+}
+
+/** Whether this page loaded just after a restart ended a shell on the page
  *  before it; true once only. */
 export function takeRestarted(now = Date.now()): boolean {
   try {
-    const at = Number(sessionStorage.getItem(RESTART_KEY))
-    sessionStorage.removeItem(RESTART_KEY)
-    return !!at && now - at <= RESTART_SAID_FOR
+    const raw = localStorage.getItem(RESTART_KEY)
+    if (!raw) return false
+    const { at, page } = JSON.parse(raw) as { at?: number; page?: string }
+    if (page === PAGE) return false
+    localStorage.removeItem(RESTART_KEY)
+    return typeof at === 'number' && now - at >= 0 && now - at <= RESTART_SAID_FOR
   } catch { return false }
 }
 
@@ -199,7 +210,10 @@ export function openTerminal(target: TerminalTarget, cols: number, rows: number,
     }
     dataHandlers.forEach(fn => fn(data))
   }
+  let counted = false
+  const uncount = () => { if (counted) { counted = false; shellsOpen-- } }
   const finish = (code: number | null) => {
+    uncount()
     if (exited) return
     exited = true
     exitCode = code
@@ -207,6 +221,7 @@ export function openTerminal(target: TerminalTarget, cols: number, rows: number,
   }
 
   ws.onopen = () => {
+    if (target.kind !== 'piko' && !counted) { counted = true; shellsOpen++ }
     setState('open', null)
     pendingOut.splice(0).forEach(b => ws.send(b))
   }
@@ -280,6 +295,7 @@ export function openTerminal(target: TerminalTarget, cols: number, rows: number,
     },
     close() {
       closedByUs = true
+      uncount()
       try { ws.close() } catch { /* already gone */ }
     },
   }

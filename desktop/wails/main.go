@@ -199,8 +199,10 @@ func main() {
 		},
 		OnStartup:  app.startup,
 		OnShutdown: app.shutdown,
-		// Windows: the window's place, kept for the next launch; nil
-		// elsewhere, where Wails then quits at once rather than after it.
+		// Windows: the window's place, kept for the next launch. Linux: a
+		// person's close asks the page first where a program runs in a
+		// terminal (closeask.go). nil on macOS, where Wails then quits at
+		// once rather than after it.
 		OnBeforeClose: app.closeHook(),
 		Bind:          []interface{}{app.bridge},
 		// The Studio page on the proxy's port may call the bound methods.

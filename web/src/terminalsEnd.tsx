@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ConfirmModal } from '@parallelworks/ui'
 import { updatesApi } from './api'
+import { tellWindowClose } from './nativeShell'
 
 /**
  * A restart of the Studio ends every open terminal on it, everyone's, and
@@ -12,8 +13,11 @@ import { updatesApi } from './api'
  * a number only, for someone who may update the Studio. Anyone else, and a
  * server from before, reads null, and nothing here shows.
  *
+ * Closing the app's window on Linux stops the Studio, and asks the same
+ * way first (onWindowClose).
+ *
  * It is read when a reader appears, when the window is focused, and before
- * a restart, never on a timer.
+ * a restart or a close, never on a timer.
  */
 
 /** Every open terminal; those in use; and of those, the ones the Studio
@@ -86,7 +90,7 @@ export function TerminalsEndNote({ className = 'muted key-note' }: { className?:
   return text ? <p className={className} data-testid="terminals-end">{text}</p> : null
 }
 
-interface Asking { t: TerminalsOpen; action: string; label: string; resolve: (go: boolean) => void }
+interface Asking { t: TerminalsOpen; action: string; label: string; stops: boolean; resolve: (go: boolean) => void }
 let asking: Asking | null = null
 const askListeners = new Set<() => void>()
 let hosts = 0
@@ -94,16 +98,29 @@ let hosts = 0
 /** Before a restart: true at once where no terminal is in use (or the
  *  count is not this person's to read); else asks, naming how many, and is
  *  true where the person goes on. `action` begins the sentence ("Updating"),
- *  `label` is the button that goes on ("Update now"). */
-export async function askTerminalsEnd(action: string, label: string): Promise<boolean> {
+ *  `label` is the button that goes on ("Update now"). `stops`: the Studio
+ *  stops rather than restarts; `onAsk` runs as the question opens. */
+export async function askTerminalsEnd(action: string, label: string, opts: { stops?: boolean; onAsk?: () => void } = {}): Promise<boolean> {
   const t = await readTerminals(true)
   if (!t || t.inUse === 0 || hosts === 0) return true
   asking?.resolve(false)
+  opts.onAsk?.()
   return new Promise(resolve => {
-    asking = { t, action, label, resolve }
+    asking = { t, action, label, stops: !!opts.stops, resolve }
     askListeners.forEach(fn => fn())
   })
 }
+
+/** The app's window on Linux is closing (desktop/wails, closeask.go): it
+ *  closes at once where no terminal is in use, else once the person goes
+ *  on. A window that hears nothing within two seconds closes. */
+async function onWindowClose(): Promise<void> {
+  const go = await askTerminalsEnd('Closing the window', 'Close', { stops: true, onAsk: () => tellWindowClose('asking') })
+  tellWindowClose(go ? 'close' : 'stay')
+}
+
+const CLOSE_EVENT = 'studio-shell-close'
+const onClose = () => { void onWindowClose() }
 
 function answer(go: boolean) {
   const a = asking
@@ -116,10 +133,13 @@ function answer(go: boolean) {
 export function TerminalsEndAsk() {
   const [, render] = useState(0)
   useEffect(() => {
-    hosts++
+    if (hosts++ === 0) window.addEventListener(CLOSE_EVENT, onClose)
     const fn = () => render(n => n + 1)
     askListeners.add(fn)
-    return () => { hosts--; askListeners.delete(fn) }
+    return () => {
+      if (--hosts === 0) window.removeEventListener(CLOSE_EVENT, onClose)
+      askListeners.delete(fn)
+    }
   }, [])
   const a = asking
   if (!a) return null
@@ -127,7 +147,7 @@ export function TerminalsEndAsk() {
   return (
     <ConfirmModal open onClose={() => answer(false)}
       title={n === 1 ? 'End a terminal in use?' : `End ${n} terminals in use?`}
-      description={`${a.action} restarts the Studio, which ends every open terminal on it. A program is running in ${n === 1 ? 'one of them' : `${n} of them`}, or may be where the Studio cannot see, such as on another computer. It stops and is not started again.`}
+      description={`${a.action} ${a.stops ? 'stops' : 'restarts'} the Studio, which ends every open terminal on it. A program is running in ${n === 1 ? 'one of them' : `${n} of them`}, or may be where the Studio cannot see, such as on another computer. It stops and is not started again.`}
       confirmLabel={a.label}
       cancelLabel="Not now"
       onConfirm={() => answer(true)} />

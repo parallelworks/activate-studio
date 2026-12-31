@@ -9,6 +9,7 @@
 
 import { pagePerson } from './keptByPerson'
 import { reopenPlaceOf } from './lastLocation'
+import { noteRestartAsked } from './terminal/socket'
 
 interface ShellHandler { postMessage(message: unknown): Promise<unknown> }
 
@@ -107,6 +108,17 @@ export function tellUnsaved(held: boolean): void {
   } catch { /* a window from before the request */ }
 }
 
+/** The page's answer to a close of the app's window on Linux, which asks
+ *  first where a program runs in a terminal (desktop/wails, closeask.go):
+ *  close, asking (the person is asked), or stay. */
+export function tellWindowClose(answer: 'close' | 'asking' | 'stay'): void {
+  const h = handler()
+  if (!h) return
+  try {
+    void h.postMessage({ action: 'windowClose', answer }).catch(() => {})
+  } catch { /* a window from before the request */ }
+}
+
 /** True in the app's own window on Windows, where an update replaces the
  *  app once the window has quit, with no word from the page. */
 export function inWindowsAppWindow(): boolean {
@@ -132,10 +144,13 @@ export function tellPlace(place: string, by: string): void {
  *  window from before the app could do this, which has to be reopened by
  *  hand. The window that opens again opens at the chat or library place
  *  this page shows, for the person it shows it to (lastLocation.ts); a
- *  window from before that opens as it did. */
+ *  window from before that opens as it did. A shell open on this page
+ *  ends with it, and the first shell in the window that opens says it is a
+ *  new one (terminal/socket.ts). */
 export async function reopenApp(): Promise<boolean> {
   const h = handler()
   if (!h) return false
+  noteRestartAsked()
   try {
     return (await h.postMessage({ action: 'relaunch', place: reopenPlaceOf(location.hash), by: pagePerson() ?? '' })) === true
   } catch { return false }
