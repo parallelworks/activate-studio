@@ -296,7 +296,8 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		if ref != nil {
 			q, semantic = "", ref.Text != ""
 		}
-		scoped := eng.SearchScope(c, libs, q, limit+5, search.ScopeOpts{Semantic: semantic, NameLimit: 5, Slow: &slow, Omitted: om, Refine: ref, Passages: passages, Shown: limit})
+		var noWords []string
+		scoped := eng.SearchScope(c, libs, q, limit+5, search.ScopeOpts{Semantic: semantic, NameLimit: 5, Slow: &slow, Omitted: om, Refine: ref, Passages: passages, Shown: limit, NoWords: &noWords})
 		late := ""
 		if items := om.Items(); len(items) > 0 {
 			late = "\n" + libraries.OmissionsText(items)
@@ -306,7 +307,20 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 				late += " A library that passes the search time limit is stopped. The user can raise the limit in Settings, Indexing, Sync and search; tell them so rather than searching it again."
 			}
 		}
-		late += numbersLeftOut(q)
+		// more is what the answer says after its hits: where a library's
+		// words found no file and its files listed came by meaning, then
+		// the libraries left out, then an excluded number.
+		more := func(hits []search.ScopedHit) string {
+			s := ""
+			if n := search.MeaningNote(hits, noWords, len(libs) > 1, search.WordsOf(q, ref)); n != "" {
+				s = "\n" + n
+			}
+			s += late
+			if n := search.NumbersNote(q); n != "" {
+				s += "\n" + n
+			}
+			return s
+		}
 		if len(libs) > 1 || libs[0].ID != libraries.PrimaryID {
 			var own, other []search.ScopedHit
 			for _, h := range scoped {
@@ -329,7 +343,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			hits := append(own, other...)
 			hits = hits[:sliceEnd(len(hits), limit)]
 			if passages > 1 {
-				return m.passagesOutcome(hits, libs, passages, semantic, late+cut), nil
+				return m.passagesOutcome(hits, libs, passages, semantic, more(hits)+cut), nil
 			}
 			var b strings.Builder
 			files := []conversations.File{}
@@ -350,7 +364,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			for _, h := range hits {
 				with[h.Library.ID] = true
 			}
-			return &Outcome{Result: result + late, Summary: hitsSummary(len(hits), len(with), len(libs)), Files: citedFiles(files), Hits: rowHits(found)}, nil
+			return &Outcome{Result: result + more(hits), Summary: hitsSummary(len(hits), len(with), len(libs)), Files: citedFiles(files), Hits: rowHits(found)}, nil
 		}
 		// The conversation's label scope holds whatever the model asked
 		// for; the model's tags narrow it only within the scope.
@@ -380,7 +394,8 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			for i := range hits {
 				hits[i].Library = search.HitLibrary{ID: libs[0].ID, Label: libs[0].Label}
 			}
-			return m.passagesOutcome(hits[:sliceEnd(len(hits), limit)], libs, passages, semantic, late+cut), nil
+			hits = hits[:sliceEnd(len(hits), limit)]
+			return m.passagesOutcome(hits, libs, passages, semantic, more(hits)+cut), nil
 		}
 		var b strings.Builder
 		files := []conversations.File{}
@@ -401,26 +416,8 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		if len(hits) > 0 {
 			result = b.String()
 		}
-		return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files), Hits: rowHits(found)}, nil
+		return &Outcome{Result: result + more(hits), Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files), Hits: rowHits(found)}, nil
 	})
-}
-
-// numbersLeftOut is a line for the excluded words of the query that begin
-// with a digit: "-40" in "seal rated -40" leaves out the files holding 40,
-// which the model may have meant as the number.
-func numbersLeftOut(q string) string {
-	ns := gufi.ExcludedNumbers(q)
-	if len(ns) == 0 {
-		return ""
-	}
-	held, minus, quoted := make([]string, len(ns)), make([]string, len(ns)), make([]string, len(ns))
-	for i, n := range ns {
-		held[i], minus[i], quoted[i] = `"`+n+`"`, "-"+n, `"-`+n+`"`
-	}
-	if len(ns) == 1 {
-		return "\nFiles holding " + held[0] + " were left out, as " + minus[0] + " leaves a word out. To search for it, write " + quoted[0] + " in quotes."
-	}
-	return "\nFiles holding " + strings.Join(held, " or ") + " were left out, as " + strings.Join(minus, " and ") + " leave words out. To search for them, write " + strings.Join(quoted, " and ") + " in quotes."
 }
 
 // rowHit is a hit as the call's row shows it: its snippet on one line,

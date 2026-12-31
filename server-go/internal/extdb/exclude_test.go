@@ -2,6 +2,7 @@ package extdb
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -191,6 +192,114 @@ func TestANumberWrittenInQuotesWithItsMinusIsFound(t *testing.T) {
 					if slices.Contains(got, n) {
 						t.Errorf("%q: %s found: %v", s.q, n, got)
 					}
+				}
+			}
+		})
+	}
+}
+
+// A file left out by its name alone takes none of a folder's ten places by
+// meaning: the ten tally lists, named for the word and nearest by meaning,
+// do not hold it in their text. Before, in GUFI's tables, their names were
+// read at the start of -E, after the nearest were counted, so they took
+// the ten places and were dropped there, and the furnace note was not
+// found; the orchard notes hold "pear".
+func TestAFileLeftOutByItsNameTakesNoPlaceByMeaning(t *testing.T) {
+	bin := convertBin(t)
+	fs := excludedFiles()
+	for i, s := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"} {
+		text := "Count of the bricks stacked by the gate, row " + s + "."
+		fs = append(fs, kilnFile{"tally-" + s + ".md", text, []string{text}, 3 + float64(i)/2})
+	}
+	for _, c := range kilnEngines(t, bin, fs) {
+		t.Run(c.name, func(t *testing.T) {
+			for _, passages := range []int{1, 5} {
+				got := namesOf(c.e.SearchScope(context.Background(), c.libs, "kiln -tally -pear", 20, search.ScopeOpts{Semantic: true, Passages: passages, DeadlineMs: -1}))
+				for _, n := range got {
+					if strings.HasPrefix(n, "tally-") || strings.HasPrefix(n, "short-") {
+						t.Errorf("passages %d: %s is left out: %v", passages, n, got)
+					}
+				}
+				if !slices.Contains(got, "furnace-note.md") {
+					t.Errorf("passages %d: the furnace note is not found by meaning: %v", passages, got)
+				}
+			}
+		})
+	}
+}
+
+// A signed number in quotes puts first the file that holds it with its
+// sign: fts5 reads "-40" as 40, which "40 bar" holds as well, and the
+// shorter bench note came first by bm25. Without the quotes, -40 leaves
+// out both.
+func TestASignedNumberInQuotesPutsTheFileWithTheSignFirst(t *testing.T) {
+	bin := convertBin(t)
+	bench := "Seal bench test T-2. The seal was rated at 40 bar on the test bench. No leak was seen."
+	rating := "Seal data sheet S-9. The lip seal is rated -40 C to 120 C at the pump shaft. It was fitted in March."
+	fs := append(kilnFiles(), kilnFile{"seal-bench.txt", bench, []string{bench}, 70}, kilnFile{"seal-rating.txt", rating, []string{rating}, 71})
+	for _, c := range kilnEngines(t, bin, fs) {
+		t.Run(c.name, func(t *testing.T) {
+			for _, passages := range []int{1, 5} {
+				got := namesOf(c.e.SearchScope(context.Background(), c.libs, `seal rated "-40"`, 20, search.ScopeOpts{Semantic: true, Passages: passages, DeadlineMs: -1}))
+				if len(got) < 2 || got[0] != "seal-rating.txt" || got[1] != "seal-bench.txt" {
+					t.Errorf("passages %d: %v", passages, got)
+				}
+				got = namesOf(c.e.SearchScope(context.Background(), c.libs, `seal rated -40`, 20, search.ScopeOpts{Semantic: true, Passages: passages, DeadlineMs: -1}))
+				if slices.Contains(got, "seal-rating.txt") || slices.Contains(got, "seal-bench.txt") {
+					t.Errorf("passages %d, without quotes: %v", passages, got)
+				}
+			}
+		})
+	}
+}
+
+// Where no file holds the words, a library with meaning lists the nearest
+// files by meaning, and the answer says what is known: no file was found
+// with the one word; none with all of several, and the files listed may
+// hold some ("kiln zqvorpal", whose files hold "kiln"; "zqvorpal
+// zqgrommet", which none holds); "kiln -kiln" leaves out every file with
+// the word, so none matches. Where the words found a file, nothing is said;
+// nor for a word of a script written without spaces, which the word index
+// takes with the text around it as one token, so it finds none of the
+// files that hold it (Japanese, Thai, Korean, and with a Latin word).
+func TestNoFileWithTheWordsSaysTheNearestAreByMeaning(t *testing.T) {
+	bin := convertBin(t)
+	all := "No file was found with all the words searched; the files found by meaning are the nearest to them and may hold some of them."
+	fs := excludedFiles()
+	for i, text := range []string{"ポンプの軸封から漏れがあった。", "ซีลของปั๊มรั่วเมื่อวานนี้", "펌프 축봉이 마모되었다"} {
+		fs = append(fs, kilnFile{fmt.Sprintf("seal-%d.txt", i), text, []string{text}, 60 + float64(i)})
+	}
+	for _, c := range kilnEngines(t, bin, fs) {
+		t.Run(c.name, func(t *testing.T) {
+			for _, s := range []struct{ q, want string }{
+				{"zqvorpal", "No file was found with the word searched; the files found by meaning are the nearest to it."},
+				{"軸封", ""},
+				{"ซีล", ""},
+				{"축봉", ""},
+				{"pump 軸封", ""},
+				{"kiln zqvorpal", all},
+				{"zqvorpal zqgrommet", all},
+				{"kiln -kiln", "No file matches the words searched; the files found by meaning are the nearest to them."},
+				{"kiln", ""},
+				{"kiln shed", ""},
+				{"kiln -squeal", ""},
+			} {
+				var no []string
+				hits := c.e.SearchScope(context.Background(), c.libs, s.q, 10, search.ScopeOpts{Semantic: true, Passages: 2, DeadlineMs: -1, NoWords: &no})
+				note := search.MeaningNote(hits, no, false, search.WordsOf(s.q, nil))
+				// The words found none of the files that hold the word: the
+				// line is left out by its script, not by what was found.
+				spaceless := s.q == "軸封" || s.q == "ซีล" || s.q == "축봉" || s.q == "pump 軸封"
+				if note != s.want || (s.want != "" || spaceless) != slices.Equal(no, []string{c.libs[0].ID}) {
+					t.Errorf("%q: %v %q", s.q, no, note)
+				}
+				if s.want != "" && len(hits) == 0 {
+					t.Errorf("%q: no hits", s.q)
+				}
+				if s.q == "kiln zqvorpal" && !slices.ContainsFunc(hits, func(h search.ScopedHit) bool {
+					return strings.Contains(strings.ToLower(h.Snippet+strings.Join(h.Passages, " ")), "kiln")
+				}) {
+					t.Errorf("%q: no file listed holds kiln", s.q)
 				}
 			}
 		})

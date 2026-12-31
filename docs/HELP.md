@@ -174,6 +174,10 @@ When a library is left out or searched only in part, a line names it and says wh
 
 When you leave the Search page and open it again, the line starts with the time of that search.
 
+Where no file in a library was found with the word or phrase searched, its files found by meaning are still listed, and a line says they are the nearest to it. Not for Chinese, Japanese, Korean, Thai and other scripts written without spaces, whose words the index does not split.
+
+`-40` leaves out the files holding 40, and a line says so. To search for the number, write `"-40"` in quotes: files holding it with its sign come first.
+
 For a library on another computer, the line says what that computer refused. If it refused the sign-in over ssh, press **Check** on the library's card, or connect to it with ssh in a terminal, to see why. A folder its account there may not open is left out, and the rest is searched.
 
 If its index was deleted or moved there, the line says so, and none of it is searched.
