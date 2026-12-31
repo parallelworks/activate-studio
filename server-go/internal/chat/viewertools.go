@@ -107,7 +107,10 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 	if args["kind"] == "workflow_dag" {
 		kind = "workflow_dag"
 	}
-	target := argString(args, "target")
+	target, missing := viewerTarget(args, kind)
+	if missing != "" {
+		return &Outcome{Result: missing, Summary: "error", Failed: true}, nil
+	}
 	// The library the file is in: named in the call (or at the front of the
 	// path, read as a library by the wrapper in where.go), else the one of
 	// the chat's that has it. Its addresses name it, so the picture, the
@@ -330,4 +333,28 @@ func (m *Module) showInViewerRest(kind, target, label, href string) (*Outcome, e
 		opens = "the Library viewer opens the file and reveals it in its directory"
 	}
 	return &Outcome{Result: "Link ready. Include this markdown link verbatim in your reply so the user can open it (" + opens + "): [" + label + "](" + href + ")", Summary: "link only"}, nil
+}
+
+// viewerTarget is what show_in_viewer opens: its target, or for a file,
+// the path given in its place (path, or paths of one file), as a model
+// may name it. missing says which argument is wanted where none is given,
+// or that a call opens one file.
+func viewerTarget(args map[string]any, kind string) (target, missing string) {
+	if t := jsTrim(argString(args, "target")); t != "" {
+		return t, ""
+	}
+	if kind != "file" {
+		return "", "show_in_viewer needs target: the workflow's name. Nothing was shown."
+	}
+	if p := jsTrim(argString(args, "path")); p != "" {
+		return p, ""
+	}
+	switch paths := pathArgs(args["paths"]); len(paths) {
+	case 0:
+	case 1:
+		return paths[0], ""
+	default:
+		return "", "show_in_viewer opens one file a call: call it once for each of " + strings.Join(paths, ", ") + ", with the file's path as target. Nothing was shown."
+	}
+	return "", "show_in_viewer needs target: the file's path in the library, such as notes/a.md. Nothing was shown."
 }

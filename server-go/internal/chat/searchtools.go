@@ -481,6 +481,9 @@ func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx
 		// tree route's filter).
 		all, err := m.Corpus.Search.RemoteTree(r.Context(), lib.IndexRoot, jsString(args["path"]))
 		if err != nil {
+			if why, ok := reachSaid(lib, err.Error()); ok {
+				return nil, &toolError{lib.Label + " was not listed: " + why + "."}
+			}
 			return nil, err
 		}
 		for _, e := range all {
