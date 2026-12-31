@@ -10,8 +10,11 @@ import { MachineLabel } from './MachineLabel'
  * library of the viewer's own, indexed and read as them, so it holds what
  * their account can read.
  */
-export function SharedWithMe({ onAdded, system, compact = false, title, where }: {
+export function SharedWithMe({ onAdded, onTryAgain, system, compact = false, title, where }: {
   onAdded: (lib: UserLibrary) => void
+  /** Try again was pressed on a system that could not be checked: what
+   *  else the form asked of it by itself is asked again, as the person. */
+  onTryAgain?: () => void
   /** A heading over the list, shown only when it lists something. */
   title?: string
   /** The system the list is of, beside the heading. */
@@ -27,8 +30,17 @@ export function SharedWithMe({ onAdded, system, compact = false, title, where }:
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
 
-  const load = () => api.sharedWithMe(true).then(r => { setShares(r.shares); setWhy(r.why ?? ''); setUnreached(r.unreached ?? []) }, e => setError(String((e as Error).message ?? e)))
+  const [trying, setTrying] = useState(false)
+  // Asked by the page itself as it opens, and again after an Add. A system
+  // that refused the sign-in is then not tried; Try again asks as the
+  // person, which tries it once.
+  const load = (auto = true) => api.sharedWithMe(auto).then(r => { setShares(r.shares); setWhy(r.why ?? ''); setUnreached(r.unreached ?? []); setError('') }, e => setError(String((e as Error).message ?? e)))
   useEffect(() => { void load() }, [])
+  const tryAgain = async () => {
+    setTrying(true)
+    onTryAgain?.()
+    try { await load(false) } finally { setTrying(false) }
+  }
 
   const add = async (s: FolderShare) => {
     setBusy(s.id); setError('')
@@ -49,7 +61,12 @@ export function SharedWithMe({ onAdded, system, compact = false, title, where }:
   return (
     <div className="shared-with-me">
       {why && <Callout tone="info">{why}</Callout>}
-      {missed.map(u => <Callout key={u.site} tone="warning">Folders shared with you on <MachineLabel machine={{ name: u.site || u.name }} /> could not be checked: {u.why}</Callout>)}
+      {missed.map(u => (
+        <Callout key={u.site} tone="warning">
+          Folders shared with you on <MachineLabel machine={{ name: u.site || u.name }} /> could not be checked: {u.why}{' '}
+          <Button size="sm" variant="secondary" loading={trying} disabled={trying} onClick={() => void tryAgain()}>Try again</Button>
+        </Callout>
+      ))}
       {shares && !why && !here.length && !missed.length && <p className="muted">Nothing is shared with your account yet. When someone shares a folder of their space with you, or with a group you are in, it shows here.</p>}
       {title && here.length > 0 && <h4 className="lib-add-shared-title">{title}{where && <span className="muted" data-testid="shared-on"> on <MachineLabel machine={{ name: where }} /></span>}</h4>}
       {here.length > 0 && (

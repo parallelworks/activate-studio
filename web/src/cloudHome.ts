@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type CloudHome, type LibraryGone, type MovePlan } from './api'
-import { onLastSearch, tellAnswered } from './lastSearch'
+import { onLastSearch, onReached, tellAnswered } from './lastSearch'
 import { tellLibrariesLooked, type LibrariesKnown } from './libraryState'
 import { useWatch } from './live'
 
@@ -11,11 +11,14 @@ import { useWatch } from './live'
 
 const asked = new Map<string, Promise<CloudHome | null>>()
 
-/** What is known of a cluster ('' for the Studio's own), asked once. */
-export function cloudHomeOf(cluster: string): Promise<CloudHome | null> {
+/** What is known of a cluster ('' for the Studio's own), asked once. The
+ *  page asks by itself; `person` is the person's Try again, which asks anew
+ *  and may try a system that refused the sign-in. */
+export function cloudHomeOf(cluster: string, person = false): Promise<CloudHome | null> {
+  if (person) asked.delete(cluster)
   let p = asked.get(cluster)
   if (!p) {
-    p = api.cloudHome(cluster || undefined, true).then(c => {
+    p = api.cloudHome(cluster || undefined, !person).then(c => {
       // A cluster that could not be reached is asked again next time.
       if (c.error) asked.delete(cluster)
       return c
@@ -28,24 +31,31 @@ export function cloudHomeOf(cluster: string): Promise<CloudHome | null> {
 /** Forgets what was found (tests). */
 export function forgetCloudHomes() { asked.clear() }
 
-/** Each of these clusters as far as it is known, by name. */
-export function useCloudHomes(clusters: string[]): Record<string, CloudHome> {
+/** Each of these clusters as far as it is known, by name. One that could
+ *  not be asked is asked again, by the page, once a library answers again
+ *  (onReached), and as the person when `again` goes up (a Try again). */
+export function useCloudHomes(clusters: string[], again = 0): Record<string, CloudHome> {
   const [found, setFound] = useState<Record<string, CloudHome>>({})
+  const [reached, setReached] = useState(0)
+  useEffect(() => onReached(() => setReached(n => n + 1)), [])
+  const askedAgain = useRef(again)
   // '' is the Studio's own cluster, so the key is the list as JSON.
   const key = JSON.stringify([...new Set(clusters)].sort())
   useEffect(() => {
     let live = true
+    const person = again !== askedAgain.current
+    askedAgain.current = again
     for (const c of JSON.parse(key) as string[]) {
-      void cloudHomeOf(c).then(h => { if (live && h) setFound(f => ({ ...f, [c]: h })) })
+      void cloudHomeOf(c, person).then(h => { if (live && h) setFound(f => ({ ...f, [c]: h })) })
     }
     return () => { live = false }
-  }, [key])
+  }, [key, again, reached])
   return found
 }
 
 /** One cluster, or none while `cluster` is null. */
-export function useCloudHome(cluster: string | null): CloudHome | null {
-  const all = useCloudHomes(cluster === null ? [] : [cluster])
+export function useCloudHome(cluster: string | null, again = 0): CloudHome | null {
+  const all = useCloudHomes(cluster === null ? [] : [cluster], again)
   return cluster === null ? null : all[cluster] ?? null
 }
 
@@ -65,15 +75,16 @@ export function underCloudHome(c: CloudHome | null | undefined, path: string | n
 /** The folder My library goes in by default on a cluster: the viewer's in
  *  /shared there, or one under home. '' until it has come (asked false), and
  *  where it could not be told. */
-export function useMyFolder(cluster: string | null): { folder: string; asked: boolean } {
+export function useMyFolder(cluster: string | null, again = 0): { folder: string; asked: boolean } {
   const [got, setGot] = useState<{ cluster: string; folder: string } | null>(null)
   useEffect(() => {
     if (cluster === null) return
     let live = true
     const told = (folder: string) => { if (live) setGot({ cluster, folder }) }
-    api.spaceFolder(cluster, true).then(d => told(d.folder ?? ''), () => told(''))
+    // The page's own ask, but after a Try again (`again` up), the person's.
+    api.spaceFolder(cluster, again === 0).then(d => told(d.folder ?? ''), () => told(''))
     return () => { live = false }
-  }, [cluster])
+  }, [cluster, again])
   return got && got.cluster === cluster ? { folder: got.folder, asked: true } : { folder: '', asked: false }
 }
 
@@ -127,14 +138,23 @@ export function lastingWhy(c: CloudHome | null | undefined): string {
 export function useMovePlans(ids: string[]): Record<string, MovePlan> {
   const [plans, setPlans] = useState<Record<string, MovePlan>>({})
   const key = JSON.stringify([...ids].sort())
+  // Those that could not be asked (their computer refused the sign-in, or
+  // did not answer) are asked again once that library answers (onReached):
+  // a Check on its card that passed, a search there, a folder opened.
+  const failed = useRef(new Set<string>())
+  const ask = useRef<(id: string) => void>(() => {})
   useEffect(() => {
     let live = true
+    failed.current = new Set()
     setPlans(p => (Object.keys(p).length ? {} : p))
-    for (const id of JSON.parse(key) as string[]) {
-      void api.movePlan(id, true).then(p => { if (live && p.index) setPlans(all => ({ ...all, [id]: p })) }, () => {})
+    ask.current = (id: string) => {
+      failed.current.delete(id)
+      void api.movePlan(id, true).then(p => { if (live && p.index) setPlans(all => ({ ...all, [id]: p })) }, () => { if (live) failed.current.add(id) })
     }
+    for (const id of JSON.parse(key) as string[]) ask.current(id)
     return () => { live = false }
   }, [key])
+  useEffect(() => onReached(reached => { for (const id of reached) if (failed.current.has(id)) ask.current(id) }), [])
   return plans
 }
 

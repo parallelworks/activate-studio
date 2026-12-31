@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 )
 
 // A system that refused the sign-in is not tried again by anything the
@@ -173,10 +175,83 @@ func (p *Pool) mayTry(ctx context.Context, site, key string) error {
 
 // MayTry is nil where a call made with ctx may try site with key now, and
 // otherwise what the last try there was told. It is for a program that
-// signs in there on its own (rsync's -e, an sftp subsystem, a command
-// whose output is streamed), whose logins the pool does not start.
+// signs in there on its own (rsync's -e, a command whose output is
+// streamed), whose logins the pool does not start.
 func (p *Pool) MayTry(ctx context.Context, site, key string) error {
 	return p.mayTry(ctx, site, key)
+}
+
+// NoteSaid keeps what a program that signed in on its own (rsync's -e, a
+// streamed command) said as it failed, where that is ssh refusing the
+// sign-in or not reaching the system: the next call the Studio makes by
+// itself there is told it, as after a try of the pool's own. Anything else
+// it said leaves the gate as it was.
+func (p *Pool) NoteSaid(site, key, said string) {
+	said = QuietStderr(said)
+	if !UnreachedText(said) {
+		return
+	}
+	p.noteUnreached(site, key, apierr.New(502, "%s", siteSaid(site, lastLine(said))))
+}
+
+// A Login is a login a program the pool does not start makes (an sftp
+// session): BeginLogin asks the gate with the call's ctx, so a press tries
+// a system that refused and a call the Studio makes by itself does not,
+// and holds other first tries there as a login of the pool's own would.
+// End it with Reached once the program is past the login, or with Failed
+// and what ssh said.
+type Login struct {
+	p         *Pool
+	site, key string
+	t         *try
+	hold      *time.Timer
+	once      sync.Once
+}
+
+// BeginLogin is a Login about to start at site with key, or what the last
+// try there was told where ctx may not try it now.
+func (p *Pool) BeginLogin(ctx context.Context, site, key string) (*Login, error) {
+	t, err := p.startTry(ctx, site, key)
+	if err != nil {
+		return nil, err
+	}
+	l := &Login{p: p, site: site, key: key, t: t}
+	if t != nil {
+		// As in run: other logins there wait no longer than a refused
+		// login can take.
+		l.hold = time.AfterFunc(time.Duration(tryHold.Load()), t.done)
+	}
+	return l, nil
+}
+
+// Reached ends l: the login went through.
+func (l *Login) Reached() {
+	if l == nil {
+		return
+	}
+	l.once.Do(func() {
+		l.p.noteReached(l.site, l.key)
+		l.end()
+	})
+}
+
+// Failed ends l: the program ended before it was past the login, saying
+// said on standard error. A refusal or no answer is kept (NoteSaid).
+func (l *Login) Failed(said string) {
+	if l == nil {
+		return
+	}
+	l.once.Do(func() {
+		l.p.NoteSaid(l.site, l.key, said)
+		l.end()
+	})
+}
+
+func (l *Login) end() {
+	if l.hold != nil {
+		l.hold.Stop()
+	}
+	l.t.done()
 }
 
 // A try is one login under way to a system that has not answered since

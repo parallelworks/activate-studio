@@ -148,7 +148,12 @@ func (s *Service) citedPaths(w http.ResponseWriter, r *http.Request) error {
 		}
 		out[p] = f
 	}
-	apierr.JSON(w, 200, map[string]any{"files": out, "unasked": unasked})
+	answer := map[string]any{"files": out}
+	if len(unasked) > 0 {
+		// Left out when there is none, so the answer is as before then.
+		answer["unasked"] = unasked
+	}
+	apierr.JSON(w, 200, answer)
 	return nil
 }
 

@@ -977,6 +977,9 @@ func (r *RemoteFS) Read(ctx context.Context, rel string) (io.ReadCloser, error) 
 				lost(w)
 				return nil, errToolGone(r.Name)
 			}
+			// It ended before the file began: ssh may have refused the
+			// sign-in, which the pool's gate keeps.
+			noteSaid(r.R, r.SiteID, r.KeyText, stderr.String())
 			msg := lastLine(remote.QuietStderr(stderr.String()))
 			if msg == "" {
 				msg = "the host did not start sending the file"
@@ -1088,6 +1091,9 @@ func waitOrKill(cmd Cmd, d time.Duration) error {
 // helper was not there, what it said with the status of its code, or, with
 // nothing said and no code the helper gives, that the connection ended.
 func (r *RemoteFS) ended(ctx context.Context, w *WriteTool, code int, err error, stderr string) error {
+	// ssh refusing the sign-in, or not reaching the system, is kept in the
+	// pool's gate, as a refusal its own calls see is.
+	noteSaid(r.R, r.SiteID, r.KeyText, stderr)
 	if w != nil && code == ToolGone {
 		return errToolGone(r.Name)
 	}

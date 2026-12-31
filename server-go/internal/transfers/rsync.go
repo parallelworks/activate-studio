@@ -708,7 +708,7 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 		return err
 	}
 	env := os.Environ()
-	rshErr := ""
+	rshErr, rshSite := "", ""
 	switch r.kind {
 	case "pull", "push":
 		site := r.srcSite
@@ -716,6 +716,7 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 		if r.kind == "push" {
 			site, far = r.dstSite, j.Dst
 		}
+		rshSite = site
 		argv, extra, err := m.s.d.Shell(site, r.key)
 		if err != nil {
 			return err
@@ -768,6 +769,9 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 		var said []byte
 		if rshErr != "" {
 			said, _ = os.ReadFile(rshErr)
+			// ssh refusing the sign-in, or not reaching the system, is kept
+			// in the pool's gate, as a refusal its own calls see is.
+			noteSaid(m.s.d.Runner, rshSite, r.key, string(said))
 		}
 		err := rsyncFailedWith(stderr.String(), string(said), code)
 		// Nothing moved yet, in this group or before it: another mover
