@@ -39,17 +39,20 @@ Ask the assistant, or piko, for several passages from each file, as in "find the
 - One press makes one sign-in there, however many libraries it is for, also just after the shared ssh connection ended. A transfer from or to a saved location that refused the sign-in says what to do there (#1704).
 - **Shared with me** and a library's **Access** have **Try again** (#1701).
 
-### The chat page, text sizes and the terminal as a page (#1646, #1648, #1650, #1653, #1655, #1656, #1657, #1659, #1706)
+### The chat page and the terminal as a page (#1646, #1648, #1650, #1653, #1655, #1656, #1659, #1706)
 
 - **A quieter chat page.** The chat has a header of its own: its name, which you click to rename it, and what answers it, **piko** or **Studio**. One button in the message box sets the model and its effort. The line under the box says in words where piko works and what it may do without asking, or which libraries the chat searches. The status panel starts closed unless you left it open (#1656).
 - **What moved.** Persona, Save, a piko chat's Scope, **Continue in a terminal** and **Open on the Code page** are in the **…** menu at the top right. The permission modes are named by what they do: Reads only, Plans only, Edits files without asking, Rarely asks, Works without asking. The list shows piko's own name for each too (#1656).
-- **Text size.** Text is larger on a tablet or a phone, and what you press there is taller. **Settings**, **General**, **Appearance** has **Text size**: Small, Standard, Large or Larger, for this browser. Small is about the size before (#1657).
 - **Terminal** is a page, after **Assistant** in the sidebar and under **More** on a phone. The drawer stays, and both show the same tabs and shells (#1655, #1659).
 - On a touch screen a row under the terminal has esc, tab, ctrl, the arrows and a few signs (#1655).
 - The terminal follows the Studio's light or dark theme, with colors that are easier to read. **…**, **Terminal settings** has **Match Studio**, **Dark** and **Light** (#1646, #1650).
 - The terminal button beside **Send** opens the chat in piko in the Studio's terminal in one press (#1648).
 - **Hide terminal** keeps what each shell shows, and switching the terminal off in Settings asks first while shells run (#1653).
 - An update, or anything else that restarts the Studio, ends every open terminal. **Update now**, **Roll back** and the other buttons that restart it say how many terminals end, and ask first where one is in use. **Install updates automatically when idle** waits while a program runs in one, and **Settings**, **General**, **Updates** says what it waits for (#1706).
+
+### Text size (#1657)
+
+Text is larger on a tablet or a phone, and what you press there is taller. **Settings**, **General**, **Appearance** has **Text size**: Small, Standard, Large or Larger, for this browser. Small is about the size before.
 
 ### One sidebar, a feature preview (#1658, #1660, #1663)
 
