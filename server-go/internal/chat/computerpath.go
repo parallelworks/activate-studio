@@ -1,10 +1,12 @@
 package chat
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -66,7 +68,7 @@ var computerTops = map[string]bool{
 var (
 	drivePath = regexp.MustCompile(`^[A-Za-z]:([\\/]|$)`)
 	homeVar   = regexp.MustCompile(`(?i)^(\$HOME|\$\{HOME\}|%USERPROFILE%|%HOMEPATH%|%HOMEDRIVE%)([\\/]|$)`)
-	tildeUser = regexp.MustCompile(`^~[A-Za-z0-9._-]*([\\/]|$)`)
+	homeOf    = regexp.MustCompile(`^~[A-Za-z0-9._-]+[\\/]`)
 )
 
 // pathKind is how a path in a call names a place.
@@ -76,6 +78,7 @@ const (
 	inLibrary  pathKind = iota // a path in a library, from its top
 	fromRoot                   // "/a/b": the library's top, or the computer's root
 	onComputer                 // ~, $HOME, a drive letter, a share: the computer
+	homeNamed                  // "~name/a": the library's folder ~name, or a person's home folder
 )
 
 // computerPath reads raw as a path on the computer: its kind, and where it
@@ -89,14 +92,12 @@ func computerPath(raw string) (pathKind, string) {
 	switch {
 	case s == "":
 		return inLibrary, ""
-	case tildeUser.MatchString(s) || homeVar.MatchString(s):
+	case s == "~" || strings.HasPrefix(s, "~/") || strings.HasPrefix(s, `~\`) || homeVar.MatchString(s):
 		i := strings.IndexAny(s, `/\`)
-		if i < 0 || (s[0] == '~' && i > 1) {
-			// ~ alone, or another person's home folder.
-			if s == "~" || strings.EqualFold(s, "$HOME") {
-				if home, err := os.UserHomeDir(); err == nil {
-					return onComputer, filepath.Clean(home)
-				}
+		if i < 0 {
+			// ~ or $HOME alone: the home folder.
+			if home, err := os.UserHomeDir(); err == nil && s[0] != '%' {
+				return onComputer, filepath.Clean(home)
 			}
 			return onComputer, ""
 		}
@@ -105,6 +106,11 @@ func computerPath(raw string) (pathKind, string) {
 			return onComputer, ""
 		}
 		return onComputer, filepath.Join(home, filepath.FromSlash(strings.ReplaceAll(s[i+1:], `\`, "/")))
+	case homeOf.MatchString(s):
+		// "~archive/a.md": a folder of the library where its top has one
+		// of that name (outside), else another person's home folder. A name
+		// with no slash after it ("~draft.md") is a file's name.
+		return homeNamed, ""
 	case drivePath.MatchString(s) || strings.HasPrefix(s, `\`):
 		if runtime.GOOS == "windows" {
 			return onComputer, filepath.Clean(s)
@@ -316,6 +322,21 @@ func (m *Module) libraryPaths(r *http.Request, name string, args map[string]any,
 	return out, nil
 }
 
+// libraryPathsJSON is libraryPaths for a call's arguments as the model
+// sent them: the same text where no path changed.
+func (m *Module) libraryPathsJSON(r *http.Request, name, argsJSON string, ctx ToolCtx) (string, *Outcome) {
+	in := callArgs(argsJSON)
+	out, wrong := m.libraryPaths(r, name, in, ctx)
+	if wrong != nil || reflect.ValueOf(out).Pointer() == reflect.ValueOf(in).Pointer() {
+		return argsJSON, wrong
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return argsJSON, nil
+	}
+	return string(b), nil
+}
+
 // sameLibrary says whether named (an id or a name) is the library id.
 func (m *Module) sameLibrary(r *http.Request, ctx ToolCtx, named, id string) bool {
 	if strings.EqualFold(named, id) {
@@ -350,7 +371,7 @@ func (m *Module) outsidePaths(r *http.Request, name string, args map[string]any,
 	if place == "" {
 		return nil
 	}
-	return outsideAnswer(name, place)
+	return m.outsideAnswer(r, name, place)
 }
 
 // outside says whether p names a place on the computer outside every
@@ -362,6 +383,9 @@ func (m *Module) outside(r *http.Request, args map[string]any, ctx ToolCtx, p st
 		return false
 	case onComputer:
 		return true
+	case homeNamed:
+		t := jsTrim(p)
+		return !m.atLibraryTop(r, args, ctx, t[:strings.IndexAny(t, `/\`)])
 	}
 	first, _, _ := strings.Cut(strings.TrimLeft(abs, "/"), "/")
 	if first == "" {
@@ -454,11 +478,52 @@ func folderIn(root, first string) bool {
 	return err == nil && st.IsDir()
 }
 
+// pikoHere says whether piko may be offered to work on this computer: the
+// Studio offers its own host as a site (agentsites).
+var pikoHere = func(m *Module) bool { return m.localAgents() }
+
+// onThisComputer says whether the first folder of abs, a place on the
+// computer, is on the computer the Studio runs on.
+func onThisComputer(abs string) bool {
+	if abs == "" {
+		return false
+	}
+	first := abs
+	for {
+		up := filepath.Dir(first)
+		if up == first || filepath.Dir(up) == up {
+			break
+		}
+		first = up
+	}
+	_, err := os.Stat(first)
+	return err == nil
+}
+
 // outsideAnswer is a tool's answer to a path that names place, a place on
-// the computer outside every library: what the tool does, that nothing was
-// done, and what can be.
-func outsideAnswer(name, place string) *Outcome {
+// a computer outside every library: what the tool does, that nothing was
+// done, and what can be. piko is offered only where the place is on the
+// computer the Studio runs on and piko works there; a caller on the
+// Studio's MCP route (piko's Studio tools) is told to use its own file
+// tools.
+func (m *Module) outsideAnswer(r *http.Request, name, place string) *Outcome {
+	_, abs := computerPath(place)
+	here := onThisComputer(abs)
+	viaMCP := r != nil && r.URL != nil && r.URL.Path == "/api/mcp"
+	other := func(verb string) string {
+		switch {
+		case viaMCP:
+			return ", or, where you run on that computer, " + verb + " with your own file tools, after asking the user"
+		case here && pikoHere(m):
+			return ", or tell them piko can " + verb + " after asking them"
+		}
+		return ""
+	}
 	where := place + " is a place on the computer, outside every library"
+	away := ""
+	if !here && !viaMCP {
+		away = " It is not on the computer the Studio runs on."
+	}
 	top := " A path in a library is written from its top, such as notes/a.md."
 	var says string
 	switch name {
@@ -467,12 +532,19 @@ func outsideAnswer(name, place string) *Outcome {
 		if base == "" || base == "~" {
 			base = "the file's name"
 		}
-		says = "Not written: " + where + ", and " + name + " writes in libraries only. Nothing was made. Tell the user so, then save the file in a library instead (such as " + base +
-			" at its top) and give them its link, from which they can download it, or tell them piko can write it there after asking them. Either way, tell them where the file is."
+		says = "Not written: " + where + ", and " + name + " writes in libraries only. Nothing was made." + away + " Tell the user so, then save the file in a library instead (such as " + base +
+			" at its top) and give them its link, from which they can download it" + other("write it there") + ". Either way, tell them where the file is."
 	case "copy_kb_files", "move_kb_files", "rename_kb_file", "delete_kb_files", "apply_labels":
-		says = "Nothing was done: " + where + ", and " + name + " works in libraries only. To put a library's files there, the user can download them from the Library, or piko can copy them there after asking them."
+		says = "Nothing was done: " + where + ", and " + name + " works in libraries only." + away + " To put a library's files there, the user can download them from the Library" + other("copy them there") + "."
 	default:
-		says = where + ": " + name + " reads libraries only, so it was not read. piko can read it there after asking the user." + top
+		says = where + ": " + name + " reads libraries only, so it was not read." + away
+		switch {
+		case viaMCP:
+			says += " Where you run on that computer, read it with your own file tools, after asking the user."
+		case here && pikoHere(m):
+			says += " piko can read it there after asking the user."
+		}
+		says += top
 	}
 	return &Outcome{Result: says, Summary: "outside the libraries: " + jsTrimTo(place, 80), Failed: true}
 }

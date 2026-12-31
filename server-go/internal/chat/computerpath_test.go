@@ -62,7 +62,7 @@ func TestAPathOnTheComputerIsNotWrittenInALibrary(t *testing.T) {
 			t.Errorf("write %q: not refused: %+v", p, out)
 			continue
 		}
-		for _, want := range []string{p, "outside every library", "libraries only", "link", "piko"} {
+		for _, want := range []string{p, "outside every library", "libraries only", "link"} {
 			if !strings.Contains(out.Result, want) {
 				t.Errorf("write %q: %q does not say %q", p, out.Result, want)
 			}
@@ -264,5 +264,148 @@ func TestADeleteByAPathOnTheComputer(t *testing.T) {
 	}
 	if _, _, ok := rootOf(roots, filepath.Join(filepath.Dir(kb), "labs", "a.md")); ok {
 		t.Error("a folder whose name starts with the library's is not in it")
+	}
+}
+
+// A delete held for a yes: the file its card lists is the file the yes
+// deletes. A path in the main library's folder on the computer is that
+// file, and a chain of folders left in the library by the old fault, with
+// a file at the same path, stays.
+func TestADeleteHeldForAYesDeletesTheFileItsCardLists(t *testing.T) {
+	dir := t.TempDir()
+	kb := filepath.Join(dir, "kb")
+	stray := filepath.Join(kb, strings.TrimPrefix(filepath.ToSlash(kb), "/"), "old", "a.md")
+	for _, f := range []string{filepath.Join(kb, "old", "a.md"), stray} {
+		os.MkdirAll(filepath.Dir(f), 0o755)
+		os.WriteFile(f, []byte("a\n"), 0o644)
+	}
+	t.Setenv("PW_CLI", filepath.Join(dir, "no-pw"))
+	cfg, _ := config.Load(func(k string) string {
+		return map[string]string{"INDEX_BASE": filepath.Join(dir, "ix"), "KB_ROOT": kb, "STUDIO_WEB_DIST": filepath.Join(dir, "web")}[k]
+	})
+	a := app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)
+	mux := http.NewServeMux()
+	kbpkg.Register(mux, a)
+	Register(mux, a)
+	m := Default
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	tools := goTools{m: m}
+	prep, _ := tools.Prepare(r, "delete_kb_files", callJSON(map[string]any{"paths": []string{filepath.Join(kb, "old", "a.md")}}), "")
+	if prep.Problem != "" {
+		t.Fatalf("prepare %+v", prep)
+	}
+	approval, err := tools.Hold(r, map[string]any{"conversationId": "c1", "messageId": "srv-1", "toolCallId": "call_1", "tool": "delete_kb_files", "canonical": prep.Canonical, "args": prep.Args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var part map[string]any
+	json.Unmarshal(approval, &part)
+	if part["command"] != "old/a.md" {
+		t.Errorf("the card lists %v", part["command"])
+	}
+	got, _ := tools.Answer(r, map[string]any{"conversationId": "c1", "messageId": "srv-1", "toolCallId": "call_1", "allowed": true}, nil)
+	if got == nil || !got.OK || got.Failed {
+		t.Fatalf("allowed %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(kb, "old", "a.md")); err == nil {
+		t.Error("the file on the card is still there")
+	}
+	if _, err := os.Stat(stray); err != nil {
+		t.Errorf("the stray file was deleted: %v", err)
+	}
+}
+
+// piko is offered only where the place is on the computer the Studio runs
+// on and piko works there. A place named as another system names it, or a
+// home folder this computer does not have, is on another computer: the
+// answer says so and offers the library and its link alone. A call on the
+// Studio's MCP route, which is piko's own, is told to use its own file
+// tools.
+func TestPikoIsOfferedOnlyWhereItCanWrite(t *testing.T) {
+	m, _ := listingStudio(t)
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	write := func(r *http.Request, p string) string {
+		t.Helper()
+		o, _ := m.executeInGo(r, "write_kb_file", callJSON(map[string]any{"path": p, "content": "x\n"}), ToolCtx{})
+		if o == nil || !o.Failed || !strings.Contains(o.Result, "outside every library") {
+			t.Fatalf("%q: %+v", p, o)
+		}
+		return o.Result
+	}
+	was := pikoHere
+	t.Cleanup(func() { pikoHere = was })
+	for _, offered := range []bool{false, true} {
+		pikoHere = func(*Module) bool { return offered }
+		for _, p := range []string{"/tmp/top5.csv", "~/Desktop/top5.csv"} {
+			got := write(r, p)
+			if strings.Contains(got, "piko can write it there") != offered || strings.Contains(got, "not on the computer the Studio runs on") {
+				t.Errorf("piko offered %v, %q: %s", offered, p, got)
+			}
+		}
+		for _, p := range []string{`C:\Users\person\Desktop\top5.csv`, "/Users/person/Desktop/top5.csv", `\\fileserver\share\top5.csv`, "~someone/top5.csv"} {
+			got := write(r, p)
+			if strings.Contains(got, "piko") || !strings.Contains(got, "not on the computer the Studio runs on") {
+				t.Errorf("piko offered %v, %q: %s", offered, p, got)
+			}
+		}
+	}
+	got := write(httptest.NewRequest("POST", "/api/mcp", nil), "/tmp/top5.csv")
+	if strings.Contains(got, "piko can") || !strings.Contains(got, "your own file tools") {
+		t.Errorf("through the MCP route: %s", got)
+	}
+	if o, _ := m.executeInGo(r, "read_kb_file", `{"path":"/tmp/top5.csv"}`, ToolCtx{}); !strings.Contains(o.Result, "it was not read. piko can read it there after asking the user.") {
+		t.Errorf("read with piko offered: %s", o.Result)
+	}
+}
+
+// "~name" is a home folder only with a slash after it, and only where the
+// library has no folder of that name at its top: "~draft.md" is a file's
+// name, "~archive/a.md" a folder of the library where it has one.
+func TestATildeNameIsTheLibrarysWhereItHasIt(t *testing.T) {
+	m, kb := listingStudio(t)
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	os.MkdirAll(filepath.Join(kb, "~archive"), 0o755)
+	os.WriteFile(filepath.Join(kb, "~archive", "a.md"), []byte("a\n"), 0o644)
+	for _, p := range []string{"~draft.md", "~archive/b.md"} {
+		o, _ := m.executeInGo(r, "write_kb_file", callJSON(map[string]any{"path": p, "content": "x\n"}), ToolCtx{})
+		if o == nil || o.Failed {
+			t.Errorf("write %q: %+v", p, o)
+		}
+		if _, err := os.Stat(filepath.Join(kb, p)); err != nil {
+			t.Errorf("write %q: %v", p, err)
+		}
+	}
+	for _, c := range []struct{ tool, args string }{
+		{"read_original", `{"path":"~draft.md"}`},
+		{"read_original", `{"path":"~archive/a.md"}`},
+		{"list_kb_dir", `{"path":"~archive"}`},
+	} {
+		if o, _ := m.executeInGo(r, c.tool, c.args, ToolCtx{}); o == nil || o.Failed || strings.Contains(o.Result, "outside every library") {
+			t.Errorf("%s %s: %+v", c.tool, c.args, o)
+		}
+	}
+	if args, _ := m.libraryPaths(r, "delete_kb_files", map[string]any{"paths": []any{"~draft.md"}}, ToolCtx{}); m.outsidePaths(r, "delete_kb_files", args, ToolCtx{}) != nil {
+		t.Error("a delete of ~draft.md is refused")
+	}
+	for _, p := range []string{"~/a.md", "~", "~someone/a.md"} {
+		o, _ := m.executeInGo(r, "write_kb_file", callJSON(map[string]any{"path": p, "content": "x\n"}), ToolCtx{})
+		if o == nil || !o.Failed || !strings.Contains(o.Result, "outside every library") {
+			t.Errorf("write %q: %+v", p, o)
+		}
+	}
+}
+
+// A write on a Studio one person uses names the library it went to, so a
+// path such as Desktop/top5.csv, which a model asked for the desktop may
+// write, is not taken for the computer's desktop.
+func TestAWriteSaysItsLibrary(t *testing.T) {
+	m, kb := listingStudio(t)
+	r := httptest.NewRequest("POST", "/api/chat/stream", nil)
+	o, _ := m.executeInGo(r, "write_kb_file", `{"path":"Desktop/top5.csv","content":"a,b\n"}`, ToolCtx{})
+	if o == nil || o.Failed || !strings.HasPrefix(o.Result, "Wrote Desktop/top5.csv in My library (") {
+		t.Errorf("%+v", o)
+	}
+	if _, err := os.Stat(filepath.Join(kb, "Desktop", "top5.csv")); err != nil {
+		t.Error(err)
 	}
 }

@@ -327,6 +327,12 @@ func (t goTools) Execute(r *http.Request, name, args string, ctx ToolCtx) (*Outc
 
 func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepared, error) {
 	m := t.m
+	// The paths as the run will take them (computerpath.go): the card
+	// lists, and the yes runs, the same files.
+	args, wrong := m.libraryPathsJSON(r, name, args, ToolCtx{})
+	if wrong != nil {
+		return &Prepared{Problem: wrong.Result + " Nothing ran."}, nil
+	}
 	// The shared library's gate before anything is looked at, so a card
 	// says nothing of it that the tool would not (foldergate). A request
 	// the chat loop marked already keeps its mark.
