@@ -1283,9 +1283,18 @@ export const api = {
   tagVocabulary: () => getJson<{ tags: { tag: string; count: number }[] }>(`/api/tags`),
   /** `stored`: on the files (the main library), or kept by the Studio for a
    *  library whose files it does not write. */
-  tagsFor: (path: string, auto = false) => getJson<{ own: string[]; inherited: string[]; stored?: 'files' | 'studio' }>(`/api/kb/tags?path=${encodeURIComponent(path)}`, undefined, auto),
+  tagsFor: (path: string, auto = false, library?: string) => getJson<{ own: string[]; inherited: string[]; stored?: 'files' | 'studio' }>(`/api/kb/tags?path=${encodeURIComponent(path)}${library ? `&library=${encodeURIComponent(library)}` : ''}`, undefined, auto),
   applyTags: (paths: string[], add: string[], remove: string[]) =>
     postJson<{ updated: Record<string, string[]>; stored?: 'files' | 'studio' }>(`/api/kb/tags`, { paths, add, remove }),
+  /** applyTags for items that each name their library, whichever library is
+   *  open. `updated` is by `<library>/<path>`. */
+  applyTagsIn: async (items: { library: string; path: string }[], add: string[], remove: string[]) => {
+    const one = items.every(it => it.library === items[0].library) ? items[0].library : ''
+    const at = (it: { library: string; path: string }) => `${it.library}/${it.path}`
+    const r = await postJson<{ updated: Record<string, string[]>; stored?: 'files' | 'studio' }>(`/api/kb/tags`,
+      { library: one || ALL, paths: items.map(it => (one ? it.path : at(it))), add, remove }, true)
+    return one ? { ...r, updated: Object.fromEntries(Object.entries(r.updated ?? {}).map(([p, t]) => [`${one}/${p}`, t])) } : r
+  },
   /** A Word, PowerPoint or Excel file's slides, paragraphs, tables and
    *  sheets, read without LibreOffice. */
   officePreview: (path: string) => getJson<OfficeOutline>(`/api/kb/office-preview?path=${encodeURIComponent(path)}`),

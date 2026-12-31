@@ -140,11 +140,24 @@ func Register(mux *http.ServeMux, a *app.App) {
 		case <-time.After(20 * time.Second):
 		}
 		if a.NodeFree() && m.Tags.Overlay.Empty() {
-			if n := m.Tags.Recover(ctx); n > 0 {
-				a.Log.Warn("label overlay was empty; entries recovered from the index", "adopted", n)
-			}
+			m.recoverOverlay(ctx)
 		}
 	})
+}
+
+// recoverOverlay fills an empty overlay from the index's labels, and says so:
+// as a warning where the file was there before (Overlay.Lost), else as the
+// first run it is.
+func (m *Module) recoverOverlay(ctx context.Context) {
+	lost := m.Tags.Overlay.Lost()
+	n := m.Tags.Recover(ctx)
+	switch {
+	case n == 0:
+	case lost != "":
+		m.A.Log.Warn("the label file "+lost+"; labels taken from the index", "file", m.Tags.Overlay.file(), "labels", n)
+	default:
+		m.A.Log.Info("labels noted from the index in the label file", "labels", n)
+	}
 }
 
 // Routes registers the handlers.
@@ -1378,17 +1391,17 @@ func (m *Module) labelLib(r *http.Request, b body, rel string) (Library, string,
 func (m *Module) labelLibNamed(r *http.Request, want, rel string) (Library, string, error) {
 	cleaned := trimSlashes(rel)
 	if want == All {
-		libs, err := m.allLibs(r)
+		// The one library the path names, so that another the person may
+		// not read stops none of this.
+		id, rest, _ := strings.Cut(cleaned, "/")
+		if id == "" {
+			return Library{}, "", Error(404, "no library named %s", id)
+		}
+		lib, err := m.libByID(r, id)
 		if err != nil {
 			return Library{}, "", err
 		}
-		parts := strings.Split(cleaned, "/")
-		for _, l := range libs {
-			if l.ID == parts[0] {
-				return l, strings.Join(parts[1:], "/"), nil
-			}
-		}
-		return Library{}, "", Error(404, "no library named %s", parts[0])
+		return lib, rest, nil
 	}
 	lib, err := m.libByID(r, want)
 	if err != nil {

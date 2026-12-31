@@ -17,7 +17,7 @@ import { SavedQuerySql } from '../components/SavedQuerySql'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
 import { exportName, saveText, toTsv } from '../tableExport'
 import { saveFromStudio } from '../libraryDownload'
-import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
+import { ResultsTransferDialog, itemKey, keyItem, useTransfersShown } from '../components/ResultsTransfer'
 import { libraryRelative } from '../transferApi'
 import { closedSaid } from '../assistantFolders'
 import {
@@ -347,7 +347,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const pathCol = result ? result.columns.findIndex(c => c === 'path' || c === 'directory') : -1
   // A row's library: its own across several, else the one queried. "all"
   // is a row totalled over libraries, which is no single file or folder.
-  const oneLibrary = scope !== 'all' && scope.length === 1 ? scope[0] : libraries.length === 1 ? libraries[0].id : ''
+  const oneLibrary = exportLibrary
   // A full export is offered for the one library chosen, to a person who may
   // run one there; everyone else has only the export of the rows shown.
   const exportLib = exportLibrary ? libraries.find(x => x.id === exportLibrary) : undefined
@@ -367,13 +367,17 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const allSelected = rowKeys.length > 0 && sel.size === rowKeys.length
   const labeling = pathCol >= 0 && rowKeys.length > 0
   const selItems = [...sel].map(keyItem)
-  const transferItems = selItems.flatMap(it => {
+  // Each with its library, for its labels as for a transfer.
+  const items = selItems.flatMap(it => {
     const p = it.library && it.library !== 'all' ? libraryRelative(it.path) : null
     return p ? [{ library: it.library, path: p }] : []
   })
-  const leftOut = selItems.length - transferItems.length
+  const leftOut = selItems.length - items.length
+  const leftOutWhy = leftOut
+    ? `${leftOut.toLocaleString()} selected ${leftOut === 1 ? 'row names' : 'rows name'} no single file or folder in one library, and ${leftOut === 1 ? 'is' : 'are'} left out.`
+    : ''
   const totalled = result?.rowLibraries?.includes('all') ?? false
-  const NOT_ONE = 'Totalled over all libraries: this row is no single file or folder, so it can be labeled but not transferred.'
+  const NOT_ONE = 'Totalled over all libraries: this row is no single file or folder, so it cannot be labeled or transferred.'
 
   const toggleSel = (key: string) => {
     setSel(s => {
@@ -530,15 +534,15 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                     <Button size="sm" onClick={() => setSel(allSelected ? new Set() : new Set(rowKeys))}>
                       {allSelected ? 'Clear selection' : 'Select all'}
                     </Button>
-                    <Button size="sm" disabled={!sel.size} onClick={() => setTagMenuOpen(o => !o)}>
-                      Labels…{sel.size ? ` (${sel.size})` : ''}
+                    <Button size="sm" disabled={!items.length} focusableWhenDisabled onClick={() => setTagMenuOpen(o => !o)}
+                      title={leftOutWhy || undefined}>
+                      Labels…{items.length ? ` (${items.length})` : ''}
                     </Button>
                     {transfersShown && (
-                      <Button size="sm" disabled={!transferItems.length} focusableWhenDisabled onClick={() => setTransferOpen(true)}
-                        title={leftOut
-                          ? `${leftOut.toLocaleString()} selected ${leftOut === 1 ? 'row names' : 'rows name'} no single file or folder in one library, and ${leftOut === 1 ? 'is' : 'are'} left out of a transfer.`
+                      <Button size="sm" disabled={!items.length} focusableWhenDisabled onClick={() => setTransferOpen(true)}
+                        title={leftOutWhy ? leftOutWhy
                           : totalled && !sel.size ? NOT_ONE : 'Copy or move the selected items to another place'}>
-                        Transfer…{transferItems.length ? ` (${transferItems.length})` : ''}
+                        Transfer…{items.length ? ` (${items.length})` : ''}
                       </Button>
                     )}
                   </>
@@ -611,7 +615,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
             {result.rows.map((r, i) => (
               <tr key={i} className={pathCol >= 0 && r[pathCol] && sel.has(keyOfRow(i)) ? 'multi' : ''}>
                 {pathCol >= 0 && (
-                  <Table.Item className="sel-col" title={transfersShown && rowLibrary(i) === 'all' ? NOT_ONE : undefined}>
+                  <Table.Item className="sel-col" title={rowLibrary(i) === 'all' ? NOT_ONE : undefined}>
                     {r[pathCol] && <RowCheck checked={sel.has(keyOfRow(i))} onToggle={() => toggleSel(keyOfRow(i))} />}
                   </Table.Item>
                 )}
@@ -630,14 +634,14 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
           </Table>
         </div>
       )}
-      {tagMenuOpen && sel.size > 0 && (
+      {tagMenuOpen && items.length > 0 && (
         <TagMenu
-          paths={keyPaths(sel)}
+          items={items}
           onClose={() => setTagMenuOpen(false)}
         />
       )}
-      {transferOpen && transferItems.length > 0 && (
-        <ResultsTransferDialog items={transferItems} noun={result?.columns[pathCol] === 'directory' ? 'folder' : 'file'}
+      {transferOpen && items.length > 0 && (
+        <ResultsTransferDialog items={items} noun={result?.columns[pathCol] === 'directory' ? 'folder' : 'file'}
           labels={Object.fromEntries(libraries.map(l => [l.id, libraryLabel(l, cfg.signIn)]))}
           onClose={() => setTransferOpen(false)}
           onDone={started => { setTransferOpen(false); if (started.length) setSel(new Set()) }} />

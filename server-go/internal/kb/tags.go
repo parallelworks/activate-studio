@@ -559,7 +559,7 @@ func (t *Tags) Apply(ctx context.Context, rawPaths, addRaw, removeRaw []string) 
 		values[cleaned] = next
 		cleanedAll = append(cleanedAll, cleaned)
 	}
-	failed := t.upsertIndexTags(cleanedAll, values)
+	failed, _ := t.upsertIndexTags(cleanedAll, values)
 	for _, rel := range failed {
 		// Best effort: the label is already kept; a reindex that fails (no
 		// GUFI yet) does not fail the apply.
@@ -593,33 +593,36 @@ var LabelWithheld func() func(dir, file *os.File, db string) bool
 // upsertIndexTags writes the label rows straight into the per-directory
 // index dbs, under the inode the index has for the path (a folder copied
 // or restored since it was indexed has new inodes on disk). It returns
-// the paths that could not be updated in place.
-func (t *Tags) upsertIndexTags(rels []string, tags map[string][]string) []string {
-	var failed []string
+// the paths that could not be updated in place, and how many it wrote: one
+// whose row holds its labels already is left as it is.
+func (t *Tags) upsertIndexTags(rels []string, tags map[string][]string) (failed []string, wrote int) {
 	var withheld func(dir, file *os.File, db string) bool
 	if LabelWithheld != nil {
 		withheld = LabelWithheld()
 	}
 	for _, rel := range rels {
-		if !t.upsertOne(rel, strings.Join(tags[rel], ","), withheld) {
+		put, ok := t.upsertOne(rel, strings.Join(tags[rel], ","), withheld)
+		if !ok {
 			failed = append(failed, rel)
+		} else if put {
+			wrote++
 		}
 	}
-	return failed
+	return failed, wrote
 }
 
 // LabelAsked, for tests, is called once whether a label may go into the
 // database db was asked, before it is written.
 var LabelAsked func(db string)
 
-func (t *Tags) upsertOne(rel, value string, withheld func(dir, file *os.File, db string) bool) bool {
+func (t *Tags) upsertOne(rel, value string, withheld func(dir, file *os.File, db string) bool) (wrote, ok bool) {
 	abs, err := Resolve(rel, t.Roots.KBRoot)
 	if err != nil {
-		return false
+		return false, false
 	}
 	st, err := os.Stat(abs)
 	if err != nil {
-		return false
+		return false, false
 	}
 	dir := filepath.Dir(rel)
 	if dir == "." {
@@ -630,7 +633,7 @@ func (t *Tags) upsertOne(rel, value string, withheld func(dir, file *os.File, db
 		db = filepath.Join(t.Roots.GufiIndex, rel, "db.db")
 	}
 	if !exists(db) {
-		return false
+		return false, false
 	}
 	// Where a label may be withheld, it is of the file opened in its folder
 	// opened, and goes on its own row alone (below).
@@ -639,22 +642,22 @@ func (t *Tags) upsertOne(rel, value string, withheld func(dir, file *os.File, db
 		// The database asked about: the one written below must be it
 		// (checked again once its write lock is held).
 		if checked, err = os.Stat(db); err != nil {
-			return false
+			return false, false
 		}
 	}
 	if !st.IsDir() && withheld != nil {
 		dir, err := reach.OpenDir(t.Roots.KBRoot, filepath.Dir(abs))
 		if err != nil {
-			return false
+			return false, false
 		}
 		defer dir.Close()
 		file, err := dir.OpenIn(filepath.Base(abs))
 		if err != nil {
-			return false
+			return false, false
 		}
 		defer file.Close()
 		if opened, err = file.Stat(); err != nil || !opened.Mode().IsRegular() {
-			return false
+			return false, false
 		}
 		if value != "" && withheld(dir.File.File, file.File, db) {
 			value = ""
@@ -671,7 +674,7 @@ func (t *Tags) upsertOne(rel, value string, withheld func(dir, file *os.File, db
 	}
 	conn, err := sql.Open("sqlite", sqliteuri.File(db, opts))
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer conn.Close()
 	var inode string
@@ -681,16 +684,26 @@ func (t *Tags) upsertOne(rel, value string, withheld func(dir, file *os.File, db
 		err = conn.QueryRow("SELECT CAST(inode AS TEXT) FROM entries WHERE name = ? LIMIT 1", filepath.Base(rel)).Scan(&inode)
 	}
 	if err != nil {
-		return false
+		return false, false
 	}
 	if opened != nil && inode != strconv.FormatUint(fileIno(abs, opened), 10) {
 		// Another file than the one the index has there: the next sync
 		// indexes it, and the overlay's label goes on its row then.
-		return false
+		return false, false
+	}
+	if hasLabels(conn, inode, value) {
+		// Nothing to write, where the database read is still the one asked
+		// about (below).
+		if withheld != nil {
+			if now, err := os.Stat(db); err != nil || !os.SameFile(checked, now) {
+				return false, false
+			}
+		}
+		return false, true
 	}
 	tx, err := conn.Begin()
 	if err != nil {
-		return false
+		return false, false
 	}
 	unused := func() {}
 	if withheld != nil {
@@ -702,28 +715,56 @@ func (t *Tags) upsertOne(rel, value string, withheld func(dir, file *os.File, db
 		// the question (/proc/self/fd/N would put its journal in /proc).
 		if now, err := os.Stat(db); err != nil || !os.SameFile(checked, now) {
 			tx.Rollback()
-			return false
+			return false, false
 		}
 		// Other accounts read this database by its access list.
 		if unused, err = sqliteuri.PrivateJournal(db); err != nil {
 			tx.Rollback()
-			return false
+			return false, false
 		}
 	}
 	if _, err := tx.Exec("DELETE FROM xattrs_pwd WHERE CAST(inode AS TEXT) = ? AND CAST(name AS TEXT) = 'user.studio.tags'", inode); err != nil {
 		unused()
 		tx.Rollback()
-		return false
+		return false, false
 	}
 	if value != "" {
 		if _, err := tx.Exec("INSERT INTO xattrs_pwd (inode, name, value) VALUES (?, 'user.studio.tags', ?)", inode, value); err != nil {
 			unused()
 			tx.Rollback()
-			return false
+			return false, false
 		}
 	}
 	unused()
-	return tx.Commit() == nil
+	if tx.Commit() != nil {
+		return false, false
+	}
+	return true, true
+}
+
+// hasLabels is whether the index row of inode holds the labels in value and
+// no others.
+func hasLabels(conn *sql.DB, inode, value string) bool {
+	rows, err := conn.Query("SELECT CAST(value AS TEXT) FROM xattrs_pwd WHERE CAST(inode AS TEXT) = ? AND CAST(name AS TEXT) = '"+TagXattr+"'", inode)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	var held []string
+	for rows.Next() {
+		var v string
+		if rows.Scan(&v) != nil {
+			return false
+		}
+		held = append(held, v)
+	}
+	if rows.Err() != nil {
+		return false
+	}
+	if value == "" {
+		return len(held) == 0
+	}
+	return len(held) == 1 && slices.Equal(splitTags(held[0]), splitTags(value))
 }
 
 type indexRow struct {
@@ -734,7 +775,8 @@ type indexRow struct {
 // ReapplyOverlay is reapplyTagOverlay, for the index track to run after an
 // index job (indexing.ts's afterChange): overlay labels re-attached to a
 // rebuilt index by inode, below prefix ("" is the whole index, which also
-// prunes the overlay). It returns how many paths were written.
+// prunes the overlay). It returns how many paths were written: those whose
+// labels the index lacked or had otherwise.
 func (t *Tags) ReapplyOverlay(ctx context.Context, prefix string) int {
 	if t.Overlay.Empty() || !t.gufiOK() {
 		return 0
@@ -758,9 +800,9 @@ func (t *Tags) ReapplyOverlay(ctx context.Context, prefix string) int {
 		rels = append(rels, r)
 	}
 	sort.Strings(rels)
-	failed := t.upsertIndexTags(rels, updated)
+	_, wrote := t.upsertIndexTags(rels, updated)
 	t.Invalidate(ctx)
-	return len(rels) - len(failed)
+	return wrote
 }
 
 var recoverSplit = regexp.MustCompile(`[,` + jsWS + `]+`)

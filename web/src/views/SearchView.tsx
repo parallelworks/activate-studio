@@ -14,7 +14,7 @@ import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
 import { MODE_LABEL, findFor, foundBy } from '../foundBy'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
 import { exportName, saveText, toCsv, toTsv } from '../tableExport'
-import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
+import { ResultsTransferDialog, itemKey, keyItem, useTransfersShown } from '../components/ResultsTransfer'
 import { PathText } from '../components/breakable'
 import { libraryRelative } from '../transferApi'
 
@@ -106,6 +106,7 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
   const stop = () => running.current?.abort()
   const vocab = useLabelVocabulary()
   const [activeTags, setActiveTags] = useState<Set<string>>(new Set())
+  const [hitsScope, setHitsScope] = useState<Scope | null>(null)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const [transferOpen, setTransferOpen] = useState(false)
@@ -133,6 +134,7 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
         ? await api.search('', [...activeTags], limit, { library: scopeParam(over), name: name.trim(), text: text.trim(), match, signal: ctl.signal })
         : await api.search(query, [...activeTags], limit, { library: scopeParam(over), signal: ctl.signal })
       setHits(r.hits)
+      setHitsScope(over)
       setGufi(r.gufi)
       setLastLimit(limit)
       // Every library left out, or searched in part, with the reason; one
@@ -183,7 +185,9 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
   // The selection is keyed by library and path: the same path in two
   // libraries is two results. A hit names its library in a search over
   // several; in one library's search it is that library.
-  const oneLibrary = scope !== 'all' && scope.length === 1 ? scope[0] : libraries[0]?.id ?? 'kb'
+  // The libraries the results are of, which another pick may have left.
+  const of = hitsScope ?? scope
+  const oneLibrary = of !== 'all' && of.length === 1 ? of[0] : libraries[0]?.id ?? 'kb'
   const keyOf = (h: SearchHit) => itemKey(h.library?.id ?? oneLibrary, h.path)
   const toggleSel = (key: string) => {
     setSel(s => {
@@ -194,7 +198,8 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
     })
   }
   const selItems = [...sel].map(keyItem)
-  const transferItems = selItems.flatMap(it => { const p = libraryRelative(it.path); return p ? [{ library: it.library, path: p }] : [] })
+  // Each with its library, for its labels as for a transfer.
+  const items = selItems.flatMap(it => { const p = libraryRelative(it.path); return p ? [{ library: it.library, path: p }] : [] })
 
   const allSelected = hits !== null && hits.length > 0 && sel.size === hits.length
 
@@ -278,13 +283,13 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
                 <Button size="sm" onClick={() => setSel(allSelected ? new Set() : new Set(hits.map(keyOf)))}>
                   {allSelected ? 'Clear selection' : 'Select all'}
                 </Button>
-                <Button size="sm" disabled={!sel.size} onClick={() => setTagMenuOpen(o => !o)}>
-                  Labels…{sel.size ? ` (${sel.size})` : ''}
+                <Button size="sm" disabled={!items.length} onClick={() => setTagMenuOpen(o => !o)}>
+                  Labels…{items.length ? ` (${items.length})` : ''}
                 </Button>
                 {transfersShown && (
-                  <Button size="sm" disabled={!transferItems.length} onClick={() => setTransferOpen(true)}
+                  <Button size="sm" disabled={!items.length} onClick={() => setTransferOpen(true)}
                     title="Copy or move the selected files to another place">
-                    Transfer…{transferItems.length ? ` (${transferItems.length})` : ''}
+                    Transfer…{items.length ? ` (${items.length})` : ''}
                   </Button>
                 )}
                 <CopyButton size="sm" variant="outline" showLabel label="results" text={() => { const t = hitTable(hits, several); return toTsv(t.columns, t.rows) }}
@@ -327,17 +332,20 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
           )}
         </div>
       )}
-      {tagMenuOpen && sel.size > 0 && (
+      {tagMenuOpen && items.length > 0 && (
         <TagMenu
-          paths={keyPaths(sel)}
+          items={items}
           onClose={() => setTagMenuOpen(false)}
           onApplied={updated => {
-            setHits(hs => hs?.map(h => (updated[h.path] ? { ...h, tags: updated[h.path] } : h)) ?? hs)
+            setHits(hs => hs?.map(h => {
+              const tags = updated[`${h.library?.id ?? oneLibrary}/${h.path}`]
+              return tags ? { ...h, tags } : h
+            }) ?? hs)
           }}
         />
       )}
-      {transferOpen && transferItems.length > 0 && (
-        <ResultsTransferDialog items={transferItems}
+      {transferOpen && items.length > 0 && (
+        <ResultsTransferDialog items={items}
           labels={Object.fromEntries(libraries.map(l => [l.id, libraryLabel(l, cfg.signIn)]))}
           onClose={() => setTransferOpen(false)}
           onDone={started => { setTransferOpen(false); if (started.length) setSel(new Set()) }} />

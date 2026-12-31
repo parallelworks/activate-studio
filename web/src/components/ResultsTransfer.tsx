@@ -21,8 +21,6 @@ export const keyItem = (key: string): ResultItem => {
   const at = key.indexOf('\u0000')
   return at < 0 ? { library: '', path: key } : { library: key.slice(0, at), path: key.slice(at + 1) }
 }
-/** The paths of a selection, once each, for labels, which act on paths. */
-export const keyPaths = (keys: Iterable<string>) => [...new Set([...keys].map(k => keyItem(k).path))]
 
 /** Whether this viewer has the Transfers page: the server has transfers
  *  and the pages setting shows it, as the sidebar decides. */

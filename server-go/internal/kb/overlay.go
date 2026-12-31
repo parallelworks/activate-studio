@@ -233,6 +233,27 @@ func (o *Overlay) Empty() bool {
 	return len(o.load().Entries) == 0
 }
 
+// Lost is what became of a label file that was there before: it cannot be
+// read, or it is gone and a copy of it (.bak, or one set aside) is not. ""
+// is one never written, as before the first label the Studio keeps, or one
+// gone with no copy, which looks the same.
+func (o *Overlay) Lost() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.load()
+	if o.err != nil {
+		return "cannot be read"
+	}
+	if exists(o.file()) {
+		return ""
+	}
+	aside, _ := filepath.Glob(filepath.Join(o.Roots.IndexBase, unread.Dir, filepath.Base(o.file())+".*"))
+	if exists(o.file()+".bak") || len(aside) > 0 {
+		return "is gone"
+	}
+	return ""
+}
+
 // AtPath is overlayAtPath: the entries whose file is at their recorded
 // path (same inode, same creation time).
 func (o *Overlay) AtPath() []OverlayEntry { return o.atPaths(nil) }
