@@ -8,7 +8,7 @@
     "properties": {
      "query": {
       "type": "string",
-      "description": "Search terms (plain words, no operators); leave empty when name or text is given"
+      "description": "Search terms: plain words, and -word to leave out the files holding it (write \"-40\" in quotes to search for the number); leave empty when name or text is given"
      },
      "name": {
       "type": "string",

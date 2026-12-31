@@ -873,6 +873,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	var anyExpr string
 	terms := StretchTerms(queryText)
 	var filter func(pre string) string
+	// x: what an excluded word leaves out (exclude.go); nil for a
+	// refined search, which has its own filter, or one without.
+	var x *exclusion
 	if refine != nil {
 		groups := ParseNameFilter(refine.Name)
 		text := JSTrim(refine.Text)
@@ -916,6 +919,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			every = near == "" && OneWordSearch(parsed)
 		}
 		rank = NameRank(parsed)
+		if x = excludedOf(parsed); x != nil {
+			filter = x.filter
+		}
 	}
 	and := func(pre string) string {
 		if filter == nil {
@@ -1015,14 +1021,31 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	perVec := func(m modelVector) string {
 		return "(SELECT qe FROM qm WHERE k = " + q(m.kind) + ")"
 	}
+	if x != nil {
+		// The folder's files that an excluded word leaves out: GUFI's
+		// tables give theirs in the first statement that reads each
+		// (commonExternal), this adds those left out by their names,
+		// and the Studio's words give theirs below.
+		E = append(E, x.start(entries))
+	}
 	names, paths := "", ""
+	// left: the condition that leaves out the names and paths of the
+	// files an excluded word leaves out.
+	left := ""
+	if x != nil {
+		left = " AND " + x.filter("")
+	}
 	if nWhere != "0" {
-		names = fmt.Sprintf("SELECT * FROM (SELECT 'n', %s, %s, name, size, mtime, '' FROM %s WHERE %s ORDER BY 2, 3 LIMIT %d)", rank, rp, entries, nWhere, lim.Names)
+		where := nWhere
+		if left != "" {
+			where = "(" + nWhere + ")" + left
+		}
+		names = fmt.Sprintf("SELECT * FROM (SELECT 'n', %s, %s, name, size, mtime, '' FROM %s WHERE %s ORDER BY 2, 3 LIMIT %d)", rank, rp, entries, where, lim.Names)
 	}
 	if pWhere != "0" {
-		not := ""
+		not := left
 		if nWhere != "0" {
-			not = " AND NOT (" + nWhere + ")"
+			not = " AND NOT (" + nWhere + ")" + left
 		}
 		paths = fmt.Sprintf("SELECT * FROM (SELECT 'p', length(%s), %s, name, size, mtime, '' FROM %s WHERE (%s)%s ORDER BY 2, 3 LIMIT %d)", relDir, rp, entries, pWhere, not, lim.Paths)
 	}
@@ -1038,12 +1061,22 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// guarded are the --internal-copy pairs of a guarded walk: the Studio's
 	// tables are read where a folder has them.
 	var guarded []string
+	if x != nil && lim.Guard {
+		// The statements here read xt where the folder has the
+		// Studio's tables, words or not, before -E: it is made this
+		// folder's first.
+		guarded = append(guarded, "--internal-copy", "SELECT 1;", others())
+	}
 	own := func(test, stmt string) {
 		if lim.Guard {
 			guarded = append(guarded, "--internal-copy", test, stmt)
 		} else {
 			E = append(E, stmt)
 		}
+	}
+	if x != nil && lim.StudioText {
+		// After the names, which a folder without words keeps, as before.
+		own(HasWordsSQL, x.studioFiles(entries))
 	}
 	if studioWords {
 		own(HasWordsSQL, bestWords("words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, lim.WordsPerDir, and, entries))
@@ -1057,8 +1090,17 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		}
 	}
 	var ext []string
-	if external != "" && expr != "" && !lim.CommonOnly {
-		ext = append(ext, bestWords("extdb.ext_bm25_by_file", "ext_bm25_by_file", "ext_bm25_by_file", -1, InodeText("binode"), "CAST(bmtime AS INT64)", expr, lim.WordsPerDir, and, entries))
+	if external != "" && !lim.CommonOnly && (expr != "" || x != nil) {
+		// The earlier schema's text, a row for each file: what it
+		// leaves out, then its best files, in one argument.
+		var st []string
+		if x != nil {
+			st = append(st, x.extFiles("extdb.ext_bm25_by_file", "ext_bm25_by_file", "binode", "bmtime", entries))
+		}
+		if expr != "" {
+			st = append(st, bestWords("extdb.ext_bm25_by_file", "ext_bm25_by_file", "ext_bm25_by_file", -1, InodeText("binode"), "CAST(bmtime AS INT64)", expr, lim.WordsPerDir, and, entries))
+		}
+		ext = append(ext, strings.Join(st, " "))
 	}
 	patternRestrict := ""
 	if len(per) > 0 {
@@ -1087,7 +1129,7 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if extU {
 		extMark = mk
 	}
-	common := commonExternal(external, expr, extMark, perDir(len(combined) > 0), combined, per, perVec, lim, and, entries)
+	common := commonExternal(external, expr, x, extMark, perDir(len(combined) > 0), combined, per, perVec, lim, and, entries)
 	if studioVecs {
 		// A folder with no passages has no gvec, where the long statement
 		// below fails after it is parsed; this one fails there first. A
@@ -1178,8 +1220,11 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		capSQL = fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors)
 	}
 	I := []string{"CREATE TABLE t (" + cols + ");"}
-	if studioWords || (external != "" && expr != "") {
+	if studioWords || (external != "" && expr != "") || x != nil {
 		I = append(I, WordsInit)
+	}
+	if x != nil {
+		I = append(I, xtInit)
 	}
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
@@ -1411,13 +1456,25 @@ func WordsBest(into, sel, expr string, k int) string {
 // an --external-copy of its own: GUFI attaches the file for each, so one
 // that holds the earlier schema, or text without vectors, fails only the
 // statements whose tables it lacks.
-func commonExternal(external, expr string, mk mark, perDir int, combined []QueryVector, per []modelVector, perVec func(modelVector) string, lim WalkLimits, and func(string) string, entries string) []string {
+func commonExternal(external, expr string, x *exclusion, mk mark, perDir int, combined []QueryVector, per []modelVector, perVec func(modelVector) string, lim WalkLimits, and func(string) string, entries string) []string {
 	if external == "" {
 		return nil
 	}
 	var out []string
+	// The files an excluded word leaves out, first: they share the
+	// words' argument where there is one.
+	xs := ""
+	if x != nil {
+		xs = x.extFiles("extdb.ext_bm25", "ext_bm25", "inode", "mtime", entries)
+		if expr == "" {
+			out = append(out, xs)
+		}
+	}
 	if expr != "" {
 		w := bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, InodeText("inode"), "CAST(mtime AS INT64)", expr, lim.WordsPerDir, and, entries)
+		if xs != "" {
+			w = xs + " " + w
+		}
 		if mk.every {
 			// Marking every file found reads no vectors: it shares the
 			// words' argument, so the file is not attached again.

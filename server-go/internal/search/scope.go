@@ -296,7 +296,13 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	keep := func(rel string) bool {
 		return refine == nil || refine.Match != "all" || refine.Text == "" || refine.Name == "" || NamePathMatches(refine.Name, rel)
 	}
-	phrase := q
+	// phrase is what is embedded for the search by meaning: the words
+	// searched, not those excluded, which would pull it towards them.
+	phrase := gufi.WithoutExcluded(q)
+	// excludes: the walk leaves out the files holding an excluded word
+	// (gufi's exclude.go); the meaning a walk could not carry, read
+	// apart, cannot.
+	excludes := refine == nil && gufi.Excludes(q)
 	if refine != nil {
 		phrase = MeaningPhrase(refine.Text)
 	}
@@ -528,7 +534,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				for _, l := range members {
 					// gvec only: none to read where the vectors are in
 					// external databases alone.
-					if !wantVec(l) || l.Remote() || !ownVec(l) || leftOut != "" {
+					if !wantVec(l) || l.Remote() || !ownVec(l) || leftOut != "" || excludes {
 						continue
 					}
 					if vec {
