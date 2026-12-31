@@ -6,6 +6,7 @@ import { share, type AiHealth } from '../src/statusShare'
 import { PageSideViewHost } from '../src/components/RunPane'
 import type { UserLibrary } from '../src/api'
 import { tellLastSearch } from '../src/lastSearch'
+import { tellLibrariesLooked } from '../src/libraryState'
 import {
   PanelToggle, StatusPanel, activitySummary, delegatedState, connectionsSummary, connectionLines, freshLibraries, librariesSummary, libraryLines, modelSummary, resetStatusPanelForTests,
 } from '../src/components/StatusPanel'
@@ -347,6 +348,42 @@ describe('a library on another computer', () => {
     known.current = { gone: [], unasked: [] }
     act(() => tellLastSearch({ 'u-lab': null }))
     await waitFor(() => expect(meta('u-lab')).toBe('19 files'))
+  })
+
+  // For ten seconds after the Check that put a sign-in right, Status said
+  // "last search failed" of each library there: it had read the list before.
+  it('takes a Check that answered over the search before it', async () => {
+    const said = { at: ago(1), reason: 'ada@storage-lab1.example.org refused the sign-in over ssh', partial: false }
+    const known = { current: { gone: [] as object[], unasked: [], lastSearch: { a: said, b: said } as Record<string, object | null> } }
+    serve([remote('a', { lastSearch: said }), remote('b', { lastSearch: said })], known)
+    openPanel()
+    render(<StatusPanel view="search" cfg={cfg()} />)
+    await waitFor(() => expect(head('Libraries')).toHaveTextContent('2 unavailable'))
+    fireEvent.click(head('Libraries'))
+    expect(['a', 'b'].map(meta)).toEqual(['last search failed', 'last search failed'])
+    known.current = { gone: [], unasked: [], lastSearch: { a: null, b: null } }
+    act(() => tellLibrariesLooked())
+    await waitFor(() => expect(['a', 'b'].map(meta)).toEqual(['19 files', '19 files']))
+  })
+
+  it('says a copy whose last pass failed as its card does, with its count, not as unavailable', async () => {
+    const copy = { ...lib, id: 'copy', label: 'Lab seals', primary: false, writable: false }
+    const why = 'ada@storage-lab1 refused the sign-in (Permission denied). Press Update now.'
+    const live = { ...copy, build: { state: 'ready', error: null, files: 5 }, copyOf: { location: 'saved:a', path: '', error: why as string | null } }
+    const base = fetch as unknown as (u: string) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/libraries' ? new Response(JSON.stringify({ libraries: [lib, live] })) : base(url))))
+    share({ stats: { libraries: [{ id: 'copy', label: 'Lab seals', site: null, writable: false, available: true, files: 5 }] } as never })
+    openPanel()
+    render(<StatusPanel view="search" cfg={cfg({ libraries: [lib, copy] })} />)
+    await waitFor(() => expect(head('Libraries')).toHaveTextContent('1 not up to date'))
+    fireEvent.click(head('Libraries'))
+    expect(meta('Lab seals')).toBe('5 files')
+    expect(row('Lab seals')).toHaveTextContent('ready; the last pass failed')
+    expect(row('Lab seals')).toHaveAttribute('title', why)
+    expect(libraryLines([live as never], null, null)[0]).toMatchObject({ tone: 'warning', kept: 'ready; the last pass failed' })
+    // While it is copied again, and once that went through, nothing is wrong.
+    expect(libraryLines([{ ...live, build: { ...live.build, state: 'updating' } } as never], null, null)[0].tone).toBe('success')
+    expect(libraryLines([{ ...live, copyOf: { ...live.copyOf, error: null } } as never], null, null)[0].tone).toBe('success')
   })
 
   it('its computer\'s name breaks after the @ and each dot, not inside a word', async () => {

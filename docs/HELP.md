@@ -893,7 +893,9 @@ Every card of a library on another computer has **Check**. It asks that computer
 
 When the computer refuses the sign-in, its cards say **Sign-in refused**; when it does not answer, **Not reachable**. In the Library tree, its folders say **Not listed:** and why.
 
-**Status** says the same beside the library and its computer, and **Settings**, **Transfers** names the places not usable now. Neither signs in to find out. After a restart, a library whose computer nothing has asked yet says **not checked yet**.
+**Status** says the same beside the library and its computer, and **Settings**, **Transfers** names the places not usable now. Neither signs in to find out. After a restart, a library says **not checked yet** until something has looked at its index.
+
+A copy library whose last pass failed says so in **Status** beside its count: its files are here and searched as they were.
 
 After a refused sign-in the Studio does not sign in there by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, **Update now** or **Rebuild**, send a search with Enter, or open a file there.
 

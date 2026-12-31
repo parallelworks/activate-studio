@@ -15,20 +15,18 @@ import (
 // last answer of each system, what the last try to sign in there was
 // told, and what the last search of each library came to. It asks no
 // system and opens no session, so the status panel may read it as often
-// as it likes. "unasked" names the libraries of the systems nothing has
-// reached or tried since the server started: whether they can be read is
-// not known.
-
-// systemKnown is whether a session with a system was seen open since the
-// server started, by thereHosts' key, under thereMu: the session closes
-// when idle, and what it said still holds.
-var systemKnown = map[string]bool{}
+// as it likes. "unasked" names the libraries nothing has looked at since
+// the server started: that their computer answers says nothing of an index
+// deleted while the Studio was not running. "lastSearch" is what the last
+// search of each library searched since came to, null where it went through
+// or a Check has put it right.
 
 func (m *Module) known(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
-	gone, unasked := []any{}, []any{}
+	gone, unasked, searched := []any{}, []any{}, jsonv.NewObject()
+	answer := func() any { return jsonv.NewObject("gone", gone, "unasked", unasked, "lastSearch", searched) }
 	owner := w.owner()
 	if owner == "" {
-		return jsonv.NewObject("gone", gone, "unasked", unasked), nil
+		return answer(), nil
 	}
 	type system struct {
 		site, key string
@@ -58,13 +56,16 @@ func (m *Module) known(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
 		thereMu.Lock()
 		var h thereHost
 		if p := thereHosts[k]; p != nil {
-			h.at, h.val, h.failed = p.at, p.val, p.failed
+			h.at, h.of, h.val, h.failed = p.at, p.of, p.val, p.failed
 		}
-		if live {
-			systemKnown[k] = true
-		}
-		was := systemKnown[k]
 		thereMu.Unlock()
+		for _, d := range s.defs {
+			if _, last, heard := m.searchHeard(owner, d.ID); heard && last != nil {
+				searched.Set(d.ID, jsonv.NewObject("at", last.At, "reason", last.Reason, "partial", last.Partial))
+			} else if heard {
+				searched.Set(d.ID, nil)
+			}
+		}
 		failed := h.failed
 		if failed != nil && reached.After(h.at) {
 			failed = nil
@@ -110,12 +111,12 @@ func (m *Module) known(_ *http.Request, w who, _ *jsonv.Object) (any, error) {
 			switch {
 			case v != nil:
 				gone = append(gone, v)
-			case h.at.IsZero() && reached.IsZero() && !heard && !was:
+			case !m.indexRead(owner, d.ID) && !h.of[d.ID] && (last == nil || last.Partial):
 				unasked = append(unasked, d.ID)
 			}
 		}
 	}
-	return jsonv.NewObject("gone", gone, "unasked", unasked), nil
+	return answer(), nil
 }
 
 // searchHeard is the last search noted of the person's library id.
@@ -124,6 +125,12 @@ func (m *Module) searchHeard(owner, id string) (time.Time, *libraries.LastSearch
 		return time.Time{}, nil, false
 	}
 	return m.eng.Reg.SearchHeard(libraries.RemoteRootOf(owner, id))
+}
+
+// indexRead is whether a search, a Check or a build read the index of the
+// person's library id since the server started.
+func (m *Module) indexRead(owner, id string) bool {
+	return m.eng != nil && m.eng.Reg != nil && m.eng.Reg.IndexRead(libraries.RemoteRootOf(owner, id))
 }
 
 func isTrue(o *jsonv.Object, key string) bool {

@@ -1194,6 +1194,7 @@ func (m *Module) addFromPw(ctx context.Context, w who, b *jsonv.Object) (*librar
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.searchWorks(owner, d.ID)
 	m.countLater(owner, &d, key, true)
 	return &d, nil
 }
@@ -1239,6 +1240,7 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.searchWorks(owner, d.ID)
 	m.countLater(owner, &d, "", true)
 	return &d, nil
 }
@@ -1452,8 +1454,9 @@ func (m *Module) setSSHOptions(ctx context.Context, w who, id string, text any) 
 
 // warm opens the shared ssh connection to each host the viewer's
 // libraries are on, and the session kept open with their own key to each
-// cluster they reach with pw ssh, without waiting for either, and puts back
-// a GUFI of the Studio's lost there (gufiBack). A session to
+// cluster they reach with pw ssh, without waiting for either, looks once
+// over each whether the libraries' folders and indexes are there (lookOnce),
+// and puts back a GUFI of the Studio's lost there (gufiBack). A session to
 // a cluster takes about a second to start, which the first click in the
 // Library would otherwise wait for.
 func (m *Module) warm(w who) int {
@@ -1484,7 +1487,9 @@ func (m *Module) warm(w who) int {
 	for site := range sites {
 		wait := m.Pool.Warm(site)
 		go func() {
-			wait()
+			if up := wait(); up == "open" || up == "opened" || m.Pool.Live(site, "") {
+				m.lookOnce(w, owner, site, "")
+			}
 			ctx, cancel := context.WithTimeout(m.Background(), 5*time.Minute)
 			defer cancel()
 			m.gufiBack(ctx, owner, site, "")
@@ -1504,6 +1509,9 @@ func (m *Module) warm(w who) int {
 				m.sameAccount(ctx, site, key, uid)
 			} else {
 				m.Pool.Run(ctx, site, key, []string{"true"}, 60*time.Second)
+			}
+			if m.Pool.Live(site, key) {
+				m.lookOnce(w, owner, site, key)
 			}
 			back, done := context.WithTimeout(m.Background(), 5*time.Minute)
 			defer done()

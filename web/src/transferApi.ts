@@ -531,13 +531,20 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
     const remote = l.kind === 'saved' || l.kind === 'host' || lost.has(l.id)
     return remote ? names(l).map(n => hosts.get(n)).find(Boolean) ?? (l.available ? undefined : l.why) : undefined
   }
+  // A place whose name another has too (a saved place and the copy library
+  // made of it) is said with what it is and its computer.
+  const named = (l: TransferLocation): string => {
+    if (!locations.some(o => o !== l && o.label.trim().toLowerCase() === l.label.trim().toLowerCase())) return l.label
+    const at = names(l)[0]
+    return `${l.label} (${l.kind === 'library' ? 'library' : l.kind === 'host' ? 'home folder' : 'saved location'}${at ? ` on ${at}` : ''})`
+  }
   const away = new Set<string>()
   const notNow = new Map<string, string[]>()
   for (const l of locations) {
     const why = whyNot(l)
     if (!why) continue
     away.add(l.id)
-    notNow.set(why, [...notNow.get(why) ?? [], l.label])
+    notNow.set(why, [...notNow.get(why) ?? [], named(l)])
   }
   const on = locations.filter(l => l.available && !away.has(l.id))
   const by = (k: LocationKind) => on.filter(l => l.kind === k).length

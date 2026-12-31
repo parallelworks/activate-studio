@@ -1932,6 +1932,9 @@ a.identity-btn { text-decoration: none; }
 .slash-foot { font-size: var(--t-min); padding: 6px 10px 2px; }
 /* The @ file picker: the slash palette's box, a line saying where it
    looks, file names in the body face. */
+.slash-palette.mention-palette { max-height: none; overflow: visible; }
+/* The palette's own height less its padding and border. */
+.mention-list { max-height: 306px; overflow-y: auto; }
 .mention-head { font-size: var(--t-min); padding: 4px 10px 6px; }
 .mention-item { grid-template-columns: minmax(0, auto) minmax(0, 1fr); }
 .mention-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1946,6 +1949,7 @@ a.identity-btn { text-decoration: none; }
 .name-tip-detail { color: var(--theme-muted-text-color); }
 .mention-empty { padding: 8px 10px; font-size: var(--t-meta); }
 .mention-left { padding: 4px 10px 6px; font-size: var(--t-meta); overflow-wrap: anywhere; }
+.mention-left.out { margin-top: 4px; padding: 6px 10px 2px; border-top: 1px solid var(--pw-border); max-height: 4.5em; overflow-y: auto; }
 /* @[path] in a sent message: a link to the file, drawn without touching
    the message's DOM (components/MentionLinks.tsx). */
 ::highlight(studio-mention) { color: var(--pw-link); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); }

@@ -49,11 +49,16 @@ const (
 
 // thereHost is what is known of one system, as one person's key reaches
 // it: its last answer (val, at) or why it could not be asked (failed,
-// since at), and the ask under way, if one is.
+// since at; own where the pool reached it, so the ask itself failed: a time
+// limit, a command that ended with an error), and the ask under way, if one
+// is. of has the libraries looked at since the server started; one found
+// gone leaves it when a failure takes val away.
 type thereHost struct {
 	at     time.Time
+	of     map[string]bool
 	val    []any
 	failed error
+	own    bool
 	run    *thereRun
 }
 
@@ -283,7 +288,7 @@ func (m *Module) thereFor(hk string, fresh, tried bool, act, reached, refused ti
 		if why == nil {
 			why = errNotReached
 		}
-		h.at, h.val, h.failed = refused, nil, why
+		h.fail(refused, why, false)
 	}
 	if h.failed != nil {
 		if !tried && !reached.After(h.at) {
@@ -303,15 +308,86 @@ func (m *Module) thereFor(hk string, fresh, tried bool, act, reached, refused ti
 	}
 	go func() {
 		thereSlots <- struct{}{}
-		val, failed := m.goneOn(ctx, site, key, defs)
+		val, read, failed := m.goneOn(ctx, site, key, defs)
 		<-thereSlots
 		thereMu.Lock()
 		run.val, run.failed = val, failed
-		h.at, h.val, h.failed, h.run = time.Now(), val, failed, nil
+		h.run = nil
+		h.told(m.Pool, site, key, defs, val, read, failed)
 		thereMu.Unlock()
 		close(run.done)
 	}()
 	return run, nil, nil
+}
+
+// told keeps what an ask of defs just came to (goneOn), under thereMu.
+func (h *thereHost) told(pool *remote.Pool, site, key string, defs []libraries.UserDef, val []any, read bool, failed error) {
+	if failed != nil {
+		_, unreached := pool.Unreached(site, key)
+		h.fail(time.Now(), failed, !unreached)
+		return
+	}
+	h.at, h.val, h.failed, h.own = time.Now(), val, nil, false
+	of := map[string]bool{}
+	for id := range h.of {
+		of[id] = true
+	}
+	for _, d := range defs {
+		of[d.ID] = read
+	}
+	h.of = of
+}
+
+// fail keeps why the system could not be asked, since at. What was found
+// well before stays looked at; what was gone is looked for again.
+func (h *thereHost) fail(at time.Time, why error, own bool) {
+	of := map[string]bool{}
+	for id, looked := range h.of {
+		of[id] = looked
+	}
+	for _, v := range h.val {
+		if o, ok := v.(*jsonv.Object); ok {
+			if id, _ := o.Get("id"); id != nil {
+				delete(of, fmt.Sprint(id))
+			}
+		}
+	}
+	h.at, h.of, h.val, h.failed, h.own = at, of, nil, why, own
+}
+
+// lookOnce looks at owner's libraries on site, reached with key, as there
+// does, where nothing has since the server started, or where the last ask
+// failed and the system is reached again: what was recorded of them before
+// says nothing of an index deleted meanwhile. It is one short
+// command for all of them, run after a warm-up, over the connection that
+// one found open or opened, so it adds no try to sign in. A system that
+// could not be reached is left alone for as long as the pool says so, and
+// an ask that failed though the system was reached is made again only once
+// a search there has gone through since, as the cards' own is.
+func (m *Module) lookOnce(w who, owner, site, key string) {
+	var defs []libraries.UserDef
+	for _, d := range m.load(owner) {
+		if !checked(&d) {
+			continue
+		}
+		if s, k, err := m.sessionOf(w, owner, &d); err == nil && s == site && remote.KeyID(k) == remote.KeyID(key) {
+			defs = append(defs, d)
+		}
+	}
+	if _, unreached := m.Pool.Unreached(site, key); unreached || len(defs) == 0 {
+		return
+	}
+	reached, _ := m.searchesHeard(owner, defs)
+	hk := owner + "|" + site + "|" + remote.KeyID(key)
+	thereMu.Lock()
+	h := thereHosts[hk]
+	again := h != nil && h.run == nil && h.failed != nil && (!h.own || reached.After(h.at))
+	asked := h != nil && (h.run != nil || !h.at.IsZero()) && !again
+	thereMu.Unlock()
+	if !asked {
+		// tried, with no act: the ask stays the Studio's own to the pool.
+		m.thereFor(hk, false, again, time.Time{}, time.Time{}, time.Time{}, site, key, defs)
+	}
 }
 
 // errNotReached is why a system could not be asked where nothing more is
@@ -350,8 +426,9 @@ func unreachedLine(machine, site string, why error) (kind, line string) {
 // goneOn asks site, over a session of key's, for the folders of defs, and
 // says of each library that lost one which, in one line; failed is why
 // the system could not be asked (the sign-in refused, no answer, the time
-// limit), nil for one that answered, whatever it said.
-func (m *Module) goneOn(ctx context.Context, site, key string, defs []libraries.UserDef) (gone []any, failed error) {
+// limit), nil for one that answered, whatever it said; read is whether its
+// answer could be read.
+func (m *Module) goneOn(ctx context.Context, site, key string, defs []libraries.UserDef) (gone []any, read bool, failed error) {
 	args := []string{"sh", "-c", thereSh, "_"}
 	for _, d := range defs {
 		f, i := libFolders(&d)
@@ -361,18 +438,18 @@ func (m *Module) goneOn(ctx context.Context, site, key string, defs []libraries.
 	defer cancel()
 	res, err := m.Pool.Run(ctx, site, key, args, 30*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if res.Code != 0 {
 		why := lastLine(res.Stderr)
 		if why == "" {
 			why = fmt.Sprintf("the check ended with code %d", res.Code)
 		}
-		return nil, errors.New(why)
+		return nil, false, errors.New(why)
 	}
 	account, seen, ok := parseThere(res.Stdout, 2*len(defs))
 	if !ok {
-		return nil, nil
+		return nil, false, nil
 	}
 	var where *cloudhome.Where
 	out := []any{}
@@ -400,7 +477,7 @@ func (m *Module) goneOn(ctx context.Context, site, key string, defs []libraries.
 			"folderUnread", f.unread(), "indexUnread", i.unread(),
 			"line", thereLine(&d, machine, account, folder, index, f, i, where)))
 	}
-	return out, nil
+	return out, true, nil
 }
 
 // thereLine is a library card's line for its folder (f) and its index (i)
