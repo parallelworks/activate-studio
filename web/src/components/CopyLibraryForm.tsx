@@ -85,7 +85,8 @@ export function CopyLibraryForm({ onAdded }: { onAdded?: (lib: SettingsLibrary) 
       setLocations(ls => ls && heardAt(ls, loc, { available: true }))
     } catch (e) {
       setListing(null); setListError(String((e as Error).message ?? e))
-      setLocations(ls => ls && heardAt(ls, loc, heardOf(e as TransferError)))
+      const heard = heardOf(e as TransferError)
+      if (heard) setLocations(ls => ls && heardAt(ls, loc, heard))
     } finally { setListing0(false) }
   }, [])
 
@@ -152,7 +153,7 @@ export function CopyLibraryForm({ onAdded }: { onAdded?: (lib: SettingsLibrary) 
           {listing0 && <Loader inline size={16} label="Listing…" />}
           {listError && (
             <Callout tone="error" size="sm"
-              action={!listing && isRemoteLocation(chosen) ? <Button size="sm" variant="secondary" disabled={listing0} onClick={() => void open(chosen.id, path || null, false)}>Try again</Button> : undefined}>
+              action={isRemoteLocation(chosen) && !chosen.available && !chosen.unasked ? <Button size="sm" variant="secondary" disabled={listing0} onClick={() => void open(chosen.id, path || null, false)}>Try again</Button> : undefined}>
               {listError}
             </Callout>
           )}

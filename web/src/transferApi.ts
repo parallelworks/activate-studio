@@ -41,11 +41,15 @@ export const NOT_ASKED = 'Not checked yet; choosing it asks its computer'
 /** What a location's first listing found of its computer. */
 export interface Heard { available: boolean; why?: string }
 
-/** What a failed listing says of its computer: one that could not be
- *  reached (502) or used (400) is not available; any other answer is its
- *  computer's, so it is. */
-export function heardOf(e: TransferError): Heard {
-  return e.status === 502 || e.status === 400 ? { available: false, why: e.message } : { available: true }
+/** What a failed listing says of its computer, as the server tells it:
+ *  away, it refused or did not answer, so it is not available; any other
+ *  answer is about the folder, from a computer that answered, so it is.
+ *  null where the Studio itself did not answer, or failed, and nothing was
+ *  heard of the computer. */
+export function heardOf(e: TransferError): Heard | null {
+  if (e.away) return { available: false, why: e.message }
+  if (e.status === 0 || (e.status >= 500 && e.status !== 502)) return null
+  return { available: true }
 }
 
 /** A saved location, or a library host's home folder: on another
@@ -259,7 +263,9 @@ export function fieldError(message: string): { field: string; text: string } | n
 
 /** A refused request, with the server's reason and its status. */
 export class TransferError extends Error {
-  constructor(message: string, readonly status: number) { super(message) }
+  /** away: the location's own computer refused or did not answer (a
+   *  browse says so); any other failure is about what was asked for. */
+  constructor(message: string, readonly status: number, readonly away = false) { super(message) }
 }
 
 const BASE = '/api/transfers'
@@ -278,8 +284,8 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   } catch (e) {
     throw new TransferError(`Studio did not answer: ${(e as Error).message}`, 0)
   }
-  const body = await res.json().catch(() => ({})) as { error?: string; message?: string; reason?: string; why?: string }
-  if (!res.ok) throw new TransferError(body.error ?? body.message ?? body.reason ?? body.why ?? `The request failed (HTTP ${res.status})`, res.status)
+  const body = await res.json().catch(() => ({})) as { error?: string; message?: string; reason?: string; why?: string; away?: boolean }
+  if (!res.ok) throw new TransferError(body.error ?? body.message ?? body.reason ?? body.why ?? `The request failed (HTTP ${res.status})`, res.status, body.away === true)
   return body as T
 }
 

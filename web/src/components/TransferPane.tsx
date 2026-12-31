@@ -58,11 +58,18 @@ function modifiedText(iso: string): string {
  *  and picks nothing itself. No location id has a NUL in it. */
 export const SAVE_LOCATION = '\u0000save-location'
 
+/** Whether l may be written is not known: a library host's home folder,
+ *  writable once found, whose computer has not answered. (A saved
+ *  location's is its own setting.) */
+function unknownWrite(l: TransferLocation): boolean {
+  return l.kind === 'host' && !l.available
+}
+
 /** A location's lines in the chooser: where it is, and beside it whether it
  *  is indexed and read only. Where it says why it is read only or cannot be
  *  used, that takes the whole width, with those before it. */
 export function locationLines(l: TransferLocation): { description: string; hint?: string } {
-  const is = [l.indexed ? 'Indexed' : '', l.writable ? '' : l.indexed ? 'read only' : 'Read only'].filter(Boolean).join(', ')
+  const is = [l.indexed ? 'Indexed' : '', l.writable || unknownWrite(l) ? '' : l.indexed ? 'read only' : 'Read only'].filter(Boolean).join(', ')
   const description = l.available ? l.detail
     : l.unasked ? `${l.detail ? `${l.detail}. ` : ''}${NOT_ASKED}`
     : `${l.detail ? `${l.detail}. ` : ''}Unavailable: ${l.why ?? 'not reachable now'}`
@@ -164,7 +171,7 @@ export function TransferPane({
   const libraries = useAppConfig().libraries ?? []
   const [listing, setListing] = useState<BrowseResult | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<{ status: number; text: string } | null>(null)
+  const [error, setError] = useState<{ status: number; text: string; away?: boolean } | null>(null)
   const [filter, setFilter] = useState('')
   const [typedPath, setTypedPath] = useState(state.path)
   const anchor = useRef<string | null>(null)
@@ -197,10 +204,13 @@ export function TransferPane({
     } catch (e) {
       if (mine !== seq.current) return
       const err = e as TransferError
-      setListing(null); setError({ status: err.status ?? 0, text: err.message })
+      setListing(null); setError({ status: err.status ?? 0, text: err.message, away: err.away })
       onLoaded({ location, entries: [] })
+      // A location that was asked takes the answer; one that is available
+      // is marked away only by its computer (the server's away), never by
+      // what one folder of it said.
       const heard = heardOf(err)
-      if (isAsking || (remoteKind && !heard.available)) onAsked?.(location.id, heard)
+      if (heard && (isAsking || (remoteKind && !heard.available))) onAsked?.(location.id, heard)
     } finally {
       if (mine === seq.current) setLoading(false)
     }
@@ -221,7 +231,16 @@ export function TransferPane({
   const go = (path: string) => onChange({ ...state, path, selected: [], picked: false })
   // One try for each press, at a location on another computer that
   // refused or did not answer.
-  const tryAgain = <Button size="sm" variant="secondary" disabled={loading} onClick={() => void load(false)}>Try again</Button>
+  // Its computer was not reached: the server says so (away) for a location
+  // on another computer; a 502 from one of those is the folder's.
+  const unreached = (e: { status: number; away?: boolean }) => !!e.away || (e.status === 502 && !remoteKind)
+  const toTop = <Button size="sm" variant="secondary" onClick={() => go('')}>Go to the top</Button>
+  const tryAgain = (
+    <>
+      <Button size="sm" variant="secondary" disabled={loading} onClick={() => void load(false)}>Try again</Button>
+      {state.path ? toTop : null}
+    </>
+  )
   const entries = useMemo(() => sortEntries(listing?.entries ?? []), [listing])
   const q = filter.trim().toLowerCase()
   const visible = useMemo(() => (q ? entries.filter(e => e.name.toLowerCase().includes(q)) : entries), [entries, q])
@@ -276,7 +295,7 @@ export function TransferPane({
           <div className="xfer-pane-facts">
             <span className="xfer-pane-detail" title={location.detail}><TransferEnd location={location.id}>{location.detail}</TransferEnd></span>
             {location.indexed && <StatusBadge size="sm" variant="muted">Indexed</StatusBadge>}
-            {!location.writable && <StatusBadge size="sm" variant="muted">Read only</StatusBadge>}
+            {!location.writable && !unknownWrite(location) && <StatusBadge size="sm" variant="muted">Read only</StatusBadge>}
           </div>
         )}
         {location?.kind === 'library' && location.available && !location.writable && (
@@ -325,9 +344,9 @@ export function TransferPane({
           <Callout tone="warning" size="sm" title={`${location.label} is not reachable`} action={tryAgain}>{location.why ?? 'Try again later.'}</Callout>
         )}
         {listable && canList && error && (
-          <Callout tone={error.status === 502 ? 'warning' : 'error'} size="sm"
-            title={error.status === 404 ? 'This folder no longer exists' : error.status === 502 ? `Cannot reach ${location!.label}` : 'Cannot list this folder'}
-            action={away ? tryAgain : state.path ? <Button size="sm" variant="secondary" onClick={() => go('')}>Go to the top</Button> : undefined}>
+          <Callout tone={unreached(error) ? 'warning' : 'error'} size="sm"
+            title={error.status === 404 ? 'This folder no longer exists' : unreached(error) ? `Cannot reach ${location!.label}` : 'Cannot list this folder'}
+            action={away ? tryAgain : state.path ? toTop : undefined}>
             {error.text}
           </Callout>
         )}

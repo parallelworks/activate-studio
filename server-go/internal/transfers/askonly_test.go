@@ -306,3 +306,71 @@ func TestAQuietComputerIsSaidNotToAnswer(t *testing.T) {
 		t.Fatalf("the list: %+v", ls[0].Location)
 	}
 }
+
+// A browse says whether its answer is the computer's or the folder's. A
+// location whose computer refused, saved or a library host's home, is 502
+// with away; a path that is a file, or a folder the account may not read,
+// on a computer that answered is the folder's, with no away, and so is one
+// at a location whose computer refused before and answers now.
+func TestABrowseSaysWhetherItIsTheComputerOrTheFolder(t *testing.T) {
+	r := newTwoComputers(t)
+	site, err := remote.SSHSite("ada@box.example.com", 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s.d.Libraries = func(context.Context, Viewer) []LibraryLoc {
+		return []LibraryLoc{{ID: "far", Label: "Far", FS: &RemoteFS{R: r.s.d.Runner, SiteID: site, Dir: filepath.Join(r.dir, "data"), Name: "box.example.com"}}}
+	}
+	var host string
+	for _, l := range r.s.Locations(context.Background(), single) {
+		if l.Kind == KindHost {
+			host = l.ID
+		}
+	}
+	if host == "" {
+		t.Fatal("no host location")
+	}
+	r.set("box", "refuse")
+	for _, id := range []string{"saved:drop", host} {
+		_, err := r.s.Browse(press(), single, id, nil)
+		if statusOf(err) != 502 || !awayOf(err) || !strings.Contains(messageOf(err), "Permission denied") {
+			t.Fatalf("%s refused: %d away=%v %v", id, statusOf(err), awayOf(err), err)
+		}
+	}
+	// The host's home folder was kept from the first list, so its ask did
+	// not reach the computer; the listing did, and the list takes that.
+	if l := byID(r.s.Locations(context.Background(), single), host); l.Available || !strings.Contains(l.Why, "Permission denied") {
+		t.Fatalf("the list after the host refused a browse: %+v", l)
+	}
+	file := "f/a.txt"
+	if _, err := r.s.Browse(press(), single, "saved:disk", &file); statusOf(err) != 400 || awayOf(err) || !strings.Contains(messageOf(err), "is not a folder") {
+		t.Fatalf("a file: %d away=%v %v", statusOf(err), awayOf(err), err)
+	}
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(r.dir, "data", "locked")
+		os.MkdirAll(locked, 0o755)
+		os.Chmod(locked, 0o111) // entered, not read
+		t.Cleanup(func() { os.Chmod(locked, 0o755) })
+		p := "locked"
+		if _, err := r.s.Browse(press(), single, "saved:disk", &p); statusOf(err) != 502 || awayOf(err) {
+			t.Fatalf("a folder it may not read: %d away=%v %v", statusOf(err), awayOf(err), err)
+		}
+	}
+	// File drop's computer answers now: its folder's answer is not away.
+	r.set("box", "")
+	if _, err := r.s.Browse(press(), single, "saved:drop", &file); statusOf(err) != 400 || awayOf(err) {
+		t.Fatalf("a file at a location that refused before: %d away=%v %v", statusOf(err), awayOf(err), err)
+	}
+}
+
+// An answer that comes in as the ask's time runs out is the computer's
+// answer, not silence.
+func TestAnAnswerAtTheLastMomentIsNotSilence(t *testing.T) {
+	l := &loc{askName: "box.example.com", ask: func(c context.Context) answer {
+		<-c.Done()
+		return answer{home: "/home/ada"}
+	}}
+	if a := askOnce(context.Background(), l, 20*time.Millisecond); a.err != nil || a.quiet || a.home != "/home/ada" {
+		t.Fatalf("an answer at the last moment: %+v", a)
+	}
+}

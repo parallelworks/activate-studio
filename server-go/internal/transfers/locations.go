@@ -44,6 +44,9 @@ type loc struct {
 	askKey string
 	// askName is its computer as messages name it.
 	askName string
+	// forget drops what the ask keeps of its computer beyond s.asks (a
+	// library host's home folder), nil for nothing.
+	forget func()
 	// shown is a library host's detail before its home folder is known.
 	shown string
 }
@@ -106,7 +109,8 @@ func askOnce(ctx context.Context, l *loc, wait time.Duration) answer {
 	c, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	a := l.ask(c)
-	if c.Err() == context.DeadlineExceeded && ctx.Err() == nil {
+	// An answer that came in as the time ran out is still an answer.
+	if a.err != nil && c.Err() == context.DeadlineExceeded && ctx.Err() == nil {
 		a.quiet = true
 		a.err = apierr.New(502, "%s did not answer in %s. Check the address, and that this machine can reach it (a VPN, for example).", l.askName, secondsText(wait))
 	}
@@ -414,9 +418,21 @@ func (s *Service) hostLocs(ctx context.Context, v Viewer, set Settings) []*loc {
 		}
 		x.askKey = site + "\x00" + keyTag(key)
 		x.askName = remote.SiteName(site)
+		x.forget = func() {
+			s.mu.Lock()
+			delete(s.homes, site+"|"+keyTag(key))
+			s.mu.Unlock()
+		}
 		out = append(out, x)
 	}
 	return out
+}
+
+// awayErr is a browse's answer for a location whose computer refused or
+// did not answer when the browse asked it: 502 with away set, so the page
+// marks the location unavailable on that and nothing else.
+func awayErr(why string) error {
+	return &apierr.Error{Status: 502, Message: why, Fields: map[string]any{"away": true}}
 }
 
 // askNamed asks l's computer, for a press that names l, with ctx, for up
@@ -431,6 +447,28 @@ func (s *Service) askNamed(ctx context.Context, l *loc) {
 	if ctx.Err() != nil {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.asks[l.ID]
+	if e == nil || e.key != l.askKey {
+		e = &asking{key: l.askKey}
+		s.asks[l.ID] = e
+	}
+	e.last, e.at = &a, s.now()
+	e.heard++
+}
+
+// heardAway keeps err, the computer's refusal or silence that a press
+// met after l's ask, as l's answer for the list, newer than any ask under
+// way.
+func (s *Service) heardAway(ctx context.Context, l *loc, err error) {
+	if ctx.Err() != nil || l.ask == nil {
+		return
+	}
+	if l.forget != nil {
+		l.forget()
+	}
+	a := answer{err: err}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.asks[l.ID]
@@ -701,17 +739,19 @@ func (s *Service) Browse(ctx context.Context, v Viewer, id string, path *string)
 	if err != nil {
 		return nil, err
 	}
+	if !l.Available && (l.Kind == KindSaved || l.Kind == KindHost) {
+		// Its computer was just asked (resolve) and did not answer or
+		// refused: that is the answer, with no second try. away says it is
+		// the computer's answer, for a saved and a host location alike;
+		// any other failure of a browse is about the folder asked for.
+		return nil, awayErr(l.Why)
+	}
 	if !l.Browsable || l.fs == nil {
 		why := l.Why
 		if why == "" {
 			why = "this location cannot be browsed; type the paths"
 		}
 		return nil, apierr.New(400, "%s", why)
-	}
-	if !l.Available && (l.Kind == KindSaved || l.Kind == KindHost) {
-		// Its computer was just asked (resolve) and did not answer or
-		// refused: that is the answer, with no second try.
-		return nil, apierr.New(502, "%s", l.Why)
 	}
 	var rel string
 	if path == nil && l.Kind == KindCluster {
@@ -725,6 +765,14 @@ func (s *Service) Browse(ctx context.Context, v Viewer, id string, path *string)
 	}
 	es, more, err := l.fs.List(ctx, rel, MaxBrowse)
 	if err != nil {
+		if (l.Kind == KindSaved || l.Kind == KindHost) && statusOf(err) == 502 && remote.UnreachedText(messageOf(err)) {
+			// The listing itself was refused, or not answered, by the
+			// computer: its ask may not have reached it (a host's home
+			// folder is kept a while), or it changed since. That is the
+			// computer's answer too, for the list as well.
+			s.heardAway(ctx, l, err)
+			return nil, awayErr(messageOf(err))
+		}
 		return nil, err
 	}
 	out := &Listing{Location: id, Path: rel, Entries: es, Truncated: more}
