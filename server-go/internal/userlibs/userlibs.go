@@ -1262,6 +1262,7 @@ func (m *Module) recheckExisting(req context.Context, w who, owner string, d *li
 }
 
 func (m *Module) recheckNow(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+	defer m.checkBegins(owner, d.ID)()
 	var p *probe
 	key := ""
 	if d.IsSSH() {

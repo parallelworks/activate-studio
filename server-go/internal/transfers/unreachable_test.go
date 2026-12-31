@@ -80,7 +80,7 @@ func TestASavedLocationThatRefusedSaysWhatToDo(t *testing.T) {
 				"The account there did not take a key from this computer.",
 				"to ~/.ssh/authorized_keys there, or name a key it takes with -i in the location's ssh options",
 				"run " + c.ssh + " in a terminal to see why.",
-				"Then start the transfer again, or press Test on the location in Settings, Transfers.",
+				"Then make the plan again, or press Test on the location in Settings, Transfers.",
 			} {
 				if !strings.Contains(msg, want) {
 					t.Errorf("%s: %q lacks %q", c.label, msg, want)
@@ -94,7 +94,7 @@ func TestASavedLocationThatRefusedSaysWhatToDo(t *testing.T) {
 }
 
 // A plan made while the key was taken, started once it is refused, is not
-// started and says the same.
+// started and says to start it again.
 func TestARunRefusedAtAStartSaysWhatToDo(t *testing.T) {
 	s, refuse := savedRig(t, "ada@box.example.com: Permission denied (publickey).")
 	refuse.Store(false)
@@ -111,20 +111,36 @@ func TestARunRefusedAtAStartSaysWhatToDo(t *testing.T) {
 	}
 }
 
-// One that did not answer says to start the transfer again once it does,
+// One that did not answer says to make the plan again once it does,
 // or to press Test; a library or another kind of location says nothing
 // more than before.
 func TestASavedLocationThatDidNotAnswerSaysWhatToDo(t *testing.T) {
 	s, _ := savedRig(t, "ssh: connect to host box.example.com port 22: Connection timed out")
 	_, err := s.Plan(remote.Act(context.Background(), time.Now()), single, req(ActionCopy, "saved:box", []string{"a.txt"}, "computer:Downloads", ""))
-	if err == nil || !strings.HasSuffix(err.Error(), "Connection timed out. Start the transfer again once it answers, or press Test on the location in Settings, Transfers.") {
+	if err == nil || !strings.HasSuffix(err.Error(), "Connection timed out. Make the plan again once it answers, or press Test on the location in Settings, Transfers.") {
 		t.Fatalf("no answer: %v", err)
 	}
-	if got := SaidOfUnreached(err.Error()); strings.Contains(got, "Start the transfer") {
+	if got := SaidOfUnreached(err.Error()); strings.Contains(got, "ake the plan") {
 		t.Errorf("read back: %q", got)
 	}
 	l := Location{Kind: KindLibrary, Why: "ada@box.example.com: Permission denied (publickey)."}
-	if got := CannotReach(l, "Rock cores").Error(); got != "Rock cores cannot be reached: ada@box.example.com: Permission denied (publickey)." {
+	if got := CannotReach(l, "Rock cores", AgainPlan).Error(); got != "Rock cores cannot be reached: ada@box.example.com: Permission denied (publickey)." {
 		t.Errorf("a library: %q", got)
+	}
+}
+
+// What a copy library's card reads of its location is the same whatever was
+// to be done again, and its own look says to press Update now.
+func TestACopysLookSaysUpdateNow(t *testing.T) {
+	s, _ := savedRig(t, "ssh: connect to host box.example.com port 22: Connection timed out")
+	_, err := s.Pull(remote.Act(context.Background(), time.Now()), single, PullRequest{Location: "saved:box", LibraryID: "u-copy", Label: "Seals", Dir: t.TempDir()})
+	if err == nil || !strings.HasSuffix(err.Error(), "Connection timed out. Press Update now once it answers, or press Test on the location in Settings, Transfers.") {
+		t.Fatalf("pull: %v", err)
+	}
+	l := Location{Kind: KindSaved, site: "ssh:ada@box.example.com", Why: "Connection timed out"}
+	for _, a := range []Again{AgainPlan, AgainStart, AgainAdd, AgainUpdate} {
+		if got := SaidOfUnreached(CannotReach(l, "File drop", a).Error()); got != "Connection timed out." {
+			t.Errorf("%s: read back %q", a, got)
+		}
 	}
 }

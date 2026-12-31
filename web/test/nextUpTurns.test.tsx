@@ -52,7 +52,8 @@ describe('suggested next messages', () => {
     chat.now = { currentConversation: turn('c1', 1), isStreaming: false }
     render(<Host />)
     await waitFor(() => expect(chips()).toEqual(['after c1 a1', 'more after a1']))
-    expect(says()).toBe('after c1 a1  (Tab)')
+    // The box is given its words by an effect, after the chips are drawn.
+    await waitFor(() => expect(says()).toBe('after c1 a1  (Tab)'))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'question 2' } })
     expect(chips()).toEqual([])
     await act(async () => { fireEvent.click(screen.getByText('Send')) })
@@ -61,7 +62,7 @@ describe('suggested next messages', () => {
     expect(says()).toBe('Queue a message')
     await act(async () => { chat.now = { currentConversation: turn('c1', 2), isStreaming: false }; redraw() })
     await waitFor(() => expect(chips()).toEqual(['after c1 a2', 'more after a2']))
-    expect(says()).toBe('after c1 a2  (Tab)')
+    await waitFor(() => expect(says()).toBe('after c1 a2  (Tab)'))
     // The box gets its own words back.
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'n' } })
     expect(says()).toBe('Reply')

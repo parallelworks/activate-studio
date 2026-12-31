@@ -530,8 +530,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
   // The viewer's libraries whose folder or index is gone from their system
   // (a cloud cluster destroyed and started again, say), or there and not
   // readable now, asked again as useLibrariesGone says.
-  const { gone, again: lookAgain } = useLibrariesGone(user.libraries, active, k => setUser(u => (u.libraries.some(l => k.lastSearch && l.id in k.lastSearch && JSON.stringify(k.lastSearch[l.id]) !== JSON.stringify(l.lastSearch ?? null))
-    ? { ...u, libraries: u.libraries.map(l => (l.id in k.lastSearch! ? { ...l, lastSearch: k.lastSearch![l.id] } : l)) } : u)))
+  const { gone, checking, again: lookAgain } = useLibrariesGone(user.libraries, active, k => setUser(u => (u.libraries.some(l => k.lastSearch && l.id in k.lastSearch && JSON.stringify(k.lastSearch[l.id]) !== JSON.stringify(l.lastSearch ?? null))
+    ? { ...u, libraries: u.libraries.map(l => (l.id in k.lastSearch! ? { ...l, lastSearch: k.lastSearch![l.id] } : l)) } : u)),
+    () => { void loadUser() })
   // A built library whose index or folder can be lost with home can be moved.
   const plans = useMovePlans(user.libraries.filter(l => l.built && l.transport !== 'ssh' && !isBuilding(l.state)
     && (underCloudHome(clouds[l.site], l.indexFolder) || (!l.shared && underCloudHome(clouds[l.site], l.sourceRoot)))).map(l => l.id))
@@ -850,12 +851,15 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     const cloud = l.transport === 'ssh' ? undefined : clouds[l.site]
     const homeFolder = (!!l.space || (!!l.built && !l.shared)) && underCloudHome(cloud, l.sourceRoot ?? l.sourceDir)
     const homeIndex = underCloudHome(cloud, l.indexFolder ?? l.indexRoot)
-    const lost = gone[l.id]
-    const goneState = lost ? { tone: 'warning' as const, text: lostText(lost) } : null
+    // Its Check is under way, pressed here or on a page since reloaded: what
+    // the one before found waits for its answer, and none is started here.
+    const asking = checking.includes(l.id)
+    const lost = asking ? undefined : gone[l.id]
+    const goneState = asking ? { tone: 'info' as const, text: 'Checking', pulse: true } : lost ? { tone: 'warning' as const, text: lostText(lost) } : null
     // Check asks its computer again, as you, and changes nothing; one it
     // could not ask leaves the card saying why, without asking again.
     const check = (on: string) => (
-      <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
+      <Button variant="secondary" size="sm" loading={busy === l.id || asking} disabled={busy !== null || asking}
         onClick={() => void act(l.id, async () => {
           try { await api.checkUserLibrary(l.id) } catch (e) { lookAgain(); throw e }
           await loadUser(); lookAgain()
@@ -929,7 +933,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         actions: (
           <>
             {!isBuilding(l.state) && check(host)}
-            <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || isBuilding(l.state)}
+            <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || asking || isBuilding(l.state)}
               onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); setAsked(null) }, `Rebuilding the index on ${host}.`)}>Rebuild</Button>
           </>
         ),
@@ -943,7 +947,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     if (l.transport === 'ssh') {
       const dest = where
       const facts: ReactNode[] = [contents, l.counting && COUNTING, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
-      const notes: ReactNode[] = [l.error, lost?.line].filter(Boolean)
+      const notes: ReactNode[] = [!asking && l.error, lost?.line].filter(Boolean)
       rows.push({
         key: l.id, name: l.label, kind: 'GUFI index over ssh, connected as it is', access, machine,
         details: [
@@ -955,7 +959,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
         fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
-          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
+          <Button variant="secondary" size="sm" loading={busy === l.id || asking} disabled={busy !== null || asking}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); lookAgain(l.id) }, `Checked the index on ${dest}.`)}>Check</Button>
         ),
         more: remove,
@@ -964,7 +968,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     }
     if (l.existing) {
       const facts: ReactNode[] = [contents, l.counting && COUNTING, l.builtAt && `index written ${when(l.builtAt)}`].filter(Boolean)
-      const notes: ReactNode[] = [l.error, cloudNote].filter(Boolean)
+      const notes: ReactNode[] = [!asking && l.error, cloudNote].filter(Boolean)
       rows.push({
         key: l.id, name: l.label, kind: 'GUFI index over pw ssh, connected as it is', access, machine,
         details: [
@@ -975,7 +979,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
         fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
         actions: (
-          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null}
+          <Button variant="secondary" size="sm" loading={busy === l.id || asking} disabled={busy !== null || asking}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); lookAgain(l.id) }, `Checked the index on ${l.site}.`)}>Check</Button>
         ),
         more: remove,
@@ -1002,7 +1006,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
       actions: (
         <>
           {!building && l.indexRoot && check(l.site)}
-          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || building}
+          <Button variant="secondary" size="sm" loading={busy === l.id} disabled={busy !== null || asking || building}
             onClick={() => void act(l.id, async () => { await api.refreshUserLibrary(l.id); await loadUser(); lookAgain(l.id) }, 'Updating the index on the cluster.')}>Refresh</Button>
         </>
       ),
@@ -1020,7 +1024,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     // last Check said; with a folder left out it is.
     const of = user.libraries.find(l => l.id === r.key)
     const last = of?.lastSearch
-    if (!of || !last) continue
+    if (!of || !last || checking.includes(of.id)) continue
     r.state.notes.push(`Last search: ${last.reason} (${when(last.at)})`)
     if (lastSearchFailed(of) && r.state.tone === 'success') { r.state.tone = 'warning'; r.state.text = LAST_SEARCH_FAILED }
   }

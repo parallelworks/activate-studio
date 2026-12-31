@@ -37,9 +37,10 @@ export type BuiltHere = Pick<SettingsLibrary, 'caps' | 'build' | 'copyOf' | 'buc
 
 /** What the Studio knows of the viewer's libraries on other computers
  *  without asking them: what their cards would say is wrong, those nothing
- *  has looked at since the Studio started, and what the last search of
- *  each came to. */
-export interface LibrariesKnown { gone: LibraryGone[]; unasked: string[]; lastSearch?: LastSearches }
+ *  has looked at since the Studio started, those whose Check is
+ *  under way, pressed on any page, and what the last search of each came
+ *  to. */
+export interface LibrariesKnown { gone: LibraryGone[]; unasked: string[]; checking?: string[]; lastSearch?: LastSearches }
 
 const EVENT = 'studio:libraries-looked'
 

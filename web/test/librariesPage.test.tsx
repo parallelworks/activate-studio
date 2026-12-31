@@ -102,6 +102,8 @@ interface Server {
   checkSays?: string
   /** What /api/user-libraries/there says is gone. */
   gone?: { id: string; folderGone: boolean; indexGone: boolean; folderUnread?: boolean; indexUnread?: boolean; line: string }[]
+  /** What /api/user-libraries/known says; nothing where unset. */
+  known?: { gone: unknown[]; unasked: string[]; checking?: string[] }
   /** Held until it settles: what /api/user-libraries/there answers waits for it. */
   thereHold?: Promise<void>
   fail?: Record<string, string>
@@ -272,6 +274,7 @@ function stubServer(s: Server) {
       return reply(method === 'POST' ? s.user.find(l => path.includes(String(l.id))) ?? {} : s.plans?.[path.split('/')[3]] ?? { index: null, folder: null, why: null })
     }
     if (/^\/api\/user-libraries\/[^/]+\/old-folder$/.test(path)) return reply({})
+    if (path === '/api/user-libraries/known' && s.known) return reply(s.known)
     if (path === '/api/user-libraries/there') { await s.thereHold; return reply({ gone: s.gone ?? [] }) }
     const check = /^\/api\/user-libraries\/([^/]+)\/check$/.exec(path)
     if (check && method === 'POST') return s.checkSays ? reply({ error: s.checkSays }, 502) : reply({ id: decodeURIComponent(check[1]), gone: [] })
@@ -1529,6 +1532,31 @@ describe('a library whose folder or index is gone', () => {
 
   const REFUSED = 'me@box refused the sign-in over ssh (me@box: Permission denied (publickey)). The Studio does not sign in there again by itself: press Check once the sign-in works, or run ssh -p 2222 me@box in a terminal to see why.'
   const BUILT_THERE = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', directories: 6, files: 40, progress: null }
+
+  it.each([['built there', BUILT_THERE], ['connected as it is', SSH]])('a page opened while a Check runs says so on the card (%s), and starts none', async (_, lib) => {
+    const s = server({ user: [{ ...lib, error: null }], known: { gone: [], unasked: [], checking: [lib.id] } })
+    await renderPage(s)
+    const { readNow } = await import('../src/live')
+    await waitFor(() => expect(within(rowOf(lib.label)).getByText('Checking')).toBeInTheDocument())
+    const card = () => within(rowOf(lib.label))
+    expect(card().queryByText('Ready')).toBeNull()
+    // Neither Check nor Rebuild can start another try meanwhile.
+    for (const b of card().getAllByRole('button', { name: /Check|Rebuild/ })) {
+      expect(b.hasAttribute('disabled') || b.getAttribute('aria-disabled') === 'true').toBe(true)
+      fireEvent.click(b)
+    }
+    // It ends: what it found is asked for once, with no try of the page's own.
+    const asked = s.calls.length
+    s.gone = [{ id: lib.id, folderGone: false, indexGone: true, line: 'Its index on me@box is gone.' }]
+    s.known = { gone: [], unasked: [], checking: [] }
+    await act(async () => { await readNow('/api/user-libraries/known') })
+    expect(await card().findByText('Index gone')).toBeInTheDocument()
+    expect(card().getByRole('button', { name: 'Check' })).toBeEnabled()
+    const after = s.calls.slice(asked)
+    expect(after.filter(c => c.url.includes('/there')).map(c => c.url)).toEqual(['/api/user-libraries/there?fresh=1'])
+    expect(after.some(c => c.url === '/api/user-libraries')).toBe(true)
+    expect(s.calls.filter(c => c.method === 'POST' && /\/(check|refresh)$/.test(c.url))).toEqual([])
+  })
 
   it('a library built on another computer has a Check, which asks its computer again and changes nothing', async () => {
     const s = server({ user: [BUILT_THERE], gone: [{ id: 'u-box-data', folderGone: false, indexGone: false, unreached: 'sign-in', line: REFUSED }] })

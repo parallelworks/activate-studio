@@ -78,7 +78,7 @@ func TestCopyLibrary(t *testing.T) {
 	xs := transfers.Of(f.a)
 	v, _ := xs.OwnerViewer()
 	for _, loc := range xs.Locations(context.Background(), v) {
-		if loc.ID == "library:"+id && (loc.Writable || !strings.Contains(loc.ReadOnly, "a copy of Downloads, share")) {
+		if loc.ID == "library:"+id && (loc.Writable || !strings.Contains(loc.ReadOnly, "a copy of Downloads (folder), share")) {
 			t.Fatalf("the copy's location %+v", loc)
 		}
 	}

@@ -258,7 +258,7 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 		}
 		if l.CopyOf != nil {
 			// Studio's next look at its location would remove what lands here.
-			x.Writable, x.ReadOnly = false, copyReadOnly(l.Label, l.CopyOf)
+			x.Writable, x.ReadOnly = false, copyReadOnly(l.CopyOf)
 		}
 		if l.Bucket != nil {
 			// Its objects are in the remote, which Transfers lists itself.
@@ -350,12 +350,12 @@ func bucketReadOnly(b *libraries.BucketOf) string {
 }
 
 // copyReadOnly is why a copy library takes no transfers: it names where
-// files go instead, and what that is where the library, label, has its name.
-func copyReadOnly(label string, c *libraries.CopyOf) string {
+// files go instead, and what that is, as a library may have the same name.
+func copyReadOnly(c *libraries.CopyOf) string {
 	where := c.Label
 	if where == "" {
 		where = c.Location
-	} else if fold(where) == fold(label) {
+	} else {
 		where += " (" + which(c.Location, "") + ")"
 	}
 	if c.Path != "" {
