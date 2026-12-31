@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -115,6 +116,13 @@ func sockOfConfig(out []byte) string {
 		}
 	}
 	if path == "" || path == "none" || master == "" || master == "no" || master == "false" {
+		return ""
+	}
+	// A build of ssh that prints the path as given (%C not expanded), or
+	// one not absolute, says nothing a look could find: the site is taken
+	// as one that shares nothing. OpenSSH 9.6 expands it; which release
+	// began to is not checked here.
+	if strings.Contains(path, "%") || !filepath.IsAbs(path) {
 		return ""
 	}
 	return path

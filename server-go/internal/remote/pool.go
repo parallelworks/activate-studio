@@ -312,8 +312,11 @@ type Pool struct {
 	// were last tried, and answered the systems that have (by site).
 	tries    map[string]chan struct{}
 	answered map[string]bool
-	// riders: the logins under way on a live master, by site (tryLocked).
-	riders map[string]map[*try]bool
+	// riders: the logins under way on a live master, by site (tryLocked);
+	// unshared: sockets whose logins were through and made no master, and
+	// when that was seen (try.through).
+	riders   map[string]map[*try]bool
+	unshared map[string]time.Time
 	// allowed: when a call of one kind that may try a system that refused
 	// now and then (Every) last did, by system and kind.
 	allowed map[string]time.Time
@@ -361,7 +364,7 @@ func New(o Options) *Pool {
 	if err != nil || n == 0 {
 		n = 3
 	}
-	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, signedIn: map[string]bool{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, riders: map[string]map[*try]bool{}, allowed: map[string]time.Time{}, freed: make(chan struct{}), socksState: socksState{sockCache: map[string]sockEntry{}},
+	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, signedIn: map[string]bool{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, riders: map[string]map[*try]bool{}, unshared: map[string]time.Time{}, allowed: map[string]time.Time{}, freed: make(chan struct{}), socksState: socksState{sockCache: map[string]sockEntry{}},
 		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
 	p.loadDirect()
 	go p.sweep()
@@ -1003,7 +1006,7 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 		defer hold.Stop()
 		w = &firstByte{w: w, f: func() {
 			p.noteReached(site, key)
-			t.done()
+			t.through()
 		}}
 	}
 	timeout = max(timeout-time.Since(began), time.Second)
@@ -1052,6 +1055,7 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 		p.noteUnreached(site, key, apierr.New(502, "%s", siteSaid(site, lastLine(stderr))))
 	} else {
 		p.noteReached(site, key)
+		t.through()
 	}
 	return Result{Code: code, Stderr: stderr, StderrCut: errb.total > len(errb.b)}, nil
 }
@@ -1596,7 +1600,7 @@ func (p *Pool) answer(ch *channel, line string) bool {
 		ch.started = true
 		ch.mu.Unlock()
 		p.noteReached(ch.site, ch.key)
-		ch.try.done()
+		ch.try.through()
 		if ch.rest != "" {
 			// A login begun since the first refusal of the run ends it;
 			// an older one says nothing of whether a login is taken now.
@@ -1618,7 +1622,7 @@ func (p *Pool) answer(ch *channel, line string) bool {
 	ch.started = true
 	defer ch.markReady()
 	if first {
-		defer ch.try.done()
+		defer ch.try.through()
 		defer p.noteReached(ch.site, ch.key)
 	}
 	if len(ch.queue) == 0 {
@@ -1713,6 +1717,7 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		// The login was taken (the account runs gufi_query alone): what a
 		// try there was told before is over.
 		p.noteReached(site, key)
+		ch.try.through()
 		p.SetDirect(site, key, true)
 		for _, pd := range waiting {
 			pd.timer.Stop()

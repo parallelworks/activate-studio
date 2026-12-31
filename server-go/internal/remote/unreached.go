@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -240,7 +241,10 @@ func (l *Login) Reached() {
 	}
 	l.once.Do(func() {
 		l.p.noteReached(l.site, l.key)
-		l.end()
+		if l.hold != nil {
+			l.hold.Stop()
+		}
+		l.t.through()
 	})
 }
 
@@ -313,13 +317,24 @@ type try struct {
 	once      sync.Once
 	// rider: a login started on a live master (tryLocked).
 	rider bool
+	// sock is the socket the login rides on or makes, "" where it shares
+	// nothing; checking: it is through and the pool is looking whether
+	// its master came (through), which ends the try.
+	sock     string
+	checking atomic.Bool
 }
 
 // done ends the try: whoever waits for it looks again. p.mu is not held.
+// While the pool looks whether a login that is through made its master
+// (through), the look ends it.
 func (t *try) done() {
-	if t == nil {
+	if t == nil || t.checking.Load() {
 		return
 	}
+	t.end()
+}
+
+func (t *try) end() {
 	t.once.Do(func() {
 		t.p.mu.Lock()
 		t.endLocked()
@@ -329,10 +344,49 @@ func (t *try) done() {
 
 // doneLocked is done with p.mu held.
 func (t *try) doneLocked() {
-	if t == nil {
+	if t == nil || t.checking.Load() {
 		return
 	}
 	t.once.Do(t.endLocked)
+}
+
+// masterLate is how long after a login is through the pool still looks
+// for the master it should have made: ssh opens its socket once the login
+// is through, before the command it runs answers.
+var masterLate = 250 * time.Millisecond
+
+// through ends t once its login is known to be through (its first byte, a
+// session that says it runs, a good end). Where it should have made a
+// master and none listens on its socket by masterLate, ssh went on without
+// one (it could not make its socket: a folder that takes none, full or
+// read only, or a socket removed by a policy, which ssh says on standard
+// error only), so the socket is kept as one that shares nothing for as
+// long as a resolved path is (sockKept): logins there go by the rule of a
+// site that shares nothing, side by side once it has answered, and none
+// waits for a master that does not come.
+func (t *try) through() {
+	if t == nil {
+		return
+	}
+	if t.sock == "" || masterLive(t.sock) {
+		t.done()
+		return
+	}
+	if !t.checking.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		for end := time.Now().Add(masterLate); time.Now().Before(end); time.Sleep(masterPoll) {
+			if masterLive(t.sock) {
+				t.end()
+				return
+			}
+		}
+		t.p.mu.Lock()
+		t.p.unshared[t.sock] = time.Now()
+		t.p.mu.Unlock()
+		t.end()
+	}()
 }
 
 func (t *try) endLocked() {
@@ -353,9 +407,17 @@ func (t *try) endLocked() {
 // tried. Where another try there is under way, or, with no live master, a
 // rider, it is what to wait for before looking again. p.mu is held.
 func (p *Pool) tryLocked(site, key, sock string) (t *try, wait <-chan struct{}) {
+	if at, ok := p.unshared[sock]; ok && sock != "" {
+		if time.Since(at) < sockKept {
+			// Logins there were through and made no master (through).
+			sock = ""
+		} else {
+			delete(p.unshared, sock)
+		}
+	}
 	if sock != "" {
 		if masterLive(sock) {
-			t = &try{p: p, site: site, key: key, w: make(chan struct{}), rider: true}
+			t = &try{p: p, site: site, key: key, w: make(chan struct{}), rider: true, sock: sock}
 			if p.riders[site] == nil {
 				p.riders[site] = map[*try]bool{}
 			}
@@ -371,7 +433,7 @@ func (p *Pool) tryLocked(site, key, sock string) (t *try, wait <-chan struct{}) 
 	if w, ok := p.tries[site]; ok {
 		return nil, w
 	}
-	t = &try{p: p, site: site, key: key, w: make(chan struct{})}
+	t = &try{p: p, site: site, key: key, w: make(chan struct{}), sock: sock}
 	p.tries[site] = t.w
 	if sock != "" {
 		go t.watch(sock)

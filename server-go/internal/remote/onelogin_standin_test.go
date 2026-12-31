@@ -31,8 +31,11 @@ type standIn struct {
 	// it signs in itself (the master ending between the look and ssh's
 	// connect), and is refused slowly.
 	endNext atomic.Bool
-	p       *Pool
-	site    string
+	// broken: a login that is through makes no master (ssh could not
+	// make its socket).
+	broken atomic.Bool
+	p      *Pool
+	site   string
 }
 
 func newStandIn(t *testing.T) *standIn {
@@ -68,7 +71,9 @@ func (s *standIn) spawn(site, key, command string) *exec.Cmd {
 	if s.refuse.Load() {
 		return exec.Command("bash", "-c", slowRefusal)
 	}
-	time.AfterFunc(50*time.Millisecond, s.listen)
+	if !s.broken.Load() {
+		time.AfterFunc(50*time.Millisecond, s.listen)
+	}
 	return exec.Command("bash", "-c", "sleep 0.05; "+command)
 }
 
@@ -354,5 +359,68 @@ func TestTheSharedSocketIsWhereSSHPutsIt(t *testing.T) {
 	cluster := "pw-cluster"
 	if s := p.sockFor(cluster, ""); s != "" {
 		t.Errorf("socket %q over pw ssh", s)
+	}
+}
+
+// A login that is through and leaves no master listening (ssh could not
+// make its socket, and went on without one) has the site go by the rule of
+// one that shares nothing: five calls at once, each quiet for a while
+// before its first line, start side by side as on a site that answered,
+// not one after another each waiting for a master that does not come.
+func TestALoginThroughWithoutAMasterLeavesLoginsSideBySide(t *testing.T) {
+	s := newStandIn(t)
+	s.broken.Store(true)
+	if _, err := s.p.RunOnce(Act(context.Background(), time.Now()), s.site, "", []string{"echo", "x"}, 10*time.Second, nil); err != nil {
+		t.Fatal(err)
+	}
+	// The look for the master ends a little after the first byte.
+	time.Sleep(2 * masterLate)
+	was := s.logins.Load()
+	at := time.Now()
+	var wg sync.WaitGroup
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := s.p.RunOnce(context.Background(), s.site, "", []string{"sh", "-c", "sleep 1; echo x"}, 20*time.Second, nil); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if d := time.Since(at); d > 2500*time.Millisecond {
+		t.Errorf("five quiet calls at once took %s, want about one's time", d)
+	}
+	if n := s.logins.Load() - was; n != 5 {
+		t.Errorf("%d logins, want one each where nothing is shared", n)
+	}
+	// A refusal there still stops the logins not yet started.
+	s.refuse.Store(true)
+	act := Act(context.Background(), time.Now())
+	if _, err := s.p.RunOnce(act, s.site, "", []string{"true"}, 10*time.Second, nil); !refusedSaid(err) {
+		t.Fatalf("refused: %v", err)
+	}
+	was = s.logins.Load()
+	if _, err := s.p.RunOnce(act, s.site, "two", []string{"true"}, 10*time.Second, nil); !refusedSaid(err) {
+		t.Errorf("after the refusal: %v", err)
+	}
+	if n := s.logins.Load() - was; n != 0 {
+		t.Errorf("%d logins after the refusal", n)
+	}
+}
+
+// A path ssh -G prints that a look could not find (%C left as it is, or a
+// relative one) is taken as none, so the site shares nothing.
+func TestAnUnexpandedControlPathIsNone(t *testing.T) {
+	for out, want := range map[string]string{
+		"controlmaster auto\ncontrolpath /run/user/1000/activate-studio/abc123\n": "/run/user/1000/activate-studio/abc123",
+		"controlmaster auto\ncontrolpath /run/user/1000/activate-studio/%C\n":     "",
+		"controlmaster auto\ncontrolpath activate-studio/abc123\n":                "",
+		"controlmaster no\ncontrolpath /run/user/1000/activate-studio/abc123\n":   "",
+		"controlmaster auto\ncontrolpath none\n":                                  "",
+	} {
+		if got := sockOfConfig([]byte(out)); got != want {
+			t.Errorf("%q: %q, want %q", out, got, want)
+		}
 	}
 }

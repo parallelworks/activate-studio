@@ -34,7 +34,7 @@ type realSSHD struct {
 // startSSHD starts one, and a pool reaching it over plain ssh with
 // connection sharing, as the Studio does by default. Skipped unless
 // STUDIO_TEST_SSHD=1; run it in a network of its own (unshare -rn).
-func startSSHD(t *testing.T) *realSSHD {
+func startSSHD(t *testing.T, extra ...string) *realSSHD {
 	t.Helper()
 	if os.Getenv("STUDIO_TEST_SSHD") != "1" {
 		t.Skip("set STUDIO_TEST_SSHD=1 to start a local sshd")
@@ -91,6 +91,9 @@ func startSSHD(t *testing.T) *realSSHD {
 	t.Cleanup(func() { os.RemoveAll(run) })
 	os.WriteFile(filepath.Join(dir, "config"), nil, 0o600)
 	env := map[string]string{"XDG_RUNTIME_DIR": run, "HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}
+	for i := 0; i+1 < len(extra); i += 2 {
+		env[extra[i]] = extra[i+1]
+	}
 	p := New(Options{IndexBase: dir, Getenv: func(k string) string { return env[k] }})
 	t.Cleanup(func() {
 		p.Shutdown()
@@ -363,4 +366,69 @@ func spread(ds []time.Duration) string {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "least %s, middle %s, most %s (n=%d)", s[0].Round(time.Millisecond), s[len(s)/2].Round(time.Millisecond), s[len(s)-1].Round(time.Millisecond), len(s))
 	return b.String()
+}
+
+// Where ssh cannot keep its socket (here it is removed as soon as it is
+// made, as a policy might; a folder that takes no sockets, or a full or
+// read only one, is the same to ssh, which goes on without a master), five
+// calls at once that are each quiet for 3 s before their first line take
+// about one call's time once the computer has answered, as on main: no
+// login waits for a master that does not come. Timings logged for the PR.
+func TestFiveQuietCallsWithSharingBroken(t *testing.T) {
+	// No persist: each master is its own ssh and ends with it.
+	s := startSSHD(t, "STUDIO_SSH_PERSIST", "0")
+	base, _ := s.p.sshBase(s.site)
+	out, err := exec.Command("ssh", append([]string{"-G"}, base...)...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := ""
+	for _, l := range strings.Split(string(out), "\n") {
+		if v, ok := strings.CutPrefix(l, "controlpath "); ok {
+			sock = v
+		}
+	}
+	if sock == "" {
+		t.Fatal("no control path")
+	}
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Millisecond):
+				os.Remove(sock)
+			}
+		}
+	}()
+	if _, err := s.p.RunOnce(Act(context.Background(), time.Now()), s.site, "", []string{"echo", "x"}, 20*time.Second, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	var took []time.Duration
+	for round := 0; round < 3; round++ {
+		before := s.settled()
+		at := time.Now()
+		var wg sync.WaitGroup
+		for i := 0; i < 5; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := s.p.RunOnce(context.Background(), s.site, "", []string{"sh", "-c", "sleep 3; echo x"}, 60*time.Second, nil); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+		took = append(took, time.Since(at))
+		if n := s.settled() - before; n != 5 {
+			t.Errorf("round %d: %d logins, want one each", round, n)
+		}
+	}
+	t.Logf("five calls quiet for 3 s, at once, sharing broken: %s", spread(took))
+	if took[len(took)/2] > 6*time.Second {
+		t.Errorf("five quiet calls took %s, want about one's time", took[len(took)/2])
+	}
 }
