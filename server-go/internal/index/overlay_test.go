@@ -128,6 +128,29 @@ func overlayCase(t *testing.T, mode map[string]string) {
 		t.Fatalf("after a change the label is %q", got)
 	}
 
+	// The index has it: nothing is written, at a change or at a start.
+	dbFile, old := filepath.Join(cfg.GufiIndex, "db.db"), time.Now().Add(-time.Hour).Truncate(time.Second)
+	left := func(when string) {
+		t.Helper()
+		if st, err := os.Stat(dbFile); err != nil || !st.ModTime().Equal(old) {
+			t.Fatalf("written %s though the index has its labels: %v %v", when, st.ModTime(), err)
+		}
+	}
+	os.Chtimes(dbFile, old, old)
+	ix.afterChange("")
+	left("after a change")
+	if n := reapplyOverlay(context.Background(), ""); n != 0 {
+		t.Fatalf("%d written", n)
+	}
+	left("at a start")
+	// Other labels than the file's are put right.
+	if _, err := db.Exec("UPDATE xattrs_pwd SET value = 'stale'"); err != nil {
+		t.Fatal(err)
+	}
+	if n := reapplyOverlay(context.Background(), ""); n != 1 || labels() != "keep" {
+		t.Fatalf("%d written, the label is %q", n, labels())
+	}
+
 	// At start: the index rebuilt again, by a deploy, before this process.
 	if _, err := db.Exec("DELETE FROM xattrs_pwd"); err != nil {
 		t.Fatal(err)

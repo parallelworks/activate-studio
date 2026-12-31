@@ -379,7 +379,7 @@ A hidden tab reads nothing and closes its socket after 10 seconds; when it shows
   - Directories take name, owner, size (`totsize`) and modified conditions.
 - **SQL**: any read-only SELECT over the index tables. Columns are named as SQLite names them: `SELECT name AS file, size AS bytes` heads the columns **file** and **bytes**, and a column named `bytes` shows sizes in units. With `*` columns are named col1, col2 and so on.
 - **Saved queries** rerun in one click; a new deployment comes with a few examples. The code button beside one shows the SQL of each `gufi_query` stage it compiles to (`-I` and `-K` create a table for each thread and one for the result, `-E` runs in every directory, `-J` adds each thread's rows to the result, `-G` orders and limits it; raw SQL is `-E` alone) and the command that runs it, each with a copy button. It reads `POST /api/query/sql`, which takes the body `POST /api/query` takes and answers `stages` (`flag`, `sql`) and `commands`, one per library in scope as a run would record them, without running anything.
-- Rows with a **path** or **directory** column can be ticked to label or **Transfer…**, as search results can. A row totalled over libraries can be labeled but not transferred.
+- Rows with a **path** or **directory** column can be ticked to label or **Transfer…**, as search results can. Each row goes to the library it came from, whichever library is open. A row totalled over libraries is no single file or folder, so it is left out of both.
 
 ### A query across libraries
 
@@ -439,7 +439,7 @@ A file's own labels show green in the viewer, and labels it inherits from a fold
 - The knowledge base keeps labels on its files, as the `user.studio.tags` xattr (or the label overlay where the filesystem refuses xattrs), and in the index built from them.
 - Every other library's labels are kept by the Studio in `INDEX_BASE/libraries/<id>/labels.json`, keyed by the path in the library, so a read-only folder or an index on another machine can be labeled without changing it. An entry is that path's own label and is inherited by everything below it.
 - They are not written into the index in GUFI's external database form (the way the knowledge base's extracted text is, as a `words` table in each directory's db): a read-only or remote index cannot be written, and an external database is found through the index's own directories. So search, the tree, Details and the vocabulary merge them in by path, and a Query label filter on that library compiles them into its SQL: files as `path IN (...)` and labeled folders as path prefixes.
-- `GET /api/kb/tags?path=&library=` answers `{ own, inherited, stored }`, where `stored` is `files` or `studio`; `POST /api/kb/tags` (`{ paths, add, remove }`) applies in each path's library, so with `library=all` one request may span libraries, and answers `{ updated, stored }`. `GET /api/tags` counts both kinds.
+- `GET /api/kb/tags?path=&library=` answers `{ own, inherited, stored }`, where `stored` is `files` or `studio`; `POST /api/kb/tags` (`{ paths, add, remove }`) applies in each path's library, so with `library=all`, where a path starts with its library's id, one request may span libraries, and answers `{ updated, stored }`. `GET /api/tags` counts both kinds.
 - Labels of a library on this computer whose files are gone are dropped at most every ten minutes, never when every labeled path is missing at once (an unmounted folder), with a backup kept beside the file. A remote library's are not pruned. Removing a library removes its labels.
 
 ## Stats and History
