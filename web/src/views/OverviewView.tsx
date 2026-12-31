@@ -153,7 +153,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
     let live = true
     Promise.all([
       fetch('/api/chat/conversations').then(r => r.json()).catch(() => []),
-      fetch('/api/kb/tree?path=chat-sessions').then(r => r.json()).catch(() => []),
+      fetch('/api/kb/tree?path=chat-sessions', { headers: AUTO_REQUEST }).then(r => r.json()).catch(() => []),
       fetch('/api/chat/attachments?limit=1&offset=0').then(r => r.json()).catch(() => ({ total: 0 })),
     ]).then(([convs, transcripts, atts]) => {
       if (!live) return

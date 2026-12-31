@@ -92,6 +92,7 @@ var keptPlaces = map[string]string{
 	"kb/office.go:xel.attrs":                       whyOnce,
 	"kb/routes.go:body.m":                          whyOnce,
 	"kb/sheetgrid.go:GridSheet.RowHeights":         whyOnce,
+	"libapi/citedpaths.go:citing.failed":           whyOnce,
 	"libapi/citedpaths.go:citing.known":            whyOnce,
 	"libapi/extdbpreview.go:ownFolder.tables":      whyOnce,
 	"libapi/textcheck.go:folderHas.entries":        whyOnce,

@@ -27,7 +27,7 @@ export function SharedWithMe({ onAdded, system, compact = false, title, where }:
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
 
-  const load = () => api.sharedWithMe().then(r => { setShares(r.shares); setWhy(r.why ?? ''); setUnreached(r.unreached ?? []) }, e => setError(String((e as Error).message ?? e)))
+  const load = () => api.sharedWithMe(true).then(r => { setShares(r.shares); setWhy(r.why ?? ''); setUnreached(r.unreached ?? []) }, e => setError(String((e as Error).message ?? e)))
   useEffect(() => { void load() }, [])
 
   const add = async (s: FolderShare) => {

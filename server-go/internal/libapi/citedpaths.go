@@ -24,7 +24,10 @@ import (
 // paths it shows, together, and gets back those that are, each with its
 // library. Everything is looked up as the person: only among the libraries
 // they have, and, in one on another system, with their own key there. A
-// path that leads outside its library is nothing.
+// path that leads outside its library is nothing. The page asks by itself
+// (X-Studio-Auto), so a system that refused the sign-in is not tried; the
+// answer says which paths a library could not be asked about (unasked),
+// and the page asks for those again once that library answers.
 
 const (
 	maxCited     = 300
@@ -113,6 +116,9 @@ type citing struct {
 	cwd   string
 	inLib bool
 	known map[citedCand]bool
+	// failed: libraries that could not be asked (their system refused
+	// the sign-in, did not answer in time, or a listing failed).
+	failed map[int]bool
 }
 
 // citedPaths is POST /api/libraries/cited.
@@ -134,19 +140,20 @@ func (s *Service) citedPaths(w http.ResponseWriter, r *http.Request) error {
 	}
 	c := s.citing(r.Context(), body, viewer)
 	out := map[string]citedFile{}
-	for p, cand := range c.find(r.Context()) {
+	found, unasked := c.find(r.Context())
+	for p, cand := range found {
 		f := citedFile{Path: cand.rel}
 		if l := c.libs[cand.lib]; !l.Primary {
 			f.Lib = l.ID
 		}
 		out[p] = f
 	}
-	apierr.JSON(w, 200, map[string]any{"files": out})
+	apierr.JSON(w, 200, map[string]any{"files": out, "unasked": unasked})
 	return nil
 }
 
 func (s *Service) citing(ctx context.Context, body citedBody, viewer libraries.Viewer) *citing {
-	c := &citing{s: s, body: body, known: map[citedCand]bool{}}
+	c := &citing{s: s, body: body, known: map[citedCand]bool{}, failed: map[int]bool{}}
 	auth := s.a.Cfg.AuthEnabled()
 	host, _ := os.Hostname()
 	mach := body.Machine
@@ -358,8 +365,11 @@ func (c *citing) everywhere(p string, pick func(l citedLib) bool) (out []citedCa
 	return out
 }
 
-// find is the file each path names, for those that name one.
-func (c *citing) find(ctx context.Context) map[string]citedCand {
+// find is the file each path names, for those that name one, and, for the
+// others, the libraries that were not asked where they may be: one that
+// could not be asked, or one on another system with no connection open
+// (near), which a page's own ask does not open.
+func (c *citing) find(ctx context.Context) (map[string]citedCand, map[string][]string) {
 	ctx, cancel := context.WithTimeout(ctx, citedWait)
 	defer cancel()
 	found := map[string]citedCand{}
@@ -375,6 +385,8 @@ func (c *citing) find(ctx context.Context) map[string]citedCand {
 	main := func(l citedLib) bool { return l.Primary && l.inScope }
 	rest := func(l citedLib) bool { return !l.Primary && l.inScope && l.near }
 	out := func(l citedLib) bool { return !l.inScope && l.here }
+	far := func(l citedLib) bool { return !l.Primary && l.inScope && !l.near && l.target != nil }
+	tried := map[string][]citedCand{}
 	phases := []func(p string, also []citedAlso) []citedGroup{
 		func(p string, _ []citedAlso) []citedGroup { return c.told(p) },
 		// What the chat's own steps and links call by that name, before
@@ -417,6 +429,7 @@ func (c *citing) find(ctx context.Context) map[string]citedCand {
 			groups[p] = phase(p, also)
 			for _, g := range groups[p] {
 				ask = append(ask, g.cands...)
+				tried[p] = append(tried[p], g.cands...)
 			}
 		}
 		c.look(ctx, ask)
@@ -442,7 +455,22 @@ func (c *citing) find(ctx context.Context) map[string]citedCand {
 			}
 		}
 	}
-	return found
+	unasked := map[string][]string{}
+	for p := range left {
+		cands := tried[p]
+		if !c.foreign(p) {
+			cands = append(cands, c.everywhere(p, far)...)
+		}
+		seen := map[int]bool{}
+		for _, cand := range cands {
+			if seen[cand.lib] || !(c.failed[cand.lib] || far(c.libs[cand.lib])) {
+				continue
+			}
+			seen[cand.lib] = true
+			unasked[p] = append(unasked[p], c.libs[cand.lib].ID)
+		}
+	}
+	return found, unasked
 }
 
 // look finds which of cands are files, each library asked once for all of
@@ -451,7 +479,7 @@ func (c *citing) look(ctx context.Context, cands []citedCand) {
 	per := map[int][]string{}
 	seen := map[citedCand]bool{}
 	for _, cand := range cands {
-		if _, done := c.known[cand]; !done && !seen[cand] {
+		if _, done := c.known[cand]; !done && !seen[cand] && !c.failed[cand.lib] {
 			seen[cand] = true
 			per[cand.lib] = append(per[cand.lib], cand.rel)
 		}
@@ -460,28 +488,43 @@ func (c *citing) look(ctx context.Context, cands []citedCand) {
 		lib  int
 		rels []string
 		has  []bool
+		ok   bool
 	}
 	answers := make(chan answer, len(per))
+	pending := map[int]bool{}
 	for i, rels := range per {
+		pending[i] = true
 		// A system that is slow is not waited for past ctx, and what runs
 		// there ends by itself.
-		go func() { answers <- answer{i, rels, c.has(context.WithoutCancel(ctx), c.libs[i], rels)} }()
+		go func() {
+			has, ok := c.has(context.WithoutCancel(ctx), c.libs[i], rels)
+			answers <- answer{i, rels, has, ok}
+		}()
 	}
 	for range per {
 		select {
 		case a := <-answers:
+			delete(pending, a.lib)
+			if !a.ok {
+				c.failed[a.lib] = true
+				continue
+			}
 			for j, rel := range a.rels {
 				c.known[citedCand{a.lib, rel}] = a.has[j]
 			}
 		case <-ctx.Done():
+			for i := range pending {
+				c.failed[i] = true
+			}
 			return
 		}
 	}
 }
 
-// has says which of rels are files of the library.
-func (c *citing) has(ctx context.Context, l citedLib, rels []string) []bool {
-	out := make([]bool, len(rels))
+// has says which of rels are files of the library; ok false where it could
+// not be asked.
+func (c *citing) has(ctx context.Context, l citedLib, rels []string) (out []bool, ok bool) {
+	out = make([]bool, len(rels))
 	switch {
 	case l.here:
 		for i, rel := range rels {
@@ -492,7 +535,7 @@ func (c *citing) has(ctx context.Context, l citedLib, rels []string) []bool {
 			part := rels[at:min(at+100, len(rels))]
 			r, err := c.s.Engine.Pool.Run(ctx, l.target.Site, l.target.Key, append([]string{"sh", "-c", citedScript, "studio-cited", l.root}, part...), 30*time.Second)
 			if err != nil {
-				return out
+				return out, false
 			}
 			for _, line := range strings.Fields(r.Stdout) {
 				if n, err := strconv.Atoi(line); err == nil && n >= 0 && n < len(part) {
@@ -506,10 +549,18 @@ func (c *citing) has(ctx context.Context, l citedLib, rels []string) []bool {
 		dirs := map[string]map[string]bool{}
 		for i, rel := range rels {
 			dir := strings.TrimSuffix(strings.TrimSuffix(rel, path.Base(rel)), "/")
-			names, ok := dirs[dir]
-			if !ok && len(dirs) < 12 {
+			names, seen := dirs[dir]
+			if !seen && len(dirs) < 12 {
 				names = map[string]bool{}
-				for _, e := range c.listed(ctx, l, dir) {
+				es, err := c.listed(ctx, l, dir)
+				if err != nil && l.target != nil {
+					// A folder its index does not list is no file; its
+					// system not reached is not asked.
+					if _, unreached := c.s.Engine.Pool.Unreached(l.target.Site, l.target.Key); unreached {
+						return out, false
+					}
+				}
+				for _, e := range es {
 					names[e.Name] = e.Type != "dir"
 				}
 				dirs[dir] = names
@@ -517,21 +568,18 @@ func (c *citing) has(ctx context.Context, l citedLib, rels []string) []bool {
 			out[i] = names[path.Base(rel)]
 		}
 	}
-	return out
+	return out, true
 }
 
-func (c *citing) listed(ctx context.Context, l citedLib, dir string) []kb.Entry {
-	var es []kb.Entry
-	var err error
+func (c *citing) listed(ctx context.Context, l citedLib, dir string) ([]kb.Entry, error) {
 	if l.Remote() {
-		es, err = c.s.Engine.RemoteTree(ctx, l.IndexRoot, dir)
-	} else if sub, bad := search.CleanRel(dir); bad == nil {
-		es, err = c.s.Engine.LocalTree(ctx, l.IndexRoot, sub)
+		return c.s.Engine.RemoteTree(ctx, l.IndexRoot, dir)
 	}
-	if err != nil {
-		return nil
+	sub, bad := search.CleanRel(dir)
+	if bad != nil {
+		return nil, nil
 	}
-	return es
+	return c.s.Engine.LocalTree(ctx, l.IndexRoot, sub)
 }
 
 // localFile: rel is a plain file in the library's folder here, links

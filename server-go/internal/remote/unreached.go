@@ -171,6 +171,14 @@ func (p *Pool) mayTry(ctx context.Context, site, key string) error {
 	return p.mayTryLocked(ctx, gateID(site, key))
 }
 
+// MayTry is nil where a call made with ctx may try site with key now, and
+// otherwise what the last try there was told. It is for a program that
+// signs in there on its own (rsync's -e, an sftp subsystem, a command
+// whose output is streamed), whose logins the pool does not start.
+func (p *Pool) MayTry(ctx context.Context, site, key string) error {
+	return p.mayTry(ctx, site, key)
+}
+
 // A try is one login under way to a system that has not answered since
 // it was last tried (or ever): until its outcome is known, no other login
 // there starts, whatever asks for it (a session, a call run once, a

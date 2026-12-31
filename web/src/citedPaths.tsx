@@ -8,15 +8,20 @@ import { InLink } from './chatLinks'
 import { useAppConfig } from './config'
 import { libraryLabel } from './libraryLabel'
 import { buildOpenHash } from './nav'
+import { onReached } from './lastSearch'
+import { AUTO_REQUEST } from './ownRequest'
 
 /**
  * The library files a reply names, drawn as links that open them. A reply
  * is asked to link the files it cites; a path it leaves as inline code or
  * plain text is looked up here. The paths in view are asked for together
  * (POST /api/libraries/cited), which answers, as the person, those that are
- * files of their libraries; the rest stay as written. What was asked is
- * kept while the chat is open, so nothing is asked again but, once, the
- * paths that were no file yet when the reply naming them ends.
+ * files of their libraries; the rest stay as written. The page asks by
+ * itself (AUTO_REQUEST): a connection that is open is used, and a computer
+ * that refused the sign-in is not tried. What was asked is kept while the
+ * chat is open, so nothing is asked again but the paths that were no file
+ * yet when the reply naming them ends, once, and those a library could not
+ * be asked about (`unasked`), once that library answers again (onReached).
  */
 
 export interface CitedFile { path: string; lib?: string }
@@ -155,6 +160,8 @@ const BATCH = 300
 
 export class CitedStore {
   private files = new Map<string, CitedFile | null>()
+  /** Paths left unlinked because these libraries were not asked. */
+  private unasked = new Map<string, readonly string[]>()
   private drawn = new Map<string, number>()
   private asking = new Set<string>()
   private listeners = new Set<() => void>()
@@ -171,9 +178,9 @@ export class CitedStore {
     this.where = where
     this.busy = busy
     this.messages = messages
-    if (moved) this.files.clear()
+    if (moved) { this.files.clear(); this.unasked.clear() }
     // A path named before its file was written.
-    else if (ended) for (const [p, f] of this.files) if (!f) this.files.delete(p)
+    else if (ended) for (const [p, f] of this.files) if (!f) { this.files.delete(p); this.unasked.delete(p) }
     if (moved || ended) this.gather(GATHER_MS)
     if (moved) this.tell()
   }
@@ -193,6 +200,20 @@ export class CitedStore {
         else this.drawn.delete(p)
       }
     }
+  }
+
+  /** Libraries that answered again: the paths they could not be asked
+   *  about are asked again. */
+  reached(ids: readonly string[]) {
+    const now = new Set(ids)
+    let again = false
+    for (const [p, libs] of this.unasked) {
+      if (!libs.some(l => now.has(l))) continue
+      this.unasked.delete(p)
+      this.files.delete(p)
+      again = true
+    }
+    if (again) this.gather(GATHER_MS)
   }
 
   close() { clearTimeout(this.timer); this.timer = undefined }
@@ -218,11 +239,17 @@ export class CitedStore {
       }),
     }
     try {
-      const r = await fetch('/api/libraries/cited', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const r = await fetch('/api/libraries/cited', { method: 'POST', headers: { ...AUTO_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       if (!r.ok) throw new Error(String(r.status))
-      const found = ((await r.json()) as { files?: Record<string, CitedFile> }).files ?? {}
+      const d = (await r.json()) as { files?: Record<string, CitedFile>; unasked?: Record<string, string[]> }
+      const found = d.files ?? {}
       if (where === this.where || JSON.stringify(where) === JSON.stringify(this.where)) {
-        for (const p of paths) this.files.set(p, found[p] ?? null)
+        for (const p of paths) {
+          this.files.set(p, found[p] ?? null)
+          const libs = found[p] ? undefined : d.unasked?.[p]
+          if (libs?.length) this.unasked.set(p, libs)
+          else this.unasked.delete(p)
+        }
         this.tell()
       }
     } catch {
@@ -250,6 +277,7 @@ export function CitedPaths({ where, busy, messages, children }: {
   const key = JSON.stringify(where)
   useEffect(() => { store.set(where, busy, () => held.current ?? []) }, [store, key, busy]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => store.close(), [store])
+  useEffect(() => onReached(ids => store.reached(ids)), [store])
   return <Store.Provider value={store}>{children}</Store.Provider>
 }
 

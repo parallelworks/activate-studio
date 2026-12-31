@@ -332,7 +332,8 @@ function FolderForm({ target, place, connect, options, browse, systems, buckets,
   useEffect(() => {
     if (!asksStatus) return
     let live = true
-    api.spaceStatus().then(s => { if (live) { setStatus(s); setStatusError('') } }, e => { if (live) setStatusError(say(e)) })
+    // Asked as the form opens by itself; again after a sign-in, the person's.
+    api.spaceStatus(statusRound === 0).then(s => { if (live) { setStatus(s); setStatusError('') } }, e => { if (live) setStatusError(say(e)) })
     return () => { live = false }
   }, [asksStatus, statusRound])
   const signedIn = () => { setError(''); setStatusRound(n => n + 1); onSignedIn() }

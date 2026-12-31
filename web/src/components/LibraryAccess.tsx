@@ -71,7 +71,7 @@ function Shares({ id, name, onChanged }: { id: string; name: string; onChanged: 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [sharing, setSharing] = useState(false)
-  const load = () => api.spaceShares(id).then(r => { setList(r.shares); setError('') }, e => setError(errText(e)))
+  const load = () => api.spaceShares(id, true).then(r => { setList(r.shares); setError('') }, e => setError(errText(e)))
   useEffect(() => { void load() }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
   const stop = async (s: FolderShare) => {
     setBusy(s.id)

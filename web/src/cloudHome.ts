@@ -15,7 +15,7 @@ const asked = new Map<string, Promise<CloudHome | null>>()
 export function cloudHomeOf(cluster: string): Promise<CloudHome | null> {
   let p = asked.get(cluster)
   if (!p) {
-    p = api.cloudHome(cluster || undefined).then(c => {
+    p = api.cloudHome(cluster || undefined, true).then(c => {
       // A cluster that could not be reached is asked again next time.
       if (c.error) asked.delete(cluster)
       return c
@@ -71,7 +71,7 @@ export function useMyFolder(cluster: string | null): { folder: string; asked: bo
     if (cluster === null) return
     let live = true
     const told = (folder: string) => { if (live) setGot({ cluster, folder }) }
-    api.spaceFolder(cluster).then(d => told(d.folder ?? ''), () => told(''))
+    api.spaceFolder(cluster, true).then(d => told(d.folder ?? ''), () => told(''))
     return () => { live = false }
   }, [cluster])
   return got && got.cluster === cluster ? { folder: got.folder, asked: true } : { folder: '', asked: false }
@@ -131,7 +131,7 @@ export function useMovePlans(ids: string[]): Record<string, MovePlan> {
     let live = true
     setPlans(p => (Object.keys(p).length ? {} : p))
     for (const id of JSON.parse(key) as string[]) {
-      void api.movePlan(id).then(p => { if (live && p.index) setPlans(all => ({ ...all, [id]: p })) }, () => {})
+      void api.movePlan(id, true).then(p => { if (live && p.index) setPlans(all => ({ ...all, [id]: p })) }, () => {})
     }
     return () => { live = false }
   }, [key])

@@ -320,7 +320,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
   }).catch(e => setLoadError(errText(e)))
   // The list reloads while a build runs; one toast stands for a failure
   // that repeats rather than stacking another each time.
-  const loadUser = () => Promise.all([api.userLibraries(), api.spaceStatus().then(s => ({ space: !!(s?.available || s?.cluster), home: s?.cluster ?? '' }), () => ({ space: false, home: '' }))]).then(([r, { space, home }]) => {
+  const loadUser = () => Promise.all([api.userLibraries(), api.spaceStatus(true).then(s => ({ space: !!(s?.available || s?.cluster), home: s?.cluster ?? '' }), () => ({ space: false, home: '' }))]).then(([r, { space, home }]) => {
     const list = r as Partial<UserList>
     const libraries = list.libraries ?? []
     setUser({ libraries, available: !!list.available, ssh: !!list.ssh, pw: !!list.pw, pwOffered: !!(list.pwOffered ?? list.pw), workflow: !!list.workflow, space, home })

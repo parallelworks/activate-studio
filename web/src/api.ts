@@ -635,10 +635,12 @@ export interface SkipLists {
   all: { dirs: string[]; types: string[] }
 }
 
-async function sendJson<T>(method: string, url: string, body?: unknown): Promise<T> {
+/** `auto`: a read the page makes by itself (AUTO_REQUEST). */
+async function sendJson<T>(method: string, url: string, body?: unknown, auto = false): Promise<T> {
   // A request with no body carries no JSON content type, which the server
   // refuses with an empty body.
-  const res = await fetch(url, body === undefined ? { method, headers: OWN_REQUEST } : { method, headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const own = auto ? AUTO_REQUEST : OWN_REQUEST
+  const res = await fetch(url, body === undefined ? { method, headers: own } : { method, headers: { ...own, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const data = await res.json().catch(() => ({}))
   noticeRefusal(res.status, (data as { error?: string }).error)
   if (!res.ok) throw failure(res.status, data, url)
@@ -1259,7 +1261,8 @@ export const api = {
   },
   health: () => getJson<{ ok: boolean; gufi: boolean }>(`/healthz`),
   /** A text file's whole text, to edit, with its version. */
-  textFile: (path: string) => getJson<{ path: string; content: string; version: string; size: number }>(`/api/kb/text?path=${encodeURIComponent(path)}`),
+  /** `auto` for a look the page makes by itself (the file changed elsewhere). */
+  textFile: (path: string, auto = false) => getJson<{ path: string; content: string; version: string; size: number }>(`/api/kb/text?path=${encodeURIComponent(path)}`, undefined, auto),
   /** Writes a text file over the version named, or makes a new one (NO_BASE).
    *  Refused with a TextConflict rather than written over something else. */
   saveText: async (path: string, text: string, base: string): Promise<TextSaved> => {
@@ -1567,7 +1570,7 @@ export const api = {
     postJson<UserLibrary>('/api/user-libraries', body),
   /** Where a library would move to, off a home that can be lost; index
    *  null where it stays. */
-  movePlan: (id: string) => getJson<MovePlan>(`/api/user-libraries/${encodeURIComponent(id)}/move`),
+  movePlan: (id: string, auto = false) => getJson<MovePlan>(`/api/user-libraries/${encodeURIComponent(id)}/move`, undefined, auto),
   moveUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/move`, {}),
   /** The viewer knows the folder a library moved from can be deleted. */
   forgetOldFolder: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/old-folder`, {}),
@@ -1595,7 +1598,7 @@ export const api = {
   },
   /** Whether a cluster (the Studio's own where none is named) is a cloud
    *  cluster, where home is deleted with it, and the storage that outlives it. */
-  cloudHome: (cluster?: string) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`),
+  cloudHome: (cluster?: string, auto = false) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`, undefined, auto),
   /** fresh: looked at again, not the server's copy of a moment ago. A
    *  system that could not be asked is not asked again for that, only for
    *  try (libraries whose Check passed or whose search went through). */
@@ -1612,8 +1615,8 @@ export const api = {
   pwSystems: () => getJson<PwSystems>('/api/user-libraries/pw/systems'),
   sshHosts: () => getJson<{ hosts: string[] }>('/api/user-libraries/ssh/hosts'),
   /** The folder My library goes in by default on a cluster. */
-  spaceFolder: (cluster: string) => getJson<{ folder: string }>(`/api/user-libraries/space/folder?cluster=${encodeURIComponent(cluster)}`),
-  spaceStatus: () => getJson<SpaceStatus>('/api/user-libraries/space'),
+  spaceFolder: (cluster: string, auto = false) => getJson<{ folder: string }>(`/api/user-libraries/space/folder?cluster=${encodeURIComponent(cluster)}`, undefined, auto),
+  spaceStatus: (auto = false) => getJson<SpaceStatus>('/api/user-libraries/space', undefined, auto),
   addSpace: (body: SpaceAsk & { label?: string; depth?: IndexDepth; create?: boolean; myLibrary?: boolean; share?: { kind: FolderShare['kind']; name?: string; access: FolderShare['access'] } }) =>
     sendJson<UserLibrary>('POST', '/api/user-libraries/space', body),
   /** The people and groups of the cluster a share is on, listed there as
@@ -1621,13 +1624,13 @@ export const api = {
    *  not made yet. */
   shareNames: (by: { library: string } | { cluster: string }) =>
     sendJson<ShareNames>('GET', `/api/user-libraries/share-names?${'library' in by ? `library=${encodeURIComponent(by.library)}` : `cluster=${encodeURIComponent(by.cluster)}`}`),
-  spaceShares: (id: string) =>
-    sendJson<{ shares: FolderShare[]; acl: boolean; fs: string; account: string }>('GET', `/api/user-libraries/${encodeURIComponent(id)}/shares`),
+  spaceShares: (id: string, auto = false) =>
+    sendJson<{ shares: FolderShare[]; acl: boolean; fs: string; account: string }>('GET', `/api/user-libraries/${encodeURIComponent(id)}/shares`, undefined, auto),
   addShare: (id: string, body: { path: string; kind: FolderShare['kind']; name?: string; access: FolderShare['access'] }) =>
     sendJson<FolderShare>('POST', `/api/user-libraries/${encodeURIComponent(id)}/shares`, body),
   removeShare: (id: string, share: string) =>
     sendJson<{ ok: boolean }>('DELETE', `/api/user-libraries/${encodeURIComponent(id)}/shares/${encodeURIComponent(share)}`),
-  sharedWithMe: () => sendJson<{ shares: FolderShare[]; account?: string; why?: string; unreached?: { site: string; name: string; why: string }[] }>('GET', '/api/user-libraries/shared-with-me'),
+  sharedWithMe: (auto = false) => sendJson<{ shares: FolderShare[]; account?: string; why?: string; unreached?: { site: string; name: string; why: string }[] }>('GET', '/api/user-libraries/shared-with-me', undefined, auto),
   addShared: (share: string, body: { depth?: IndexDepth }) =>
     sendJson<UserLibrary>('POST', `/api/user-libraries/shared-with-me/${encodeURIComponent(share)}/add`, body),
   platformSignIn: () => sendJson<PlatformSignIn>('GET', '/api/me/platform-sign-in'),

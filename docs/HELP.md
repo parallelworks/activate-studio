@@ -912,7 +912,9 @@ After a refused sign-in the Studio does not sign in there by itself, as some com
 
 Once any of these gets through, all your libraries on that computer are looked at again, without another sign-in.
 
-What the page reads by itself does not try: results shown as you type, the **@** list, a file still selected when you come back to the Library, a new chat's folder shortcuts, the folders a new transfer opens on, and pictures in a chat. The **@** list says which libraries it left out.
+What the page reads by itself does not try: results shown as you type, the **@** list, a file still selected when you come back to the Library, a new chat's folder shortcuts, the folders a new transfer opens on, and the files and pictures a chat's replies name. The **@** list says which libraries it left out.
+
+A file a reply names in a library that could not be asked shows as plain text. Its link comes once that computer is reached again.
 
 A computer that does not answer is tried again at most once a minute.
 
