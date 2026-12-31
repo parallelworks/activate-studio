@@ -852,6 +852,13 @@ describe('Settings, Indexing, Libraries', () => {
     expect(from.closest('dd')?.textContent).not.toContain(',')
   })
 
+  it('a copy whose location has its name says all of where it is from, on as many lines as it takes', async () => {
+    await renderPage(server({ libs: [PRIMARY, { ...COPY, label: 'Drop', copyOf: { ...COPY.copyOf, which: 'saved location on ada@storage-lab1' } }] }))
+    const from = within(await waitFor(() => rowOf('Drop'))).getByText('Drop (saved location on ada@storage-lab1):/upload')
+    expect(from).toHaveClass('lib-path-whole')
+    expect(from.querySelector('.lib-path-head')).toBeNull()
+  })
+
   it('a depth set by the deployment shows its note on a line of its own, under the depth (P)', async () => {
     const why = 'On a Studio with sign-in, the deployment\'s libraries are indexed as its administrators set them.'
     await renderPage(server({ libs: [{ ...PRIMARY, readOnlyWhy: why }] }))

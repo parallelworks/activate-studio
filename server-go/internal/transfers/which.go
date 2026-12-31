@@ -2,6 +2,7 @@ package transfers
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -87,9 +88,50 @@ func (n *Named) Label(id, label string) string {
 	return label
 }
 
+// says has t read as its people do: which place each end is, in its title
+// too, where its name is another's as well, and no more note of an index
+// that shows the change once an update ends, which has.
+func (n *Named) says(t *Transfer) {
+	n.ends(&t.Label, &t.Source, &t.Destination)
+	switch t.State {
+	case StateSucceeded, StateFailed, StateCancelled, StateInterrupted:
+		t.IndexNotes = slices.DeleteFunc(slices.Clone(t.IndexNotes), saysUpdateEnds)
+	}
+}
+
+// updateEnds is when the index of a copy library shows what an update of
+// it brought.
+const updateEnds = "as soon as this update ends"
+
+func saysUpdateEnds(note string) bool { return strings.HasSuffix(note, updateEnds) }
+
+// titled is a transfer's title as the Studio gave it (defaultLabel,
+// pullRequest), with its ends told apart; one a person gave stays.
+func titled(label string, from, to *End) string {
+	name := func(e *End) string {
+		if e.Which == "" {
+			return e.Label
+		}
+		return e.Label + " (" + e.Which + ")"
+	}
+	if label == "Update "+to.Label {
+		return "Update " + name(to)
+	}
+	what, ok := strings.CutSuffix(label, " to "+to.Label)
+	if !ok {
+		return label
+	}
+	// The whole of a place is named by its label.
+	if verb, place, ok := strings.Cut(what, " "); ok && place == from.Label && len(from.Paths) == 1 && from.Paths[0] == "" {
+		what = verb + " " + name(from)
+	}
+	return what + " to " + name(to)
+}
+
 // ends says of a transfer's two ends which place each is, where its name
-// is another's too.
-func (n *Named) ends(from, to *End) {
+// is another's too, and in its title.
+func (n *Named) ends(label *string, from, to *End) {
+	defer func() { *label = titled(*label, from, to) }()
 	from.Which, to.Which = n.Which(from.Location, from.Label), n.Which(to.Location, to.Label)
 	if from.Location != to.Location && fold(from.Label) == fold(to.Label) {
 		// One of them may be gone from the list since.

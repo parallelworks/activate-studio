@@ -125,7 +125,7 @@ func (s *Service) Routes(mux *http.ServeMux, log *slog.Logger, viewer func(*http
 		if err != nil {
 			return nil, err
 		}
-		s.Named(r.Context(), v).ends(&t.Source, &t.Destination)
+		s.Named(r.Context(), v).says(&t)
 		return map[string]any{"transfer": t}, nil
 	})
 	h("GET /api/transfers", func(w http.ResponseWriter, r *http.Request, v Viewer) (any, error) {
@@ -167,7 +167,7 @@ func (s *Service) Routes(mux *http.ServeMux, log *slog.Logger, viewer func(*http
 		if err == nil && len(p.Transfers) > 0 {
 			n := s.Named(r.Context(), v)
 			for i := range p.Transfers {
-				n.ends(&p.Transfers[i].Source, &p.Transfers[i].Destination)
+				n.says(&p.Transfers[i])
 			}
 		}
 		return p, err
@@ -229,7 +229,7 @@ func (s *Service) Routes(mux *http.ServeMux, log *slog.Logger, viewer func(*http
 		if err != nil {
 			return nil, err
 		}
-		s.Named(r.Context(), v).ends(&t.Source, &t.Destination)
+		s.Named(r.Context(), v).says(&t)
 		return map[string]any{"transfer": t}, nil
 	})
 	h("POST /api/transfers/{id}/cancel", func(w http.ResponseWriter, r *http.Request, v Viewer) (any, error) {

@@ -10,7 +10,7 @@ import { KeepCopyDialog } from '../components/KeepCopyDialog'
 import { api } from '../api'
 import { useNamedLocations } from '../libraryLabel'
 import {
-  ACTION_TEXT, MOVER_TEXT, TRANSFER_SETTINGS_CHANGED, destinationWhy, sourcePaths, testText, transferApi,
+  ACTION_TEXT, MOVER_TEXT, TRANSFER_SETTINGS_CHANGED, destinationWhy, placeName, sourcePaths, testText, transferApi,
   type MoverName, type Plan, type PlanOptions, type PlanRequest, type SavedLocation, type SettingTest, type Transfer, type TransferAction, type TransferLocation,
 } from '../transferApi'
 
@@ -178,6 +178,8 @@ export function TransfersView() {
   // A library's name with its mark, as the panes show it (libraryLabel.tsx).
   const named = useNamedLocations(locations ?? [])
   const locOf = (s: Side) => named.find(l => l.id === panes[s].locationId) ?? null
+  /** Its name, told from another place's. */
+  const sideName = (s: Side) => { const l = locOf(s); return l ? placeName(l, named) : null }
   const check = (from: Side): { request: PlanRequest } | { why: string } => {
     const src = sourcePaths(action, { location: locOf(from), path: panes[from].path, selected: panes[from].selected, entries: handles[from].entries })
     if ('why' in src) return src
@@ -264,8 +266,8 @@ export function TransfersView() {
   const startButton = (from: Side, arrow: 'right' | 'left' | 'down') => {
     const c = check(from)
     const why = 'why' in c ? c.why : ''
-    const fromLabel = locOf(from)?.label ?? 'this side'
-    const toLabel = locOf(other(from))?.label ?? 'the other side'
+    const fromLabel = sideName(from) ?? 'this side'
+    const toLabel = sideName(other(from)) ?? 'the other side'
     return (
       <div className="xfer-start" key={`start-${from}`}>
         <Button variant="primary" size="sm" disabled={!!why || planning !== null} loading={planning === from}
@@ -342,11 +344,13 @@ export function TransfersView() {
         narrow
           ? (
             <div className="xfer-stack">
-              <SegmentedControl<Side> label="Which side is the source" size="sm" fill value={narrowSource} onValueChange={setNarrowSource}
-                options={[
-                  { value: 'a', label: `From ${locOf('a')?.label ?? 'first'}` },
-                  { value: 'b', label: `From ${locOf('b')?.label ?? 'second'}` },
-                ]} />
+              <div className="xfer-sides">
+                <SegmentedControl<Side> label="Which side is the source" size="sm" fill value={narrowSource} onValueChange={setNarrowSource}
+                  options={[
+                    { value: 'a', label: `From ${sideName('a') ?? 'first'}` },
+                    { value: 'b', label: `From ${sideName('b') ?? 'second'}` },
+                  ]} />
+              </div>
               {pane(order[0], order[0] === 'a' ? 0 : 1)}
               {startButton(narrowSource, 'down')}
               {pane(order[1], order[1] === 'a' ? 0 : 1)}

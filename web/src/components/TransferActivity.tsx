@@ -11,8 +11,9 @@ import {
 import { ReadySummary, useTransfersReady } from './TransfersReady'
 import { TransferEnd } from './MachineLabel'
 
-/** An end said with which place it is: the line wraps, as cut short it would
- *  lose the end it tells apart. */
+/** An end said with which place it is: the title and the route wrap, the
+ *  route on a line of its own, as cut short either would lose what tells the
+ *  places apart. */
 const toldApart = (t: Transfer) => !!(t.source.which || t.destination.which)
 
 /** Every 2 seconds while anything is under way, else every 15, as the
@@ -81,7 +82,7 @@ function StartedBy({ t }: { t: Transfer }) {
 
 function Row({ t, highlight, onOpen }: { t: Transfer; highlight: boolean; onOpen: (t: Transfer) => void }) {
   return (
-    <li className={`xfer-row${highlight ? ' new' : ''}`} data-transfer={t.id}>
+    <li className={`xfer-row${highlight ? ' new' : ''}${toldApart(t) ? ' xfer-row-whole' : ''}`} data-transfer={t.id}>
       <button type="button" className="xfer-row-open" onClick={() => onOpen(t)} aria-label={`Details of ${transferTitle(t)}`}>
         <span className="xfer-row-title">{transferTitle(t)}</span>
       </button>
@@ -149,7 +150,7 @@ const Line = memo(function Line({ t, highlight, onOpen }: { t: Transfer; highlig
   const tone = TONE[t.state]
   const size = t.bytes.total >= 0 ? t.bytes.total : t.bytes.done
   return (
-    <li className={`xfer-line${highlight ? ' new' : ''}`} data-transfer={t.id}>
+    <li className={`xfer-line${highlight ? ' new' : ''}${toldApart(t) ? ' xfer-line-whole' : ''}`} data-transfer={t.id}>
       <button type="button" className="xfer-line-open" onClick={() => onOpen(t)} aria-label={`Details of ${transferTitle(t)}, ${STATE_TEXT[t.state]}`}>
         <StatusDot variant={tone.variant} off={tone.off} title={STATE_TEXT[t.state]} />
         <span className="xfer-line-title" title={transferTitle(t)}>{transferTitle(t)}</span>

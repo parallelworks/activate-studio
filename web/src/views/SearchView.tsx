@@ -15,6 +15,7 @@ import { MODE_LABEL, findFor, foundBy } from '../foundBy'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
 import { exportName, saveText, toCsv, toTsv } from '../tableExport'
 import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
+import { PathText } from '../components/breakable'
 import { libraryRelative } from '../transferApi'
 
 /** A search as the address carries it, after #view=search?: the single
@@ -303,14 +304,16 @@ export function SearchView({ active = true, onOpen }: { active?: boolean; onOpen
               onClick={() => openInLibrary(p => onOpen(p, findFor(h, refineOpen ? text : q)), h.library?.id, h.path)}>
               <div className="result-top">
                 <RowCheck checked={sel.has(keyOf(h))} onToggle={() => toggleSel(keyOf(h))} />
-                <span className="result-path">{h.path}</span>
-                <span className="result-pills">
-                  {several && h.library && (
-                    <span title="The library this match is in"><StatusBadge>{labelOfId(h.library.id, libraries, cfg.signIn)}</StatusBadge></span>
-                  )}
-                  {(h.tags ?? []).map(t => <span key={t} className="tag-pill on small">{t}</span>)}
-                  <span title={foundBy(h)}><StatusBadge variant={MODE_TONE[h.mode]} className={h.mode === 'vector' ? 'pill-vector' : undefined}>{MODE_LABEL[h.mode]}</StatusBadge></span>
-                </span>
+                <div className="result-found">
+                  <span className="result-path"><PathText path={h.path} /></span>
+                  <span className="result-pills">
+                    {several && h.library && (
+                      <span title="The library this match is in"><StatusBadge>{labelOfId(h.library.id, libraries, cfg.signIn)}</StatusBadge></span>
+                    )}
+                    {(h.tags ?? []).map(t => <span key={t} className="tag-pill on small">{t}</span>)}
+                    <span title={foundBy(h)}><StatusBadge variant={MODE_TONE[h.mode]} className={h.mode === 'vector' ? 'pill-vector' : undefined}>{MODE_LABEL[h.mode]}</StatusBadge></span>
+                  </span>
+                </div>
               </div>
               {h.snippet && <div className="result-snippet">{h.snippet}</div>}
             </div>

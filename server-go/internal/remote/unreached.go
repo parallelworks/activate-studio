@@ -343,6 +343,11 @@ func (p *Pool) startTry(ctx context.Context, site, key string) (*try, error) {
 func (p *Pool) noteUnreached(site, key string, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if was, ok := p.unreached[gateID(site, key)]; !ok || was.err.Error() != err.Error() {
+		for _, f := range p.onUnreached {
+			go f()
+		}
+	}
 	p.unreached[gateID(site, key)] = unreached{err: err, at: time.Now(), signIn: signInRe.MatchString(err.Error())}
 	delete(p.answered, site)
 	delete(p.signedIn, gateID(site, key))
@@ -375,6 +380,15 @@ func (p *Pool) OnReached(f func(site, key string, was bool)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.onReached = append(p.onReached, f)
+}
+
+// OnUnreached has f told, on a goroutine of its own, each time a try to
+// reach a system fails where the last one there went through, or was told
+// something else, or none was made.
+func (p *Pool) OnUnreached(f func()) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onUnreached = append(p.onUnreached, f)
 }
 
 // Unreached is what the last try to open a session on site with key was

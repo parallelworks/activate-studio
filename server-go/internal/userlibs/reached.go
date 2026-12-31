@@ -19,12 +19,28 @@ func (m *Module) saw(w who) {
 	m.seen[owner] = w
 }
 
-// SetReached has f called once what the Studio knows of the libraries on a
-// computer that is reached again has changed.
-func (m *Module) SetReached(f func()) {
+// SetKnown has f called each time what the Studio knows of the libraries on
+// other computers (known) has changed: a computer reached again or not
+// reached, a look at them that ended, and a search or a Check that came to
+// something else than the last.
+func (m *Module) SetKnown(f func()) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.reached = f
+	m.told = f
+	m.mu.Unlock()
+	m.Pool.OnUnreached(m.tellKnown)
+	if m.eng != nil && m.eng.Reg != nil {
+		m.eng.Reg.OnSearched(m.tellKnown)
+	}
+}
+
+// tellKnown calls what SetKnown was given.
+func (m *Module) tellKnown() {
+	m.mu.Lock()
+	f := m.told
+	m.mu.Unlock()
+	if f != nil {
+		f()
+	}
 }
 
 // reachedAgain is told by the pool that a sign-in at site with key goes
@@ -47,11 +63,7 @@ func (m *Module) reachedAgain(site, key string, was bool) {
 	for owner, w := range m.seen {
 		people[owner] = w
 	}
-	tell := m.reached
 	m.mu.Unlock()
-	if tell == nil {
-		tell = func() {}
-	}
 	if _, again := m.Pool.Unreached(site, key); again {
 		return // refused since
 	}
@@ -76,11 +88,10 @@ func (m *Module) reachedAgain(site, key string, was bool) {
 		if !look {
 			continue
 		}
-		tell()
+		m.tellKnown()
 		if m.openAndFree(site, key) {
 			if run := m.lookOnce(w, owner, site, key); run != nil {
 				<-run.done
-				tell()
 			}
 		}
 	}

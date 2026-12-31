@@ -111,6 +111,22 @@ describe('over the socket', () => {
     stop()
   })
 
+  it('reads at another pace with no reading for the change', async () => {
+    const { rerender } = renderHook(({ every }) => useWatch('/api/runs', every, true, () => {}), { initialProps: { every: 10_000 } })
+    await tick(0)
+    asked.length = 0
+    rerender({ every: 2_000 })
+    await tick(1_000)
+    expect(asked).toEqual([])
+    await tick(1_000)
+    expect(asked).toEqual(['/api/runs'])
+    rerender({ every: 10_000 })
+    await tick(9_000)
+    expect(asked).toEqual(['/api/runs'])
+    await tick(1_000)
+    expect(asked).toEqual(['/api/runs', '/api/runs'])
+  })
+
   // As when one layout's foot takes over from the other's: let go of and
   // followed again before the server is told, which then has no news to send
   // until the paths are next due, up to a minute later.

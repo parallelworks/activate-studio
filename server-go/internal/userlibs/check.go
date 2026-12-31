@@ -141,12 +141,16 @@ func (m *Module) askThere(ctx context.Context, hk, site, key string, defs []libr
 	}
 	thereMu.Unlock()
 	val, read, failed := m.goneOn(ctx, site, key, defs)
+	changed := false
 	thereMu.Lock()
-	defer thereMu.Unlock()
 	if h.run == run {
 		run.val, run.failed = val, failed
 		h.run = nil
-		h.told(m.Pool, site, key, defs, val, read, failed)
+		changed = h.told(m.Pool, site, key, defs, val, read, failed)
+	}
+	thereMu.Unlock()
+	if changed {
+		m.tellKnown()
 	}
 	close(run.done)
 	return val, failed

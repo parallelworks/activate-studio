@@ -79,7 +79,7 @@ func (s *Service) Plan(ctx context.Context, v Viewer, req Request) (*Plan, error
 	s.plans[p.ID] = p
 	s.mu.Unlock()
 	out := p.Plan
-	s.Named(ctx, v).ends(&out.Source, &out.Destination)
+	s.Named(ctx, v).ends(&out.Label, &out.Source, &out.Destination)
 	return &out, nil
 }
 

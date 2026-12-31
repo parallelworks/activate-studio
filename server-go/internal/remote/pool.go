@@ -306,6 +306,8 @@ type Pool struct {
 	// refused, and who is told once it does (OnReached).
 	signedIn  map[string]bool
 	onReached []func(site, key string, was bool)
+	// onUnreached is told of a try that failed (OnUnreached).
+	onUnreached []func()
 	// tries are the logins under way to systems not answered since they
 	// were last tried, and answered the systems that have (by site).
 	tries    map[string]chan struct{}

@@ -18,10 +18,12 @@ const REFUSED = 'box refused the sign-in over ssh: press Check on its card in Se
 
 let calls: { url: string; auto: boolean }[] = []
 let refusing = true
+let thereWell = false
 let libraries: object[] = []
 beforeEach(() => {
   calls = []
   refusing = true
+  thereWell = false
   libraries = []
   Element.prototype.scrollIntoView = () => {}
   vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
@@ -35,7 +37,7 @@ beforeEach(() => {
       if (p === 'far' && refusing) return json({ error: REFUSED }, 502)
       return json({ path: p, entries: p ? [{ type: 'file', name: 'letters.md', path: `${p}/letters.md` }] : [{ type: 'dir', name: 'far', path: 'far' }] })
     }
-    if (url.startsWith('/api/user-libraries/there')) return json({ gone: ['a', 'b'].map(id => ({ id, folderGone: false, indexGone: false, unreached: 'sign-in', line: REFUSED })) })
+    if (url.startsWith('/api/user-libraries/there')) return json({ gone: (thereWell ? [] : ['a', 'b']).map(id => ({ id, folderGone: false, indexGone: false, unreached: 'sign-in', line: REFUSED })) })
     if (url === '/api/user-libraries/known') return json(refusing ? { gone: ['a', 'b'].map(id => ({ id, folderGone: false, indexGone: false, unreached: 'sign-in', line: REFUSED })), unasked: [] } : { gone: [], unasked: [], lastSearch: { a: null, b: null } })
     if (url.startsWith('/api/search')) {
       return json({ hits: [{ path: 'minutes.md', name: 'minutes.md', library: { id: 'kb', label: 'Projects' } }], omitted: [
@@ -140,5 +142,26 @@ describe('the cards in Settings, once their computer is reached by something els
     expect(await screen.findByText('gone: .')).toBeInTheDocument()
     expect(last).toEqual({ a: null, b: null })
     expect(calls.filter(c => c.url.includes('/there')).length).toBe(asks)
+  })
+
+  // Status said it at once, and the card stayed Ready until something asked.
+  it('say so once something else found it refused, with no ask of their own', async () => {
+    resetLiveForTests()
+    refusing = false
+    thereWell = true
+    const Cards = () => {
+      const { gone } = useLibrariesGone([{ id: 'a' }], true)
+      return <p>gone: {Object.keys(gone).join(' ')}.</p>
+    }
+    render(<Cards />)
+    await waitFor(() => expect(calls.filter(c => c.url.includes('/there')).length).toBe(1))
+    await screen.findByText('gone: .')
+    refusing = true
+    await act(async () => { await readNow('/api/user-libraries/known') })
+    expect(await screen.findByText('gone: a.')).toBeInTheDocument()
+    refusing = false
+    await act(async () => { await readNow('/api/user-libraries/known') })
+    expect(await screen.findByText('gone: .')).toBeInTheDocument()
+    expect(calls.filter(c => c.url.includes('/there')).length).toBe(1)
   })
 })

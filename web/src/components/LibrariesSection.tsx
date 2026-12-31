@@ -120,7 +120,9 @@ type Tone = 'success' | 'warning' | 'error' | 'info'
  *  line, cut in the middle where it is too long, whole on hover, with Copy. */
 interface Detail { label: string; value?: ReactNode; path?: string; host?: string; mono?: boolean
   /** What its Copy copies, where "the <label> path of <library>" reads badly. */
-  what?: string }
+  what?: string
+  /** Its path wraps, as cut short it would lose what tells its place from another. */
+  whole?: boolean }
 interface Row {
   key: string
   name: string
@@ -735,7 +737,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         key: l.id, name: l.label, kind: `Copy of ${from}, kept in step with it`, access: libraryAccess(l),
         details: [
           // The folder at the location, as a path like Folder and Index: from the location's top.
-          { label: 'Copied from', host: copyFrom(c), path: `/${c.path.replace(/^\/+/, '')}`, what: `folder ${l.label} is copied from` },
+          { label: 'Copied from', host: copyFrom(c), path: `/${c.path.replace(/^\/+/, '')}`, what: `folder ${l.label} is copied from`, whole: !!c.which },
           { label: 'Copy', path: l.sourceRoot ?? undefined },
           { label: 'Left out', value: <LibraryLeaveOut id={l.id} label={l.label} disabled={busy !== null} /> },
           { label: 'Look for changes', value: (
@@ -1102,7 +1104,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
                     <div key={d.label} className={d.path !== undefined ? 'lib-field lib-field-path' : 'lib-field'}>
                       <dt>{d.label}</dt>
                       <dd>{d.path !== undefined
-                        ? (d.path ? <PathLine host={d.host} machine={machine} path={d.path} what={d.what ?? `${d.label.toLowerCase()} path of ${r.name}`} /> : <span className="muted">none</span>)
+                        ? (d.path ? <PathLine host={d.host} machine={machine} path={d.path} whole={d.whole} what={d.what ?? `${d.label.toLowerCase()} path of ${r.name}`} /> : <span className="muted">none</span>)
                         : d.mono ? <code>{d.value}</code> : d.value}</dd>
                     </div>
                   ))}
@@ -1213,15 +1215,25 @@ function holds(fullText: boolean, vectors: boolean): string {
  * A path on one line: cut in the middle where it is too long, so its start
  * and its last folders both show, whole on hover and to a screen reader,
  * with Copy beside it. `host` prefixes host: for a path on another system, whose icon stands
- * before it.
+ * before it. `whole` wraps it instead: what a cut would lose tells its place
+ * from another.
  */
-function PathLine({ host, machine, path, what }: { host?: string; machine?: MachineRef | null; path: string; what: string }) {
+function PathLine({ host, machine, path, what, whole }: { host?: string; machine?: MachineRef | null; path: string; what: string; whole?: boolean }) {
   const full = host ? `${host}:${path}` : path
   // The tail kept whole: the last two names where they are short, or the last one.
   const parts = full.split('/')
   const keep = parts.length > 2 && parts.slice(-2).join('/').length <= 28 ? 2 : 1
   const tail = parts.length > 1 ? `/${parts.slice(-keep).join('/')}` : ''
   const head = parts.length > 1 ? parts.slice(0, -keep).join('/') : full
+  if (whole) {
+    return (
+      <span className="lib-path">
+        {host && machine && <MachineGlyph machine={machine} />}
+        <code className="lib-path-whole">{full}</code>
+        <CopyButton text={full} label={`the ${what}`} size="xs" quiet={false} />
+      </span>
+    )
+  }
   return (
     <span className="lib-path">
       {host && machine && <MachineGlyph machine={machine} />}

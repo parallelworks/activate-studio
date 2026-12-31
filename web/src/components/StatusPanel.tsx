@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { type SignIn, signInBlocks, useSignIns } from '../pwcode/signIn'
 import { accountsHref } from '../accounts'
 import { Button, DisclosurePanel, IconButton, ProgressBar, StatusDot, type BadgeVariant } from '@parallelworks/ui'
@@ -72,6 +72,11 @@ export interface StatusData {
 const EMPTY: StatusData = { tasks: null, fleet: null, runs: null, sessions: null, idx: null, userLibs: null, libs: null, mcp: null, known: null }
 const FAST_MS = 10_000
 const SLOW_MS = 60_000
+/** While a library is not checked yet, what the Studio knows is read this
+ *  often, for this long since that was first so of it. The page's socket
+ *  tells of a change by itself; a page without one reads. */
+const SOON_MS = 2_000
+const SOON_FOR_MS = 20_000
 
 // Kept across a close and reopen, so the cards come back drawn and a
 // toggle does not refetch the platform's list.
@@ -398,9 +403,20 @@ function useStatusData(agents: boolean, delegated: boolean, runs: boolean, mcp =
   // beside the list of them, not after it, where the page's own list has
   // one on another computer.
   const remote = data.userLibs ? data.userLibs.length > 0 : elsewhere
-  useWatch<LibrariesKnown>('/api/user-libraries/known', FAST_MS, remote, d => patch({ known: { gone: d.gone ?? [], unasked: d.unasked ?? [], lastSearch: d.lastSearch } }))
+  const waits = data.known ? data.known.unasked.join() : ''
+  const [soon, setSoon] = useState(false)
   useEffect(() => {
-    const look = () => { if (lastData.userLibs?.length) readNow('/api/user-libraries/known').catch(() => {}) }
+    if (!remote || !waits) return
+    setSoon(true)
+    const t = setTimeout(() => setSoon(false), SOON_FOR_MS)
+    return () => { clearTimeout(t); setSoon(false) }
+  }, [remote, waits])
+  const anyRemote = useRef(remote)
+  anyRemote.current = remote
+  useWatch<LibrariesKnown>('/api/user-libraries/known', soon ? SOON_MS : FAST_MS, remote, d => patch({ known: { gone: d.gone ?? [], unasked: d.unasked ?? [], lastSearch: d.lastSearch } }))
+  useEffect(() => {
+    // Also before the list of them has come, which asks more than this does.
+    const look = () => { if (anyRemote.current) readNow('/api/user-libraries/known').catch(() => {}) }
     const stop = [
       onLibrariesLooked(look),
       onLastSearch(last => {
