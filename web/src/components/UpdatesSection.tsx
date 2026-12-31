@@ -6,7 +6,7 @@ import {
   formatBytes, formatDateTime,
 } from '@parallelworks/ui'
 import { onUpdatesFocus, openWhatsNew, updatesApi, type UpdatePolicy, type UpdatesStatus, type VersionCheck } from '../api'
-import { installTarget, reloadPage, rollbackFailed, setUpdateFlowOptions, underWay as isUnderWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
+import { installTarget, reloadPage, rollbackFailed, setUpdateFlowOptions, underWay as isUnderWay, updateActions, useUpdateFlow, watchUpdatesClosely, type UpdateFlow } from '../updateFlow'
 import { ReleaseList } from './ChangeList'
 import { ReopenApp } from './ReopenApp'
 import { useUnsavedPath } from '../unsaved'
@@ -83,6 +83,16 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
   const rollback = () => updateActions.rollback(true)
   const terminals = useTerminalsOpen()
   const endsTerminals = terminalsEndText(terminals)
+  // What an automatic install waits for follows while this is open (the
+  // status is read more often then), and the open terminals with it.
+  useEffect(() => watchUpdatesClosely(), [])
+  const waitsFor = status?.waitingFor?.join('\n') ?? ''
+  const seenWaits = useRef<string | null>(null)
+  useEffect(() => {
+    if (!status) return
+    if (seenWaits.current !== null && seenWaits.current !== waitsFor) void readTerminals(true)
+    seenWaits.current = waitsFor
+  }, [status, waitsFor])
   /** Reads the picked version's signed manifest, then asks before installing. */
   const inspect = async (version: string) => {
     setInspecting(true)

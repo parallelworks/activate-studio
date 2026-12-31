@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UpdatesStatus } from '../src/api'
 import { UpdatesSection } from '../src/components/UpdatesSection'
@@ -58,7 +58,7 @@ function renderUpdates() {
 afterEach(() => {
   vi.unstubAllGlobals()
   resetTerminalsEnd()
-  sessionStorage.clear()
+  localStorage.clear()
 })
 
 describe('a restart and the open terminals', () => {
@@ -134,6 +134,38 @@ describe('a restart and the open terminals', () => {
     expect(await screen.findByTestId('update-waits')).toHaveTextContent(
       'It installs by itself once the Studio has been idle for ten minutes, and now waits for a program running in an open terminal and a transfer. Update now installs it at once.')
   })
+
+  it('what an automatic install waits for comes and goes while the page is open, with the terminals line', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const auto = { policy: { check: true, install: 'auto' as const, channel: 'stable' as const } }
+      let updates = status(auto)
+      let terminals = { open: 1, inUse: 0, unseen: 0 }
+      vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+        const url = String(input)
+        if (url === '/api/updates') return reply(updates)
+        if (url === '/api/updates/terminals') return reply(terminals)
+        return reply({ error: 'not found' }, 404)
+      }))
+      renderUpdates()
+      expect(await screen.findByTestId('terminals-end')).toHaveTextContent(/^An open terminal on this Studio ends when it restarts\.$/)
+      expect(screen.queryByTestId('update-waits')).toBeNull()
+
+      // A program starts in the terminal; the server's next look sees it.
+      updates = status({ ...auto, waitingFor: ['a program running in an open terminal'] })
+      terminals = { open: 1, inUse: 1, unseen: 0 }
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
+      await waitFor(() => expect(screen.getByTestId('update-waits')).toHaveTextContent('now waits for a program running in an open terminal'))
+      await waitFor(() => expect(screen.getByTestId('terminals-end')).toHaveTextContent('A program is running in it.'))
+
+      // It ends.
+      updates = status(auto)
+      terminals = { open: 1, inUse: 0, unseen: 0 }
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000) })
+      await waitFor(() => expect(screen.queryByTestId('update-waits')).toBeNull())
+      await waitFor(() => expect(screen.getByTestId('terminals-end')).toHaveTextContent(/^An open terminal on this Studio ends when it restarts\.$/))
+    } finally { vi.useRealTimers() }
+  })
 })
 
 /** A WebSocket the test plays the server's side of. */
@@ -189,22 +221,24 @@ describe('a shell the Studio\'s restart ended', () => {
     expect(watcher.join('')).toContain(NEW_SHELL_LINE)
   })
 
-  it('the page reloaded after the stop: its first shell says it is new, the next says nothing', () => {
+  it('the page reloaded after the stop: its first shell says it is new, the next says nothing', async () => {
     vi.stubGlobal('WebSocket', FakeWS)
     const link = openTerminal({ kind: 'local' }, 80, 24)
     FakeWS.last.open()
     FakeWS.last.message(Uint8Array.from([0x04, ...new TextEncoder().encode('{"code":null,"studio":"restart"}')]))
-    window.dispatchEvent(new Event('pagehide'))
     expect(link.reason).toBe(STUDIO_RESTARTED)
-    const first = read(openTerminal({ kind: 'local' }, 80, 24))
+    // The page that loads after it.
+    vi.resetModules()
+    const next = await import('../src/terminal/socket')
+    const first = read(next.openTerminal({ kind: 'local' }, 80, 24))
     prompt()
     expect(first.join('')).toContain(NEW_SHELL_LINE)
-    const second = read(openTerminal({ kind: 'local' }, 80, 24))
+    const second = read(next.openTerminal({ kind: 'local' }, 80, 24))
     prompt()
     expect(second.join('')).not.toContain(NEW_SHELL_LINE)
     // Long after the stop, nothing is said.
-    sessionStorage.setItem('ade:terminal-restarted', String(Date.now() - 11 * 60_000))
-    expect(takeRestarted()).toBe(false)
+    localStorage.setItem('ade:terminal-restarted', JSON.stringify({ at: Date.now() - 11 * 60_000, page: 'before' }))
+    expect(next.takeRestarted()).toBe(false)
   })
 
   it('a shell that exited by itself says nothing of a restart', () => {

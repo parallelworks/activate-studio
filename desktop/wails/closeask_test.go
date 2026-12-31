@@ -17,9 +17,9 @@ import (
 // told.
 func closeBed(t *testing.T, ready bool, page func(c *closeAsk)) (*App, func() int) {
 	t.Helper()
-	old := closeHeard
-	closeHeard = 300 * time.Millisecond
-	t.Cleanup(func() { closeHeard = old })
+	old, again := closeHeard, closeAgainAfter
+	closeHeard, closeAgainAfter = 300*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { closeHeard, closeAgainAfter = old, again })
 	a := &App{}
 	if ready {
 		a.state = ShellState{Phase: "ready"}
@@ -100,7 +100,7 @@ func TestASecondCloseWhileThePageAsksCloses(t *testing.T) {
 	first := make(chan bool)
 	go func() { ok, _ := closes(a); first <- ok }()
 	<-asked
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(2 * closeAgainAfter)
 	if ok, took := closes(a); !ok || took > 100*time.Millisecond {
 		t.Fatalf("the second close: closes %v after %v", ok, took)
 	}
@@ -112,6 +112,25 @@ func TestASecondCloseWhileThePageAsksCloses(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("the first close still waits")
+	}
+}
+
+func TestADoubleClickOnCloseIsOneClose(t *testing.T) {
+	asked := make(chan struct{})
+	a, told := closeBed(t, true, func(c *closeAsk) { c.answer(closeAsking); close(asked) })
+	first := make(chan bool)
+	go func() { ok, _ := closes(a); first <- ok }()
+	<-asked
+	if ok, _ := closes(a); ok {
+		t.Fatal("the second press closed the window")
+	}
+	// The question stays, and its answer decides.
+	a.closing.answer(closeNow)
+	if ok := <-first; !ok {
+		t.Fatal("the answer did not close the window")
+	}
+	if told() != 1 {
+		t.Fatalf("the page was told %d times", told())
 	}
 }
 

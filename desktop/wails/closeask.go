@@ -23,6 +23,10 @@ import (
 // start page, a page from before, and a page that has hung close the window.
 var closeHeard = 2 * time.Second
 
+// closeAgainAfter: a second close sooner than this after the first is the
+// same press (a double click on the close button) and does not close.
+var closeAgainAfter = time.Second
+
 // The page's answers (Bridge.WindowClose).
 const (
 	closeNow    = "close"  // close: nothing in use, or the person went on
@@ -35,12 +39,14 @@ const (
 type closeAsk struct {
 	mu      sync.Mutex
 	waiting chan string // the page's answers while a close waits; nil otherwise
+	since   time.Time   // when the close that waits began
 	leaving bool        // the shell quits by itself: no question
 }
 
 // ask tells the page (tell) and waits for its answer; true keeps the window
-// open. A second close while the page asks closes it: the person means it,
-// and a question that cannot be answered does not keep the window open.
+// open. A second close while the page asks closes it, a second or more
+// after the first: the person means it, and a question that cannot be
+// answered does not keep the window open.
 func (c *closeAsk) ask(tell func()) (keep bool) {
 	c.mu.Lock()
 	if c.leaving {
@@ -48,6 +54,10 @@ func (c *closeAsk) ask(tell func()) (keep bool) {
 		return false
 	}
 	if c.waiting != nil {
+		if time.Since(c.since) < closeAgainAfter {
+			c.mu.Unlock()
+			return true
+		}
 		// The first close stops waiting; this one closes the window.
 		select {
 		case c.waiting <- closeLeave:
@@ -58,6 +68,7 @@ func (c *closeAsk) ask(tell func()) (keep bool) {
 	}
 	answers := make(chan string, 4)
 	c.waiting = answers
+	c.since = time.Now()
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()

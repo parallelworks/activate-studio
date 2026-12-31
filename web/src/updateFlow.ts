@@ -81,7 +81,7 @@ export function isNewer(a: string, b: string): boolean {
 
 export const isVersion = (v: string) => parts(v) !== null
 
-const DEFAULTS = { pollMs: 1500, giveUpMs: 180_000, refreshMs: 2 * 60_000, focusGapMs: 10_000, checkingMs: 2000, reload: () => { void reloadOntoNewest() } }
+const DEFAULTS = { pollMs: 1500, giveUpMs: 180_000, refreshMs: 2 * 60_000, closeRefreshMs: 30_000, focusGapMs: 10_000, checkingMs: 2000, reload: () => { void reloadOntoNewest() } }
 const options = { ...DEFAULTS }
 
 /** Reloads the page, onto the version now running. */
@@ -108,6 +108,10 @@ let lastState: UpdateState = 'idle'
 let reopenAsked = false
 let follow: { timer: number; from: string } | null = null
 let refresh: number | null = null
+/** How often the refresh reads now (refreshMs, or closeRefreshMs). */
+let refreshEvery = 0
+/** Settings, Updates sections open (watchUpdatesClosely). */
+let closely = 0
 let waitRun: object | null = null
 /** When the status was last asked for, so focus and visibility do not ask
  *  again within focusGapMs. */
@@ -167,6 +171,7 @@ function apply(s: UpdatesStatus): void {
   const failed = s.state === 'error' ? flow.failed || UNDER_WAY.has(was) || was === 'restarting' : UNDER_WAY.has(s.state) ? false : flow.failed
   lastState = s.state
   set({ status: s, readError: '', failed })
+  armRefresh()
   // A check the server is running (one this read started, say): read again
   // shortly for its answer, a bounded number of times.
   if (s.state === 'checking' && checkingTimer === null && checkingReads < 15) {
@@ -243,9 +248,34 @@ function read(first: boolean): void {
 
 const idle = () => !flow.none && !flow.busy && !follow && !flow.waiting
 
+/** An update that installs by itself once the Studio is idle: what it
+ *  waits for comes and goes as programs start and end. */
+const installsWhenIdle = (s: UpdatesStatus | null) =>
+  !!s && s.policy.install === 'auto' && !!s.available && s.canInstall && !UNDER_WAY.has(s.state) && s.state !== 'restarting' && s.state !== 'relaunch'
+
+/** The status is read every refreshMs; every closeRefreshMs while Settings,
+ *  Updates is open on an update that installs by itself, so that what it
+ *  waits for follows (the server looks every 30 s). The same timer, set
+ *  again when the period changes. */
+function armRefresh(): void {
+  if (!detach) return
+  const every = closely > 0 && installsWhenIdle(flow.status) ? options.closeRefreshMs : options.refreshMs
+  if (refresh !== null && every === refreshEvery) return
+  if (refresh !== null) window.clearInterval(refresh)
+  refreshEvery = every
+  refresh = window.setInterval(() => { if (idle() && document.visibilityState !== 'hidden') read(false) }, every)
+}
+
+/** Settings, Updates is open: the status is read more often while an
+ *  update waits to install by itself. Returns the undo. */
+export function watchUpdatesClosely(): () => void {
+  closely++
+  armRefresh()
+  return () => { closely--; armRefresh() }
+}
+
 function start(): void {
   read(true)
-  refresh = window.setInterval(() => { if (idle() && document.visibilityState !== 'hidden') read(false) }, options.refreshMs)
   // Shown again (unhidden, woken, switched back to): read now.
   const onShow = () => {
     if (document.visibilityState !== 'hidden' && idle() && Date.now() - lastRead >= options.focusGapMs) read(false)
@@ -259,6 +289,7 @@ function start(): void {
     window.removeEventListener('focus', onShow)
     window.removeEventListener(CHECK_EVENT, onCheck)
   }
+  armRefresh()
 }
 
 function reset(): void {
@@ -270,6 +301,7 @@ function reset(): void {
   detach = null
   follow = null
   refresh = null
+  refreshEvery = 0
   checkingTimer = null
   checkingReads = 0
   lastRead = 0
