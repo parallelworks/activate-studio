@@ -1782,6 +1782,8 @@ export interface UpdatesStatus {
   previous: { version: string; size?: number | null } | null
   /** `error` is why Roll back failed. */
   rollbackFailed?: boolean
+  /** The version the install under way goes to, whoever started it. */
+  installing?: string
   /** On Windows the install waits before it replaces the app, for text not
    *  saved in the app's window (updateHold.ts). */
   heldForText?: boolean

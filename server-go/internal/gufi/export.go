@@ -31,7 +31,7 @@ const ExportTable = "results"
 // aggregation and so writes a file a thread (file.0, file.1 and on). SQLite
 // makes the aggregation table TEMP, so it stays out of file, and has -G fill
 // ExportTable in file with the rows it would print, their paths made the
-// library's as the page shows them; -G may not print there, since gufi_query
+// library's as the page shows them (its top folder by p.Top); -G may not print there, since gufi_query
 // has no output buffer for it with -O.
 func (p *Planner) ExportArgs(plan Plan, format, file string) ([]string, error) {
 	switch format {
@@ -54,6 +54,9 @@ func (p *Planner) ExportArgs(plan Plan, format, file string) ([]string, error) {
 			root := p.rootPrefix()
 			n := utf8.RuneCountInString(root)
 			g += fmt.Sprintf(" UPDATE %s SET %s = substr(%s, %d) WHERE substr(%s, 1, %d) = '%s';", ExportTable, cols[0], cols[0], n+1, cols[0], n, esc(root))
+			if p.Top != "" && plan.NamesFolders() {
+				g += fmt.Sprintf(" UPDATE %s SET %s = '%s' WHERE %s IN ('', '%s');", ExportTable, cols[0], esc(p.Top), cols[0], esc(p.RootPath()))
+			}
 		}
 		return append(plan.args("CREATE TEMP TABLE "+k, g), "-O", file), nil
 	}
@@ -97,6 +100,9 @@ func (p *Planner) TextExport(plan Plan, srcs []string, w io.Writer) ([]string, i
 		cells := strings.Split(l, Delim)
 		for i := range cells {
 			cells[i] = p.StripIndexPrefix(cells[i])
+		}
+		if p.Top != "" && plan.NamesFolders() && p.IsTop(cells[0]) {
+			cells[0] = p.Top
 		}
 		return put(cells)
 	}

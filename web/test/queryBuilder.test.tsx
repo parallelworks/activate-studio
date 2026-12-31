@@ -227,3 +227,28 @@ describe('a query that left a library out', () => {
     expect(screen.queryByText(/not answered:/)).toBeNull()
   })
 })
+
+describe('the top of a library among folders', () => {
+  it('shows the library\'s name, opens the library, and is not taken for a folder of that name', async () => {
+    const opened: string[] = []
+    const revealed: unknown[] = []
+    const onReveal = (e: Event) => { revealed.push((e as CustomEvent).detail) }
+    window.addEventListener('ade-reveal-folder', onReveal)
+    const rows = { columns: ['library', 'directory', 'files', 'bytes'], rows: [['Papers', 'Papers', '1', '9'], ['Papers', 'a/Papers', '1', '5']],
+      rowLibraries: ['u-papers', 'u-papers'], topRows: [0], elapsedMs: 3, truncated: false }
+    const plain = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => String(input) === '/api/query' ? json(rows) : plain(input, init)))
+    render(<QueryView onOpen={p => opened.push(p)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
+    await screen.findByText('a/Papers')
+    const cells = screen.getAllByText('Papers')
+    expect(cells).toHaveLength(3)
+    fireEvent.click(cells[1])
+    expect(revealed).toEqual([{ library: 'u-papers', path: '' }])
+    expect(opened).toHaveLength(0)
+    // Selected, it is no folder to label; the other row is.
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(screen.getByRole('button', { name: 'Labels… (1)' })).toBeInTheDocument()
+    window.removeEventListener('ade-reveal-folder', onReveal)
+  })
+})

@@ -1156,6 +1156,7 @@ func TestFullExportIsThePagesExport(t *testing.T) {
 	}
 	e, _ := exportRemoteEngine(t, 12)
 	odd := filepath.Join(e.KBRoot, "odd\tfolder")
+	write(t, filepath.Join(e.KBRoot, "at-the-top.txt"), 77)
 	for i, name := range awkwardNames {
 		write(t, filepath.Join(odd, name), 100+i)
 	}
@@ -1250,6 +1251,24 @@ func TestFullExportIsThePagesExport(t *testing.T) {
 	}
 	// SQLite keeps each cell as it is, its paths the library's too.
 	for _, library := range []string{"kb", "u-remote"} {
+		page, err := e.QueryScope(ctx, []byte(`{`+queries["folders"]+`,"library":"`+library+`"}`), single, "kb")
+		if err != nil || len(page.TopRows) != 1 {
+			t.Fatalf("%s: tops %v %v", library, page, err)
+		}
+		dirs, err := e.Export(ctx, []byte(`{`+queries["folders"]+`,"library":"`+library+`","name":"dirs.db","format":"sqlite"}`), single, "kb", admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ddb, err := sql.Open("sqlite", dirs.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var top string
+		if err := ddb.QueryRow(`SELECT directory FROM results WHERE bytes = 77`).Scan(&top); err != nil || top != page.Rows[page.TopRows[0]][0] {
+			t.Errorf("SQLite of %s: its top is %q, not %q: %v", library, top, page.Rows[page.TopRows[0]][0], err)
+		}
+		ddb.Close()
+		os.Remove(dirs.Path)
 		res, err := e.Export(ctx, []byte(`{`+queries["files"]+`,"library":"`+library+`","name":"k.db","format":"sqlite"}`), single, "kb", admin)
 		if err != nil {
 			t.Fatal(err)

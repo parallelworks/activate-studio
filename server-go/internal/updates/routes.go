@@ -206,6 +206,11 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 				return apierr.New(400, "version must be a release version")
 			}
 			u.mu.Lock()
+			if c := u.op; u.st.State == "checking" && c != nil {
+				u.mu.Unlock()
+				<-c
+				u.mu.Lock()
+			}
 			defer u.mu.Unlock()
 			if u.op != nil || u.inProgress() {
 				return apierr.New(409, "An update is %s; wait for it to finish.", u.st.State)

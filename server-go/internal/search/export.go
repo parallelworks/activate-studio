@@ -475,7 +475,7 @@ func (e *Engine) exportSetup(ctx context.Context, body []byte, viewer libraries.
 	if err != nil {
 		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, err
 	}
-	p.Export = true
+	p.Export, p.Top = true, l.Label
 	plan, err := p.PlanFor(body)
 	if err != nil {
 		return nil, libraries.Library{}, nil, gufi.Plan{}, nil, err

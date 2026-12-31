@@ -29,11 +29,14 @@ type QueryFailure struct {
 	Error   string `json:"error"`
 }
 
-// QueryResult is query.ts's QueryResult, in its key order.
+// QueryResult is query.ts's QueryResult, in its key order. TopRows are the
+// rows whose folder is a library's own top, which has no path within the
+// library: they show the library's name, and open the library.
 type QueryResult struct {
 	Columns       []string             `json:"columns"`
 	Rows          [][]string           `json:"rows"`
 	RowLibraries  []string             `json:"rowLibraries,omitempty"`
+	TopRows       []int                `json:"topRows,omitempty"`
 	ElapsedMS     int64                `json:"elapsedMs"`
 	Truncated     bool                 `json:"truncated"`
 	Failed        *[]QueryFailure      `json:"failed,omitempty"`
@@ -608,6 +611,17 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 			}
 			return nil, err
 		}
+		if plan.NamesFolders() {
+			rows := make([][]string, len(r.Rows)) // r's may be kept for the next ask
+			for i, row := range r.Rows {
+				rows[i] = row
+				if p.IsTop(cell(row, 0)) {
+					rows[i] = append([]string{l.Label}, row[1:]...)
+					r.TopRows = append(r.TopRows, i)
+				}
+			}
+			r.Rows = rows
+		}
 		r.Omitted = om.Items()
 		return &r, nil
 	}
@@ -806,6 +820,12 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 	}
 	res := &QueryResult{Columns: cols, Rows: [][]string{}, hasRowLibrary: true, ElapsedMS: time.Since(t0).Milliseconds(),
 		Truncated: len(merged) > gufi.MaxRows, Failed: &failed, Engine: engine, Omitted: om.Items(), Nested: nested}
+	planners := map[string]*gufi.Planner{}
+	if plans[0].plan.NamesFolders() {
+		for _, x := range plans {
+			planners[x.l.ID] = x.p
+		}
+	}
 	for i, t := range merged {
 		if i >= gufi.MaxRows {
 			break
@@ -816,7 +836,12 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		} else if name == "" {
 			name = t.id
 		}
-		res.Rows = append(res.Rows, append([]string{name}, t.row...))
+		row := append([]string{name}, t.row...)
+		if p := planners[t.id]; p != nil && p.IsTop(cell(t.row, 0)) {
+			row[1] = name
+			res.TopRows = append(res.TopRows, i)
+		}
+		res.Rows = append(res.Rows, row)
 		res.RowLibraries = append(res.RowLibraries, t.id)
 	}
 	if engine == "merge" && len(plans) > 1 {

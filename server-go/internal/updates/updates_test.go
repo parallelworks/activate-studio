@@ -1452,3 +1452,40 @@ func TestAnUpdateWhoseSnapshotFailsChangesNothing(t *testing.T) {
 		t.Fatalf("left in the snapshots' folder: %d", len(es))
 	}
 }
+
+// While an install runs, the status says so by its state and the version it
+// goes to, never by a reason the page would print as a refusal; a second
+// press of Update now joins it, and it installs once.
+func TestAnInstallUnderWayIsNoReason(t *testing.T) {
+	fx := newFixture(t, "macos", "v1.139", nodeLayout)
+	fx.feed.set(fx.rel("v1.141", nodeLayout, relOpts{}), fx.rel("v1.140", nodeLayout, relOpts{}))
+	fx.u.Check()
+	for _, state := range []string{"checking", "downloading", "verifying", "installing", "restarting", "relaunch"} {
+		fx.u.mu.Lock()
+		fx.u.st.State, fx.u.installing = state, "v1.140"
+		s := fx.u.status()
+		fx.u.st.State, fx.u.installing = "idle", ""
+		fx.u.mu.Unlock()
+		if s.Reason != nil || s.CanInstall {
+			t.Errorf("%s: canInstall %v, reason %q", state, s.CanInstall, deref(s.Reason))
+		}
+		if want := map[bool]string{true: "", false: "v1.140"}[state == "checking"]; s.Installing != want {
+			t.Errorf("%s: installing %q, not %q", state, s.Installing, want)
+		}
+	}
+	if s := fx.u.Status(); !s.CanInstall || s.Reason != nil {
+		t.Fatalf("idle: canInstall %v, reason %q", s.CanInstall, deref(s.Reason))
+	}
+
+	// Someone picked v1.140; Update now on another page joins it.
+	if code, body := fx.install(map[string]any{"version": "v1.140"}); code != 200 || !strings.Contains(body, `"installing":"v1.140"`) {
+		t.Fatalf("install %d %s", code, body)
+	}
+	if code, body := fx.install(nil); code != 200 || strings.Contains(body, "is already") {
+		t.Fatalf("second press %d %s", code, body)
+	}
+	fx.settle()
+	if v := fx.versionIn(fx.app); v != "v1.140" {
+		t.Fatalf("installed %s", v)
+	}
+}
