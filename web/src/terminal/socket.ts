@@ -130,40 +130,65 @@ export const STUDIO_STOPPED = 'The Studio stopped, so this shell ended.'
  *  opened on the page that reloads onto the new version. */
 export const NEW_SHELL_LINE = 'The Studio restarted, so this is a new shell. What ran in the one before has ended.'
 
-/** A stop that ended a shell on this page, or a restart this page asked
- *  for while a shell was open on it (Reopen now: the app's window quits
- *  before the stop could say so), is written to local storage with this
- *  page's mark. The first shell opened on a page loaded after it (the page
- *  reloaded onto the new version, or the app's window opened again) says it
- *  is new; a shell this page opens with + says nothing. Not said ten minutes
- *  after. */
+/** A page that saw a stop end a shell writes when to its tab's session
+ *  storage as it goes, so the first shell on the page it reloads to says
+ *  it is new; a page that stays writes nothing, and a shell it opens with +
+ *  says nothing. Reopen now opens a new window, without the tab's session
+ *  storage, so it writes to local storage instead, with this page's mark,
+ *  while a shell is open on the page; a browser tab has no Reopen now, so
+ *  only the app's window writes that one. Not said ten minutes after. */
 const RESTART_KEY = 'ade:terminal-restarted'
+const REOPEN_KEY = 'ade:terminal-reopened'
 const RESTART_SAID_FOR = 10 * 60_000
 const PAGE = Math.random().toString(36).slice(2)
+let stoppedAt = 0
 /** Shells open on this page (piko is not a shell here). */
 let shellsOpen = 0
 
 function noteStopped(): void {
-  try { localStorage.setItem(RESTART_KEY, JSON.stringify({ at: Date.now(), page: PAGE })) } catch { /* private mode */ }
+  if (!stoppedAt) {
+    // This tab's own session storage.
+    let tab: Storage | null = null
+    try { tab = sessionStorage } catch { /* not allowed here */ }
+    window.addEventListener('pagehide', () => {
+      try { tab?.setItem(RESTART_KEY, String(stoppedAt)) } catch { /* private mode */ }
+    }, { once: true })
+  }
+  stoppedAt = Date.now()
 }
 
-/** Before a restart this page asked for that may end the page with it:
- *  noted where a shell is open on it. */
+/** Before Reopen now, which ends the window and its shells: noted where a
+ *  shell is open on the page. */
 export function noteRestartAsked(): void {
-  if (shellsOpen > 0) noteStopped()
+  if (shellsOpen === 0) return
+  try { localStorage.setItem(REOPEN_KEY, JSON.stringify({ at: Date.now(), page: PAGE })) } catch { /* private mode */ }
 }
 
-/** Whether this page loaded just after a restart ended a shell on the page
- *  before it; true once only. */
+const recent = (at: unknown, now: number) => typeof at === 'number' && at > 0 && now - at >= 0 && now - at <= RESTART_SAID_FOR
+
+/** Whether the page loaded just after a stop ended a shell on the page
+ *  before it in this tab, or after Reopen now ended the window's; true once
+ *  only. What it takes is cleared. */
 export function takeRestarted(now = Date.now()): boolean {
+  let said = false
   try {
-    const raw = localStorage.getItem(RESTART_KEY)
-    if (!raw) return false
-    const { at, page } = JSON.parse(raw) as { at?: number; page?: string }
-    if (page === PAGE) return false
-    localStorage.removeItem(RESTART_KEY)
-    return typeof at === 'number' && now - at >= 0 && now - at <= RESTART_SAID_FOR
-  } catch { return false }
+    const at = sessionStorage.getItem(RESTART_KEY)
+    if (at !== null) {
+      sessionStorage.removeItem(RESTART_KEY)
+      said = recent(Number(at), now)
+    }
+  } catch { /* private mode */ }
+  try {
+    const raw = localStorage.getItem(REOPEN_KEY)
+    if (raw) {
+      const { at, page } = JSON.parse(raw) as { at?: number; page?: string }
+      if (page !== PAGE) {
+        localStorage.removeItem(REOPEN_KEY)
+        said = recent(at, now) || said
+      }
+    }
+  } catch { /* private mode */ }
+  return said
 }
 
 function frame(kind: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {

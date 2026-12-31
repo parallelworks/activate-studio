@@ -59,6 +59,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   resetTerminalsEnd()
   localStorage.clear()
+  sessionStorage.clear()
 })
 
 describe('a restart and the open terminals', () => {
@@ -192,6 +193,26 @@ const read = (link: ReturnType<typeof openTerminal>) => {
   link.onData(d => seen.push(typeof d === 'string' ? d : new TextDecoder().decode(d)))
   return seen
 }
+/** A tab's own session storage; local storage is the browser's, one for
+ *  every tab. */
+class TabStorage {
+  private m = new Map<string, string>()
+  get length() { return this.m.size }
+  key(i: number) { return [...this.m.keys()][i] ?? null }
+  getItem(k: string) { return this.m.get(k) ?? null }
+  setItem(k: string, v: string) { this.m.set(k, String(v)) }
+  removeItem(k: string) { this.m.delete(k) }
+  clear() { this.m.clear() }
+}
+
+/** The terminal code of a page loaded in a tab with that session storage. */
+async function inTab(tab: TabStorage) {
+  vi.stubGlobal('sessionStorage', tab)
+  vi.resetModules()
+  return import('../src/terminal/socket')
+}
+
+const stop = () => FakeWS.last.message(Uint8Array.from([0x04, ...new TextEncoder().encode('{"code":null,"studio":"restart"}')]))
 const prompt = () => { FakeWS.last.open(); FakeWS.last.message(Uint8Array.from([0x03, ...new TextEncoder().encode('alex@studio:~$ ')])) }
 
 describe('a shell the Studio\'s restart ended', () => {
@@ -221,24 +242,44 @@ describe('a shell the Studio\'s restart ended', () => {
     expect(watcher.join('')).toContain(NEW_SHELL_LINE)
   })
 
-  it('the page reloaded after the stop: its first shell says it is new, the next says nothing', async () => {
+  it('two tabs with a shell each, both reloaded after the restart: the first shell in each says it is new, once', async () => {
     vi.stubGlobal('WebSocket', FakeWS)
-    const link = openTerminal({ kind: 'local' }, 80, 24)
+    const a = new TabStorage(), b = new TabStorage()
+    const first = await inTab(a)
+    first.openTerminal({ kind: 'local' }, 80, 24)
     FakeWS.last.open()
-    FakeWS.last.message(Uint8Array.from([0x04, ...new TextEncoder().encode('{"code":null,"studio":"restart"}')]))
-    expect(link.reason).toBe(STUDIO_RESTARTED)
-    // The page that loads after it.
-    vi.resetModules()
-    const next = await import('../src/terminal/socket')
-    const first = read(next.openTerminal({ kind: 'local' }, 80, 24))
-    prompt()
-    expect(first.join('')).toContain(NEW_SHELL_LINE)
-    const second = read(next.openTerminal({ kind: 'local' }, 80, 24))
-    prompt()
-    expect(second.join('')).not.toContain(NEW_SHELL_LINE)
+    stop()
+    const second = await inTab(b)
+    second.openTerminal({ kind: 'local' }, 80, 24)
+    FakeWS.last.open()
+    stop()
+    // Both tabs reload onto the new version.
+    window.dispatchEvent(new Event('pagehide'))
+    for (const tab of [a, b]) {
+      const next = await inTab(tab)
+      const one = read(next.openTerminal({ kind: 'local' }, 80, 24))
+      prompt()
+      expect(one.join('')).toContain(NEW_SHELL_LINE)
+      const two = read(next.openTerminal({ kind: 'local' }, 80, 24))
+      prompt()
+      expect(two.join('')).not.toContain(NEW_SHELL_LINE)
+    }
     // Long after the stop, nothing is said.
-    localStorage.setItem('ade:terminal-restarted', JSON.stringify({ at: Date.now() - 11 * 60_000, page: 'before' }))
-    expect(next.takeRestarted()).toBe(false)
+    const later = new TabStorage()
+    later.setItem('ade:terminal-restarted', String(Date.now() - 11 * 60_000))
+    expect((await inTab(later)).takeRestarted()).toBe(false)
+  })
+
+  it('a fresh tab beside one whose shell the restart ended says nothing', async () => {
+    vi.stubGlobal('WebSocket', FakeWS)
+    const stayed = await inTab(new TabStorage())
+    stayed.openTerminal({ kind: 'local' }, 80, 24)
+    FakeWS.last.open()
+    stop()
+    const fresh = await inTab(new TabStorage())
+    const seen = read(fresh.openTerminal({ kind: 'local' }, 80, 24))
+    prompt()
+    expect(seen.join('')).toBe('alex@studio:~$ ')
   })
 
   it('a shell that exited by itself says nothing of a restart', () => {

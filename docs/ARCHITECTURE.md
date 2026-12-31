@@ -249,7 +249,7 @@ The Studio's transport is a WebSocket at `/api/terminal/socket` (`web/src/termin
 | `0x01` | page → server | resize, `{"cols":N,"rows":N}` |
 | `0x02` | page → server | the bytes typed |
 | `0x03` | server → page | the PTY's output |
-| `0x04` | server → page | exit, `{"code":N}`; at the Studio's stop `{"code":null,"studio":"restart"}` or `"stop"`, so the pane says the Studio restarted, and the first shell on the page loaded after it says it is a new one (a mark in localStorage, which **Reopen now** writes too, as the window quits before the stop could say so) |
+| `0x04` | server → page | exit, `{"code":N}`; at the Studio's stop `{"code":null,"studio":"restart"}` or `"stop"`, so the pane says the Studio restarted, and the first shell on the page the tab reloads to says it is a new one (a mark in the tab's sessionStorage, written as the page goes). **Reopen now** opens a new window without it, so it writes a mark in localStorage while a shell is open, and the first shell in that window says it |
 | `0x05` | server → page | an error sentence, for a shell that could not start after the socket opened |
 | `0x06` | page → server | a notice no key made: mode 2031's light or dark report. A shell on this computer gets it only while a program it started is the PTY's foreground process group, so a program killed with the mode on leaves nothing typed at the prompt |
 

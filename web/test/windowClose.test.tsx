@@ -95,6 +95,17 @@ class FakeWS {
   message(bytes: Uint8Array) { this.onmessage?.({ data: new Uint8Array(bytes).buffer as ArrayBuffer }) }
 }
 
+/** A window's own session storage. */
+class MemoryStorage {
+  private m = new Map<string, string>()
+  get length() { return this.m.size }
+  key(i: number) { return [...this.m.keys()][i] ?? null }
+  getItem(k: string) { return this.m.get(k) ?? null }
+  setItem(k: string, v: string) { this.m.set(k, String(v)) }
+  removeItem(k: string) { this.m.delete(k) }
+  clear() { this.m.clear() }
+}
+
 const prompt = () => { FakeWS.last.open(); FakeWS.last.message(Uint8Array.from([0x03, ...new TextEncoder().encode('alex@studio:~$ ')])) }
 
 describe('Reopen now', () => {
@@ -109,7 +120,9 @@ describe('Reopen now', () => {
     link.close()
     expect(takeRestarted()).toBe(false)
 
-    // The window that opens again: a page of its own.
+    // The window that opens again: a page of its own, without the old
+    // window's session storage.
+    vi.stubGlobal('sessionStorage', new MemoryStorage())
     vi.resetModules()
     const next = await import('../src/terminal/socket')
     const seen: string[] = []
@@ -126,6 +139,7 @@ describe('Reopen now', () => {
     shell(null)
     vi.stubGlobal('WebSocket', FakeWS)
     expect(await reopenApp()).toBe(true)
+    vi.stubGlobal('sessionStorage', new MemoryStorage())
     vi.resetModules()
     const next = await import('../src/terminal/socket')
     const seen: string[] = []
