@@ -381,6 +381,58 @@ describe('a library on another computer', () => {
     await waitFor(() => expect(meta('u-lab')).toBe('19 files'))
   })
 
+  // The Studio knew at 1.2 seconds what Status said at 11.
+  it('is asked for again soon while it is not checked yet, and slower again where it stays so', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const known = { current: { gone: [] as object[], unasked: ['u-lab'] } }
+      serve([remote('u-lab')], known)
+      openPanel()
+      render(<StatusPanel view="search" cfg={cfg()} />)
+      await waitFor(() => expect(asked).toContain('/api/user-libraries/known'))
+      fireEvent.click(head('Libraries'))
+      const reads = () => asked.filter(u => u === '/api/user-libraries/known').length
+      const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+      await waitFor(() => expect(meta('u-lab')).toBe('not checked yet'))
+      await pass(20_000)
+      const soon = reads()
+      expect(soon).toBeGreaterThanOrEqual(9)
+      expect(soon).toBeLessThanOrEqual(13)
+      await pass(10_000)
+      const was = reads()
+      await pass(60_000)
+      expect(reads() - was).toBe(6)
+      // Known at last: said, and read no more often than any other.
+      known.current = { gone: [], unasked: [] }
+      await pass(10_000)
+      expect(meta('u-lab')).toBe('19 files')
+      const at = reads()
+      await pass(60_000)
+      expect(reads() - at).toBe(6)
+      expect(asked.filter(u => /\/there|\/check|\/search/.test(u))).toEqual([])
+    } finally { vi.useRealTimers() }
+  })
+
+  // A page reloaded while its computer does not answer has its list of
+  // libraries late: the cards had said it, Status 8 seconds after them.
+  it('follows a card before the list of the person\'s libraries has come', async () => {
+    const known = { current: { gone: [] as object[], unasked: [] } }
+    const base = fetch as unknown as (u: string) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url === '/api/user-libraries') return new Promise<Response>(() => {})
+      if (url === '/api/user-libraries/known') return Promise.resolve(new Response(JSON.stringify(known.current)))
+      return base(url)
+    }))
+    openPanel()
+    const far = { ...lib, id: 'u-lab', label: 'u-lab', primary: false, site: 'ada@storage-lab1.example.org' }
+    render(<StatusPanel view="search" cfg={cfg({ libraries: [lib, far] })} />)
+    fireEvent.click(head('Libraries'))
+    await waitFor(() => expect(meta('u-lab')).toBe('indexed'))
+    known.current = { gone: [gone('u-lab', { unreached: 'answer' })], unasked: [] }
+    act(() => tellLibrariesLooked())
+    await waitFor(() => expect(meta('u-lab')).toBe('not reachable'))
+  })
+
   // For ten seconds after the Check that put a sign-in right, Status said
   // "last search failed" of each library there: it had read the list before.
   it('takes a Check that answered over the search before it', async () => {

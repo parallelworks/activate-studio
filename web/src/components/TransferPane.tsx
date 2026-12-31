@@ -58,6 +58,16 @@ function modifiedText(iso: string): string {
  *  and picks nothing itself. No location id has a NUL in it. */
 export const SAVE_LOCATION = '\u0000save-location'
 
+/** A location's lines in the chooser: where it is, and beside it whether it
+ *  is indexed and read only. Where it says why it is read only or cannot be
+ *  used, that takes the whole width, with those before it. */
+export function locationLines(l: TransferLocation): { description: string; hint?: string } {
+  const is = [l.indexed ? 'Indexed' : '', l.writable ? '' : l.indexed ? 'read only' : 'Read only'].filter(Boolean).join(', ')
+  const description = l.available ? l.detail : `${l.detail ? `${l.detail}. ` : ''}Unavailable: ${l.why ?? 'not reachable now'}`
+  if (!is) return { description }
+  return l.available && !l.readOnly ? { description, hint: is } : { description: `${is}. ${description}` }
+}
+
 /** The location chooser's groups, in the page's order, each location with
  *  its detail line, and unavailable ones disabled with their reason. With
  *  `canSave`, a last group offers to save a new location. */
@@ -73,8 +83,7 @@ function locationItems(locations: TransferLocation[], canSave: boolean, librarie
       value: l.id,
       label: l.label,
       icon: icon(l.id),
-      description: l.available ? l.detail : `${l.detail ? `${l.detail}. ` : ''}Unavailable: ${l.why ?? 'not reachable now'}`,
-      hint: [l.indexed ? 'Indexed' : '', l.writable ? '' : 'Read only'].filter(Boolean).join(', ') || undefined,
+      ...locationLines(l),
       // A library Studio cannot reach can still be chosen when the pane
       // has something to offer for it: saving a location for its files,
       // or what can be written instead.

@@ -515,6 +515,21 @@ export interface PlacesReady {
   rcloneWhy: string | null
 }
 
+const computersOf = (l: TransferLocation) => l.detail.split(', ').slice(0, -1)
+
+/** What a location of each kind is called (server-go/internal/transfers/which.go). */
+const KIND_WORDS: Record<LocationKind, string> = {
+  library: 'library', computer: 'folder', cluster: 'cluster', saved: 'saved location', host: 'home folder', conduit: 'CONDUIT mount', rclone: 'rclone remote',
+}
+
+/** A place's name. One another place has too (a saved place and the copy
+ *  library made of it) is said with what it is and its computer. */
+export function placeName(l: TransferLocation, locations: readonly TransferLocation[]): string {
+  if (!locations.some(o => o.id !== l.id && o.label.trim().toLowerCase() === l.label.trim().toLowerCase())) return l.label
+  const at = l.kind === 'cluster' || l.kind === 'rclone' || l.kind === 'conduit' ? undefined : computersOf(l)[0]?.replace(/^on /, '')
+  return `${l.label} (${KIND_WORDS[l.kind]}${at ? ` on ${at}` : ''})`
+}
+
 const CHECK_ON_CARD = "Check on its library's card in Settings, Indexing asks it again."
 
 /** `known`: what the Studio knows of the libraries on other computers
@@ -524,7 +539,7 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
   // A place's detail begins with its computer, by each name it was added
   // under. One that refused a library's sign-in, or did not answer, is no
   // more use to the other places on it.
-  const names = (l: TransferLocation) => l.detail.split(', ').slice(0, -1)
+  const names = computersOf
   const lost = new Map((known?.gone ?? []).filter(g => g.unreached).map(g => [`library:${g.id}`, g.unreached]))
   const hosts = new Map<string, string>()
   for (const l of locations) {
@@ -535,13 +550,7 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
     const remote = l.kind === 'saved' || l.kind === 'host' || lost.has(l.id)
     return remote ? names(l).map(n => hosts.get(n)).find(Boolean) ?? (l.available ? undefined : l.why) : undefined
   }
-  // A place whose name another has too (a saved place and the copy library
-  // made of it) is said with what it is and its computer.
-  const named = (l: TransferLocation): string => {
-    if (!locations.some(o => o !== l && o.label.trim().toLowerCase() === l.label.trim().toLowerCase())) return l.label
-    const at = names(l)[0]
-    return `${l.label} (${l.kind === 'library' ? 'library' : l.kind === 'host' ? 'home folder' : 'saved location'}${at ? ` on ${at}` : ''})`
-  }
+  const named = (l: TransferLocation): string => placeName(l, locations)
   const away = new Set<string>()
   const notNow = new Map<string, string[]>()
   for (const l of locations) {

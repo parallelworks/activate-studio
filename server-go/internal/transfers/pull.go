@@ -131,7 +131,7 @@ func pullRequest(in PullRequest) Request {
 	// would delete what they put there.
 	into := &loc{Location: Location{ID: KindLibrary + ":" + in.LibraryID, Kind: KindLibrary, Label: in.Label,
 		Writable: true, Browsable: true, Available: true}, fs: &LocalFS{Dir: in.Dir}, libID: in.LibraryID,
-		refresh: "as soon as this update ends"}
+		refresh: updateEnds}
 	q := Request{Action: ActionSync}
 	q.Source.Location, q.Source.Paths = in.Location, []string{in.Path}
 	q.Destination.Location = into.ID

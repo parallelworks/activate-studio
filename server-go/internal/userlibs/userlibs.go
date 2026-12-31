@@ -85,12 +85,12 @@ type Module struct {
 	// seen is each person as their last request came, by owner: whose
 	// libraries a computer reached again is asked of (reachedAgain).
 	seen map[string]who
-	// reached is called as SetReached says.
-	reached func()
-	sent    int
-	pinned  pinsFile
-	counts  bgCounts
-	eng     *search.Engine
+	// told is called as SetKnown says.
+	told   func()
+	sent   int
+	pinned pinsFile
+	counts bgCounts
+	eng    *search.Engine
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
 	// ortHere, in tests, stands in for embed.FindLibrary.

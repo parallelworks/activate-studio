@@ -2,6 +2,7 @@ package userlibs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -313,19 +314,25 @@ func (m *Module) thereFor(hk string, fresh, tried bool, act, reached, refused ti
 		thereMu.Lock()
 		run.val, run.failed = val, failed
 		h.run = nil
-		h.told(m.Pool, site, key, defs, val, read, failed)
+		changed := h.told(m.Pool, site, key, defs, val, read, failed)
 		thereMu.Unlock()
+		if changed {
+			m.tellKnown()
+		}
 		close(run.done)
 	}()
 	return run, nil, nil
 }
 
-// told keeps what an ask of defs just came to (goneOn), under thereMu.
-func (h *thereHost) told(pool *remote.Pool, site, key string, defs []libraries.UserDef, val []any, read bool, failed error) {
+// told keeps what an ask of defs just came to (goneOn), under thereMu, and
+// says whether that is another thing than the last one did.
+func (h *thereHost) told(pool *remote.Pool, site, key string, defs []libraries.UserDef, val []any, read bool, failed error) (changed bool) {
+	was := h.sum()
+	defer func() { changed = h.sum() != was }()
 	if failed != nil {
 		_, unreached := pool.Unreached(site, key)
 		h.fail(time.Now(), failed, !unreached)
-		return
+		return changed
 	}
 	h.at, h.val, h.failed, h.own = time.Now(), val, nil, false
 	of := map[string]bool{}
@@ -336,6 +343,13 @@ func (h *thereHost) told(pool *remote.Pool, site, key string, defs []libraries.U
 		of[d.ID] = read
 	}
 	h.of = of
+	return changed
+}
+
+// sum is what the answer comes to, to compare.
+func (h *thereHost) sum() string {
+	val, _ := json.Marshal(h.val)
+	return fmt.Sprint(string(val), h.of, h.failed)
 }
 
 // fail keeps why the system could not be asked, since at. What was found

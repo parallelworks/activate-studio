@@ -176,7 +176,8 @@ const LOOK_AGAIN_MS = 5_000
  * through read its index, so whatever said its index is gone or cannot
  * be read goes at once, before the answer. Once the Studio knows a system
  * is reached again, whatever got there (GET /api/user-libraries/known, which
- * asks none), its cards stop saying it is not, with no ask of their own;
+ * asks none), its cards stop saying it is not, with no ask of their own,
+ * and once it knows that one is not reached, they say so;
  * `known` is given each reading.
  */
 export function useLibrariesGone(libs: readonly { id: string; builtAt?: string | null }[], active = true, known?: (k: LibrariesKnown) => void): { gone: Record<string, LibraryGone>; again: (id?: string) => void } {
@@ -235,6 +236,9 @@ export function useLibrariesGone(libs: readonly { id: string; builtAt?: string |
       else delete next[id]
       if (g || !k.unasked?.includes(id)) back.current.delete(id)
     }
+    // Refused or not answering, whatever found it (a search or a copy
+    // elsewhere, a Check whose page was reloaded): said as Status says it.
+    for (const g of k.gone) if (g.unreached && ids.current.has(g.id) && !was[g.id]?.unreached) next[g.id] = g
     if (JSON.stringify(next) === JSON.stringify(was)) return
     goneNow.current = next
     setGone(next)

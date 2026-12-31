@@ -478,11 +478,16 @@ export async function readNow<T>(path: string): Promise<T> {
 export function useWatch<T>(path: string, every: number, on: boolean, fn: (value: T) => void, error?: (e: LiveError) => void, keep = false): void {
   const cb = useRef({ fn, error })
   cb.current = { fn, error }
+  const pace = useRef({ every, now: null as Watch | null })
+  pace.current.every = every
   useEffect(() => {
     if (!on) return
-    const w = watch<T>(path, every, v => cb.current.fn(v), e => cb.current.error?.(e), keep)
-    return w.stop
-  }, [path, every, on, keep])
+    const p = pace.current
+    const w = p.now = watch<T>(path, p.every, v => cb.current.fn(v), e => cb.current.error?.(e), keep)
+    return () => { p.now = null; w.stop() }
+  }, [path, on, keep])
+  // Another pace is the same watch: nothing is read for it.
+  useEffect(() => { pace.current.now?.every(every) }, [every])
 }
 
 /** Runs `fn` after `ms`, or when the tab next shows if it is hidden then. */

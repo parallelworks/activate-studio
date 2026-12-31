@@ -20,6 +20,8 @@ type LastSearch struct {
 type lastSearches struct {
 	mu   sync.Mutex
 	list map[string]heardSearch
+	// told is called as OnSearched says.
+	told func()
 }
 
 type heardSearch struct {
@@ -62,14 +64,37 @@ func (r *Registry) IndexRead(root string) bool {
 func (r *Registry) noteSearch(root string, started time.Time, last *LastSearch, read bool) {
 	s := &r.searches
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if started.Before(s.list[root].started) {
+	was, heard := s.list[root]
+	if started.Before(was.started) {
+		s.mu.Unlock()
 		return
 	}
 	if s.list == nil {
 		s.list = map[string]heardSearch{}
 	}
-	s.list[root] = heardSearch{started, last, read || s.list[root].read}
+	now := heardSearch{started, last, read || was.read}
+	s.list[root] = now
+	told := s.told
+	s.mu.Unlock()
+	if told != nil && (!heard || now.read != was.read || !last.same(was.said)) {
+		told()
+	}
+}
+
+// same is whether two searches came to the same, whenever they were.
+func (l *LastSearch) same(o *LastSearch) bool {
+	if l == nil || o == nil {
+		return l == o
+	}
+	return l.Reason == o.Reason && l.Partial == o.Partial
+}
+
+// OnSearched has f called each time the last search of a library on another
+// computer, or a Check of it, came to something else than the one before.
+func (r *Registry) OnSearched(f func()) {
+	r.searches.mu.Lock()
+	defer r.searches.mu.Unlock()
+	r.searches.told = f
 }
 
 // LastSearch is why the last search of the library at root failed or left
