@@ -253,25 +253,38 @@ func TestASignedNumberInQuotesPutsTheFileWithTheSignFirst(t *testing.T) {
 }
 
 // Where no file holds the words, a library with meaning lists the nearest
-// files by meaning, and the answer says those are the nearest, not
-// matches: for a word no file has, and for "kiln -kiln", which every file
-// with the word leaves out. Where the words found a file, nothing is said.
+// files by meaning, and the answer says what is known: no file holds the
+// one word; none holds all of several, and the files listed may hold some
+// ("kiln zqvorpal", whose files hold "kiln"; "zqvorpal zqgrommet", which
+// none holds); "kiln -kiln" leaves out every file with the word, so none
+// matches. Where the words found a file, nothing is said.
 func TestNoFileWithTheWordsSaysTheNearestAreByMeaning(t *testing.T) {
 	bin := convertBin(t)
+	all := "No file holds all the words searched; the files found by meaning are the nearest to them and may hold some of them."
 	for _, c := range kilnEngines(t, bin, excludedFiles()) {
 		t.Run(c.name, func(t *testing.T) {
-			for _, s := range []struct {
-				q    string
-				none bool
-			}{{"kiln -kiln", true}, {"zqvorpal", true}, {"kiln", false}, {"kiln -squeal", false}} {
+			for _, s := range []struct{ q, want string }{
+				{"zqvorpal", "No file holds the word searched; the files found by meaning are the nearest to it."},
+				{"kiln zqvorpal", all},
+				{"zqvorpal zqgrommet", all},
+				{"kiln -kiln", "No file matches the words searched; the files found by meaning are the nearest to them."},
+				{"kiln", ""},
+				{"kiln shed", ""},
+				{"kiln -squeal", ""},
+			} {
 				var no []string
 				hits := c.e.SearchScope(context.Background(), c.libs, s.q, 10, search.ScopeOpts{Semantic: true, Passages: 2, DeadlineMs: -1, NoWords: &no})
-				note := search.MeaningNote(hits, no, false)
-				if s.none != (note != "") || s.none != slices.Equal(no, []string{c.libs[0].ID}) {
+				note := search.MeaningNote(hits, no, false, search.WordsOf(s.q, nil))
+				if note != s.want || (s.want != "") != slices.Equal(no, []string{c.libs[0].ID}) {
 					t.Errorf("%q: %v %q", s.q, no, note)
 				}
-				if s.none && (len(hits) == 0 || !strings.HasPrefix(note, "No file matches the words searched")) {
-					t.Errorf("%q: %d hits, %q", s.q, len(hits), note)
+				if s.want != "" && len(hits) == 0 {
+					t.Errorf("%q: no hits", s.q)
+				}
+				if s.q == "kiln zqvorpal" && !slices.ContainsFunc(hits, func(h search.ScopedHit) bool {
+					return strings.Contains(strings.ToLower(h.Snippet+strings.Join(h.Passages, " ")), "kiln")
+				}) {
+					t.Errorf("%q: no file listed holds kiln", s.q)
 				}
 			}
 		})

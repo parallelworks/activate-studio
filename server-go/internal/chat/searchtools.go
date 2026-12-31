@@ -312,7 +312,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		// the libraries left out, then an excluded number.
 		more := func(hits []search.ScopedHit) string {
 			s := ""
-			if n := search.MeaningNote(hits, noWords, len(libs) > 1); n != "" {
+			if n := search.MeaningNote(hits, noWords, len(libs) > 1, search.WordsOf(q, ref)); n != "" {
 				s = "\n" + n
 			}
 			s += late

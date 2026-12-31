@@ -174,7 +174,7 @@ When a library is left out or searched only in part, a line names it and says wh
 
 When you leave the Search page and open it again, the line starts with the time of that search.
 
-Where no file in a library holds the words searched, its files found by meaning are still listed, and a line says they are the nearest, not matches.
+Where no file in a library holds the word or phrase searched, its files found by meaning are still listed, and a line says they are the nearest to it.
 
 `-40` leaves out the files holding 40, and a line says so. To search for the number, write `"-40"` in quotes: files holding it with its sign come first.
 

@@ -353,10 +353,10 @@ type searchAnswer struct {
 	// LastSearch is, for each library on another computer in scope, what
 	// its card in Settings says of its last search; null for nothing.
 	LastSearch map[string]*libraries.LastSearch `json:"lastSearch,omitempty"`
-	// Notes are the lines the search says besides its hits, as search_kb
-	// does: that a library's files listed came by meaning, none holding
-	// the words (search.MeaningNote), and that an excluded number left
-	// files out (search.NumbersNote).
+	// Notes are the lines the search says besides its hits, in search_kb's
+	// words (search.PageNotes): that a library's files listed came by
+	// meaning, none holding the one word or phrase searched, and that an
+	// excluded number left files out.
 	Notes []string `json:"notes,omitempty"`
 }
 
@@ -432,12 +432,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	if cmds == nil {
 		cmds = []gufitrace.Command{}
 	}
-	var notes []string
-	for _, n := range []string{search.MeaningNote(hits, noWords, len(libs) > 1), search.NumbersNote(text)} {
-		if n != "" {
-			notes = append(notes, n)
-		}
-	}
+	notes := search.PageNotes(hits, noWords, len(libs) > 1, text, refine)
 	apierr.JSON(w, 200, searchAnswer{Hits: hits, Gufi: cmds, Slow: slow, Omitted: om.Items(), Searched: searchedOf(libs, om.Items()), LastSearch: s.lastSearches(libs), Notes: notes})
 	return nil
 }

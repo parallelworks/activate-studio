@@ -3,6 +3,7 @@ package search
 import (
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 )
@@ -10,11 +11,53 @@ import (
 // The lines a search's answer gives besides its hits, the same in
 // search_kb's answer and on the Search page.
 
+// Words is what a search looked for by its words, for the line
+// MeaningNote gives: plain words are joined with AND, so where no file
+// holds them all, files may still hold some.
+type Words struct {
+	// most is the most words or phrases a file had to hold together, in
+	// one group; groups is how many groups (OR) have any.
+	most, groups int
+	// phrase: the one thing searched is a phrase of several words.
+	phrase bool
+	// excluding: an excluded word leaves out files, which may hold the
+	// words searched.
+	excluding bool
+}
+
+// WordsOf is Words for a search: q, or a refined search's text.
+func WordsOf(q string, refine *gufi.RefineSpec) Words {
+	if refine != nil {
+		q = refine.Text
+	}
+	p := gufi.ParseSearchQuery(q)
+	w := Words{excluding: gufi.Excludes(q)}
+	for _, g := range p.Groups {
+		n := 0
+		for _, i := range g.Items {
+			if strings.IndexFunc(i.Text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }) >= 0 {
+				n++
+				w.phrase = i.Phrase && len(strings.Fields(i.Text)) > 1
+			}
+		}
+		if n > 0 {
+			w.groups++
+			w.most = max(w.most, n)
+		}
+	}
+	w.phrase = w.phrase && w.most == 1 && w.groups == 1
+	return w
+}
+
+// One is whether the search looked for one word or one phrase.
+func (w Words) One() bool { return w.most == 1 && w.groups == 1 && !w.excluding }
+
 // MeaningNote says where a library's words found no file (ScopeOpts.NoWords)
-// and files of it are listed by meaning: they are the nearest to the
-// words, not files that hold them. several: the search covered more than
-// one library, so the line names them. "" where there is none to say.
-func MeaningNote(hits []ScopedHit, noWords []string, several bool) string {
+// and files of it are listed by meaning: they are the nearest, and where
+// several words had to be held together, may hold some of them. It never
+// says a listed file holds none of them. several: the search covered more
+// than one library, so the line names them. "" where there is none to say.
+func MeaningNote(hits []ScopedHit, noWords []string, several bool, w Words) string {
 	var labels []string
 	for _, id := range noWords {
 		i := slices.IndexFunc(hits, func(h ScopedHit) bool { return h.Library.ID == id && byMeaning(h) })
@@ -27,15 +70,49 @@ func MeaningNote(hits []ScopedHit, noWords []string, several bool) string {
 		}
 		labels = append(labels, label)
 	}
-	switch {
-	case len(labels) == 0:
+	if len(labels) == 0 {
 		return ""
-	case !several:
-		return "No file matches the words searched; the files found by meaning are the nearest to them."
-	case len(labels) == 1:
-		return "In " + labels[0] + " no file matches the words searched; its files found by meaning are the nearest to them."
 	}
-	return "In " + andList(labels) + " no file matches the words searched; their files found by meaning are the nearest to them."
+	held, near := "no file holds all the words searched", "them and may hold some of them"
+	switch {
+	case w.excluding:
+		held, near = "no file matches the words searched", "them"
+		if w.most > 1 {
+			near = "them and may hold some of them"
+		}
+	case w.One() && w.phrase:
+		held, near = "no file holds the phrase searched", "it"
+	case w.One():
+		held, near = "no file holds the word searched", "it"
+	case w.most == 1:
+		held, near = "no file holds any of the words searched", "them"
+	}
+	files := "the files"
+	if several {
+		held = "In " + andList(labels) + " " + held
+		files = map[bool]string{true: "its files", false: "their files"}[len(labels) == 1]
+	} else {
+		held = strings.ToUpper(held[:1]) + held[1:]
+	}
+	return held + "; " + files + " found by meaning are the nearest to " + near + "."
+}
+
+// PageNotes are the lines the Search page shows above its results: the
+// meaning line for one word or one phrase alone, as a question of several
+// words, which no file holds whole, would have it nearly always (all 510
+// of the questions measured); then an excluded number. search_kb gives
+// the meaning line for any search.
+func PageNotes(hits []ScopedHit, noWords []string, several bool, q string, refine *gufi.RefineSpec) []string {
+	var out []string
+	if w := WordsOf(q, refine); w.One() {
+		if n := MeaningNote(hits, noWords, several, w); n != "" {
+			out = append(out, n)
+		}
+	}
+	if n := NumbersNote(q); n != "" {
+		out = append(out, n)
+	}
+	return out
 }
 
 // byMeaning is whether a hit was found by meaning.
