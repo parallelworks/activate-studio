@@ -410,7 +410,7 @@ var noRequestSites = map[string]string{
 	"root userlibs/spaces.go:Module.addSpace":             whyOwn,
 	"root userlibs/userlibs.go:fromProbe":                 whyOwn,
 	"root userlibs/userlibs.go:Module.public":             whyOwn,
-	"root userlibs/userlibs.go:Module.recheckExisting":    whyOwn,
+	"root userlibs/userlibs.go:Module.recheckNow":         whyOwn,
 	"root userlibs/userlibs.go:Module.setSSHOptions":      whyOwn,
 	"root userlibs/workflow.go:Module.checkRun":           whyOwn,
 	"record agentsmd/service.go:Service.FolderToWrite":    "Folder, called first, asks Require; the record is read only to compare its id",

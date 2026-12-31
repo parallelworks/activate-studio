@@ -1,13 +1,18 @@
 package userlibs
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // A library built on another computer has a Check: it asks that computer
@@ -63,5 +68,86 @@ func TestACheckAsksTheComputerAgainAndChangesNothing(t *testing.T) {
 	}
 	if after := defs(); after != before {
 		t.Errorf("a Check changed the libraries:\n%s\n%s", before, after)
+	}
+}
+
+// cutOff presses Check on id and cuts the request off once the computer
+// has been asked, as a page reloaded meanwhile does; meanwhile runs before.
+func cutOff(t *testing.T, h *harness, id string, asked func() bool, meanwhile func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(remote.Act(t.Context(), time.Now()))
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		r := httptest.NewRequest(http.MethodPost, "/api/user-libraries/"+id+"/check", strings.NewReader("{}")).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/json")
+		h.mux.ServeHTTP(httptest.NewRecorder(), r)
+	}()
+	for end := time.Now().Add(10 * time.Second); !asked(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the computer was never asked")
+		}
+	}
+	meanwhile()
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Fatal("the request waited on after it was cut off")
+	}
+}
+
+// A page reloaded while a slow Check runs says nothing of the computer: the
+// ask goes on, its answer is kept, and a page that asked meanwhile takes it.
+func TestACheckCutOffGoesOnAndItsCardsAreWell(t *testing.T) {
+	forgetThere(t)
+	h, tries, asks, slow := thereHarness(t, "me@lab-box", "u-a", "u-b")
+	reg := withRegistry(t, h)
+	for _, id := range []string{"u-a", "u-b"} {
+		reg.NoteSearch(libraries.Library{ID: id, Label: id, IndexRoot: libraries.RemoteRootOf(single, id)}, time.Now(), &libraries.Omission{ID: id, Label: id, Reason: refusedText("me@lab-box")})
+	}
+	os.WriteFile(slow, nil, 0o644)
+	other := make(chan answer, 1)
+	cutOff(t, h, "u-a", func() bool { return asks() == 1 }, func() {
+		go func() { other <- h.do(http.MethodGet, "/api/user-libraries/there?fresh=1", nil) }()
+		time.Sleep(100 * time.Millisecond)
+	})
+	if r := <-other; r.Status != 200 || len(r.Body["gone"].([]any)) != 0 {
+		t.Fatalf("a page that asked meanwhile: %v", r.Body)
+	}
+	becomes(t, h, "after the Check", "[] []")
+	for _, id := range []string{"u-a", "u-b"} {
+		if _, said, _ := reg.SearchHeard(libraries.RemoteRootOf(single, id)); said != nil {
+			t.Errorf("%s: its last search still counts: %v", id, said)
+		}
+	}
+	if r := h.do(http.MethodGet, "/api/user-libraries/there", nil); len(r.Body["gone"].([]any)) != 0 {
+		t.Errorf("the cards: %v", r.Body)
+	}
+	if tries() != 1 || asks() != 1 {
+		t.Errorf("%d tries and %d asks, not one", tries(), asks())
+	}
+}
+
+// The same for a library connected as it is, whose test is kept with it.
+func TestACheckOfAConnectedLibraryCutOffKeepsNoError(t *testing.T) {
+	h, _, index := sshHarness(t)
+	bin, slow, asked := filepath.Join(h.dir, "slow-bin"), filepath.Join(h.dir, "slow"), filepath.Join(h.dir, "asked")
+	exe(t, filepath.Join(bin, "uname"), "#!/bin/sh\n[ -e "+slow+" ] && { echo x >> "+asked+"; sleep 1; }\nexec /usr/bin/uname \"$@\"\n")
+	h.path["me@linux-box"] = bin
+	added := h.post("/api/user-libraries/ssh", map[string]any{"destination": "me@linux-box", "label": "Lab", "indexRoot": index})
+	eq(t, added.Status, 200, "add")
+	id := added.Body["id"].(string)
+	os.WriteFile(slow, nil, 0o644)
+	h.m.update(single, id, func(d *libraries.UserDef) { d.Error = ptr("an error from before") })
+	cutOff(t, h, id, func() bool { _, err := os.Stat(asked); return err == nil }, func() {})
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		d := h.def(id)
+		if d.Error == nil {
+			break
+		}
+		if *d.Error != "an error from before" || time.Now().After(end) {
+			t.Fatalf("kept: %s", *d.Error)
+		}
 	}
 }

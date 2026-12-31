@@ -39,8 +39,40 @@ func (m *Module) check(r *http.Request, w who, _ *jsonv.Object) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return onItsOwn(r.Context(), func(ctx context.Context) (any, error) {
+		return m.checkThere(ctx, w, owner, d, site, key)
+	})
+}
+
+// onItsOwn runs ask, which a person's request asks of a computer, on a
+// context of its own that tries as the request would (remote.Carry): it
+// goes on where the page is reloaded or closed meanwhile, as others wait
+// for it and what it finds is kept, and "context canceled" says nothing of
+// the computer. Each command it runs has its own time limit. The request
+// waits for it until it is cut off itself.
+func onItsOwn[T any](req context.Context, ask func(ctx context.Context) (T, error)) (T, error) {
+	type said struct {
+		val T
+		err error
+	}
+	done := make(chan said, 1)
+	go func() {
+		val, err := ask(remote.Carry(context.Background(), req))
+		done <- said{val, err}
+	}()
+	select {
+	case s := <-done:
+		return s.val, s.err
+	case <-req.Done():
+		var none T
+		return none, req.Err()
+	}
+}
+
+// checkThere is check for a library built on site, reached with key.
+func (m *Module) checkThere(ctx context.Context, w who, owner string, d *libraries.UserDef, site, key string) (any, error) {
 	defs := m.onSameComputer(w, owner, d, site, key)
-	val, failed := m.askThere(r.Context(), owner+"|"+site+"|"+remote.KeyID(key), site, key, defs)
+	val, failed := m.askThere(ctx, owner+"|"+site+"|"+remote.KeyID(key), site, key, defs)
 	if failed != nil {
 		_, line := unreachedLine(machineOf(d), site, failed)
 		return nil, apierr.New(502, "%s", line)

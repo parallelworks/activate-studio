@@ -1255,7 +1255,13 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 // recheckExisting is Refresh for an index that was there already: the
 // connection test runs again and the counts and index time are brought up
 // to date.
-func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+func (m *Module) recheckExisting(req context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+	return onItsOwn(req, func(ctx context.Context) (*libraries.UserDef, error) {
+		return m.recheckNow(ctx, w, owner, d)
+	})
+}
+
+func (m *Module) recheckNow(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
 	var p *probe
 	key := ""
 	if d.IsSSH() {
