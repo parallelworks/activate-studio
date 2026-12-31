@@ -149,7 +149,7 @@ A folder added as a library of its own inside another library's folder gives eac
 
 ### Narrow a search
 
-- `"wind tunnel"` finds the phrase, `pump OR valves` either word, `-draft` leaves a word out, and `calib*` finds words that start that way. These match words only, not meaning.
+- `"wind tunnel"` finds the phrase, `pump OR valves` either word, and `calib*` finds words that start that way. These match words only, not meaning. `-draft` or `NOT draft` leaves out every file that holds the word or has it in its name, however it was found. A file whose text is not indexed is judged by its name alone.
 - **Refine** splits the box in two: **Name or path** takes parts of names and patterns such as `*.docx`, and **Text or meaning** the words in files. **Search text and meaning only in files whose name or path matches** needs both.
 - Label chips under the box keep only results with that label.
 

@@ -32,7 +32,7 @@ func TestAWalksVectorsCanBeReadFromAFile(t *testing.T) {
 	argLen := func(s string) int { return len(windowsLine("x", []string{s})) - 2 }
 	queries := []string{"lynx", "lynx survey tracks",
 		"alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu amber basil cedar dune",
-		`"blue tank" kiln -rust OR valve stem`}
+		`"blue tank" kiln -rust OR valve stem`, "kiln -rust", `kiln valve -rust -scale -"blue tank"`}
 	for _, q := range queries {
 		for _, common := range []bool{false, true} {
 			// The limits SearchScope sets for search_kb, with five passages.
