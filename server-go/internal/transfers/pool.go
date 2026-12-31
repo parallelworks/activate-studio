@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os/exec"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -26,6 +27,14 @@ func (p PoolRunner) Run(ctx context.Context, site, key string, argv []string, ti
 // since, or did not answer, is not tried again by them
 // (remote.Pool.MayTry), whatever press started the transfer. An sftp
 // session asks the gate itself, with its call's own context (BeginLogin).
+//
+// A command's login is one of the pool's tries (remote.Pool.BeginLogin):
+// where no login there can ride on one that is through, the transfer's
+// commands started at once make one login, and the others wait for it
+// and ride on it, or are told its refusal. It is through at the first
+// byte the command writes, once the master it made listens, or as it ends
+// well; it failed as it ends otherwise, with what ssh said. The login
+// begins as the command starts: one made and never started holds nothing.
 func (p PoolRunner) Command(site, key string, argv []string) (Cmd, error) {
 	if err := p.P.MayTry(remote.Auto(context.Background()), site, key); err != nil {
 		return nil, err
@@ -34,7 +43,93 @@ func (p PoolRunner) Command(site, key string, argv []string) (Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &execCmd{c}, nil
+	lc := &loginCmd{execCmd: execCmd{c}, p: p.P, site: site, key: key}
+	c.Stderr = &lc.said
+	return lc, nil
+}
+
+// loginCmd is a command whose login is a Login, begun as it starts:
+// through at its first byte of output, or as it ends well; failed as it
+// ends otherwise.
+type loginCmd struct {
+	execCmd
+	p         *remote.Pool
+	site, key string
+	l         *remote.Login
+	said      tailWriter
+}
+
+func (c *loginCmd) SetStderr(w io.Writer) { c.Cmd.Stderr = io.MultiWriter(w, &c.said) }
+
+func (c *loginCmd) StdoutPipe() (io.ReadCloser, error) {
+	r, err := c.Cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	return &firstRead{ReadCloser: r, f: func() { c.l.Reached() }}, nil
+}
+
+func (c *loginCmd) Start() error {
+	l, err := c.p.BeginLogin(remote.Auto(context.Background()), c.site, c.key)
+	if err != nil {
+		return err
+	}
+	c.l = l
+	if err := c.Cmd.Start(); err != nil {
+		c.l.Failed("", -1)
+		return err
+	}
+	return nil
+}
+
+func (c *loginCmd) Wait() error {
+	err := c.Cmd.Wait()
+	if code := exitOf(err); err == nil {
+		c.l.Reached()
+	} else {
+		if c.Cmd.ProcessState == nil || !c.Cmd.ProcessState.Exited() {
+			code = -1
+		}
+		c.l.Failed(c.said.String(), code)
+	}
+	return err
+}
+
+// firstRead is r, calling f once at the first byte read from it.
+type firstRead struct {
+	io.ReadCloser
+	f    func()
+	once sync.Once
+}
+
+func (r *firstRead) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	if n > 0 {
+		r.once.Do(r.f)
+	}
+	return n, err
+}
+
+// tailWriter keeps the last 4 KB written to it.
+type tailWriter struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tailWriter) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.b = append(t.b, p...)
+	if len(t.b) > 4096 {
+		t.b = append([]byte(nil), t.b[len(t.b)-4096:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tailWriter) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.b)
 }
 
 // Subsystem starts an ssh subsystem (sftp) on a plain ssh site.

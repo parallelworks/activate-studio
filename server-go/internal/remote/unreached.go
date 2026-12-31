@@ -116,6 +116,10 @@ func SetUnreachedRestForTests(d time.Duration) (restore func()) {
 // refused.
 var signInRe = regexp.MustCompile(`(?i)Permission denied \([a-z]|Too many authentication failures|No more authentication methods`)
 
+// SignInText says what a call was told is ssh's sign-in being refused, the
+// system reached.
+func SignInText(said string) bool { return signInRe.MatchString(said) }
+
 // unreachedSaid is an ssh (or pw ssh) call that ended before it ran
 // anything because the system could not be signed in to or reached: ssh's
 // own exit code, or what it says.
@@ -216,7 +220,7 @@ type Login struct {
 // BeginLogin is a Login about to start at site with key, or what the last
 // try there was told where ctx may not try it now.
 func (p *Pool) BeginLogin(ctx context.Context, site, key string) (*Login, error) {
-	t, err := p.startTry(ctx, site, key)
+	t, err := p.startTry(ctx, site, key, p.sockFor(site, ""))
 	if err != nil {
 		return nil, err
 	}
@@ -254,6 +258,16 @@ func (l *Login) Failed(said string, code int) {
 	})
 }
 
+// End ends l where the caller has noted how the login went itself (an
+// rsync whose remote shell said why, noteRsh): the logins waiting for it
+// look again.
+func (l *Login) End() {
+	if l == nil {
+		return
+	}
+	l.once.Do(l.end)
+}
+
 func (l *Login) end() {
 	if l.hold != nil {
 		l.hold.Stop()
@@ -261,17 +275,44 @@ func (l *Login) end() {
 	l.t.done()
 }
 
-// A try is one login under way to a system that has not answered since
-// it was last tried (or ever): until its outcome is known, no other login
-// there starts, whatever asks for it (a session, a call run once, a
-// warm-up), so a Studio starting, or a page asking for several things at
-// once, tries a system that refuses once, not once per thing. Once the
-// system has answered, logins there start side by side as before.
+// A try is one login under way to a system, while no other login there
+// can ride on one that is through: until its outcome is known, no other
+// login there starts, whatever asks for it (a session, a call run once, a
+// warm-up, an sftp session, a transfer's command), so a Studio starting, a
+// page asking for several things at once, or a Check of libraries on one
+// computer, tries a system that refuses once, not once per thing. Those
+// waiting are told its refusal, or no answer, and make no login; once it
+// is through they ride on it.
+//
+// Where logins to the system share a connection (plain ssh with
+// ControlMaster, the Studio's default), a login made while a master is
+// live rides on it and signs in nowhere, so logins start side by side
+// then; with no live master (never made, persist ended, killed, dropped)
+// the next login is a try, even where the system has answered before
+// (master.go). The try ends as soon as the master listens (watch), so
+// those waiting do not wait for what the first login was started for.
+// The look is a connect to the socket just before the login starts. A
+// master can end in the few milliseconds between that look and ssh's own
+// connect to it, and that login then signs in by itself. So a login that
+// rides is a try too, a rider: it holds nobody while the master is live,
+// but one that looks and finds no master waits for the riders under way
+// to be through or refused first, as for a try. Only logins already
+// started as the master ended can sign in on their own.
+//
+// Where logins share nothing (pw ssh, sharing switched off, Windows, no
+// socket folder of the user's own), each login signs in, and logins side
+// by side are the only way to do things there at once: a try holds the
+// others until the system has answered since it was last tried, and from
+// then on they start side by side. A refusal or no answer is kept as it
+// ends (noteUnreached), so a login not yet started then is told it and
+// makes none (mayTryLocked), whatever act asked for it.
 type try struct {
-	p    *Pool
-	site string
-	w    chan struct{}
-	once sync.Once
+	p         *Pool
+	site, key string
+	w         chan struct{}
+	once      sync.Once
+	// rider: a login started on a live master (tryLocked).
+	rider bool
 }
 
 // done ends the try: whoever waits for it looks again. p.mu is not held.
@@ -295,37 +336,60 @@ func (t *try) doneLocked() {
 }
 
 func (t *try) endLocked() {
-	if t.p.tries[t.site] == t.w {
+	if t.rider {
+		delete(t.p.riders[t.site], t)
+		if len(t.p.riders[t.site]) == 0 {
+			delete(t.p.riders, t.site)
+		}
+	} else if t.p.tries[t.site] == t.w {
 		delete(t.p.tries, t.site)
 	}
 	close(t.w)
 }
 
-// tryLocked is the try a login to site about to start is, nil where the
-// system has answered since it was last tried; or, where another try there
-// is under way, what to wait for before looking again. p.mu is held.
-func (p *Pool) tryLocked(site string) (t *try, wait <-chan struct{}) {
-	if p.answered[site] {
+// tryLocked is the try a login to site with key about to start is: a
+// rider where sock (sockFor) has a live master; nil where logins there
+// share nothing (sock "") and the system has answered since it was last
+// tried. Where another try there is under way, or, with no live master, a
+// rider, it is what to wait for before looking again. p.mu is held.
+func (p *Pool) tryLocked(site, key, sock string) (t *try, wait <-chan struct{}) {
+	if sock != "" {
+		if masterLive(sock) {
+			t = &try{p: p, site: site, key: key, w: make(chan struct{}), rider: true}
+			if p.riders[site] == nil {
+				p.riders[site] = map[*try]bool{}
+			}
+			p.riders[site][t] = true
+			return t, nil
+		}
+		for r := range p.riders[site] {
+			return nil, r.w
+		}
+	} else if p.answered[site] {
 		return nil, nil
 	}
 	if w, ok := p.tries[site]; ok {
 		return nil, w
 	}
-	t = &try{p: p, site: site, w: make(chan struct{})}
+	t = &try{p: p, site: site, key: key, w: make(chan struct{})}
 	p.tries[site] = t.w
+	if sock != "" {
+		go t.watch(sock)
+	}
 	return t, nil
 }
 
 // startTry waits for any try under way at site, then is mayTry and the
-// try a login about to start there is (end it with done).
-func (p *Pool) startTry(ctx context.Context, site, key string) (*try, error) {
+// try a login about to start there on sock (sockFor) is (end it with
+// done).
+func (p *Pool) startTry(ctx context.Context, site, key, sock string) (*try, error) {
 	for {
 		p.mu.Lock()
 		if err := p.mayTryLocked(ctx, gateID(site, key)); err != nil {
 			p.mu.Unlock()
 			return nil, err
 		}
-		t, wait := p.tryLocked(site)
+		t, wait := p.tryLocked(site, key, sock)
 		p.mu.Unlock()
 		if wait == nil {
 			return t, nil

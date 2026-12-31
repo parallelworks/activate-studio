@@ -312,6 +312,8 @@ type Pool struct {
 	// were last tried, and answered the systems that have (by site).
 	tries    map[string]chan struct{}
 	answered map[string]bool
+	// riders: the logins under way on a live master, by site (tryLocked).
+	riders map[string]map[*try]bool
 	// allowed: when a call of one kind that may try a system that refused
 	// now and then (Every) last did, by system and kind.
 	allowed map[string]time.Time
@@ -320,6 +322,8 @@ type Pool struct {
 	freed   chan struct{}
 	// warms are the warm-ups under way, which Shutdown waits for.
 	warms sync.WaitGroup
+	// Where each site's logins share a connection (master.go).
+	socksState
 }
 
 // turn is a person's reading waiting for a session of theirs, with the
@@ -357,7 +361,7 @@ func New(o Options) *Pool {
 	if err != nil || n == 0 {
 		n = 3
 	}
-	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, signedIn: map[string]bool{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, allowed: map[string]time.Time{}, freed: make(chan struct{}),
+	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, signedIn: map[string]bool{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, riders: map[string]map[*try]bool{}, allowed: map[string]time.Time{}, freed: make(chan struct{}), socksState: socksState{sockCache: map[string]sockEntry{}},
 		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
 	p.loadDirect()
 	go p.sweep()
@@ -980,8 +984,9 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 	}
 	// A wait for another first try there counts in the call's own time.
 	began := time.Now()
+	sock := p.sockFor(site, login)
 	wctx, wcancel := context.WithTimeout(ctx, timeout)
-	t, err := p.startTry(wctx, site, key)
+	t, err := p.startTry(wctx, site, key, sock)
 	wcancel()
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
@@ -1321,13 +1326,14 @@ func (p *Pool) dropLocked(id string, ch *channel) {
 
 var answerRe = regexp.MustCompile(`^(\d+) o(\S*) e(\S*)$`)
 
-func (p *Pool) open(id, site, key string, t *try) (*channel, error) {
+func (p *Pool) open(id, site, key string, t *try, login string) (*channel, error) {
 	boot := BootstrapCommand(site)
 	person := strings.HasSuffix(id, personChannel)
-	login := ""
 	if person {
 		boot = bootstrap(site, personLoop)
-		login = newLogin()
+		if login == "" {
+			login = newLogin()
+		}
 	}
 	born := time.Now()
 	cmd, err := p.spawnLogin(site, key, boot, login)
@@ -1835,8 +1841,11 @@ func (p *Pool) pick(ctx context.Context, id, site, key string, limit <-chan time
 	if strings.HasSuffix(id, personChannel) {
 		return p.pickForPerson(ctx, id, site, key, limit)
 	}
+	// The socket a new session would ride on, looked up outside the
+	// pool's lock (one ssh -G per site now and then).
+	sock := p.sockFor(site, "")
 	for {
-		c, wait, err := p.pickNow(ctx, id, site, key)
+		c, wait, err := p.pickNow(ctx, id, site, key, sock)
 		if wait == nil {
 			return c, err
 		}
@@ -1998,7 +2007,7 @@ var errLimit = errors.New("the time limit was reached")
 // pickNow is pick's choice, or a session still opening to wait for: until
 // one session to a host has said it runs, no other is opened, so a login
 // that runs only gufi_query refuses one session, not one per request.
-func (p *Pool) pickNow(ctx context.Context, id, site, key string) (*channel, <-chan struct{}, error) {
+func (p *Pool) pickNow(ctx context.Context, id, site, key, sock string) (*channel, <-chan struct{}, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var live []*channel
@@ -2039,14 +2048,14 @@ func (p *Pool) pickNow(ctx context.Context, id, site, key string) (*channel, <-c
 			}
 			return nil, nil, err
 		}
-		t, wait := p.tryLocked(site)
+		t, wait := p.tryLocked(site, key, sock)
 		if wait != nil {
 			if len(live) > 0 {
 				return take(live[0]), nil, nil
 			}
 			return nil, wait, nil
 		}
-		ch, err := p.open(id, site, key, t)
+		ch, err := p.open(id, site, key, t, "")
 		if err != nil {
 			t.doneLocked()
 			return nil, nil, err
@@ -2174,9 +2183,14 @@ func (p *Pool) pickPerson(ctx context.Context, id, site, key string, me *turn) (
 	}
 	var t *try
 	mayOpen := gate == nil && opening == nil && young < p.poolMax && !ending
+	// A person's new login has a connection of its own, which no master
+	// is on yet: it is a try where another try there is under way or
+	// none of the system's logins can ride (tryLocked).
+	login := ""
 	if mayOpen {
+		login = newLogin()
 		var wait <-chan struct{}
-		if t, wait = p.tryLocked(site); wait != nil {
+		if t, wait = p.tryLocked(site, key, p.sockFor(site, login)); wait != nil {
 			// Another login there is the try: a session of theirs takes
 			// the reading meanwhile, or it waits for the try.
 			if len(fresh)+len(stale) == 0 {
@@ -2186,7 +2200,7 @@ func (p *Pool) pickPerson(ctx context.Context, id, site, key string, me *turn) (
 		}
 	}
 	if mayOpen {
-		ch, err := p.open(id, site, key, t)
+		ch, err := p.open(id, site, key, t, login)
 		if err != nil {
 			t.doneLocked()
 			if len(fresh)+len(stale) == 0 {
@@ -2731,7 +2745,7 @@ func (p *Pool) Warm(site string) (wait func() string) {
 		}
 		// A try there under way is waited for: one that failed leaves the
 		// system alone.
-		t, err := p.startTry(Auto(context.Background()), site, "")
+		t, err := p.startTry(Auto(context.Background()), site, "", p.sockFor(site, ""))
 		if err != nil {
 			e.v = "unreached"
 			return

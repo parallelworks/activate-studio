@@ -709,6 +709,11 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 	}
 	env := os.Environ()
 	rshErr, rshSite := "", ""
+	// The remote shell's login is one of the pool's tries, as a command's
+	// is (PoolRunner.Command): ended as rsync ends, once noteRsh has kept
+	// what it said, or where its master listens.
+	var login *remote.Login
+	defer func() { login.End() }()
 	switch r.kind {
 	case "pull", "push":
 		site := r.srcSite
@@ -717,6 +722,13 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 			site, far = r.dstSite, j.Dst
 		}
 		rshSite = site
+		if g, ok := m.s.d.Runner.(loginGate); ok {
+			l, err := g.BeginLogin(remote.Auto(ctx), site, r.key)
+			if err != nil {
+				return err
+			}
+			login = l
+		}
 		argv, extra, err := m.s.d.Shell(site, r.key)
 		if err != nil {
 			return err
@@ -772,6 +784,10 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 		}
 		moved := base.files != 0 || base.bytes != 0 || pj.files.Load() != 0 || pj.bytes.Load() != 0
 		noteRsh(m.s.d.Runner, rshSite, r.key, string(said), moved)
+		if moved {
+			login.Reached()
+		}
+		login.End()
 		err := rsyncFailedWith(stderr.String(), string(said), code)
 		// Nothing moved yet, in this group or before it: another mover
 		// may still carry the transfer (execute tries the next one).
@@ -780,6 +796,7 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 		}
 		return err
 	}
+	login.Reached()
 	pj.files.Store(base.files + int64(len(g.files)))
 	pj.bytes.Store(base.bytes + total)
 	return nil

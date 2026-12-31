@@ -131,6 +131,7 @@ func (s *Service) all(ctx context.Context, v Viewer, kind string) []*loc {
 				x.Browsable, x.Writable = false, false
 			} else {
 				x.Detail = remote.SiteName(site) + ", " + sl.Root
+				x.site = site
 				x.fs = &RemoteFS{R: s.d.Runner, SiteID: site, Dir: sl.Root, Name: remote.SiteName(site), RsyncPath: sl.RsyncPath}
 				x.Available = true
 			}
