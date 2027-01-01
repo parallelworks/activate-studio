@@ -1326,6 +1326,8 @@ Where it cannot, **Settings**, **General**, **Updates** says why and what to do,
 - **Channel**: **Stable** or **Preview**;
 - **Roll back**, which downloads the earlier version again. Where it cannot download it, it says so and nothing changes. The version rolled back from is not installed automatically; **Update now** still installs it, and the page says so.
 
+A version you pick, or **Roll back**, does not start while another update runs. The page says so beside it.
+
 Before every change of version the Studio saves its settings, chats and keys, and puts them back if an older version cannot read them.
 
 Before a restart, an administrator is told how many terminals are open on the Studio, everyone's, and asked where a program runs in one. It gives a number only: not whose, where or what runs. Others see nothing of it.

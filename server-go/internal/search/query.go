@@ -716,6 +716,9 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 			for _, f := range r.Failed {
 				failed = append(failed, QueryFailure{f.Library, f.Error})
 			}
+		} else if ctx.Err() != nil {
+			// Stopped, as where the page asks another: nothing to fall back for.
+			return nil, ctx.Err()
 		} else {
 			vtFallbacks.Add(1)
 			mergeReason = "gufi_vt failed: " + jsSlice(err.Error(), 200)

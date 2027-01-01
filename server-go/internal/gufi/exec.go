@@ -55,7 +55,8 @@ type Executor interface {
 }
 
 // LocalExecutor runs GUFI's tools from Bin with Env. Ending ctx kills the
-// process by its PID.
+// process by its PID, and for gufi_sqlite3 the group it was started in, which
+// holds the gufi_query commands a gufi_vt statement runs.
 type LocalExecutor struct {
 	Bin string
 	Env []string // EnvFor's; nil is EnvFor(Bin, os.Environ())
@@ -124,9 +125,14 @@ func (l *LocalExecutor) Exec(ctx context.Context, c Command) (Result, error) {
 		cmd.Stdin = bytes.NewReader(c.Stdin)
 	}
 	var errOut tail
-	// os.Process signals its own PID, never a pattern or a group. Start
-	// sets Process before it copies any output.
+	// os.Process signals its own PID, never a pattern. Start sets Process
+	// before it copies any output. What gufi_sqlite3 starts would run on, and
+	// hold its output open, so it has a group of its own and that is ended.
 	kill := func() { cmd.Process.Kill() }
+	if c.Tool == ToolSQLite3 {
+		ownGroup(cmd)
+		kill = func() { killGroup(cmd) }
+	}
 	out := &capped{max: l.MaxStdout, kill: kill}
 	cmd.Stdout, cmd.Stderr = out, &errOut
 	t0 := time.Now()

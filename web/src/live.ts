@@ -86,6 +86,9 @@ let everOpen = false
 let fails = 0
 /** The last read by request did not reach the server. */
 let away = false
+/** The server was lost: its socket closed, or a read did not reach it. */
+let gone = false
+const backFns = new Set<() => void>()
 let retry: ReturnType<typeof setTimeout> | null = null
 let silent: ReturnType<typeof setInterval> | null = null
 let heardAt = 0
@@ -160,10 +163,28 @@ function request(e: Entry): Promise<Reading> {
 function reached(yes: boolean): void {
   const back = yes && away
   away = !yes
+  if (!yes) gone = true
+  // With a socket on its way, its opening says so.
+  else if (!everOpen) isBack()
   if (!back || !everOpen || socket || !retry) return
   clearTimeout(retry)
   fails = 1
   retry = setTimeout(connect, RETRY_SOON_MS * (1 + Math.random()))
+}
+
+/** The server answers again after it was lost. */
+function isBack(): void {
+  if (!gone) return
+  gone = false
+  for (const fn of [...backFns]) fn()
+}
+
+/** Calls `fn` once each time the server is back after it was lost, as when
+ *  the Studio restarts. It asks nothing of the server by itself. Returns the
+ *  undo. */
+export function onServerBack(fn: () => void): () => void {
+  backFns.add(fn)
+  return () => { backFns.delete(fn) }
 }
 
 /** Those due together, in one request. */
@@ -317,6 +338,7 @@ function taken(): void {
   }
   heard()
   tell()
+  isBack()
   // Reads asked of the one before, after what is shown.
   queueMicrotask(() => {
     if (!open) return
@@ -352,6 +374,7 @@ function lost(): void {
   // One that was to take over goes on opening.
   socket = next
   next = null
+  if (open) gone = true
   open = false
   if (renewing) { clearTimeout(renewing); renewing = null }
   if (was) { was.onclose = null; was.onmessage = null }
@@ -551,7 +574,8 @@ export function resetLiveForTests(): void {
   everOpen = false
   fails = 0
   lostAt = asks = 0
-  away = false
+  away = gone = false
+  backFns.clear()
   together = true
   wanted = ''
   told.clear()

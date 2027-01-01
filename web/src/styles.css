@@ -1792,6 +1792,11 @@ a.identity-btn { text-decoration: none; }
 .key-persist { display: flex; align-items: center; gap: 8px; font-size: var(--t-ui); color: var(--pw-muted); margin: 10px 0 0; cursor: pointer; }
 .key-trust { font-size: var(--t-meta); margin: 10px 0 0; max-width: 820px; line-height: 1.55; }
 .key-note { margin: 8px 0 0; font-size: var(--t-meta); }
+/* The words take the width; Reopen now goes below them where it has no room
+   beside, and the words in its place always do. */
+.reopen-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.reopen-note > p { flex: 1 1 min(24rem, 100%); margin: 0; }
+.reopen-note > .muted { flex-basis: 100%; }
 .toggle-note { margin: 2px 0 12px 26px; max-width: var(--settings-measure); }
 /* Conversation rows and rail actions, at the size of the navigation. */
 .chat-canvas .theme-panel.border-r a,

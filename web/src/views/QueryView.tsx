@@ -197,10 +197,16 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
 
   const currentPayload = () => (mode === 'builder' ? payloadOf(b) : { sql, subtree })
 
+  // The query under way: another one, or Reset, stops it.
+  const running = useRef<AbortController | null>(null)
+  useEffect(() => () => running.current?.abort(), [])
+
   const runQuery = async (payload?: any, over: Scope = scopeRef.current) => {
     const why = payload ? '' : limitWhy('the query did not run')
     if (why) { setError(why); return }
     const asked = payload ?? currentPayload()
+    running.current?.abort()
+    const run = running.current = new AbortController()
     setBusy(true)
     setError(null)
     setFailedGufi(undefined)
@@ -212,8 +218,10 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
         headers: { 'Content-Type': 'application/json' },
         // The libraries ticked above: all, one, or several (sent as a list).
         body: JSON.stringify({ ...asked, ...scopeBody(over, countRef.current) }),
+        signal: run.signal,
       })
       const data = await res.json()
+      if (running.current !== run) return
       if (!res.ok) {
         setFailedGufi(data.gufi)
         throw new Error(data.message ?? data.error ?? `${res.status}`)
@@ -225,10 +233,11 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
       setTagMenuOpen(false)
       setTransferOpen(false)
     } catch (e) {
+      if (running.current !== run) return
       setError(String((e as Error).message ?? e))
       setResult(null)
     } finally {
-      setBusy(false)
+      if (running.current === run) { running.current = null; setBusy(false) }
     }
   }
 
@@ -343,9 +352,16 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
       if (id) revealFolder(id, '')
       return
     }
+    if (row != null && rowLibrary(row) === 'all') return
+    // A folder opens in the tree, whatever its name.
+    if (row != null && col === pathCol && result?.columns[col] === 'directory') {
+      const id = rowLibrary(row)
+      const folder = libraryRelative(cell)
+      if (id && folder) revealFolder(id, folder)
+      return
+    }
     if (!(cell.includes('/') || /\.\w{1,5}$/.test(cell))) return
     const lib = row != null ? result?.rowLibraries?.[row] : undefined
-    if (lib === 'all') return
     openInLibrary(onOpen, lib ?? (scope !== 'all' && scope.length === 1 ? scope[0] : undefined), cell)
   }
 
@@ -500,6 +516,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
           <Button variant="primary" loading={busy} onClick={() => runQuery()}>{busy ? 'Running…' : 'Run query'}</Button>
           <Button
             onClick={() => {
+              running.current?.abort(); running.current = null; setBusy(false)
               setResult(null); setResultPayload(null); setResultScope(null); setError(null); setFailedGufi(undefined); setSel(new Set()); setTagMenuOpen(false); setTransferOpen(false)
               setExported(null); setExportError(null)
               setB(BLANK); setSubtree(''); unreadable.clear()
