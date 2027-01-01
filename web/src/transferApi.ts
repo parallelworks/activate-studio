@@ -152,6 +152,11 @@ export interface Transfer {
   /** The plan's index notes. */
   indexNotes?: string[]
   events?: { at: string; text: string }[]
+  /** The staging folder a finished transfer left on its destination, not
+   *  removed yet: its path there, to copy; `moved`: the location was removed
+   *  or changed, so the Studio removes nothing; `said`: what the last try to
+   *  remove it was told. */
+  left?: { path: string; location: string; moved?: boolean; said?: string }
 }
 
 /** One page of the list, newest first. Active transfers are never paged. */

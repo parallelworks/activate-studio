@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { shownTimeout } from '../live'
 import {
-  Button, Callout, Drawer, EmptyState, Loader, ProgressBar, SearchInput, Select, StatusDot, StatusLabel, Tabs, type BadgeVariant,
+  Button, Callout, CopyButton, Drawer, EmptyState, Loader, ProgressBar, SearchInput, Select, StatusDot, StatusLabel, Tabs, type BadgeVariant,
 } from '@parallelworks/ui'
 import {
   ACTION_TEXT, KB_CHANGED_EVENT, STATE_TEXT, TRANSFERS_SEEN, bytesText, destLine, durationText, endName, isActive, plural, sourceLine, touchesMainLibrary,
@@ -434,6 +434,21 @@ export function TransferActivity({
 
 /** One transfer in full: where, how far, its events and its error, with
  *  Cancel while it runs and Remove once it has finished. */
+/** The staging folder a finished transfer left on its destination: where,
+ *  to copy, and that the Studio removes it when it next reaches that place
+ *  over a connection open already, or not at all where the place changed. */
+function LeftFolder({ left }: { left: NonNullable<Transfer['left']> }) {
+  return (
+    <Callout tone="info" size="sm" title="Files left on the destination" testId="xfer-left">
+      This transfer left files in <code className="xfer-mono">{left.path}</code> on {left.location}. <CopyButton text={left.path} label="Copy the folder's path" />{' '}
+      {left.moved
+        ? 'That location was removed or changed, so the Studio removes nothing there. You can remove the folder yourself.'
+        : `The Studio removes them the next time it reaches ${left.location} over a connection that is already open. You can also remove the folder yourself.`}
+      {left.said && !left.moved && <> The last try was told: {left.said}</>}
+    </Callout>
+  )
+}
+
 export function TransferDetail({
   first, onClose, onRemoved, onChanged,
 }: { first: Transfer; onClose: () => void; onRemoved: (id: string) => void; onChanged: () => void }) {
@@ -497,6 +512,7 @@ export function TransferDetail({
         )}
         {t.state !== 'awaiting-approval' && <Progress t={t} />}
         {(t.indexNotes ?? []).map(n => <Callout key={n} tone="info" size="sm">{n}.</Callout>)}
+        {t.left && <LeftFolder left={t.left} />}
         <dl className="xfer-plan-facts">
           <dt>Action</dt><dd>{ACTION_TEXT[t.action]}</dd>
           <dt>From</dt>

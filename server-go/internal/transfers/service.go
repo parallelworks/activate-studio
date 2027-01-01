@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
@@ -170,6 +171,13 @@ type Service struct {
 	// (clearing staging after a restart); nil: the owner without a key.
 	viewerFor func(owner string) Viewer
 	rc        *rcloneState
+	// left is the staging folders transfers left (left.go); sweeping is a
+	// sweep of them under way, leftTimer the next, stopped the server
+	// stopping.
+	left      *leftStore
+	sweeping  atomic.Bool
+	leftTimer *time.Timer
+	stopped   bool
 	// settingsMu makes each change to the section one read, check and
 	// write: AddSavedLocation and SaveSettings both hold it, so an add
 	// cannot fall between a PUT's revision check and its write.
@@ -207,6 +215,8 @@ func New(d Deps) *Service {
 		rc: &rcloneState{remotes: map[string]rcloneRemotesEntry{}, features: map[string]rcloneFeaturesEntry{}}}
 	s.store = openStore(d.IndexBase, d.Log)
 	s.store.settleLater = func(rs []*rec) { go s.settle(context.Background(), rs) }
+	s.left = openLeft(s.store.dir, d.Log)
+	s.armLeft()
 	s.movers = []Mover{newConduitMover(s), newRsyncMover(s), newRcloneMover(s), newCopyMover(s)}
 	return s
 }
