@@ -72,6 +72,10 @@ inside() { local d; d=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1; case "
 # this account cannot enter, ends with that said. Anything else returns,
 # for "leads outside": where it cannot be told, it is that.
 noentry() { [ ! -L "$1" ] && inside "$(dirof "$1")" && ! (cd -- "$1") 2>/dev/null && fail 18 "$1: the account there may not open this folder"; return 1; }
+# unseen: a path that is not there to this account. Below a folder it
+# cannot enter, that folder is said of as a listing of it says it
+# (noentry, or "leads outside"); else it is no such folder.
+unseen() { local a; a=$(dirof "$1"); while [ "$a" != . ] && [ ! -e "$a" ] && [ ! -L "$a" ]; do a=$(dirof "$a"); done; if [ -d "$a" ] && ! (cd -- "$a") 2>/dev/null; then noentry "$a" || fail 6 "$1 leads outside the location"; fi; fail 4 "$1: no such folder"; }
 # dirof is the folder of a path. One whose name ends in a line break is
 # given with /. after it, the same folder, since $(...) drops a trailing one;
 # the folder of that is the one above it.
@@ -104,10 +108,10 @@ one() { if [ $G = 1 ]; then find -- "$1" -maxdepth 0 -printf "$F"; else stat -f 
 case "$cmd" in
 list)
   p=${1:-.}
-  [ -e "$p" ] || [ -L "$p" ] || fail 4 "$p: no such folder"
+  [ -e "$p" ] || [ -L "$p" ] || unseen "$p"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
   inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
-  [ -r "$p" ] || fail 18 "$p: the account there may not open this folder"
+  [ -r "$p" ] || { [ "$p" = . ] && p=$root; fail 18 "$p: the account there may not open this folder"; }
   if [ $G = 1 ]; then find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -printf "$F"
   else bsd "$p"; find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -exec stat -f "$SF" {} + | tr '\n' '\0'; fi ;;
 list2)
@@ -116,10 +120,10 @@ list2)
   # entries of the others, at most $2, then the marker again once all of
   # them were read. Only where find and head know -printf and -z.
   p=${1:-.}
-  [ -e "$p" ] || [ -L "$p" ] || fail 4 "$p: no such folder"
+  [ -e "$p" ] || [ -L "$p" ] || unseen "$p"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
   inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
-  [ -r "$p" ] || fail 18 "$p: the account there may not open this folder"
+  [ -r "$p" ] || { [ "$p" = . ] && p=$root; fail 18 "$p: the account there may not open this folder"; }
   # Without its trailing slashes, so every find below names entries the same
   # way ("a/" and "a//" as "a/x"), and the pattern for what is below a hidden
   # folder is built from it ("/" gives "/.*").
@@ -1041,9 +1045,17 @@ func (r *RemoteFS) Write(ctx context.Context, rel string, src io.Reader, mtime i
 	if err := cmd.Start(); err != nil {
 		return 0, r.named(502, err.Error())
 	}
+	// A Stop, or the request's end, stops the command, which also ends a
+	// write to it that waits on a computer that stopped answering.
+	stop := context.AfterFunc(ctx, cmd.Kill)
+	defer stop()
 	from := &failing{r: src}
 	n, cerr := io.Copy(in, from)
 	in.Close()
+	if cerr != nil && from.err == nil && ctx.Err() != nil {
+		cmd.Wait()
+		return n, ctx.Err()
+	}
 	if cerr != nil {
 		var err error
 		if from.err != nil {

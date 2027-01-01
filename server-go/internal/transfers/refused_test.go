@@ -235,7 +235,7 @@ func (h helperRunner) RunOnce(ctx context.Context, site, key string, argv []stri
 }
 
 func (h helperRunner) Command(site, key string, argv []string) (Cmd, error) {
-	return &execCmd{exec.Command("bash", "-c", h.script)}, nil
+	return ExecCmd(exec.Command("bash", "-c", h.script)), nil
 }
 
 func (h helperRunner) NoteSaid(site, key, said string, sshEnded bool) {

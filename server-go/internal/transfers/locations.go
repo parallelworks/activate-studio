@@ -251,6 +251,14 @@ func (s *Service) all(ctx context.Context, v Viewer, kind string) []*loc {
 				lister := *fs
 				x.ask = func(c context.Context) answer {
 					_, _, err := lister.List(c, "", 1)
+					if statusOf(err) == 403 {
+						// Its computer answered, and the account may not
+						// list the location's own folder: the location is
+						// usable, its pane says so where the files would
+						// be, and a folder inside it that may be listed is
+						// gone to by its path.
+						err = nil
+					}
 					return answer{err: err}
 				}
 				x.askKey = site + "\x00" + sl.Root + "\x00" + sl.RsyncPath

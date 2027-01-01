@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -378,5 +378,27 @@ describe('the listing of the location chosen before', () => {
     expect(screen.queryByRole('checkbox')).toBeNull()
     // The page holds no files of Lab disk for Scratch.
     expect(loaded.at(-1)).toEqual({ location: scratch.id, entries: 0 })
+  })
+
+  it('is dropped when a location that cannot be listed is chosen before it comes', async () => {
+    let answer: (r: Response) => void = () => {}
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(r => { answer = r })))
+    const gone: TransferLocation = { id: 'conduit:mover', kind: 'conduit', label: 'Mover', detail: 'paths typed by hand', writable: true, indexed: false, browsable: false, available: false, why: 'the service is off' }
+    const loaded: { location: string | undefined; entries: number }[] = []
+    const pane = (locationId: string) => (
+      <TransferPane name="First location" locations={[answered, gone]} state={{ locationId, path: '', selected: [] }} onChange={() => {}}
+        onLoaded={x => loaded.push({ location: x.location?.id, entries: x.entries.length })} refreshKey={0} />
+    )
+    const { rerender } = render(pane(answered.id))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    rerender(pane(gone.id))
+    // Lab disk's answer comes late: nothing of it reaches the page or the pane.
+    await act(async () => {
+      answer(new Response(JSON.stringify({ location: answered.id, path: '', parent: null, entries: [{ name: 'notes.txt', type: 'file', size: 4, mtime: '2026-12-01T09:00:00Z' }], truncated: false }), { headers: { 'Content-Type': 'application/json' } }))
+      await new Promise(r => setTimeout(r, 20))
+    })
+    expect(loaded.at(-1)).toEqual({ location: gone.id, entries: 0 })
+    expect(screen.queryByText('notes.txt')).toBeNull()
+    expect(screen.queryByText(/Asking its computer|Listing/)).toBeNull()
   })
 })

@@ -118,8 +118,10 @@ type sftpConn struct {
 func (s *sftpConn) Close() error {
 	s.once.Do(func() {
 		s.stop()
-		s.Client.Close()
+		// Killed first: the client's close waits for its reader to end,
+		// which on a computer that froze is only once its pipes close.
 		s.cmd.Kill()
+		s.Client.Close()
 		s.cmd.Wait()
 	})
 	return nil
@@ -359,6 +361,28 @@ func (op *sftpOp) inside(rel string) bool {
 	return d == op.root || strings.HasPrefix(d, strings.TrimSuffix(op.root, "/")+"/")
 }
 
+// unseen is what a listing of rel says where rel may not be looked at, as
+// the helper says it: below a folder this account cannot enter, inside the
+// location, that folder may not be opened; one outside, or reached by a
+// link leading outside, leads outside.
+func (op *sftpOp) unseen(rel string) error {
+	a := dirOf(rel)
+	for a != "" {
+		if _, err := op.c.Lstat(op.abs(a)); err == nil {
+			break
+		}
+		a = dirOf(a)
+	}
+	if !op.inside(a) {
+		return op.r.named(400, rel+" leads outside the location")
+	}
+	shown := a
+	if shown == "" {
+		shown = op.r.Dir
+	}
+	return op.r.named(403, shown+": the account there may not open this folder")
+}
+
 // parentInside checks the folder holding rel.
 func (op *sftpOp) parentInside(rel string) error {
 	if !op.inside(dirOf(rel)) {
@@ -422,6 +446,9 @@ func (r *RemoteFS) sftpList(ctx context.Context, rel string, max int) ([]Entry, 
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, false, r.named(404, p+": no such folder")
 		}
+		if errors.Is(err, fs.ErrPermission) {
+			return nil, false, op.unseen(rel)
+		}
 		return nil, false, op.fail(err, p, "could not be read")
 	}
 	if !fi.IsDir() {
@@ -432,7 +459,11 @@ func (r *RemoteFS) sftpList(ctx context.Context, rel string, max int) ([]Entry, 
 	}
 	items, err := op.c.ReadDirContext(ctx, op.abs(rel))
 	if errors.Is(err, fs.ErrPermission) {
-		// As the helper says it (codeNoEntry).
+		// As the helper says it (codeNoEntry), with the location's own
+		// folder named for its top.
+		if p == "." && r.Dir != "" {
+			p = r.Dir
+		}
 		return nil, false, r.named(403, p+": the account there may not open this folder")
 	}
 	if err != nil {

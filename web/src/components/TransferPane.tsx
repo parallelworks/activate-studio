@@ -199,7 +199,10 @@ export function TransferPane({
   const load = useCallback(async (auto = false) => {
     const { away: isAway, asks: isAsking } = asking.current
     if (!location || !listable || !canList || (isAway && auto)) {
-      setHeld(null); setError(null); onLoaded({ location, entries: [] })
+      // A listing still under way is dropped: its late answer is of the
+      // location chosen before.
+      ++seq.current
+      setLoading(false); setHeld(null); setError(null); onLoaded({ location, entries: [] })
       return
     }
     const mine = ++seq.current

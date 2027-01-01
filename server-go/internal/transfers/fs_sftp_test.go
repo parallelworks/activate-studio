@@ -206,6 +206,19 @@ func TestSFTPFS(t *testing.T) {
 		os.Chmod(filepath.Join(root, "ne", "locked"), 0o755)
 		os.Chmod(filepath.Join(root, "ne", "xonly"), 0o755)
 		os.RemoveAll(filepath.Join(root, "ne"))
+		// A location whose own folder may be entered and not listed names
+		// that folder (TestALocationWhoseFolderMayNotBeListedStaysUsable).
+		shut := filepath.Join(dir, "shut")
+		os.MkdirAll(filepath.Join(shut, "in"), 0o755)
+		os.Chmod(shut, 0o111)
+		top := *fs
+		top.Dir = shut
+		_, _, err := top.List(ctx, "", 10)
+		_, _, inErr := top.List(ctx, "in", 10)
+		os.Chmod(shut, 0o755)
+		if statusOf(err) != 403 || !strings.HasSuffix(messageOf(err), ": "+shut+": the account there may not open this folder") || inErr != nil {
+			t.Errorf("SFTP list of a top that may not be listed: %d %q; a folder in it: %v", statusOf(err), messageOf(err), inErr)
+		}
 	}
 	for rel, want := range map[string]int{"missing": 404, "a.txt": 400, "out": 400, "in": 400} {
 		if _, _, err := fs.List(ctx, rel, 10); statusOf(err) != want {
