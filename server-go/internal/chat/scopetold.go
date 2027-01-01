@@ -163,8 +163,8 @@ func scopeLine(was, now *conversations.ScopeTold) string {
 }
 
 // scopeLifted says what a limit taken away from a Scope that keeps
-// another frees, or nothing. The labels limit search_kb in every kind of
-// library it searches, so lifting them frees it in each.
+// another frees, or nothing. The labels limit the tools that look in the
+// libraries (labelsHold) in each, so lifting them frees them in each.
 func scopeLifted(was, now *conversations.ScopeTold) string {
 	switch {
 	case was == nil || (len(now.Library) == 0 && len(now.Labels) == 0):
@@ -179,7 +179,7 @@ func scopeLifted(was, now *conversations.ScopeTold) string {
 
 // labelsLifted and librariesLifted are what scopeLifted says.
 const (
-	labelsLifted    = "search_kb is no longer limited to labeled files: it finds files with or without a label in every library it searches."
+	labelsLifted    = "The Studio's tools are no longer limited to labeled files: search_kb, read_kb_file, read_original, list_kb_dir and query_corpus give files with or without a label in every library they work in."
 	librariesLifted = "the Studio's tools are no longer limited to some of the libraries: they search every library the person may use."
 )
 

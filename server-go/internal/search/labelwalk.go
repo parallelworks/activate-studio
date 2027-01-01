@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -322,27 +323,27 @@ func labelInline() int {
 	return 48 * 1024
 }
 
-// labelsInFile is lim with its labeled paths in a file made for this walk
+// labelsInFile is set with its labeled paths in a file made for this walk
 // alone, where they are too long for its command here; done removes it.
-func (e *Engine) labelsInFile(lim gufi.WalkLimits) (gufi.WalkLimits, func(), error) {
-	keys := lim.Labels.LabelKeys()
+func (e *Engine) labelsInFile(set *gufi.LabelSet) (*gufi.LabelSet, func(), error) {
+	keys := set.LabelKeys()
 	size := 0
 	for _, k := range keys {
 		size += len(k) + 6
 	}
 	if size <= labelInline() {
-		return lim, func() {}, nil
+		return set, func() {}, nil
 	}
 	p, done, err := e.walkValuesFile()
+	if err == nil {
+		if err = writeLabelsDB(p, keys); err != nil {
+			done()
+		}
+	}
 	if err != nil {
-		return lim, nil, err
+		return nil, nil, fmt.Errorf("the file its labeled paths are read from could not be written: %v", err)
 	}
-	if err := writeLabelsDB(p, keys); err != nil {
-		done()
-		return lim, nil, err
-	}
-	lim.Labels = &gufi.LabelSet{Roots: lim.Labels.Roots, File: sqlPlace(p)}
-	return lim, done, nil
+	return &gufi.LabelSet{Roots: set.Roots, File: sqlPlace(p)}, done, nil
 }
 
 // writeLabelsDB writes keys as table lb (k) of the SQLite file at p.

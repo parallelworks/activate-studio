@@ -176,12 +176,12 @@ func (e *Engine) walkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 		if from = labelStarts(lim.Labels); len(from) == 0 {
 			return nil, nil
 		}
-		l, done, err := e.labelsInFile(lim)
+		set, done, err := e.labelsInFile(lim.Labels)
 		if err != nil {
-			return nil, fmt.Errorf("the file its labeled paths are read from could not be written: %v", err)
+			return nil, err
 		}
 		defer done()
-		lim = l
+		lim.Labels = set
 	}
 	rows, err := e.walkFrom(ctx, text, lim, roots, printed, from, vectors, refine)
 	var long *errLineTooLong

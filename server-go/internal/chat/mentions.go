@@ -42,6 +42,11 @@ type mention struct{ path, lib string }
 // maxMentions. names is the libraries' names the person sees, by id, which
 // an @[name:path] may use.
 func mentionsIn(text string, names map[string][]string) []mention {
+	return mentionsUpTo(text, names, maxMentions)
+}
+
+// mentionsUpTo is mentionsIn with at most most of them, all for -1.
+func mentionsUpTo(text string, names map[string][]string, most int) []mention {
 	type found struct {
 		at        int
 		path, lib string
@@ -78,7 +83,7 @@ func mentionsIn(text string, names map[string][]string) []mention {
 		}
 		seen[k] = true
 		out = append(out, mention{path: p, lib: f.lib})
-		if len(out) == maxMentions {
+		if len(out) == most {
 			break
 		}
 	}

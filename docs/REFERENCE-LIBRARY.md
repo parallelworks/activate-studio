@@ -328,9 +328,12 @@ The Search page's label chips, a chat's labels (**Scope**) and the `tags` the mo
 - The model's `tags` narrow a chat's labels and never widen them: tags outside them leave the chat's own limit.
 - Where nothing is found, `search_kb` answers that no file with the label matches and names the libraries it searched.
 - Without GUFI, `search_kb`'s text search of the main library reads the labels from the files and the overlay.
-- Query's label filter is its own (see [Query](#query)).
+- Query's label filter is its own (see [Query](#query)). The assistant's `query_corpus` in a chat limited to labels keeps to this limit (`search/labelquery.go`): its statements read the same view, a folder's total is of its labeled files, and each library is asked alone, not through `gufi_vt`.
+- What the other tools do in such a chat is in [`REFERENCE-CHAT.md`](REFERENCE-CHAT.md#a-chats-labels-and-its-tools).
 
 Measured with the one-walk search by name, words and meaning on a made-up library of 70,000 files with vectors, 15 results, as the median in ms with the index's files in the page cache (and not in it): without a label 257 (324); one labeled file 6 (6); a labeled folder of 20,000 files 116 (143); most of the library 242 (313); 20,000 files labeled one by one 304 (348). Those 20,000 took 7 walks for a library on another computer, about 1.1 to 1.3 s in all against a stand-in for ssh on the same host.
+
+A `query_corpus` count by file type on a made-up library of a million files, as the median time and processor time in ms: without a label 754 (5,909); one labeled file 8 (9); a labeled folder of 20,000 files 44 (279); 20,000 files labeled one by one 145 (357); nearly all of the library 922 (7,258).
 
 ### How results are ranked
 

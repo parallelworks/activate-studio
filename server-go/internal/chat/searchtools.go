@@ -608,6 +608,29 @@ func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx
 			return nil, &toolError{strings.Trim(rel, "/") + " is not in " + lib.Label + "."}
 		}
 	}
+	// In a chat limited to labels, the files that carry one and the folders
+	// that lead to them, and how many others there are.
+	left := ""
+	if len(ctx.LabelScope) > 0 {
+		with := search.WithLabels(ctx.LabelScope)
+		reach, err := m.Corpus.Search.LabelReach(r.Context(), lib, ctx.LabelScope)
+		if err != nil {
+			return nil, &toolError{lib.Label + " was not listed: this chat's Scope is limited to files " + with + ", and " + err.Error() + "."}
+		}
+		all := len(entries)
+		entries = slices.DeleteFunc(slices.Clone(entries), func(e kb.Entry) bool {
+			if e.Type == "dir" {
+				return !reach.Leads(e.Path)
+			}
+			return !reach.Has(e.Path)
+		})
+		if n := all - len(entries); n > 0 {
+			left = "\n" + strconv.Itoa(n) + map[bool]string{true: " other is", false: " others are"}[n == 1] + " left out: this chat's Scope is limited to files " + with + "."
+		}
+		if reach.Part != "" {
+			left += "\n" + upperFirst(reach.Part) + "."
+		}
+	}
 	var b strings.Builder
 	files := []conversations.File{}
 	listing := &conversations.Listing{Total: len(entries), Entries: []conversations.ListEntry{}}
@@ -631,7 +654,7 @@ func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx
 			listing.Entries = append(listing.Entries, row)
 		}
 	}
-	o := &Outcome{Result: orStr(b.String(), "(empty)"), Summary: strconv.Itoa(len(entries)) + " entries", Files: citedFiles(files)}
+	o := &Outcome{Result: orStr(b.String(), "(empty)") + left, Summary: strconv.Itoa(len(entries)) + " entries", Files: citedFiles(files)}
 	if len(entries) > 0 {
 		o.Listing = listing
 	}
@@ -763,7 +786,7 @@ func (m *Module) toolQueryCorpus(r *http.Request, args map[string]any, ctx ToolC
 		return nil, err
 	}
 	return traced(r, func(c context.Context) (*Outcome, error) {
-		res, err := m.Corpus.Search.QueryScope(c, raw, viewerOfCtx(ctx), m.primaryLabel())
+		res, err := m.Corpus.Search.QueryLabeled(c, raw, viewerOfCtx(ctx), m.primaryLabel(), ctx.LabelScope)
 		if err != nil {
 			return nil, err
 		}
@@ -771,7 +794,15 @@ func (m *Module) toolQueryCorpus(r *http.Request, args map[string]any, ctx ToolC
 		for _, row := range res.Rows {
 			lines = append(lines, strings.Join(row, " | "))
 		}
-		return &Outcome{Result: jsval.Slice(strings.Join(lines, "\n"), toolOutputCap),
+		// In a chat limited to labels, that, and the libraries it left out.
+		held := ""
+		if len(ctx.LabelScope) > 0 {
+			held = "\nOnly files " + search.WithLabels(ctx.LabelScope) + " are counted: this chat's Scope is limited to them."
+			if left := libraries.OmissionsText(res.Omitted); left != "" {
+				held += "\n" + left
+			}
+		}
+		return &Outcome{Result: jsval.Slice(strings.Join(lines, "\n"), toolOutputCap) + held,
 			Summary: strconv.Itoa(len(res.Rows)) + " rows in " + strconv.FormatInt(res.ElapsedMS, 10) + " ms",
 			cite:    m.queryFiles(ctx.gate(), res, scopeParam(args["library"], ctx), viewerOfCtx(ctx))}, nil
 	})

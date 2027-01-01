@@ -340,9 +340,13 @@ func (m *Module) readTool(r *http.Request, args map[string]any, ctx ToolCtx, rea
 		if err := noFilesHere(lib, needsFiles); err != nil {
 			return nil, err
 		}
+		// A file outside the chat's labels is in no query.
+		kept := m.labelRefusals(c, lib, paths, ctx)
 		together := folderTexts{}
 		for _, rel := range paths {
-			together.add(lib, rel)
+			if kept[rel] == "" {
+				together.add(lib, rel)
+			}
 		}
 		c := together.in(c)
 		each := max(1200, int(math.Floor(30000/float64(len(paths)))))
@@ -350,6 +354,10 @@ func (m *Module) readTool(r *http.Request, args map[string]any, ctx ToolCtx, rea
 		read1 := make([]bool, len(paths))
 		var wg sync.WaitGroup
 		for i, rel := range paths {
+			if why := kept[rel]; why != "" {
+				blocks[i] = "### " + rel + "\nnot read: " + why
+				continue
+			}
 			wg.Add(1)
 			go func(i int, rel string) {
 				defer wg.Done()
@@ -390,6 +398,9 @@ func (m *Module) readTool(r *http.Request, args map[string]any, ctx ToolCtx, rea
 	}
 	if err := noFilesHere(lib, needsFiles); err != nil {
 		return nil, err
+	}
+	if why := m.labelRefusals(c, lib, []string{rel}, ctx)[rel]; why != "" {
+		return &Outcome{Result: rel + " was not read: " + why, Summary: "outside this chat's labels", Failed: true}, nil
 	}
 	t, err := read(c, lib, rel, ctx)
 	if err != nil {
