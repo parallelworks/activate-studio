@@ -9,5 +9,8 @@ package kb
 const xattrsSupported = false
 
 func getXattr(abs, name string) (string, bool) { return "", false }
-func setXattr(abs, name, value string) bool    { return false }
-func removeXattr(abs, name string)             {}
+func readXattr(abs, name string) (string, bool, error) {
+	return "", false, nil
+}
+func setXattr(abs, name, value string) bool { return false }
+func removeXattr(abs, name string)          {}

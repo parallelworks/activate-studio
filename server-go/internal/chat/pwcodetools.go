@@ -449,12 +449,16 @@ func (m *Module) scopedFor(r *http.Request, scope []string) []string {
 	return m.calledFor(r, scope)
 }
 
+// labelsHold is what the model is told a chat's labels limit, and which
+// tools they do not.
+const labelsHold = "search_kb finds only files with one of those labels, their own or a folder's, in every library it searches. read_kb_file, read_original, list_kb_dir and query_corpus are not limited to them: they give any file of the libraries, so do not take what they give outside those labels as part of the scoped material."
+
 // scopeSaid is what a session is told of the chat's scope, or "": its
 // libraries as the model reads them (calledOf), and its labels.
 func scopeSaid(library, labels []string) string {
 	note := ""
 	if len(labels) > 0 {
-		note = "The person has scoped this conversation to material labeled: " + strings.Join(labels, ", ") + ". search_kb is restricted to those labels."
+		note = "The person has scoped this conversation to material labeled: " + strings.Join(labels, ", ") + ". " + labelsHold
 	}
 	return strings.TrimSpace(note + libraryScopeNote(library))
 }

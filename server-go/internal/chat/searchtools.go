@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
@@ -251,6 +252,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 	if err != nil {
 		return nil, err
 	}
+	labels := labelLimit(ctx.LabelScope, args["tags"])
 	remoteLib, mainLib := false, false
 	for _, l := range libs {
 		if l.Site != "" {
@@ -276,7 +278,19 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			}
 			c, done := m.A.Gufi.Until(c)
 			defer done()
-			rels := search.GrepFallback(c, q, m.A.Cfg.KBRoot, limit)
+			var carries func(string) bool
+			var unread func() int
+			if len(labels) > 0 {
+				// The labels are read from the files and the Studio's
+				// overlay; where they cannot be, nothing is searched.
+				var err error
+				if carries, unread, err = m.filesCarry(labels); err != nil {
+					l := libs[slices.IndexFunc(libs, func(l libraries.Library) bool { return l.ID == libraries.PrimaryID })]
+					om := []libraries.Omission{{ID: l.ID, Label: l.Label, Reason: err.Error()}}
+					return &Outcome{Result: noMatches(labels, libs, om) + "\n" + libraries.OmissionsText(om), Summary: "0 hits (grep fallback)"}, nil
+				}
+			}
+			rels := search.GrepFallback(c, q, m.A.Cfg.KBRoot, limit, carries)
 			files := make([]conversations.File, len(rels))
 			for i, p := range rels {
 				files[i] = conversations.File{Path: p}
@@ -285,7 +299,11 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			for i, p := range rels {
 				found[i] = conversations.Hit{Path: p}
 			}
-			return &Outcome{Result: orStr(strings.Join(rels, "\n"), "No matches."), Summary: strconv.Itoa(len(rels)) + " hits (grep fallback)", Files: citedFiles(files), Hits: rowHits(found)}, nil
+			result := orStr(strings.Join(rels, "\n"), noMatches(labels, mainOf(libs), nil))
+			if unread != nil && unread() > 0 {
+				result += fmt.Sprintf("\nThe labels of %d files that match could not be read, so they are not listed.", unread())
+			}
+			return &Outcome{Result: result, Summary: strconv.Itoa(len(rels)) + " hits (grep fallback)", Files: citedFiles(files), Hits: rowHits(found)}, nil
 		})
 	}
 	return traced(r, func(c context.Context) (*Outcome, error) {
@@ -299,7 +317,12 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			q, semantic = "", ref.Text != ""
 		}
 		var noWords []string
-		scoped := eng.SearchScope(c, libs, q, limit+5, search.ScopeOpts{Semantic: semantic, NameLimit: 5, Slow: &slow, Omitted: om, Refine: ref, Passages: passages, Shown: limit, NoWords: &noWords})
+		started := time.Now()
+		scoped := eng.SearchScope(c, libs, q, limit+5, search.ScopeOpts{Semantic: semantic, NameLimit: 5, Slow: &slow, Omitted: om, Refine: ref, Passages: passages, Shown: limit, NoWords: &noWords, Labels: labels})
+		if len(labels) > 0 {
+			// A second look at each hit, as its labels are now.
+			scoped = eng.AnnotateOmitting(c, scoped, labels, om, started)
+		}
 		late := ""
 		if items := om.Items(); len(items) > 0 {
 			late = "\n" + libraries.OmissionsText(items)
@@ -314,7 +337,9 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		// the libraries left out, then an excluded number.
 		more := func(hits []search.ScopedHit) string {
 			s := ""
-			if n := search.MeaningNote(hits, noWords, libs, search.WordsOf(q, ref)); n != "" {
+			w := search.WordsOf(q, ref)
+			w.Labels = labels
+			if n := search.MeaningNote(hits, noWords, libs, w); n != "" {
 				s = "\n" + n
 			}
 			s += late
@@ -337,7 +362,10 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 						kbHits = append(kbHits, h)
 					}
 				}
-				own = eng.Annotate(c, kbHits, tagList(args["tags"]))
+				own = kbHits
+				if len(labels) == 0 {
+					own = eng.Annotate(c, kbHits, nil)
+				}
 				for i := range own {
 					own[i].Library = search.HitLibrary{ID: libraries.PrimaryID}
 				}
@@ -345,7 +373,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			hits := append(own, other...)
 			hits = hits[:sliceEnd(len(hits), limit)]
 			if passages > 1 {
-				return m.passagesOutcome(hits, libs, passages, semantic, more(hits)+cut), nil
+				return m.passagesOutcome(hits, libs, passages, semantic, noMatches(labels, libs, om.Items()), more(hits)+cut), nil
 			}
 			libOf := func(id string) libraries.Library {
 				for _, l := range libs {
@@ -366,7 +394,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 				files = append(files, fileIn(h.Path, h.Library.ID))
 				found = append(found, rowHit(h, h.Library.ID))
 			}
-			result := "No matches."
+			result := noMatches(labels, libs, om.Items())
 			if len(hits) > 0 {
 				result = b.String() + "\nRead a hit with read_kb_file and its library."
 			}
@@ -376,36 +404,17 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			}
 			return &Outcome{Result: result + more(hits), Summary: hitsSummary(len(hits), len(with), len(libs)), Files: citedFiles(files), Hits: rowHits(found)}, nil
 		}
-		// The conversation's label scope holds whatever the model asked
-		// for; the model's tags narrow it only within the scope.
-		var scope []string
-		for _, t := range ctx.LabelScope {
-			if t != "" {
-				scope = append(scope, t)
-			}
-		}
-		filter := tagList(args["tags"])
-		if len(scope) > 0 {
-			var within []string
-			for _, t := range filter {
-				if contains(scope, t) {
-					within = append(within, t)
-				}
-			}
-			if len(within) > 0 {
-				filter = within
-			} else {
-				filter = scope
-			}
-		}
 		scoped = scoped[:sliceEnd(len(scoped), limit+5)]
-		hits := eng.Annotate(c, scoped, filter)
+		hits := scoped
+		if len(labels) == 0 {
+			hits = eng.Annotate(c, scoped, nil)
+		}
 		if passages > 1 {
 			for i := range hits {
 				hits[i].Library = search.HitLibrary{ID: libs[0].ID, Label: libs[0].Label}
 			}
 			hits = hits[:sliceEnd(len(hits), limit)]
-			return m.passagesOutcome(hits, libs, passages, semantic, more(hits)+cut), nil
+			return m.passagesOutcome(hits, libs, passages, semantic, noMatches(labels, libs, om.Items()), more(hits)+cut), nil
 		}
 		var b strings.Builder
 		files := []conversations.File{}
@@ -422,12 +431,84 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			files = append(files, fileIn(h.Path, libs[0].ID))
 			found = append(found, rowHit(h, libs[0].ID))
 		}
-		result := "No matches."
+		result := noMatches(labels, libs, om.Items())
 		if len(hits) > 0 {
 			result = b.String()
 		}
 		return &Outcome{Result: result + more(hits), Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files), Hits: rowHits(found)}, nil
 	})
+}
+
+// labelLimit is the labels a search is held to: the conversation's, which
+// hold whatever the model asks for, narrowed by the model's tags (tags)
+// where one is among them, else the model's. Each is as a label is kept,
+// where it can be one; a limit none of whose labels can be finds nothing.
+func labelLimit(scope []string, tags any) []string {
+	kept := func(v []string) []string {
+		var out []string
+		for _, t := range v {
+			if n := kb.NormalizeTag(t); n != "" {
+				t = n
+			}
+			if t != "" && !contains(out, t) {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	limit, asked := kept(scope), kept(tagList(tags))
+	if len(limit) == 0 {
+		return asked
+	}
+	var within []string
+	for _, t := range asked {
+		if contains(limit, t) {
+			within = append(within, t)
+		}
+	}
+	if len(within) > 0 {
+		return within
+	}
+	return limit
+}
+
+// filesCarry is kb's FilesCarry over the main library.
+func (m *Module) filesCarry(labels []string) (func(string) bool, func() int, error) {
+	t := m.Corpus.Search.Tags
+	if t == nil {
+		return nil, nil, errors.New("its labels could not be read")
+	}
+	return t.FilesCarry(kb.WantedLabels(labels))
+}
+
+// mainOf is the main library of libs, alone.
+func mainOf(libs []libraries.Library) []libraries.Library {
+	for _, l := range libs {
+		if l.ID == libraries.PrimaryID {
+			return []libraries.Library{l}
+		}
+	}
+	return nil
+}
+
+// noMatches is what a search that found nothing answers; of one held to
+// labels, that no file with them matches, and the libraries it looked in:
+// those of libs that were not left out (omitted).
+func noMatches(labels []string, libs []libraries.Library, omitted []libraries.Omission) string {
+	if len(labels) == 0 {
+		return "No matches."
+	}
+	var in []string
+	for _, l := range libs {
+		if !slices.ContainsFunc(omitted, func(o libraries.Omission) bool { return o.ID == l.ID && !o.Partial }) {
+			in = append(in, orStr(l.Label, l.ID))
+		}
+	}
+	with := search.WithLabels(labels)
+	if len(in) == 0 {
+		return "No library could be searched for files " + with + "."
+	}
+	return "No file " + with + " matches. Searched: " + strings.Join(in, ", ") + "."
 }
 
 // rowHit is a hit as the call's row shows it: its snippet on one line,
@@ -892,8 +973,9 @@ const (
 // What falls short is said: a library with no meaning in its index gives
 // one passage a file; a file all of whose chunks were measured and sent
 // has no more distinct passages near the search; any other file with
-// fewer than asked may have more, and says so.
-func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Library, asked int, meaning bool, tail string) *Outcome {
+// fewer than asked may have more, and says so. none is the answer where no
+// file was found.
+func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Library, asked int, meaning bool, none, tail string) *Outcome {
 	eng := m.Corpus.Search
 	byID := map[string]libraries.Library{}
 	for _, l := range libs {
@@ -960,7 +1042,7 @@ func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Libra
 		found = append(found, passagesHit(h, ps))
 		with[h.Library.ID] = true
 	}
-	result := "No matches."
+	result := none
 	if len(hits) > 0 {
 		result = strings.TrimRight(b.String(), "\n") + "\nRead a hit with read_kb_file and its library."
 	}

@@ -13,6 +13,13 @@ const xattrsSupported = true
 // getXattr is getfattr --only-values: the value, or ok false when the
 // file has none or it cannot be read.
 func getXattr(abs, name string) (string, bool) {
+	v, ok, _ := readXattr(abs, name)
+	return v, ok
+}
+
+// readXattr is getXattr, with why the value could not be read where the
+// file may have one: a filesystem without user xattrs has none.
+func readXattr(abs, name string) (string, bool, error) {
 	buf := make([]byte, 4096)
 	for {
 		n, err := unix.Getxattr(abs, name, buf)
@@ -20,10 +27,13 @@ func getXattr(abs, name string) (string, bool) {
 			buf = make([]byte, len(buf)*4)
 			continue
 		}
-		if err != nil {
-			return "", false
+		if errors.Is(err, unix.ENODATA) || errors.Is(err, unix.ENOTSUP) {
+			return "", false, nil
 		}
-		return string(buf[:n]), true
+		if err != nil {
+			return "", false, err
+		}
+		return string(buf[:n]), true, nil
 	}
 }
 

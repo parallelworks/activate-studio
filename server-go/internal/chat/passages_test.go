@@ -60,13 +60,13 @@ func TestSearchKBPassagesAnswer(t *testing.T) {
 		hit("u-lab", "survey/lynx.md", "The lynx crossed the ridge.", "Three sightings near the creek.", "A female with two kittens."),
 		all(hit("u-far", "puma.md", "A puma track by the tank.")),
 		hit("words", "hare.md", "the snowshoe [hare] numbers fell"),
-	}, libs, 3, true, "")
+	}, libs, 3, true, "No matches.", "")
 	// A file the walk may not have brought all of (more chunks than it
 	// sends, or past the files it brings passages for) says it may have
 	// more, and is not one with no more.
 	far := hit("u-lab", "survey/far.md")
 	far.Snippet = "A far ridge, seen once."
-	marked := m.passagesOutcome([]search.ScopedHit{all(hit("u-lab", "survey/lynx.md", "The lynx crossed the ridge.", "Three sightings near the creek.")), far}, libs, 3, true, "")
+	marked := m.passagesOutcome([]search.ScopedHit{all(hit("u-lab", "survey/lynx.md", "The lynx crossed the ridge.", "Three sightings near the creek.")), far}, libs, 3, true, "No matches.", "")
 	want := `[library Lab notes (id u-lab)] survey/lynx.md
   full path on me@lab-index: /data/notes/survey/lynx.md
   1. The lynx crossed the ridge.
@@ -108,7 +108,7 @@ A file with fewer than 3 passages, unless marked so, has no more distinct ones n
 	big.PassagesTextPart = true
 	fox := all(hit("words", "fox.md", "The fox ran far."))
 	fox.PassagesLooked = true
-	parts := m.passagesOutcome([]search.ScopedHit{long, big, fox}, libs, 3, true, "")
+	parts := m.passagesOutcome([]search.ScopedHit{long, big, fox}, libs, 3, true, "No matches.", "")
 	wantParts := `[library Lab notes (id u-lab)] survey/long.md
   full path on me@lab-index: /data/notes/survey/long.md
   1. The lynx crossed the ridge.

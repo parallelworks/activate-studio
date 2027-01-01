@@ -56,6 +56,10 @@ type tagMaps struct {
 	dirs, files     map[string][]string
 	dirOrd, fileOrd []string
 	at              time.Time
+	// err is why the labels could not be read, and part why some of them
+	// could not, for a reader that must know (readMaps).
+	err  error
+	part string
 }
 
 func (m *tagMaps) file(p string) ([]string, bool) { v, ok := m.files[p]; return v, ok }
@@ -124,21 +128,26 @@ func (t *Tags) gufiOK() bool { return t.GufiAvailable != nil && t.GufiAvailable(
 
 // rows runs one gufi_query over the main index.
 func (t *Tags) rows(ctx context.Context, sqlText string) ([][]string, error) {
+	out, _, err := t.rowsRead(ctx, sqlText)
+	return out, err
+}
+
+// rowsRead is rows, and whether gufi_query read all of the index.
+func (t *Tags) rowsRead(ctx context.Context, sqlText string) (out [][]string, whole bool, err error) {
 	res, err := t.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Timeout: 60 * time.Second,
 		Args: []string{"-n", "8", "-d", tagDelim, "-E", sqlText, t.Roots.GufiIndex}})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if res.ExitCode != 0 && len(res.Stdout) == 0 {
-		return nil, &os.PathError{Op: "gufi_query", Path: t.Roots.GufiIndex, Err: os.ErrInvalid}
+		return nil, false, &os.PathError{Op: "gufi_query", Path: t.Roots.GufiIndex, Err: os.ErrInvalid}
 	}
-	var out [][]string
 	for _, l := range strings.Split(string(res.Stdout), "\n") {
 		if l != "" {
 			out = append(out, strings.Split(l, tagDelim))
 		}
 	}
-	return out, nil
+	return out, res.ExitCode == 0, nil
 }
 
 func (t *Tags) relOf(p string) string {
@@ -200,7 +209,14 @@ func (t *Tags) start(ctx context.Context) (*tagLoad, *tagMaps) {
 // tagRows is the index's labeled folders, then its labeled files, each
 // row a path and its labels.
 func (t *Tags) tagRows(ctx context.Context) (dirs, files [][]string) {
-	rows, _ := t.rows(ctx, sqlTags)
+	dirs, files, _, _ = t.tagRowsRead(ctx)
+	return dirs, files
+}
+
+// tagRowsRead is tagRows, whether the whole index was read, and why it was
+// not read at all.
+func (t *Tags) tagRowsRead(ctx context.Context) (dirs, files [][]string, whole bool, err error) {
+	rows, whole, err := t.rowsRead(ctx, sqlTags)
 	for _, r := range rows {
 		if len(r) < 3 {
 			continue
@@ -212,7 +228,7 @@ func (t *Tags) tagRows(ctx context.Context) (dirs, files [][]string) {
 			files = append(files, r[1:])
 		}
 	}
-	return dirs, files
+	return dirs, files, whole, err
 }
 
 func (t *Tags) read(ctx context.Context) *tagMaps {
@@ -230,13 +246,21 @@ func (t *Tags) read(ctx context.Context) *tagMaps {
 			m.set(e.Dir, e.Path, e.Tags)
 		}
 	}
+	if m.err == nil && t.Overlay.Unread() != nil {
+		m.err = errOverlay
+	}
 	m.at = time.Now()
 	return m
 }
 
 // walkMaps reads the label maps' rows by one walk of the whole index.
 func (t *Tags) walkMaps(ctx context.Context, m *tagMaps) {
-	dirs, files := t.tagRows(ctx)
+	dirs, files, whole, err := t.tagRowsRead(ctx)
+	if err != nil {
+		m.err = errLabels("its index could not be read for them")
+	} else if !whole {
+		m.part = "the labels of a part of its index could not be read, so a labeled file there may be missing"
+	}
 	for _, r := range dirs {
 		m.set(true, t.relOf(r[0]), splitTags(r[1]))
 	}
@@ -427,13 +451,6 @@ func keepLabeled[T any](hits []T, labels [][]string, with func(T, []string) T, f
 // index, then the other libraries', most used first.
 func (t *Tags) Vocabulary(ctx context.Context, others []Library) []*Obj {
 	return t.VocabularyKeeping(ctx, others, nil)
-}
-
-// MainLabelled is the main library's labelled folders and files, as its
-// index has them.
-func (t *Tags) MainLabelled(ctx context.Context) (dirs, files []string) {
-	m := t.maps(ctx)
-	return m.dirOrd, m.fileOrd
 }
 
 // VocabularyKeeping is Vocabulary with the main library's labels counted

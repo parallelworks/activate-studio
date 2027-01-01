@@ -93,7 +93,7 @@ func (e *Engine) PersonLabels(ctx context.Context, root string) (*kb.LabelMap, e
 			var m *kb.LabelMap
 			var err error
 			if e.Tags != nil {
-				if dirs, files := e.Tags.MainLabelled(wctx); len(dirs) == 0 && len(files) == 0 {
+				if e.Tags.NoMainLabels(wctx) {
 					m = kb.NewLabelMap(nil, nil)
 				}
 			}

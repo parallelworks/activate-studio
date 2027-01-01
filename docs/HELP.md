@@ -151,7 +151,7 @@ A folder added as a library of its own inside another library's folder gives eac
 
 - `"wind tunnel"` finds the phrase, `pump OR valves` either word, and `calib*` finds words that start that way. These match words only, not meaning. `-draft` or `NOT draft` leaves out every file that holds the word or has it in its name, however it was found. A file whose text is not indexed is judged by its name alone.
 - **Refine** splits the box in two: **Name or path** takes parts of names and patterns such as `*.docx`, and **Text or meaning** the words in files. **Search text and meaning only in files whose name or path matches** needs both.
-- Label chips under the box keep only results with that label.
+- A label chip under the box searches only the files with that label, their own or a folder's, in every library. A library whose labels cannot be read is left out, and the page says so.
 
 ### Use the results
 
@@ -306,18 +306,18 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 ### The line under the box
 
 - In a piko chat: the folder and the computer it works in, then what piko may do without asking. See [A piko chat](#view=help:a-piko-chat) and [What piko may do](#view=help:what-piko-may-do).
-- In a chat the Studio answers: which libraries it searches, such as **Searches all libraries**. Click it to choose libraries, or limit answers to labels. In a piko chat that is **Scope** in the **…** menu, and a narrower choice shows at the top.
+- In a chat the Studio answers: which libraries it searches, such as **Searches all libraries**. Click it to choose libraries, or limit searches to labels. In a piko chat that is **Scope** in the **…** menu, and a narrower choice shows at the top.
 - When a piko conversation nears what its model can hold, the line says how full it is. Click it for the counts.
 
-Every tool in the chat keeps to the libraries ticked.
+Every tool in the chat keeps to the libraries ticked. Labels limit only its searches: it can still open a file without them.
 
-In a piko chat, a change of Scope counts from piko's next search or read, and a change under **+**, **Tools** from your next message. A message sent into a running answer is held to it too. piko is told of the change with your next message, not one sent into a running answer.
+In a piko chat, a change of Scope counts from piko's next search or read, and a change under **+**, **Tools** from your next message. A message sent into a running answer is held to it too. piko is told with your next message, not with that one.
 
 Another tab or browser keeps its own Scope until it sends. A message typed in piko in a terminal has the chat's last Scope. Scope holds the Studio's tools, not piko's own shell and file tools, nor a chat through ACTIVATE's relay. piko and the assistant call a library by the name you see.
 
 ### At the top
 
-- The chat's name is at the left. Click it to rename the chat.
+- The chat's name is at the left. Click it to rename.
 - The button beside it names what answers, **piko** or **Studio**. What each does, and how to switch between them is under [Choose what answers: piko or the Studio](#view=help:choose-what-answers-piko-or-the-studio).
 - **…**, at the right, has the rest: **Persona**, a standing way of working (see [Agents](#view=help:agents)); **Save chat**, which writes a copy to a library; and for a piko chat **Continue in a terminal** and **Open on the Code page**. A persona you choose shows beside the chat's name.
 - The panel button beside **…** opens the status panel; see [Getting around](#view=help:getting-around).
@@ -340,7 +340,7 @@ Another tab or browser keeps its own Scope until it sends. A message typed in pi
 ### Messages
 
 - **Retry with** and a model's name: the reply had no answer, and the line says why. Nothing goes to another model until you click one.
-- **The connection to the Studio was lost. Open this chat again to see the reply.** Open the chat again; the reply may have finished meanwhile.
+- **The connection to the Studio was lost. Open this chat again to see the reply.** The reply may have finished meanwhile.
 - A message the model failed on stays where you typed it, saying why, with **Retry**, which sends it once.
 - **Sign in to chat**: this Studio asks you to sign in before your first chat. What you wrote stays in the box.
 
