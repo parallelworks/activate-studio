@@ -673,6 +673,9 @@ func (e *Engine) RunAcross(ctx context.Context, items []VtItem, order *VtOrder) 
 		}
 		runErr = errors.New(why)
 	}
+	if errors.Is(runErr, gufi.ErrStopping) {
+		return VtResult{}, runErr
+	}
 	if runErr != nil {
 		lines := strings.Split(strings.TrimSpace(runErr.Error()), "\n")
 		if len(lines) > 2 {

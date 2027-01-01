@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { updatesApi, type UpdatePolicy, type UpdateState, type UpdatesStatus } from './api'
 import { reopenApp } from './nativeShell'
 import { reloadOntoNewest } from './shellWorker'
+import { onServerBack } from './live'
 import { leavePage, unsavedPath, whenSaved } from './unsaved'
 import { askTerminalsEnd } from './terminalsEnd'
 
@@ -15,7 +16,8 @@ import { askTerminalsEnd } from './terminalsEnd'
  * then waits until /api/version reports that version and reloads, since its
  * own code is the old build. The status is read when the first reader
  * appears, every two minutes after, and again when the window is shown or
- * focused, which also starts a check the server finds due (GET /api/updates
+ * focused, or the server is back after the page lost it (an update started
+ * elsewhere restarts it), which also starts a check the server finds due (GET /api/updates
  * does), so a version found while the Mac slept shows within seconds. A
  * release that replaces the whole app ends in the relaunch state instead:
  * the server does not restart, and the page asks the app to reopen. A
@@ -50,6 +52,9 @@ export interface UpdateFlow {
   /** That was a roll back: said as Roll back, beside it. */
   rollbackFailed: boolean
   waiting: Waiting | null
+  /** An install of a picked version, or a roll back, that did not start as
+   *  another was under way; gone when that one ends. */
+  notStarted: { kind: 'version' | 'rollback'; version: string } | null
 }
 
 /** The server's work on an install, which the page follows. */
@@ -92,7 +97,7 @@ export function setUpdateFlowOptions(o: Partial<typeof DEFAULTS>): void {
   for (const [k, v] of Object.entries(o)) if (v !== undefined) Object.assign(options, { [k]: v })
 }
 
-const EMPTY: UpdateFlow = { status: null, none: false, readError: '', busy: null, error: '', failed: false, rollbackFailed: false, waiting: null }
+const EMPTY: UpdateFlow = { status: null, none: false, readError: '', busy: null, error: '', failed: false, rollbackFailed: false, waiting: null, notStarted: null }
 let flow: UpdateFlow = EMPTY
 const listeners = new Set<() => void>()
 /** Bumped on reset, so an answer to a forgotten request is dropped. */
@@ -126,6 +131,7 @@ const errText = (e: unknown) => String((e as Error)?.message ?? e)
 
 function set(patch: Partial<UpdateFlow>): void {
   flow = { ...flow, ...patch }
+  if (flow.notStarted && (!another() || flow.waiting?.timedOut)) flow = { ...flow, notStarted: null }
   for (const fn of [...listeners]) fn()
   settle()
 }
@@ -168,6 +174,7 @@ function waitFor(version: string | null, from: string): void {
 function apply(s: UpdatesStatus): void {
   // An install that ends in an error failed; one under way again has not.
   const was = lastState
+  const ran = flow.status?.current.version
   const failed = s.state === 'error' ? flow.failed || UNDER_WAY.has(was) || was === 'restarting' : UNDER_WAY.has(s.state) ? false : flow.failed
   lastState = s.state
   // The server says which version is going in, which can be another than
@@ -184,6 +191,9 @@ function apply(s: UpdatesStatus): void {
   // A restart quick enough to fall between two reads: the server already
   // runs the version being installed.
   if (target && s.state === 'idle' && bare(s.current.version) === bare(target)) { reloadOnNewVersion(); return }
+  // Another version runs than the one this page was loaded from: an update
+  // started elsewhere came and went between two reads.
+  if (ran && !flow.waiting && bare(s.current.version) !== bare(ran)) { target = s.current.version; reloadOnNewVersion(); return }
   // In place, and runs once the app reopens: asked for at once when the
   // person started it here; otherwise Settings offers Reopen now.
   if (s.state === 'relaunch') {
@@ -284,10 +294,13 @@ function start(): void {
     if (document.visibilityState !== 'hidden' && idle() && Date.now() - lastRead >= options.focusGapMs) read(false)
   }
   const onCheck = () => { if (!flow.none && !flow.status?.adminsOnly && !flow.busy) void updateActions.check() }
+  // A page with an update under way is already asking.
+  const offBack = onServerBack(() => { if (idle() && document.visibilityState !== 'hidden') read(false) })
   document.addEventListener('visibilitychange', onShow)
   window.addEventListener('focus', onShow)
   window.addEventListener(CHECK_EVENT, onCheck)
   detach = () => {
+    offBack()
     document.removeEventListener('visibilitychange', onShow)
     window.removeEventListener('focus', onShow)
     window.removeEventListener(CHECK_EVENT, onCheck)
@@ -340,13 +353,24 @@ export function useUpdateFlow(): UpdateFlow {
  *  way: a press meanwhile starts nothing, and its progress is on the page. */
 const another = () => flow.busy === 'install' || flow.busy === 'rollback' || underWay(flow)
 
-/** The status, where an install or rollback is under way on the server. */
-async function underWayThere(): Promise<UpdatesStatus | null> {
-  const s = await updatesApi.status().catch(() => null)
-  return s && underWay({ ...EMPTY, status: s }) ? s : null
+/** Says that the picked version, or the roll back, did not start, unless the
+ *  one under way goes to that version too. */
+function sayNotStarted(kind: 'version' | 'rollback', version: string | null): void {
+  if (version && !(target && bare(target) === bare(version))) set({ notStarted: { kind, version } })
 }
 
-async function act(kind: 'check' | 'install' | 'rollback', call: () => Promise<UpdatesStatus>): Promise<boolean> {
+/** The status after a refusal, where it says more than the refusal does: an
+ *  install or rollback is under way, another version runs by now, or Update
+ *  now has nothing to install any more. */
+async function supersedes(updateNow: boolean): Promise<UpdatesStatus | null> {
+  const s = await updatesApi.status().catch(() => null)
+  if (!s) return null
+  const ran = flow.status?.current.version
+  const moved = !!ran && bare(s.current.version) !== bare(ran)
+  return underWay({ ...EMPTY, status: s }) || moved || (updateNow && !s.available && s.state !== 'error') ? s : null
+}
+
+async function act(kind: 'check' | 'install' | 'rollback', call: () => Promise<UpdatesStatus>, picked: string | null = null): Promise<boolean> {
   set({ busy: kind, error: '', failed: false, rollbackFailed: false })
   try {
     apply(await call())
@@ -357,9 +381,13 @@ async function act(kind: 'check' | 'install' | 'rollback', call: () => Promise<U
       asked = false
       // Refused because someone else's is under way: that one is followed.
       const my = gen
-      const s = await underWayThere()
+      const s = await supersedes(kind === 'install' && !picked)
       if (my !== gen) return false
-      if (s) { apply(s); return false }
+      if (s) {
+        apply(s)
+        if (picked && another()) sayNotStarted(kind === 'rollback' ? 'rollback' : 'version', picked)
+        return false
+      }
     }
     set({ error: errText(e), failed: kind !== 'check', rollbackFailed: kind === 'rollback' })
     return false
@@ -386,20 +414,21 @@ export const updateActions = {
   installVersion: async (version: string, restoreState = false, terminalsAsked = false) => {
     if (!(await leavePage())) return false
     if (!terminalsAsked && !(await askTerminalsEnd('Installing it', 'Install'))) return false
-    if (another()) return false
+    if (another()) { sayNotStarted('version', version); return false }
     target = version
     asked = true
-    return act('install', () => updatesApi.installVersion(version, restoreState))
+    return act('install', () => updatesApi.installVersion(version, restoreState), version)
   },
   /** The version the last update replaced, downloaded and installed as a
    *  picked version is, then the restart; followed as an install is. */
   rollback: async (terminalsAsked = false) => {
     if (!(await leavePage())) return false
     if (!terminalsAsked && !(await askTerminalsEnd('Rolling back', 'Roll back'))) return false
-    if (another()) return false
-    target = flow.status?.previous?.version ?? null
+    const previous = flow.status?.previous?.version ?? null
+    if (another()) { sayNotStarted('rollback', previous); return false }
+    target = previous
     asked = true
-    return act('rollback', updatesApi.rollback)
+    return act('rollback', updatesApi.rollback, previous)
   },
   /** Shows a policy at once, before or after it is saved. */
   showPolicy: (policy: UpdatePolicy) => {

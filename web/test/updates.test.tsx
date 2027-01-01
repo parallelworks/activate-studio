@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UpdatesStatus } from '../src/api'
 import { StatusFooter } from '../src/components/StatusFooter'
 import { CLONE_UPDATE_COMMAND, UpdatesSection } from '../src/components/UpdatesSection'
+import { resetLiveForTests, startLive, watch } from '../src/live'
 import { CHECK_EVENT } from '../src/updateFlow'
 import { holdUnsaved } from '../src/unsaved'
 
@@ -450,13 +451,114 @@ describe('the Updates section', () => {
       fireEvent.click(button)
       if (press !== 'Update now') fireEvent.click(await screen.findByRole('button', { name: 'Roll back' }))
       expect(await screen.findByText('Downloading version v1.138')).toBeInTheDocument()
-      expect(screen.queryByText(/wait for it to finish|is already/)).toBeNull()
+      expect(screen.queryByText(/wait for it to finish|An update is already/)).toBeNull()
       expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
       // Its end is this page's too: v1.138, not the version offered here.
       s.updates = { ...theirs, state: 'restarting' }
       expect(await screen.findByText('This page reloads when version v1.138 is running.')).toBeInTheDocument()
       s.version = 'v1.138'
       await waitFor(() => expect(reload).toHaveBeenCalled())
+      unmount()
+    }
+  })
+
+  it('a picked version or a roll back pressed while another update runs: a line there says it did not start, until that one ends', async () => {
+    const versions = [{ version: 'v1.139', publishedAt: null, url: '', channel: 'stable' as const, current: false, newer: false }]
+    for (const press of ['Install', 'Roll back to v1.139']) {
+      const s = server({
+        updates: status({ previous: { version: 'v1.139', size: null }, versions }),
+        inspect: { version: 'v1.139', older: true, channel: 'stable', stateFormat: 1, currentFormat: 1, readable: true, requiresRelaunch: false },
+      })
+      stubServer(s)
+      const { unmount } = render(<UpdatesSection pollMs={5} reload={vi.fn()} />)
+      const roll = await screen.findByRole('button', { name: 'Roll back to v1.139' })
+      if (press === 'Install') {
+        fireEvent.click(screen.getByRole('combobox', { name: 'Install a version' }))
+        const o = await screen.findByRole('option', { name: 'v1.139, older' })
+        fireEvent.pointerDown(o)
+        fireEvent.click(o)
+      }
+      const button = screen.getByRole('button', { name: press })
+      const plain = globalThis.fetch
+      vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => init?.method === 'POST' && /\/(rollback|install)$/.test(String(input))
+        ? reply({ error: 'An update is downloading; wait for it to finish.' }, 409) : plain(input, init)))
+      fireEvent.click(button)
+      const dialog = await screen.findByRole('dialog')
+      s.updates = status({ state: 'downloading', canInstall: false, installing: 'v1.141', previous: { version: 'v1.139', size: null }, versions, progress: { bytes: 1, total: 2048 } })
+      fireEvent.click(within(dialog).getByRole('button', { name: press === 'Install' ? 'Install' : 'Roll back' }))
+      const line = await screen.findByText(press === 'Install'
+        ? 'The install of v1.139 did not start, because an update to v1.141 is already under way.'
+        : 'Roll back did not start, because an update to v1.141 is already under way.')
+      expect(button.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      if (press === 'Install') expect(line.compareDocumentPosition(roll) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(screen.getByText('Downloading version v1.141')).toBeInTheDocument()
+      // That one fails: its error is said, and the line is gone.
+      s.updates = status({ state: 'error', error: 'The download stopped.', previous: { version: 'v1.139', size: null }, versions })
+      expect(await screen.findByText('The download stopped.')).toBeInTheDocument()
+      expect(screen.queryByText(/did not start/)).toBeNull()
+      unmount()
+    }
+  })
+
+  it('an update that came and went elsewhere: the page asks once when the Studio is back, and reloads onto it', async () => {
+    const socks: { onopen?: () => void; onclose?: () => void; close: () => void; send: () => void }[] = []
+    const s = server()
+    stubServer(s)
+    const stop = startLive(() => { const ws = { close() {}, send() {} }; socks.push(ws); return ws as unknown as WebSocket })
+    const w = watch('/api/notices', 30_000, () => {})
+    try {
+      const reload = vi.fn()
+      render(<UpdatesSection pollMs={5} reload={reload} />)
+      await screen.findByText('Version v1.141 is available')
+      const reads = () => s.calls.filter(c => c.url === '/api/updates').length
+      act(() => socks[0].onopen!())
+      expect(reads()).toBe(1)
+      act(() => socks[0].onclose!())
+      s.updates = status({ current: { version: 'v1.141', builtAt: null }, available: false })
+      await waitFor(() => expect(socks).toHaveLength(2), { timeout: 3000 })
+      expect(reads()).toBe(1)
+      act(() => socks[1].onopen!())
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+      expect(reads()).toBe(2)
+    } finally { w.stop(); stop(); resetLiveForTests() }
+  })
+
+  it('the Studio back on the version the page has: read once, and nothing reloads', async () => {
+    const socks: { onopen?: () => void; onclose?: () => void; close: () => void; send: () => void }[] = []
+    const s = server()
+    stubServer(s)
+    const stop = startLive(() => { const ws = { close() {}, send() {} }; socks.push(ws); return ws as unknown as WebSocket })
+    const w = watch('/api/notices', 30_000, () => {})
+    try {
+      const reload = vi.fn()
+      render(<UpdatesSection reload={reload} />)
+      await screen.findByText('Version v1.141 is available')
+      act(() => { socks[0].onopen!(); socks[0].onclose!() })
+      await waitFor(() => expect(socks).toHaveLength(2), { timeout: 3000 })
+      act(() => socks[1].onopen!())
+      await waitFor(() => expect(s.calls.filter(c => c.url === '/api/updates')).toHaveLength(2))
+      await act(async () => {})
+      expect(reload).not.toHaveBeenCalled()
+    } finally { w.stop(); stop(); resetLiveForTests() }
+  })
+
+  it('Update now answered that there is nothing newer: the page follows what runs, with no error', async () => {
+    for (const ran of ['v1.141', 'v1.140']) {
+      const s = server()
+      stubServer(s)
+      const reload = vi.fn()
+      const { unmount } = render(<UpdatesSection reload={reload} />)
+      const button = await screen.findByRole('button', { name: 'Update now' })
+      s.updates = status({ current: { version: ran, builtAt: null }, available: false })
+      const plain = globalThis.fetch
+      vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => String(input) === '/api/updates/install'
+        ? reply({ error: `There is no version newer than ${ran}.` }, 409) : plain(input, init)))
+      fireEvent.click(button)
+      // Updated elsewhere: onto it. The release withdrawn: nothing to install.
+      if (ran === 'v1.141') await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+      else expect(await screen.findByText('This is the latest version.')).toBeInTheDocument()
+      expect(screen.queryByText(/There is no version newer/)).toBeNull()
+      expect(reload).toHaveBeenCalledTimes(ran === 'v1.141' ? 1 : 0)
       unmount()
     }
   })

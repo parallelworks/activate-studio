@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QueryView } from '../src/views/QueryView'
 import { PRESETS, fromCanned, withField } from '../src/queryBuilder'
@@ -225,6 +225,62 @@ describe('a query that left a library out', () => {
     expect(screen.getByText('reports/q1.pdf')).toBeInTheDocument()
     // Said once, in the line, not again beside the row count.
     expect(screen.queryByText(/not answered:/)).toBeNull()
+  })
+})
+
+describe('the rows of a query', () => {
+  const answer = (rows: unknown) => {
+    const plain = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => String(input) === '/api/query' ? json(rows) : plain(input, init)))
+  }
+
+  it('a folder opens in its library\'s tree, one at the top of it too; a file opens as a file', async () => {
+    const opened: string[] = []
+    const revealed: unknown[] = []
+    const onReveal = (e: Event) => { revealed.push((e as CustomEvent).detail) }
+    window.addEventListener('ade-reveal-folder', onReveal)
+    answer({ columns: ['library', 'directory', 'files', 'bytes'], rows: [['Papers', 'drafts', '2', '9'], ['Lab', 'runs/2026', '1', '5'], ['(all)', 'both', '1', '5']],
+      rowLibraries: ['u-papers', 'u-lab', 'all'], elapsedMs: 3, truncated: false })
+    const { unmount } = render(<QueryView onOpen={p => opened.push(p)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
+    fireEvent.click(await screen.findByText('drafts'))
+    fireEvent.click(screen.getByText('runs/2026'))
+    fireEvent.click(screen.getByText('both'))
+    expect(revealed).toEqual([{ library: 'u-papers', path: 'drafts' }, { library: 'u-lab', path: 'runs/2026' }])
+    expect(opened).toEqual([])
+    unmount()
+    answer(ROWS)
+    render(<QueryView onOpen={p => opened.push(p)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
+    fireEvent.click(await screen.findByText('reports/q1.pdf'))
+    expect(opened).toEqual(['reports/q1.pdf'])
+    window.removeEventListener('ade-reveal-folder', onReveal)
+  })
+
+  it('a run stops the one before it, whose answer is not shown, and Reset stops the last', async () => {
+    const asked: { signal: AbortSignal; answer: (name: string) => void }[] = []
+    const plain = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => String(input) !== '/api/query' ? plain(input, init)
+      : new Promise<Response>((done, fail) => {
+        asked.push({ signal: init!.signal!, answer: name => done(json({ ...ROWS, rows: [[name, '1', '']] })) })
+        init!.signal!.addEventListener('abort', () => fail(new DOMException('stopped', 'AbortError')))
+      })))
+    render(<QueryView onOpen={() => {}} />)
+    const go = (ext: string) => act(() => { window.dispatchEvent(new CustomEvent('ade-run-query', { detail: { builder: { source: 'files', filters: [{ field: 'extension', op: 'eq', value: ext }] } } })) })
+    go('pdf')
+    go('txt')
+    expect(asked.map(a => a.signal.aborted)).toEqual([true, false])
+    // The one stopped is not said to have failed, nor the other to be done.
+    await act(async () => {})
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Running…' })).toBeInTheDocument()
+    act(() => asked[1].answer('notes/second.txt'))
+    expect(await screen.findByText('notes/second.txt')).toBeInTheDocument()
+    go('csv')
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(asked[2].signal.aborted).toBe(true)
+    expect(await screen.findByRole('button', { name: 'Run query' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })
 

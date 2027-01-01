@@ -294,6 +294,9 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 	}
 	res, rerr := e.runTraced(ctx, append(append([]string{}, args...), scope), 60*time.Second)
 	se := res.Stderr
+	if errors.Is(rerr, gufi.ErrStopping) {
+		return "", se, rerr
+	}
 	so := string(res.Stdout)
 	failed := rerr != nil || res.ExitCode != 0 || res.Signal != ""
 	if failed && so == "" {
@@ -716,6 +719,11 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 			for _, f := range r.Failed {
 				failed = append(failed, QueryFailure{f.Library, f.Error})
 			}
+		} else if ctx.Err() != nil {
+			// Stopped, as where the page asks another: nothing to fall back for.
+			return nil, ctx.Err()
+		} else if errors.Is(err, gufi.ErrStopping) {
+			return nil, err
 		} else {
 			vtFallbacks.Add(1)
 			mergeReason = "gufi_vt failed: " + jsSlice(err.Error(), 200)

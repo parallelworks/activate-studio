@@ -67,6 +67,8 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
   const [pick, setPick] = useState<string | null>(null)
   const [picked, setPicked] = useState<VersionCheck | null>(null)
   const [inspecting, setInspecting] = useState(false)
+  // Where the version asked about was picked: Move to Stable, or the list.
+  const [fromMove, setFromMove] = useState(false)
   const section = useRef<HTMLElement>(null)
 
   // The footer's "update available" lands here.
@@ -94,7 +96,8 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
     seenWaits.current = waitsFor
   }, [status, waitsFor])
   /** Reads the picked version's signed manifest, then asks before installing. */
-  const inspect = async (version: string) => {
+  const inspect = async (version: string, move = false) => {
+    setFromMove(move)
     setInspecting(true)
     setPolicyError('')
     try {
@@ -144,6 +147,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
     )
   }
   const underWay = isUnderWay(flow)
+  const pickNotStarted = flow.notStarted?.kind === 'version' && <NotStarted flow={flow} />
   const checking = busy === 'check' || status.state === 'checking'
   const error = flow.error || policyError
   // Roll back's failure is said beside Roll back, not at the top.
@@ -169,16 +173,21 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       </div>
 
       {status.state === 'relaunch' ? (
-        <Callout tone="info" action={<ReopenApp />}>The new version is in place and runs once the app reopens.</Callout>
+        <Callout tone="info">
+          <div className="reopen-note"><p>The new version is in place and runs once the app reopens.</p><ReopenApp /></div>
+        </Callout>
       ) : status.reopen && (
-        <Callout tone="info" action={<ReopenApp />}>The update also changed the app's window, which updates when the app reopens.</Callout>
+        <Callout tone="info">
+          <div className="reopen-note"><p>The update also changed the app's window, which updates when the app reopens.</p><ReopenApp /></div>
+        </Callout>
       )}
 
       {status.mode === 'app' && status.moveToStable && (
         <Callout className="rag-banner" tone="info" title={`This is a Preview version; the newest Stable is ${status.moveToStable.version}`}
           action={<Button variant="secondary" size="sm" loading={inspecting} disabled={!!busy || policyBusy || underWay}
-            onClick={() => void inspect(status.moveToStable!.version)}>Move to Stable</Button>}>
+            onClick={() => void inspect(status.moveToStable!.version, true)}>Move to Stable</Button>}>
           <p className="muted key-note">Moving installs the older Stable version.</p>
+          {fromMove && pickNotStarted}
         </Callout>
       )}
 
@@ -263,6 +272,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
                 onClick={() => pick && void inspect(pick)}>Install</Button>
             </div>
           </Field>
+          {!fromMove && pickNotStarted}
         </div>
       )}
       {picked && (
@@ -280,6 +290,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
           </Button>
         </div>
       )}
+      {flow.notStarted?.kind === 'rollback' && <NotStarted flow={flow} />}
       {/* Why Roll back did not happen, beside it, where it was pressed. */}
       {rolledBack && (flow.error || status.error) && <Callout className="rag-banner" tone="error" live>{flow.error || status.error}</Callout>}
       {status.previous && (
@@ -290,6 +301,17 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
           onConfirm={rollback} />
       )}
     </section>
+  )
+}
+
+/** Why a picked version or a roll back did not start, where it was pressed. */
+function NotStarted({ flow }: { flow: UpdateFlow }) {
+  const { kind, version } = flow.notStarted!
+  const going = flow.waiting?.version ?? installTarget()
+  return (
+    <p className="key-note" role="status">
+      {kind === 'rollback' ? 'Roll back' : `The install of ${version}`} did not start, because {going ? `an update to ${going}` : 'another update'} is already under way.
+    </p>
   )
 }
 
