@@ -137,8 +137,8 @@ func (e *Engine) indexedText(ctx context.Context, indexRoot, dir string, args []
 
 // GrepFallback is the chat tools' grepFallback: files under kbRoot whose
 // text holds query, case-insensitively, for a search with no GUFI here.
-// Paths relative to kbRoot, at most limit.
-func GrepFallback(ctx context.Context, query, kbRoot string, limit int) []string {
+// Paths relative to kbRoot, at most limit, of those keep takes (nil: all).
+func GrepFallback(ctx context.Context, query, kbRoot string, limit int, keep func(rel string) bool) []string {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "grep", "-ril", "--include=*.md", "--include=*.txt", "--include=*.py", "--include=*.yaml",
@@ -154,7 +154,11 @@ func GrepFallback(ctx context.Context, query, kbRoot string, limit int) []string
 		if len(rels) >= limit {
 			break
 		}
-		rels = append(rels, strings.TrimPrefix(p, kbRoot+"/"))
+		rel := strings.TrimPrefix(p, kbRoot+"/")
+		if keep != nil && !keep(rel) {
+			continue
+		}
+		rels = append(rels, rel)
 	}
 	return rels
 }

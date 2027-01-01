@@ -43,9 +43,9 @@ func TestPWCodeHasTheStudioToolsBeforeItAnswers(t *testing.T) {
 	if f.reconnects != 2 || len(f.created) != 1 || len(f.messages) != 2 {
 		t.Fatalf("stale: %d reconnects, %d sessions, sent %q", f.reconnects, len(f.created), f.messages)
 	}
-	// The session hears of a scope it has not seen, and its tool calls run
-	// in it.
-	if !strings.HasPrefix(f.messages[1], "Scope from the Studio's chat bar: The person has scoped this conversation to material labeled: finance.") {
+	// The session hears of a scope it has not seen, after what the person
+	// typed, which the chat shows as typed; and its tool calls run in it.
+	if typed, note, _ := strings.Cut(f.messages[1], relayInstructionsHead); typed != "And last year?" || !strings.HasPrefix(note, "The person changed this chat's Scope. The person has scoped this conversation to material labeled: finance.") {
 		t.Errorf("scope note: %q", f.messages[1])
 	}
 	if got := m.Conv.Get(c.ID).PWCode; got == nil || len(got.LabelScope) != 1 || got.LabelScope[0] != "finance" {

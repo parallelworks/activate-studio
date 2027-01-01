@@ -156,7 +156,6 @@ func (e *Engine) walkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	if len(roots) == 0 {
 		return nil, nil
 	}
-	shows := e.showsText()
 	isRemote := strings.HasPrefix(roots[0], libraries.RemotePrefix)
 	printed := make([]string, len(roots))
 	for i, r := range roots {
@@ -170,20 +169,50 @@ func (e *Engine) walkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 			printed[i], _ = filepath.Abs(r)
 		}
 	}
+	// from is where a walk here starts: its roots, or for a search limited
+	// to labels the folders that hold the labeled files.
+	from := printed
+	if lim.Labels != nil && !isRemote {
+		if from = labelStarts(lim.Labels); len(from) == 0 {
+			return nil, nil
+		}
+		l, done, err := e.labelsInFile(lim)
+		if err != nil {
+			return nil, fmt.Errorf("the file its labeled paths are read from could not be written: %v", err)
+		}
+		defer done()
+		lim = l
+	}
+	rows, err := e.walkFrom(ctx, text, lim, roots, printed, from, vectors, refine)
+	var long *errLineTooLong
+	if errors.As(err, &long) && !slices.Equal(from, printed) {
+		// The folders it starts from are part of the line; the whole tree
+		// gives the same files.
+		return e.walkFrom(ctx, text, lim, roots, printed, printed, vectors, refine)
+	}
+	return rows, err
+}
+
+// walkFrom is walkSearch's walk of printed, the roots as it prints them,
+// from the folders from.
+func (e *Engine) walkFrom(ctx context.Context, text string, lim gufi.WalkLimits, roots, printed, from []string, vectors []gufi.QueryVector, refine *gufi.RefineSpec) ([]gufi.WalkRow, error) {
+	shows := e.showsText()
+	isRemote := strings.HasPrefix(roots[0], libraries.RemotePrefix)
 	stages := gufi.OnePassStages(text, lim, printed, vectors, refine)
 	if stages == nil {
 		return nil, nil
 	}
+	whole := slices.Equal(from, printed)
 	var dirs []string
 	listed := false
-	if !isRemote && len(printed) == 1 {
+	if !isRemote && len(printed) == 1 && whole {
 		dirs, listed = e.walkList(printed[0], stages)
 	}
 	// A GUFI before 0.8.1 has no --internal-copy: a guarded walk reads the
 	// Studio's tables in -E there, where a folder without them fails that
 	// statement alone (gufitrace counts it as expected).
 	if lim.Guard {
-		out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true, dirs, listed)
+		out, err := e.walkOnce(ctx, stages, roots, from, isRemote, true, dirs, listed)
 		var uo *errUnknownOption
 		if !errors.As(err, &uo) {
 			if err != nil {
@@ -194,14 +223,14 @@ func (e *Engine) walkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 		lim.Guard = false
 		stages = gufi.OnePassStages(text, lim, printed, vectors, refine)
 		dirs, listed = nil, false
-		if !isRemote && len(printed) == 1 {
+		if !isRemote && len(printed) == 1 && whole {
 			dirs, listed = e.walkList(printed[0], stages)
 		}
 	}
-	out, err := e.walkOnce(ctx, stages, roots, printed, isRemote, true, dirs, listed)
+	out, err := e.walkOnce(ctx, stages, roots, from, isRemote, true, dirs, listed)
 	var uo *errUnknownOption
 	if errors.As(err, &uo) {
-		out, err = e.walkOnce(ctx, stages, roots, printed, isRemote, false, dirs, listed)
+		out, err = e.walkOnce(ctx, stages, roots, from, isRemote, false, dirs, listed)
 	}
 	if err != nil {
 		return nil, err
@@ -209,7 +238,8 @@ func (e *Engine) walkSearch(ctx context.Context, text string, lim gufi.WalkLimit
 	return e.shownRows(gufi.WalkRows(out, printed, roots), shows), nil
 }
 
-// walkOnce runs a walk's stages; current false is for a GUFI before
+// walkOnce runs a walk's stages over printed, the folders it starts from
+// here (roots on another computer); current false is for a GUFI before
 // --external-copy and --no-print-sql-on-err. A listed walk visits only the
 // folders in dirs, read from stdin (walkList).
 func (e *Engine) walkOnce(ctx context.Context, stages, roots, printed []string, isRemote, current bool, dirs []string, list bool) (string, error) {
@@ -502,6 +532,12 @@ func (e *Engine) vectorsAvailable() bool {
 // SearchVector is searchVector: nearest passages per directory database,
 // for an index the walk could not carry meaning for.
 func (e *Engine) SearchVector(ctx context.Context, text string, limit int, indexRoot string) ([]gufi.SearchHit, error) {
+	return e.searchVectorIn(ctx, text, limit, indexRoot, nil)
+}
+
+// searchVectorIn is SearchVector; with cover, among the files that carry a
+// label alone.
+func (e *Engine) searchVectorIn(ctx context.Context, text string, limit int, indexRoot string, cover labelCover) ([]gufi.SearchHit, error) {
 	if indexRoot == "" {
 		indexRoot = e.GufiIndex
 	}
@@ -547,16 +583,29 @@ func (e *Engine) SearchVector(ctx context.Context, text string, limit int, index
 		if !ok {
 			continue
 		}
-		any = true
 		rel, _ := filepath.Rel(idx, filepath.Dir(v.db))
 		rel = filepath.ToSlash(rel)
 		if rel == "." {
 			rel = ""
 		}
+		among := ""
+		if cover != nil {
+			all, names := cover.namesIn(rel)
+			if !all {
+				if len(names) == 0 {
+					continue
+				}
+				for i, n := range names {
+					names[i] = q(n)
+				}
+				among = "AND cid IN (SELECT cid FROM d.gchunks WHERE fname IN (" + strings.Join(names, ", ") + ")) "
+			}
+		}
+		any = true
 		script = append(script, "ATTACH "+q(sqliteuri.Reader(v.db))+" AS d;",
 			"SELECT 'VROW' || "+q(Delim)+" || "+q(rel)+" || "+q(Delim)+" || g.fname || "+q(Delim)+" || k.distance || "+q(Delim)+" || "+
 				gufi.ChunkSnippet()+" "+
-				"FROM (SELECT cid, distance FROM d.gvec WHERE fp384 MATCH (SELECT qe FROM "+t+") ORDER BY distance ASC LIMIT 3) k "+
+				"FROM (SELECT cid, distance FROM d.gvec WHERE fp384 MATCH (SELECT qe FROM "+t+") "+among+"ORDER BY distance ASC LIMIT 3) k "+
 				"JOIN d.gchunks g ON g.cid = k.cid;",
 			"DETACH d;")
 	}

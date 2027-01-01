@@ -809,6 +809,9 @@ type WalkLimits struct {
 	// PassageFiles: with Passages, only the files this many places from
 	// the top by the walk's fused score bring passages; 0 is all.
 	PassageFiles int `json:"passageFiles,omitempty"`
+	// Labels: only files of this set are found (labels.go). nil is every
+	// file, and the walk is as it was.
+	Labels *LabelSet `json:"-"`
 }
 
 // GuardedTables are the tests an --internal-copy statement of a guarded
@@ -843,6 +846,10 @@ const RRFK = 60
 
 // filesGate is the -S that skips -E in a folder with no files of its own.
 const filesGate = "SELECT '' WHERE EXISTS (SELECT 1 FROM " + walkFiles + ");"
+
+// labelGate is filesGate for a walk limited to labels: a folder known to
+// hold files may hold none that carry one, so Ungated keeps it.
+const labelGate = "SELECT '' WHERE EXISTS (SELECT 1 FROM " + labelFiles + ");"
 
 // Ungated is stages without the files gate, for a walk over folders known
 // to hold files, where it would pass everywhere.
@@ -926,6 +933,11 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			filter = x.filter
 		}
 	}
+	if lim.Labels != nil && filter == nil {
+		// The files come from labelFiles; a filter that keeps them all
+		// has each statement choose its rows among those files' alone.
+		filter = func(string) string { return "1" }
+	}
 	and := func(pre string) string {
 		if filter == nil {
 			return ""
@@ -981,6 +993,10 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	entries := "vrpentries"
 	if lim.DirectEntries {
 		entries = walkFiles
+	}
+	files := entries
+	if lim.Labels != nil {
+		entries = labelFiles
 	}
 	vh := lim.Vectors * 3
 	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END", lim.Names, lim.Paths, lim.Words, vh, heldCases(per), vh)
@@ -1232,6 +1248,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
 	}
+	if lim.Labels != nil {
+		I = append(I, lim.Labels.Init(), labelView(files))
+	}
 	if wh > 0 && expr != "" && (lim.StudioText || external != "") {
 		I = append(I, anyWordsInit(anyExpr, terms))
 	}
@@ -1280,7 +1299,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// most of a folder's cost, so in the tables the Studio knows a folder
 	// with no files of its own or rolled up skips -E (-a 0 runs -E only
 	// when -S returns a row; the row prints as an empty line).
-	if lim.DirectEntries {
+	if lim.Labels != nil {
+		out = append(out, "-a", "0", "-S", labelGate)
+	} else if lim.DirectEntries {
 		out = append(out, "-a", "0", "-S", filesGate)
 	} else {
 		out = append(out, "-a", "1")

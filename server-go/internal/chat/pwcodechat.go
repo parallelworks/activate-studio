@@ -1697,11 +1697,30 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		link.Owed = owedTurns(c, fresh, carried, msgID)
 	}
 	// The session's tool calls run in the scope of this message; the
-	// session is told of a scope it has not seen.
-	scopeNote := ""
-	if note := m.pwScope(r, body, link); !t.relay && !opens && (note != link.ScopeNote || (fresh && note != "")) {
-		link.ScopeNote = note
-		scopeNote = "Scope from the Studio's chat bar: " + firstNonEmpty(note, "the person's default libraries.") + "\n\n"
+	// session is told of a scope it has not seen, with its first message,
+	// and of a change of it (decided by id, scopetold.go), after what the
+	// person typed (scopeTail), as a message from piko's view says it
+	// (pwcodescope.go): the chat, the session's name and its transcript
+	// have only what they typed.
+	scopeTail := ""
+	// A session a command opens is told nothing yet: the Scope it ran in
+	// is the one its first message from the view is measured from.
+	var toldNow *conversations.ScopeTold
+	was := m.toldOf(r, link.Library, link.LabelScope, link.ScopeTold, link.ScopeNote)
+	toldWords := m.pwScope(r, body, link)
+	now := m.scopeHeld(r, link.Library, link.LabelScope, toldWords)
+	if fresh {
+		was = &conversations.ScopeTold{Library: now.Library, Labels: now.Labels, Note: link.ScopeNote, Before: true}
+	}
+	if !t.relay && !opens {
+		switch {
+		case fresh:
+			scopeTail = toldWords
+			toldNow = now
+		case !sameTold(was, now):
+			scopeTail = scopeLine(scopeToTell(was, now))
+			toldNow = now
+		}
 	}
 	// A session on another machine is given the Studio's instructions with
 	// its first message: nothing else takes them there.
@@ -1711,8 +1730,10 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	m.changeLink(c, func(l *conversations.PWCodeLink) {
 		l.Library, l.LabelScope, l.Tools = link.Library, link.LabelScope, link.Tools
-		if scopeNote != "" {
-			l.ScopeNote = link.ScopeNote
+		if toldNow != nil {
+			l.ScopeNote, l.ScopeTold = toldNow.Note, toldNow
+		} else {
+			l.ScopeTold = toldKept(l.ScopeTold, l.ScopeNote, was)
 		}
 		if opens {
 			l.Owed = link.Owed
@@ -1755,7 +1776,15 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		after = int64(n)
 	}
 	images, note := m.pwcodeAttachments(ctx, r, t.client, link.Session, attached, jsonv.Path(d, "history"))
-	text := scopeNote + carried + withAttachments(content, images, note) + told
+	text := carried + withAttachments(content, images, note) + told
+	if scopeTail != "" {
+		if told == "" {
+			text += relayInstructionsHead
+		} else {
+			text += "\n\n"
+		}
+		text += scopeTail
+	}
 
 	// The turn runs on past the request, so its reply is recorded when the
 	// person has left; the request writes its events while it lasts.
@@ -1800,8 +1829,9 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	// One continued from elsewhere has its name already.
 	// One that takes over the chat gets its earlier turns too (carried),
-	// which pw code would name it after.
-	if (told != "" && link.LastMessage == "") || (fresh && carried != "") {
+	// and a new one its Scope (scopeTail), which pw code would name it
+	// after.
+	if (told != "" && link.LastMessage == "") || (fresh && (carried != "" || scopeTail != "")) {
 		m.nameTold(r, c, t, content)
 	}
 	turn.id = jsonv.String(jsonv.Path(sent, "turnId"))

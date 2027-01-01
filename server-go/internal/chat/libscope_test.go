@@ -145,7 +145,7 @@ func TestReadsUnderSeveralLibraries(t *testing.T) {
 		}
 	}
 	_, err := m.namedLibrary(nil, ToolCtx{Library: []string{"desktop", "projects"}})
-	if err == nil || !strings.HasPrefix(err.Error(), "name one library (an id from list_libraries) to read or list; this chat searches desktop, projects") {
+	if err == nil || !strings.HasPrefix(err.Error(), "name one library (its name from list_libraries) to read or list; this chat searches desktop, projects") {
 		t.Errorf("several without the main one: %v", err)
 	}
 	if l, err := m.namedLibrary("projects", ToolCtx{Library: []string{"desktop", "projects"}}); err != nil || l.ID != "projects" {
@@ -157,13 +157,17 @@ func TestReadsUnderSeveralLibraries(t *testing.T) {
 }
 
 func TestLibraryScopeNoteAndCitations(t *testing.T) {
-	if n := libraryScopeNote([]string{"desktop", "projects"}); !strings.Contains(n, "these libraries: desktop, projects.") {
+	if n := libraryScopeNote([]string{"Desktop", "Projects"}); !strings.Contains(n, "these libraries: Desktop, Projects.") {
 		t.Errorf("note for two: %q", n)
 	}
-	for _, s := range [][]string{nil, {"all"}, {"desktop"}} {
+	for _, s := range [][]string{nil, {"all"}} {
 		if n := libraryScopeNote(s); n != "" {
 			t.Errorf("note for %q: %q", s, n)
 		}
+	}
+	// One library is said as several are.
+	if n := libraryScopeNote([]string{"Desktop"}); !strings.Contains(n, "one library: Desktop.") || !strings.Contains(n, `"all" means it`) {
+		t.Errorf("note for one: %q", n)
 	}
 	for _, c := range []struct {
 		scope []string

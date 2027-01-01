@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -111,7 +112,7 @@ list)
   [ -e "$p" ] || [ -L "$p" ] || unseen "$p"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
   inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
-  [ -r "$p" ] || { [ "$p" = . ] && p=$root; fail 18 "$p: the account there may not open this folder"; }
+  [ -r "$p" ] || { [ "$p" = . ] && fail 18 "$root: this folder cannot be listed with the account there. Type the path of a folder in it to open that folder."; fail 18 "$p: the account there may not open this folder"; }
   if [ $G = 1 ]; then find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -printf "$F"
   else bsd "$p"; find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -exec stat -f "$SF" {} + | tr '\n' '\0'; fi ;;
 list2)
@@ -123,7 +124,7 @@ list2)
   [ -e "$p" ] || [ -L "$p" ] || unseen "$p"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
   inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
-  [ -r "$p" ] || { [ "$p" = . ] && p=$root; fail 18 "$p: the account there may not open this folder"; }
+  [ -r "$p" ] || { [ "$p" = . ] && fail 18 "$root: this folder cannot be listed with the account there. Type the path of a folder in it to open that folder."; fail 18 "$p: the account there may not open this folder"; }
   # Without its trailing slashes, so every find below names entries the same
   # way ("a/" and "a//" as "a/x"), and the pattern for what is below a hidden
   # folder is built from it ("/" gives "/.*").
@@ -441,6 +442,13 @@ func runToolFor(ctx context.Context, private bool, run Runner, site, key string,
 // keeps one, and the input is a list short enough to go as arguments. A
 // command may also mark the parts of its answer with the marker.
 func runToolWith(ctx context.Context, mark string, kept bool, script string, run Runner, site, key string, timeout time.Duration, input io.Reader, cmd, root string, args ...string) (remote.Result, bool, error) {
+	res, banner, _, err := runToolMarked(ctx, mark, kept, script, run, site, key, timeout, input, cmd, root, args...)
+	return res, banner, err
+}
+
+// runToolMarked is runToolWith, saying too whether the helper's marker
+// came: the helper itself ran and answered, whatever its status.
+func runToolMarked(ctx context.Context, mark string, kept bool, script string, run Runner, site, key string, timeout time.Duration, input io.Reader, cmd, root string, args ...string) (remote.Result, bool, bool, error) {
 	argv := toolArgvOf(script, mark, cmd, root, args...)
 	var res remote.Result
 	var err error
@@ -451,16 +459,17 @@ func runToolWith(ctx context.Context, mark string, kept bool, script string, run
 		res, err = run.RunOnce(ctx, site, key, argv, timeout, input)
 	}
 	if err != nil {
-		return res, false, err
+		return res, false, false, err
 	}
 	i := bytes.Index(res.Raw, []byte(mark+"\n"))
 	banner := i > 0
-	if out, ok := afterMark(res.Raw, mark); ok {
+	out, marked := afterMark(res.Raw, mark)
+	if marked {
 		res.Raw, res.Stdout = out, string(out)
 	} else if res.Code == 0 {
-		return res, false, apierr.New(502, "%s: the host's answer could not be read", remote.SiteName(site))
+		return res, false, false, apierr.New(502, "%s: the host's answer could not be read", remote.SiteName(site))
 	}
-	return res, banner, nil
+	return res, banner, marked, nil
 }
 
 // nulInput is a helper command's list, sent on standard input separated
@@ -563,14 +572,14 @@ func (r *RemoteFS) runWith(ctx context.Context, mark string, input io.Reader, cm
 		t = 10 * time.Minute
 	}
 	script, w := r.scriptFor(ctx, cmd)
-	res, _, err := runToolWith(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
+	res, _, marked, err := runToolMarked(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
 	if err == nil && again(res.Code) && w != nil {
 		// The helper is sent again, or the folder read again, and the command
 		// with it.
 		lost(w)
 		if rewind(input) {
 			script, w = r.scriptFor(ctx, cmd)
-			res, _, err = runToolWith(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
+			res, _, marked, err = runToolMarked(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
 		}
 		if err == nil && res.Code == ToolGone && w != nil {
 			return res, errToolGone(r.Name)
@@ -596,8 +605,22 @@ func (r *RemoteFS) runWith(ctx context.Context, mark string, input io.Reader, cm
 	if res.Code == codeGuard && w == nil {
 		msg = r.refused(ctx, msg)
 	}
+	if marked && res.Code != 255 {
+		// The helper itself said it, not ssh ending the call.
+		return res, &helperSaid{err: r.named(statusOfCode(res.Code), msg), msg: msg}
+	}
 	return res, r.named(statusOfCode(res.Code), msg)
 }
+
+// helperSaid is a failure the helper itself answered with: its command
+// ran and said msg.
+type helperSaid struct {
+	err error
+	msg string
+}
+
+func (h *helperSaid) Error() string { return h.err.Error() }
+func (h *helperSaid) Unwrap() error { return h.err }
 
 // rewind has a command's input start over; false when it cannot.
 func rewind(input io.Reader) bool {
@@ -930,22 +953,67 @@ type readCloser struct {
 	cmd    Cmd
 	stderr *bytes.Buffer
 	name   string
-	once   sync.Once
-	err    error
-	out    io.ReadCloser
+	// where is the location's name, for a connection lost.
+	where string
+	once  sync.Once
+	err   error
+	out   io.ReadCloser
+	// ended: the stream came to its end (io.EOF), read by the caller.
+	ended atomic.Bool
+}
+
+// endWait is how long Close waits, after the stream's end, for the command
+// to end on its own and say how.
+const endWait = 10 * time.Second
+
+func (rc *readCloser) Read(b []byte) (int, error) {
+	n, err := rc.Reader.Read(b)
+	if err == io.EOF {
+		rc.ended.Store(true)
+	}
+	return n, err
 }
 
 func (rc *readCloser) Close() error {
 	rc.once.Do(func() {
-		// Draining what is left lets cat end on its own when the caller
-		// read it all; otherwise it is stopped.
-		rc.cmd.Kill()
-		rc.out.Close()
-		if err := rc.cmd.Wait(); err != nil {
-			msg := lastLine(remote.QuietStderr(rc.stderr.String()))
-			if msg != "" {
-				rc.err = errors.New(msg)
+		if !rc.ended.Load() {
+			// The caller stops before the end: cat is stopped, and how it
+			// ended says nothing.
+			rc.cmd.Kill()
+			rc.out.Close()
+			if err := rc.cmd.Wait(); err != nil {
+				if msg := lastLine(remote.QuietStderr(rc.stderr.String())); msg != "" {
+					rc.err = errors.New(msg)
+				}
 			}
+			return
+		}
+		// The stream ended: the command's own end says whether that was
+		// the file's end, or ssh losing the connection (255, or ended by
+		// a signal) before it.
+		done := make(chan error, 1)
+		go func() { done <- rc.cmd.Wait() }()
+		var err error
+		select {
+		case err = <-done:
+		case <-time.After(endWait):
+			rc.cmd.Kill()
+			err = <-done
+		}
+		rc.out.Close()
+		if err == nil {
+			return
+		}
+		if msg := lastLine(remote.QuietStderr(rc.stderr.String())); msg != "" {
+			rc.err = errors.New(msg)
+			return
+		}
+		if c := exitOf(err); c == 255 || c < 0 {
+			where := rc.where
+			if where == "" {
+				where = "the machine"
+			}
+			rc.err = fmt.Errorf("the connection to %s was lost before the file was read to its end", where)
 		}
 	})
 	return rc.err
@@ -979,7 +1047,7 @@ func (r *RemoteFS) Read(ctx context.Context, rel string) (io.ReadCloser, error) 
 		head = append(head, buf[:n]...)
 		if i := bytes.Index(head, want); i >= 0 {
 			rest := head[i+len(want):]
-			return &readCloser{Reader: io.MultiReader(bytes.NewReader(rest), out), cmd: cmd, stderr: &stderr, name: rel, out: out}, nil
+			return &readCloser{Reader: io.MultiReader(bytes.NewReader(rest), out), cmd: cmd, stderr: &stderr, name: rel, where: r.Name, out: out}, nil
 		}
 		if rerr != nil || len(head) > maxPreamble {
 			cmd.Kill()
@@ -1156,6 +1224,13 @@ func (r *RemoteFS) Mkdir(ctx context.Context, rel string) error {
 		return r.sftpMkdir(ctx, rel)
 	}
 	_, err := r.run(ctx, nil, "mkdir", rel)
+	// The helper's mkdir that answers an error has made nothing, but for
+	// "leads outside the location", which it finds once the folder is
+	// made (through a link).
+	var h *helperSaid
+	if errors.As(err, &h) && !strings.Contains(h.msg, "leads outside the location") {
+		return madeNothing{err}
+	}
 	return err
 }
 

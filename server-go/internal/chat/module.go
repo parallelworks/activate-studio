@@ -451,6 +451,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.pwcodeEndpointRoutes(h)
 	m.policyRoutes(h)
 	m.pwcodeProxyRoutes(h)
+	m.scopeRoutes(h)
 	m.pwcodeStartRoutes(h)
 	m.pwcodeSignInRoutes(h)
 	m.pwcodeDeviceRoutes(h)

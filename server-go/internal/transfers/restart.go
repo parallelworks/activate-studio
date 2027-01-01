@@ -2,7 +2,6 @@ package transfers
 
 import (
 	"context"
-	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
@@ -67,13 +66,16 @@ func (s *Service) clearStaging(ctx context.Context, r *rec) {
 	if s.viewerFor != nil {
 		v = s.viewerFor(r.Owner)
 	}
-	c, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	c, cancel := context.WithTimeout(ctx, leftWait)
 	defer cancel()
 	l, err := s.resolve(c, v, r.Destination.Location)
 	if err == nil && l.fs == nil {
 		err = errNoFS
 	}
 	if err == nil {
+		// Recorded before the removal is tried, for a transfer from
+		// before records were kept (left.go).
+		s.recordStage(r, l)
 		err = l.fs.RemoveStaging(c, r.Stage)
 	}
 	s.store.mu.Lock()
@@ -83,6 +85,11 @@ func (s *Service) clearStaging(ctx context.Context, r *rec) {
 		r.event(s.now(), "The staging folder was cleared")
 	}
 	s.store.mu.Unlock()
+	if err == nil {
+		s.left.drop(r.ID)
+	} else {
+		s.armLeft()
+	}
 }
 
 type noFS struct{}

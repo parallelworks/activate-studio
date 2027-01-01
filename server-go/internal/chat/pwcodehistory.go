@@ -89,7 +89,7 @@ func pikoTurns(session string, history []any, live string) []pikoTurn {
 			if cur == nil {
 				cur, at = &pikoTurn{id: tid}, i
 			}
-			typed, _, _ := strings.Cut(str("text"), relayInstructionsHead)
+			typed := typedOf(str("text"))
 			cur.users = append(cur.users, pikoSaid{piko: str("messageId"), text: typed})
 		case "assistant":
 			if tid != "" && tid != live {

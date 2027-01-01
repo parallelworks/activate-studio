@@ -66,6 +66,10 @@ func startAnSSHD(t *testing.T, dir, name string, conf ...string) *anSSHD {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
+	// A shaped link (shaped_sshd_test.go) is set on a port known first.
+	if v := os.Getenv("STUDIO_TEST_SHAPED_PORT"); v != "" && name == "disk" {
+		port, _ = strconv.Atoi(v)
+	}
 	confFile := filepath.Join(at, "sshd.conf")
 	logf := filepath.Join(at, "sshd.log")
 	os.WriteFile(confFile, []byte(fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nAuthorizedKeysFile %s\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nUsePAM no\nStrictModes no\nMaxStartups 100\nLogLevel VERBOSE\n",
@@ -109,9 +113,14 @@ func (s *anSSHD) allow() {
 // one, Lab disk and Scratch on the other.
 type sshdRig struct {
 	s         *Service
+	p         *remote.Pool
 	box, disk *anSSHD
 	data      string
 }
+
+// rigExtraEnv is added to the environment the rig's pool reads (a test
+// sets it, and puts it back).
+var rigExtraEnv map[string]string
 
 // newSSHDRig is the rig, with diskConf added to Lab disk's sshd.
 func newSSHDRig(t *testing.T, diskConf ...string) *sshdRig {
@@ -135,7 +144,11 @@ func newSSHDRig(t *testing.T, diskConf ...string) *sshdRig {
 	}
 	t.Cleanup(func() { os.RemoveAll(run) })
 	env := map[string]string{"XDG_RUNTIME_DIR": run, "HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}
+	for k, v := range rigExtraEnv {
+		env[k] = v
+	}
 	p := remote.New(remote.Options{IndexBase: filepath.Join(dir, "pool"), Getenv: func(k string) string { return env[k] }})
+	r.p = p
 	t.Cleanup(func() {
 		p.Shutdown()
 		// The masters the test made end, each with its own -O exit.

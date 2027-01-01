@@ -376,12 +376,16 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 	turns := m.transcriptTurnEnd(c)
 	defer turns.Close()
 	writeStreamed(w, r, func(out io.Writer, flush func()) {
+		// Without the Studio's words after what the person typed
+		// (toldcut.go); the chat's last turn is read from it whole.
+		cut := &toldCutter{out: out}
+		defer cut.Flush()
 		buf := make([]byte, 32<<10)
 		reading := true
 		for {
 			n, rerr := s.Body.Read(buf)
 			if n > 0 {
-				if _, werr := out.Write(buf[:n]); werr != nil {
+				if _, werr := cut.Write(buf[:n]); werr != nil {
 					return
 				}
 				flush()
@@ -426,6 +430,8 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	m.fillOnOpen(c, v)
 	m.settleLost(c.ID, v, readAt)
 	m.settleSteers(c.ID, v, readAt)
+	// The page reads it without the Studio's words (toldcut.go).
+	o = jsonv.Obj(cutToldOf(o))
 	if !t.relay {
 		o.Set("machineId", directMachine)
 	}
@@ -561,7 +567,7 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 	}
 	from := c.PWCode.Session
 	if !m.changeLink(c, func(l *conversations.PWCodeLink) {
-		l.Session, l.URL, l.Owed, l.ScopeNote = next, page, nil, ""
+		l.Session, l.URL, l.Owed, l.ScopeNote, l.ScopeTold = next, page, nil, "", nil
 		l.Untold = l.Untold || l.HasTools
 	}) {
 		// Another page of the chat may have followed it first.
@@ -684,7 +690,23 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	// What the message brings the session besides the person's text: the
 	// turns it is owed, a scope it has not been told of, and the Studio's
 	// instructions (told).
-	sentText, owed, scope, told := "", "", "", false
+	sentText, owed, told := "", "", false
+	// toldNow: the Scope the session is told of with the message, kept
+	// on its link once the message is sent (ScopeTold).
+	var toldNow *conversations.ScopeTold
+	// The Scope the page had when the person sent it: the session's tool
+	// calls run in it from now on (pwcodescope.go). A session over a relay
+	// calls the tools as the person, with no chat's Scope. A send the
+	// Studio has already (again, or an answer kept for it) takes none: it
+	// carries the Scope it began with, and a change the person made since
+	// is the one that holds.
+	var sent *scopeSent
+	var wasTold, nowHeld *conversations.ScopeTold
+	if scopeTakers[key] && !t.relay && !again && !m.sentAlready(sendAt) {
+		if sent = scopeOfRequest(r); sent != nil {
+			wasTold, nowHeld = m.takeScope(r, c, sent)
+		}
+	}
 	switch key {
 	case "PATCH /settings":
 		if err := m.checkSettings(r, c, t, body); err != nil {
@@ -724,8 +746,21 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			if c.PWCode.Untold && strings.TrimSpace(sentText) != "" {
 				told = true
 				text += m.relayInstructions(r)
-			} else if scope = untoldScope(c, t, sentText); scope != "" {
+			} else if sent != nil {
+				// What the session is told of the Scope is decided by id
+				// (scopetold.go); a line pw code reads as a command is
+				// sent as it is.
+				if plain := strings.TrimSpace(sentText); plain != "" && !slashLine.MatchString(plain) {
+					if note := scopeLine(scopeToTell(wasTold, nowHeld)); note != "" {
+						text += relayInstructionsHead + note
+					}
+					if !sameTold(wasTold, nowHeld) {
+						toldNow = nowHeld
+					}
+				}
+			} else if scope := m.untoldScope(r, c, t, sentText); scope != "" {
 				text += relayInstructionsHead + scope
+				toldNow = m.scopeHeld(r, c.PWCode.Library, c.PWCode.LabelScope, scope)
 			}
 			owed = owedContext(c, sentText)
 			if text = owed + text; text != sentText {
@@ -849,10 +884,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if again {
 			break
 		}
-		if scope != "" || owed != "" || told {
+		if toldNow != nil || owed != "" || told {
 			m.changeLink(c, func(l *conversations.PWCodeLink) {
-				if scope != "" {
-					l.ScopeNote = scope
+				if toldNow != nil {
+					l.ScopeNote, l.ScopeTold = toldNow.Note, toldNow
 				}
 				if owed != "" {
 					l.Owed = nil
@@ -875,6 +910,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	case "POST /direction/withdraw":
 		m.steerWithdrawn(c, v)
 	}
+	// What the page reads of the session has none of the Studio's words
+	// after what the person typed (toldcut.go); the readers above had it
+	// whole, and keep what they took of it.
+	v = cutToldOf(v)
 	if sendAt != "" && v != nil {
 		// Kept before release: a repeat waiting in oneSend finds it.
 		m.keepAnswer(sendAt, v)
@@ -884,6 +923,14 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	return reqbody.OK(w, v)
+}
+
+// scopeTakers are the requests from piko's view that carry the chat's
+// Scope as the person had it (scopeHeader): what they send starts or
+// steers a turn.
+var scopeTakers = map[string]bool{
+	"POST /messages": true, "POST /direction": true, "POST /direction/now": true, "POST /commands": true, "POST /plan": true,
+	"POST /subagents/{sub}/messages": true, "POST /subagents/{sub}/direction": true, "POST /subagents/{sub}/direction/now": true,
 }
 
 // notLiveYet is what the chat says when the session could not be taken up
@@ -1303,7 +1350,9 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 			if took != nil {
 				took(s)
 			}
-			if sendUp(s) != nil {
+			// The page never gets the Studio's words after what the
+			// person typed (toldcut.go).
+			if sendUp(cutToldFrame(s)) != nil {
 				return
 			}
 		}

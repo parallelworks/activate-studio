@@ -518,15 +518,23 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 	return withTerm(cmd), nil
 }
 
-// movedOn is what a shell on t calls as its output comes, where that output
-// comes over the pool's shared connection: a login shell on a plain ssh
-// site (InteractiveCommand), whose bytes show the connection works
-// (remote.Pool.Heard). nil for any other.
+// movedOn is what a shell on t calls as its output comes and as its input
+// goes through, where both go over the pool's shared connection: a login
+// shell on a plain ssh site (InteractiveCommand), whose bytes show the
+// connection works (remote.Pool.Heard). A paste that holds a slow link's
+// queue then keeps a query beside it from being taken for dead
+// (remote/answer.go). nil for any other.
 func (s *Routes) movedOn(t target) func() {
-	if t.local || t.piko != "" || t.pikoThere || !remote.IsSSH(t.site) || s.pool == nil {
+	if !s.overShared(t) {
 		return nil
 	}
 	return s.pool.Heard(t.site)
+}
+
+// overShared is whether a shell on t is a login shell on a plain ssh site,
+// which signs in over the pool's shared connection.
+func (s *Routes) overShared(t target) bool {
+	return !t.local && t.piko == "" && !t.pikoThere && remote.IsSSH(t.site) && s.pool != nil
 }
 
 // termValue is the terminal the page draws with: xterm.js, which speaks
@@ -615,6 +623,11 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 			_ = ptmx.Close()
 			ptmx.Kill()
 		})
+		if s.overShared(t) {
+			// A sign-in the person makes here that goes through clears a
+			// refusal the Studio kept for the computer (WatchSignIn).
+			go s.pool.WatchSignIn(r.Context(), t.site)
+		}
 		return ptmx, nil
 	}
 	var handler func(ws *websocket.Conn)
@@ -722,7 +735,7 @@ func readFrames(ws *websocket.Conn) (in <-chan []byte, gone <-chan struct{}) {
 // computer, which a notice reaches only while another program is in front.
 // heard is when the page last sent anything (hijacker); the shell counts
 // among the open terminals while this runs (live.go). moved, where set, is
-// called as the shell's output comes (movedOn).
+// called as the shell's output comes and its input goes through (movedOn).
 func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shellHere bool, heard *atomic.Int64, moved func()) {
 	ws.PayloadType = websocket.BinaryFrame
 	var wmu sync.Mutex
@@ -807,7 +820,12 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shell
 			switch b[0] {
 			case frameInput:
 				if len(b) > 1 {
-					_, _ = ptmx.Write(b[1:])
+					// What the person types or pastes going through to the
+					// shell shows the shared connection works, as its output
+					// does: a write the shell does not take blocks.
+					if n, _ := ptmx.Write(b[1:]); n > 0 && moved != nil {
+						moved()
+					}
 				}
 			case frameNotice:
 				if len(b) > 1 && !(shellHere && shellInFront(ptmx)) {

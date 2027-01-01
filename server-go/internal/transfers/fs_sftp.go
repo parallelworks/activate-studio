@@ -459,9 +459,13 @@ func (r *RemoteFS) sftpList(ctx context.Context, rel string, max int) ([]Entry, 
 	}
 	items, err := op.c.ReadDirContext(ctx, op.abs(rel))
 	if errors.Is(err, fs.ErrPermission) {
-		// As the helper says it (codeNoEntry), with the location's own
-		// folder named for its top.
+		// As the helper says it (codeNoEntry). The location's own folder,
+		// where it may be entered (its "." is there) and not listed, says
+		// so by its name, and that a path in it can be typed.
 		if p == "." && r.Dir != "" {
+			if _, serr := op.c.Stat(op.abs(rel) + "/."); serr == nil {
+				return nil, false, r.named(403, r.Dir+": "+topUnlisted)
+			}
 			p = r.Dir
 		}
 		return nil, false, r.named(403, p+": the account there may not open this folder")
@@ -691,13 +695,18 @@ func (op *sftpOp) mkdirs(rel string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			if err := op.c.Mkdir(op.abs(cur)); err != nil {
 				if fi, err2 := op.c.Stat(op.abs(cur)); err2 != nil || !fi.IsDir() {
+					var st *sftp.StatusError
+					if errors.As(err, &st) && (err2 == nil || errors.Is(err2, fs.ErrNotExist)) {
+						// The server refused it, and it is not there.
+						return madeNothing{op.fail(err, cur, "could not be made")}
+					}
 					return op.fail(err, cur, "could not be made")
 				}
 			}
 		} else if err != nil {
 			return op.fail(err, cur, "could not be read")
 		} else if !fi.IsDir() && fi.Mode()&fs.ModeSymlink == 0 {
-			return op.r.named(502, cur+" could not be made: a file is there")
+			return madeNothing{op.r.named(502, cur+" could not be made: a file is there")}
 		}
 		if !op.inside(cur) {
 			return op.r.named(400, cur+" leads outside the location")
@@ -917,3 +926,7 @@ func sftpHome(ctx context.Context, run Runner, site, key string) (string, error)
 	}
 	return h, nil
 }
+
+// topUnlisted is what a location whose own folder may be entered and not
+// listed says after the folder's path, over the helper (tool) as over SFTP.
+const topUnlisted = "this folder cannot be listed with the account there. Type the path of a folder in it to open that folder."

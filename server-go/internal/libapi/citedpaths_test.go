@@ -222,6 +222,16 @@ func TestCitedNamesFromTheChatsSteps(t *testing.T) {
 	}}, map[string]citedFile{"site survey.pdf": {Path: "reports/2026/site survey.pdf"}, "one.md": {"plan/one.md", "docs"}, "plan.docx": {Path: "reports/plan.docx"}})
 }
 
+// A step that names its library by the name the model is shown, not its
+// id, is in that library.
+func TestCitedNamesFromAStepThatNamesItsLibrary(t *testing.T) {
+	b := newCitedBed(t)
+	also := func(p string, as ...map[string]any) map[string]any { return map[string]any{"path": p, "also": as} }
+	b.want(map[string]any{"paths": []map[string]any{
+		also("one.md", map[string]any{"path": "plan/one.md", "lib": "field DOCS"}),
+	}}, map[string]citedFile{"one.md": {"plan/one.md", "docs"}})
+}
+
 // Someone else's library is never looked in, whatever names it.
 func TestCitedPathsOnlyInTheViewersLibraries(t *testing.T) {
 	b := newCitedBed(t)

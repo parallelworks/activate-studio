@@ -540,13 +540,13 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 	labelScope := labelScopeOf(body.LabelScope)
 	scopeNote := ""
 	if len(labelScope) > 0 {
-		scopeNote = "\n\nThe user has scoped this conversation to knowledge base material labeled: " + strings.Join(labelScope, ", ") + ". search_kb is restricted server-side to those labels for this conversation. Ground answers in that material, and say so when the scoped material has nothing relevant rather than answering from outside the scope."
+		scopeNote = "\n\nThe user has scoped this conversation to knowledge base material labeled: " + strings.Join(labelScope, ", ") + ". " + labelsHold + " Ground answers in that material, and say so when the scoped material has nothing relevant rather than answering from outside the scope."
 	}
 	// The libraries the chat's Scope selects, as this user can read them.
 	// Where the shared library is closed to the person, the chat goes on
 	// without it (leftout.go).
 	library := m.leftOut(r, m.chatLibraries(body.Library, libraries.ViewerOf(userID(r))))
-	scopeNote += leftOutNote(r, library) + libraryScopeNote(library)
+	scopeNote += leftOutNote(r, library) + libraryScopeNote(m.scopedFor(r, library))
 	r = withNoLibrary(r, library)
 	var userTexts []string
 	for _, mm := range raw {

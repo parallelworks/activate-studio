@@ -1,6 +1,7 @@
 import { steerMayHaveLanded } from '@parallelworks/piko'
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { typedPart } from '../carried'
+import { scopeHeaderNow } from '../sentScope'
 
 /**
  * A message piko's view sends is the page's alone until its send is
@@ -101,7 +102,18 @@ export function forgetHeld(ids: Iterable<string>): void {
 // fixed as the person sent it, the names their tries carried, let go of
 // when each ends, whether a try of it went yet, and the answer that ended
 // it early, where one did.
-interface Under { chat: string; ids: Set<string>; seen: Seen | null | undefined; begun: boolean; ended?: Ended; text?: string }
+// scope: the chat's Scope as the person had it when they sent it, which
+// each of its tries carries (sentScope.ts).
+interface Under { chat: string; scope: string; ids: Set<string>; seen: Seen | null | undefined; begun: boolean; ended?: Ended; text?: string }
+
+/** A change the person made in the chat's Scope menu: the chat's sends
+ *  under way from this page carry it in their tries from now on, so one
+ *  that goes again later does not take back what the person changed.
+ *  Another chat's keep their own. */
+export function rescopeHeld(chat: string): void {
+  const now = scopeHeaderNow()
+  for (const set of under.values()) for (const u of set) if (u.chat === chat) u.scope = now
+}
 
 /** An answer that ended a send before its tries did: its status and body. */
 export interface Ended { status: number; body: string }
@@ -109,7 +121,7 @@ export interface Ended { status: number; body: string }
 /** A try of a send, as sendOfTry found it: the chat its send was sent
  *  from, the answer that ended its send (none while it goes on), and how
  *  to tell it this try's answer. */
-export interface TryOf { chat: string; ended?: Ended; answered: (ok: boolean, ended?: Ended) => void }
+export interface TryOf { chat: string; scope: string; ended?: Ended; answered: (ok: boolean, ended?: Ended) => void }
 
 // Which send each try is of, by what the try itself carries: the name
 // (sendId) piko's view gives every try of one message, or one steer;
@@ -142,6 +154,7 @@ export function sendOfTry(machine: string, session: string, route: string, sendI
   if (mine) lastSteer.set(key, mine)
   return {
     chat: of.chat,
+    scope: of.scope,
     ended: of.ended,
     answered: (ok, ended) => {
       if (mine && !ok) mine.refusedAt = Date.now()
@@ -183,7 +196,7 @@ export function heldWhile<T>(chat: string | undefined, machine: string, session:
   const send = start()
   setBack(chat, '')
   const key = sessionKey(machine, session)
-  const u: Under = { chat, ids: new Set(), seen, begun: false }
+  const u: Under = { chat, scope: scopeHeaderNow(), ids: new Set(), seen, begun: false }
   let set = under.get(key)
   if (!set) under.set(key, set = new Set())
   set.add(u)

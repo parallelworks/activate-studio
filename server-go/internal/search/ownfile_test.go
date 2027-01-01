@@ -29,7 +29,7 @@ func TestGrepFallbackPassesOverTheStudiosOwnAgentsFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := strings.Join(GrepFallback(context.Background(), "quokkafish", root, 1), " "); got != "a/AGENTS.md" {
+	if got := strings.Join(GrepFallback(context.Background(), "quokkafish", root, 1, nil), " "); got != "a/AGENTS.md" {
 		t.Errorf("found %q", got)
 	}
 }

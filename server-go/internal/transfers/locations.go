@@ -795,5 +795,8 @@ func (s *Service) Browse(ctx context.Context, v Viewer, id string, path *string)
 		p := parentOf(rel)
 		out.Parent = &p
 	}
+	// A contact that went through: staging folders transfers left there
+	// are tried (left.go).
+	s.contactLeft(ctx, id)
 	return out, nil
 }

@@ -69,13 +69,17 @@ type staleState struct {
 	// held: when a proof of a socket met a refusal that ended nothing; it
 	// is not proved again until something is heard on it.
 	held map[string]time.Time
+	// asking: a question of a socket's master under way (answer.go).
+	asking map[string]*asking
+	// slow: the slowest answer a socket's master gave lately (answer.go).
+	slow map[string]slowAnswer
 	// noLine: an answer over an old connection came without sessionLine,
 	// so this ssh does not say it (another release).
 	noLine atomic.Bool
 }
 
 func newStaleState() staleState {
-	return staleState{silent: map[string]time.Time{}, heard: map[string]*atomic.Int64{}, proved: map[string]time.Time{}, proving: map[string]chan struct{}{}, held: map[string]time.Time{}}
+	return staleState{silent: map[string]time.Time{}, heard: map[string]*atomic.Int64{}, proved: map[string]time.Time{}, proving: map[string]chan struct{}{}, held: map[string]time.Time{}, asking: map[string]*asking{}, slow: map[string]slowAnswer{}}
 }
 
 // sessionLine is what ssh says at -v once the master has the far side's
@@ -286,14 +290,16 @@ func (p *Pool) probeArgv(site, sock string, old bool) ([]string, error) {
 		return nil, err
 	}
 	out := []string{"-T"}
+	opts := h.Options
 	if old {
 		// -v first, so a LogLevel of the site's does not win: it says
-		// sessionLine.
+		// sessionLine. No jump: the master has made it (overMaster).
 		out = append(out, "-v", "-o", "ControlMaster=no", "-o", `ControlPath="`+sock+`"`, "-o", "ProxyCommand=false")
+		opts = overMaster(opts)
 	} else {
 		out = append(out, "-o", "ControlMaster=no", "-o", "ControlPath=none")
 	}
-	out = append(out, h.Options...)
+	out = append(out, opts...)
 	out = append(out, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15")
 	if h.Port != 0 {
 		out = append(out, "-p", strconv.Itoa(h.Port))

@@ -102,11 +102,11 @@ func TestPageNotes(t *testing.T) {
 		"軸封":                     nil,
 		"lubrication -40":        {`Files holding "40" were left out, as -40 leaves a word out. To search for it, write "-40" in quotes.`},
 	} {
-		if got := PageNotes(hits, no, nil, q, nil); !slices.Equal(got, want) {
+		if got := PageNotes(hits, no, nil, q, nil, nil); !slices.Equal(got, want) {
 			t.Errorf("%q: %q", q, got)
 		}
 	}
-	if got := PageNotes(hits, no, nil, "", &gufi.RefineSpec{Text: "lubrication"}); len(got) != 1 {
+	if got := PageNotes(hits, no, nil, "", &gufi.RefineSpec{Text: "lubrication"}, nil); len(got) != 1 {
 		t.Errorf("refined: %q", got)
 	}
 }

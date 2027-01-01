@@ -151,7 +151,7 @@ A folder added as a library of its own inside another library's folder gives eac
 
 - `"wind tunnel"` finds the phrase, `pump OR valves` either word, and `calib*` finds words that start that way. These match words only, not meaning. `-draft` or `NOT draft` leaves out every file that holds the word or has it in its name, however it was found. A file whose text is not indexed is judged by its name alone.
 - **Refine** splits the box in two: **Name or path** takes parts of names and patterns such as `*.docx`, and **Text or meaning** the words in files. **Search text and meaning only in files whose name or path matches** needs both.
-- Label chips under the box keep only results with that label.
+- A label chip under the box searches only the files with that label, their own or a folder's, in every library. A library whose labels cannot be read is left out, and the page says so.
 
 ### Use the results
 
@@ -203,6 +203,8 @@ Each library has 20 seconds to answer by default. **Settings**, **Indexing**, **
 - Tick rows with a path to label them or **Transfer…** them.
 - Across libraries, a file in a library inside another's folder is one row, under the inner library. Totals by type or owner count it in both, and a line above the rows says which libraries.
 - **GUFI command** shows what ran, ready to copy.
+- After this computer sleeps or changes network, a query on another computer may wait on a dead connection. After 10 seconds without a word, the Studio checks that the computer answers. With no answer in 20 seconds more, the query stops and says so, and the next try connects again. A long query that works is not stopped.
+- A large upload on a slow link can hold that answer back. The Studio counts what its own transfers and terminal send, and waits longer after slow answers, but on a very slow, busy link a query that works may still stop. Press again.
 
 ### Export
 
@@ -226,6 +228,8 @@ Click a file in the **Library**, or a search result, to open it. Tabs above the 
 - **Images** open on **Preview**, and 3D models (`.stl`, `.step`) in a viewer you can turn.
 - **Email** (`.eml`, `.emlx`) opens as its message.
 - Other files show their text, or offer **Download**.
+
+A file on another computer, opened over a dead connection, stops after about 30 seconds and says the computer did not answer, as a query does. A large file that is still arriving over a slow link is not stopped.
 
 ### Zoom and find
 
@@ -302,14 +306,18 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 ### The line under the box
 
 - In a piko chat: the folder and the computer it works in, then what piko may do without asking. See [A piko chat](#view=help:a-piko-chat) and [What piko may do](#view=help:what-piko-may-do).
-- In a chat the Studio answers: which libraries it searches, such as **Searches all libraries**. Click it to choose libraries, or limit answers to labels. In a piko chat that is **Scope** in the **…** menu, and a narrower choice shows at the top.
+- In a chat the Studio answers: which libraries it searches, such as **Searches all libraries**. Click it to choose libraries, or limit searches to labels. In a piko chat that is **Scope** in the **…** menu, and a narrower choice shows at the top.
 - When a piko conversation nears what its model can hold, the line says how full it is. Click it for the counts.
 
-Every tool in the chat keeps to the libraries ticked.
+Every tool in the chat keeps to the libraries ticked. Labels limit only its searches: it can still open a file without them.
+
+In a piko chat, a change of Scope counts from piko's next search or read, and a change under **+**, **Tools** from your next message. A message sent into a running answer is held to it too. piko is told with your next message, not with that one.
+
+Another tab or browser keeps its own Scope until it sends. A message typed in piko in a terminal has the chat's last Scope. Scope holds the Studio's tools, not piko's own shell and file tools, nor a chat through ACTIVATE's relay. piko and the assistant call a library by the name you see.
 
 ### At the top
 
-- The chat's name is at the left. Click it to rename the chat.
+- The chat's name is at the left. Click it to rename.
 - The button beside it names what answers, **piko** or **Studio**. What each does, and how to switch between them is under [Choose what answers: piko or the Studio](#view=help:choose-what-answers-piko-or-the-studio).
 - **…**, at the right, has the rest: **Persona**, a standing way of working (see [Agents](#view=help:agents)); **Save chat**, which writes a copy to a library; and for a piko chat **Continue in a terminal** and **Open on the Code page**. A persona you choose shows beside the chat's name.
 - The panel button beside **…** opens the status panel; see [Getting around](#view=help:getting-around).
@@ -332,7 +340,7 @@ Every tool in the chat keeps to the libraries ticked.
 ### Messages
 
 - **Retry with** and a model's name: the reply had no answer, and the line says why. Nothing goes to another model until you click one.
-- **The connection to the Studio was lost. Open this chat again to see the reply.** Open the chat again; the reply may have finished meanwhile.
+- **The connection to the Studio was lost. Open this chat again to see the reply.** The reply may have finished meanwhile.
 - A message the model failed on stays where you typed it, saying why, with **Retry**, which sends it once.
 - **Sign in to chat**: this Studio asks you to sign in before your first chat. What you wrote stays in the box.
 
@@ -416,6 +424,8 @@ The line under a piko chat's message box says what piko may do without asking yo
 A step piko did not run because of this line, such as writing a file in **Reads only**, says so under the step. **Change what piko may do** there opens the same list; nothing changes until you pick. For a shell command, open its line to see it.
 
 Each step piko takes has a dot: green when it went through, red when it failed, with piko's own words for why. A file write or edit that failed shows those words, not the change, which was not made. A command whose output begins with Error is green when it went through.
+
+A search by piko on a computer that refused the sign-in tries it once in a turn your message starts, as a search you send does, and a refusal then holds for the rest of the turn. What piko does on its own, such as a scheduled task, tries at most once in ten minutes, as the assistant's tools do.
 
 The widest mode offered on this computer is set under [Permissions](#view=help:piko-on-your-computer).
 
@@ -707,6 +717,12 @@ A library of a folder on this computer is a place to copy to only when its card 
 
 Every transfer is confirmed. The plan says what goes where, how many files and how large, what is replaced or deleted, the free space there, and how the files move. A name already at the destination stops the plan unless **Replace files that already exist at the destination** is ticked.
 
+### Files left on the destination
+
+A transfer writes into a folder named `.studio-transfer-` and its id, and removes it at the end. If the other computer did not answer then, its details say **Files left on the destination**, with the path to copy. If the folder could not be made, they say it may be there.
+
+The Studio removes that folder when it next reaches that place over a connection already open, never signing in for it. You can also remove it yourself. A folder left by an older Studio stays until you do.
+
 ### Locations
 
 - A library you may write to can be a destination. A read-only location is a source only.
@@ -917,7 +933,7 @@ A copy library whose last pass failed says so in **Status** beside its count: it
 
 After a refused sign-in the Studio does not sign in there by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, **Update now** or **Rebuild**, send a search with Enter, or open a file there.
 
-Once any of these gets through, all your libraries on that computer are looked at again, without another sign-in.
+Once one of these, or a **Terminal** sign-in, gets through, your libraries there are all looked at, without another sign-in.
 
 What the page reads by itself does not try: results shown as you type, the **@** list, a file still selected when you come back to the Library, a new chat's folder shortcuts, the folders a new transfer opens on, and the files and pictures a chat's replies name. The **@** list says which libraries it left out.
 
@@ -1029,6 +1045,8 @@ The drawer stays open as you move between pages. Drag its top edge to resize it,
 - Shells on this computer are told the terminal draws full color. Over ssh or on a cluster they usually are not, as ssh does not pass it on unless both ends allow it, so piko there draws the band behind your messages in a plain grey.
 
 On a Studio people sign in to, **+** opens a shell on your own ACTIVATE workspace, as you, after your ACTIVATE sign-in. Shells on the Studio's own computer are not offered there, since they would run as the Studio's account. A cluster login always uses your own ACTIVATE sign-in.
+
+A sign-in over ssh in the terminal that goes through tells the Studio that computer takes you again: your libraries there stop saying **Sign-in refused** without a **Check**.
 
 # Your account and the app
 
