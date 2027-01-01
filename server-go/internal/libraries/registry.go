@@ -1221,6 +1221,35 @@ func (r *Registry) List(primaryLabel string, viewer Viewer) []Library {
 	return out
 }
 
+// ListRead is whether every list List reads for viewer was read: the
+// libraries added here, and the viewer's bucket libraries and their own.
+// A library missing from a List whose lists did not all read may still
+// be there (the Studio's own work removes nothing for it then).
+func (r *Registry) ListRead(viewer Viewer) bool {
+	r.mu.Lock()
+	r.loadAddedLocked()
+	ok := r.addedErr == nil
+	r.mu.Unlock()
+	if !ok || viewer == nil {
+		return ok
+	}
+	u := r.o.Users
+	owner := u.OwnerOf(*viewer)
+	if owner == "" {
+		return true
+	}
+	if u.AuthEnabled {
+		r.mu.Lock()
+		l := r.ownedLocked(ownerHash(owner))
+		r.mu.Unlock()
+		if l.err != nil {
+			return false
+		}
+	}
+	_, err := u.read(owner)
+	return err == nil
+}
+
 // mainDefault is the main library's name with none saved.
 func (r *Registry) mainDefault() string {
 	if r.o.MainDefault != nil {

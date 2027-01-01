@@ -432,15 +432,17 @@ export function TransferActivity({
   )
 }
 
-/** One transfer in full: where, how far, its events and its error, with
- *  Cancel while it runs and Remove once it has finished. */
-/** The staging folder a finished transfer left on its destination: where,
- *  to copy, and that the Studio removes it when it next reaches that place
- *  over a connection open already, or not at all where the place changed. */
+/** The staging folder a finished transfer left on its destination (or
+ *  may have, where it could not be made): where, to copy, and that the
+ *  Studio removes it when it next reaches that place over a connection
+ *  open already, or not at all where the place changed. */
 function LeftFolder({ left }: { left: NonNullable<Transfer['left']> }) {
   return (
     <Callout tone="info" size="sm" title="Files left on the destination" testId="xfer-left">
-      This transfer left files in <code className="xfer-mono">{left.path}</code> on {left.location}. <CopyButton text={left.path} label="Copy the folder's path" />{' '}
+      {left.maybe
+        ? <>The connection was lost while this transfer made its staging folder, so a folder may be there: <code className="xfer-mono">{left.path}</code> on {left.location}. </>
+        : <>This transfer left files in <code className="xfer-mono">{left.path}</code> on {left.location}. </>}
+      <CopyButton text={left.path} label="Copy the folder's path" />{' '}
       {left.moved
         ? 'That location was removed or changed, so the Studio removes nothing there. You can remove the folder yourself.'
         : `The Studio removes them the next time it reaches ${left.location} over a connection that is already open. You can also remove the folder yourself.`}
@@ -449,6 +451,8 @@ function LeftFolder({ left }: { left: NonNullable<Transfer['left']> }) {
   )
 }
 
+/** One transfer in full: where, how far, its events and its error, with
+ *  Cancel while it runs and Remove once it has finished. */
 export function TransferDetail({
   first, onClose, onRemoved, onChanged,
 }: { first: Transfer; onClose: () => void; onRemoved: (id: string) => void; onChanged: () => void }) {

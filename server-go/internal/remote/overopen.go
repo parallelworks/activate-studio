@@ -92,6 +92,22 @@ func (p *Pool) SubsystemOverOpen(site, name string) (*exec.Cmd, error) {
 	return exec.Command("ssh", args...), nil
 }
 
+// overMaster is a site's options for a call over its master: without a
+// jump (-J, or -o ProxyJump=), which the master has made already. ssh
+// refuses -J beside ProxyCommand ("Cannot specify -J with ProxyCommand",
+// 255), which would read as no master at all.
+func overMaster(options []string) []string {
+	out := make([]string, 0, len(options))
+	for i := 0; i < len(options); i++ {
+		if i+1 < len(options) && (options[i] == "-J" || options[i] == "-o" && proxyJumpKey.MatchString(options[i+1])) {
+			i++
+			continue
+		}
+		out = append(out, options[i])
+	}
+	return out
+}
+
 // overMasterArgv is ssh's arguments for a call over sock's master that
 // cannot sign in, up to the destination.
 func (p *Pool) overMasterArgv(site, sock string) ([]string, error) {
@@ -100,7 +116,7 @@ func (p *Pool) overMasterArgv(site, sock string) ([]string, error) {
 		return nil, ErrNotOpen
 	}
 	out := []string{"-T", "-o", "ControlMaster=no", "-o", `ControlPath="` + sock + `"`, "-o", "ProxyCommand=false"}
-	out = append(out, h.Options...)
+	out = append(out, overMaster(h.Options)...)
 	out = append(out, "-o", "BatchMode=yes")
 	if h.Port != 0 {
 		out = append(out, "-p", strconv.Itoa(h.Port))

@@ -77,6 +77,9 @@ type leftRec struct {
 	Said string `json:"said,omitempty"`
 	// Moved is since when the location is gone or at another address.
 	Moved string `json:"moved,omitempty"`
+	// Maybe: the folder may never have been made (the connection was
+	// lost while it was), so it may not be there.
+	Maybe bool `json:"maybe,omitempty"`
 }
 
 // Left is a staging folder a finished transfer left on its destination,
@@ -90,6 +93,8 @@ type Left struct {
 	Moved bool `json:"moved,omitempty"`
 	// Said is what the last try to remove it was told.
 	Said string `json:"said,omitempty"`
+	// Maybe: it may not be there, as it may never have been made.
+	Maybe bool `json:"maybe,omitempty"`
 }
 
 type leftFile struct {
@@ -262,7 +267,7 @@ func (s *Service) leftOf(t Transfer) *Left {
 	if !ok {
 		return nil
 	}
-	return &Left{Path: r.Shown, Location: r.Label, Moved: r.Moved != "", Said: r.Said}
+	return &Left{Path: r.Shown, Location: r.Label, Moved: r.Moved != "", Said: r.Said, Maybe: r.Maybe}
 }
 
 // stillHeld is whether a transfer with id may still write in its staging
@@ -359,16 +364,20 @@ func (s *Service) sweepLeft(ctx context.Context, loc string, contact bool) {
 		if baseName(r.Path) != stagingPrefix+r.ID {
 			continue
 		}
-		l := s.findLoc(ctx, s.viewerOf(r.Owner), r.Location)
-		if l == nil || l.fs == nil || addressOf(l.fs) != r.Address {
+		place, moved := s.placeOf(ctx, r)
+		if moved {
 			s.leftMoved(r, now)
 			continue
 		}
 		if r.Moved != "" {
 			s.left.update(r.ID, func(x *leftRec) { x.Moved = "" })
 		}
+		if place == nil {
+			// Not to be told now: it waits.
+			continue
+		}
 		var notOpen atomic.Bool
-		fs := openOnly(l.fs, contact, &notOpen)
+		fs := openOnly(place, contact, &notOpen)
 		if fs == nil {
 			continue
 		}
@@ -391,6 +400,43 @@ func (s *Service) sweepLeft(ctx context.Context, loc string, contact bool) {
 		}
 	}
 	s.armLeft()
+}
+
+// placeOf is where r's folder may be removed: its location's FS as the
+// Studio has it now; moved where the location is gone, by a list that
+// was read, or is at another address. Neither, where that cannot be told
+// now: the record waits.
+//
+// A cluster is reached by its name with the owner's key, as its location
+// is, with no list asked for: the platform lists only the clusters that
+// are on, and asking is a call of its own with the person's key. Where
+// no session to it is open, the removal finds nothing open and waits.
+func (s *Service) placeOf(ctx context.Context, r leftRec) (FS, bool) {
+	v := s.viewerOf(r.Owner)
+	kind, name, _ := strings.Cut(r.Location, ":")
+	if kind == KindCluster {
+		if v.Key == "" || s.d.Runner == nil {
+			return nil, false
+		}
+		fs := &RemoteFS{R: s.d.Runner, SiteID: name, KeyText: v.Key, Dir: "/", Name: name}
+		if addressOf(fs) != r.Address {
+			return nil, false
+		}
+		return fs, false
+	}
+	l := s.findLoc(ctx, v, r.Location)
+	switch {
+	case l == nil:
+		// Gone from the list, unless the list was not all read.
+		return nil, kind != KindLibrary || s.d.LibrariesRead == nil || s.d.LibrariesRead(v)
+	case l.fs == nil:
+		// There, and not reachable now (its folder on its host not known,
+		// or not read).
+		return nil, false
+	case addressOf(l.fs) != r.Address:
+		return nil, true
+	}
+	return l.fs, false
 }
 
 // leftMoved notes that r's location is gone or at another address, and
@@ -428,6 +474,30 @@ func (s *Service) armLeft() {
 		s.mu.Unlock()
 		s.sweepLeft(context.Background(), "", false)
 	})
+}
+
+// notMade follows a staging folder that could not be made: most likely
+// it is not there, as the computer refused or did not answer, but the
+// connection may have been lost while it was being made. Its removal is
+// tried only over what is open, as the Studio's own work is, never over a
+// new connection; where that does not confirm it gone, the record stays,
+// marked as maybe there.
+func (s *Service) notMade(ctx context.Context, r *rec, dst *loc) {
+	if _, ok := s.left.get(r.ID); !ok || dst == nil || dst.fs == nil {
+		return
+	}
+	var notOpen atomic.Bool
+	if fs := openOnly(dst.fs, false, &notOpen); fs != nil {
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), leftWait)
+		err := fs.RemoveStaging(c, r.Stage)
+		cancel()
+		if err == nil {
+			s.left.drop(r.ID)
+			return
+		}
+	}
+	s.left.update(r.ID, func(x *leftRec) { x.Maybe = true })
+	s.armLeft()
 }
 
 // contactLeft is a contact with location loc that went through: its

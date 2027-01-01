@@ -6,6 +6,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -118,5 +121,174 @@ func TestTwoStudiosOnOneComputerRemoveOnlyTheirOwn(t *testing.T) {
 	}
 	if end.State != StateSucceeded {
 		t.Fatalf("Studio B's upload: %s %s", end.State, end.Error)
+	}
+}
+
+// acceptRe is the line sshd writes once for each connection it takes.
+var acceptRe = regexp.MustCompile(`(?m)Connection from 127\.0\.0\.1 port \d+ on `)
+
+// conns is how many connections the sshd has taken, once the count stands
+// still: each a sign-in tried, refused or not.
+func (s *anSSHD) conns() int {
+	count := func() int {
+		b, _ := os.ReadFile(s.log)
+		return len(acceptRe.FindAll(b, -1))
+	}
+	n := count()
+	for i := 0; i < 20; i++ {
+		time.Sleep(50 * time.Millisecond)
+		if m := count(); m != n {
+			n, i = m, 0
+		}
+	}
+	return n
+}
+
+// breakAtStage is Lab disk's sshd running each command through a script
+// that, while the file break is in dir, takes the helper's making of a
+// staging folder as the moment the connection is lost: it does what break
+// says first (refuse the key, or stop the sshd so it takes no new
+// connection), then ends its own connection, and the folder is not made.
+func breakAtStage(t *testing.T, dir string) string {
+	w := filepath.Join(dir, "break.sh")
+	script := `#!/bin/bash
+d=` + dir + `
+c=$SSH_ORIGINAL_COMMAND
+if [ -e "$d/break" ]; then
+  read -r how what < "$d/break"
+  dec=$(printf '%s' "$c" | tr ' ' '\n' | grep -E '^[A-Za-z0-9+/=]{8,}$' | tr -d '\n' | base64 -d 2>/dev/null | tr -d '\0')
+  # Only a transfer's own (its id is hex), not the plan's write probe.
+  if printf '%s\n%s\n' "$c" "$dec" | grep -qE 'STUDIO-[0-9a-f]+ mkdir [^ ]+ [^ ]*\.studio-transfer-[0-9a-f]+( |$)'; then
+    rm -f "$d/break"
+    case "$how" in
+      refuse) chmod 000 "$what" ;;
+      stop) kill -STOP "$what" ;;
+    esac
+    kill -9 $PPID
+    exit 255
+  fi
+fi
+exec "${SHELL:-/bin/sh}" -c "$c"
+`
+	if err := os.WriteFile(w, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return "ForceCommand " + w
+}
+
+// A staging folder on a computer whose connection was lost as it was
+// being made, the computer then refusing a sign-in or taking no
+// connection, takes no new connection: the removal goes only over what is
+// open, and nothing is. The page says the folder may be there, by its
+// exact path; the next listing that goes through lets the record go, as
+// it finds no folder, with no sign-in of its own.
+func TestAFolderNotMadeTakesNoNewConnection(t *testing.T) {
+	quickLeft(t)
+	for _, quiet := range []bool{false, true} {
+		name := "refused"
+		if quiet {
+			name = "not answered"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			r := newSSHDRig(t, breakAtStage(t, dir))
+			q := req(ActionCopy, "computer:Downloads", []string{"f"}, "saved:disk", "in")
+			q.Options.Mover = MoverCopy
+			os.MkdirAll(filepath.Join(r.s.d.Home, "Downloads", "f"), 0o755)
+			os.WriteFile(filepath.Join(r.s.d.Home, "Downloads", "f", "a.txt"), []byte("a"), 0o644)
+			p, err := r.s.Plan(press(), single, q)
+			if err != nil {
+				t.Fatalf("plan: %v", err)
+			}
+			// The connection is lost as the folder is being made; the
+			// computer refuses the next sign-in, or takes no connection.
+			how := "refuse " + r.disk.keys
+			if quiet {
+				how = "stop " + strconv.Itoa(r.disk.d.Process.Pid)
+			}
+			os.WriteFile(filepath.Join(dir, "break"), []byte(how+"\n"), 0o644)
+			before := r.disk.conns()
+			tr, err := r.s.Start(press(), single, p.ID, ByUser, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var end Transfer
+			if !waitFor(90*time.Second, func() bool { end, _ = r.s.Get(single, tr.ID); return finished(end.State) }) {
+				t.Fatal("the transfer did not end")
+			}
+			if quiet {
+				r.disk.d.Process.Signal(syscall.SIGCONT)
+			}
+			after := r.disk.conns()
+			t.Logf("%s: %s; %d new connections after the one lost", end.State, end.Error, after-before)
+			if end.State != StateFailed || !strings.Contains(end.Error, "could not be made") {
+				t.Fatalf("%s %s", end.State, end.Error)
+			}
+			if after-before != 0 {
+				t.Fatalf("%d new connections for a folder not made, want none", after-before)
+			}
+			stage := filepath.Join(r.data, "in", stagingPrefix+tr.ID)
+			if end.Left == nil || !end.Left.Maybe || end.Left.Path != stage {
+				t.Fatalf("the page says %+v", end.Left)
+			}
+			r.disk.allow()
+			signed := r.disk.signIns()
+			if _, err := r.s.Browse(press(), single, "saved:disk", nil); err != nil {
+				t.Fatal(err)
+			}
+			if !waitFor(20*time.Second, func() bool { return !r.s.left.any("") }) {
+				t.Fatal("the record stayed after the listing went through")
+			}
+			if n := r.disk.signIns(); n != signed+1 {
+				t.Fatalf("sign-ins: %d, want the listing's one (%d)", n, signed+1)
+			}
+		})
+	}
+}
+
+// Where making the staging folder signed in by itself, as no connection
+// was open, and was refused or not answered, that is the one connection
+// taken: what follows a folder not made goes only over what is open, and
+// the record stays, marked as maybe there.
+func TestAFolderNotMadeBySignInTakesNoOther(t *testing.T) {
+	quickLeft(t)
+	for _, quiet := range []bool{false, true} {
+		name := "refused"
+		if quiet {
+			name = "not answered"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newSSHDRig(t)
+			if quiet {
+				r.disk.d.Process.Signal(syscall.SIGSTOP)
+				defer r.disk.d.Process.Signal(syscall.SIGCONT)
+			} else {
+				r.disk.refuse()
+			}
+			l := r.s.findLoc(context.Background(), single, "saved:disk")
+			x := &rec{Transfer: Transfer{ID: "0a1b2c3d"}, Stage: "in/" + stagingPrefix + "0a1b2c3d"}
+			if err := r.s.recordStage(x, l); err != nil {
+				t.Fatal(err)
+			}
+			before := r.disk.conns()
+			c, cancel := context.WithTimeout(press(), 30*time.Second)
+			err := l.fs.Mkdir(c, x.Stage)
+			cancel()
+			if err == nil {
+				t.Fatal("the folder was made")
+			}
+			r.s.notMade(press(), x, l)
+			if quiet {
+				r.disk.d.Process.Signal(syscall.SIGCONT)
+			}
+			n := r.disk.conns() - before
+			t.Logf("making it: %v; %d connections in all", err, n)
+			if n != 1 {
+				t.Fatalf("%d connections, want the making's own", n)
+			}
+			if got, ok := r.s.left.get(x.ID); !ok || !got.Maybe {
+				t.Fatalf("the record: %+v %v", got, ok)
+			}
+		})
 	}
 }

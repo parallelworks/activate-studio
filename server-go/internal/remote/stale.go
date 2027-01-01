@@ -290,14 +290,16 @@ func (p *Pool) probeArgv(site, sock string, old bool) ([]string, error) {
 		return nil, err
 	}
 	out := []string{"-T"}
+	opts := h.Options
 	if old {
 		// -v first, so a LogLevel of the site's does not win: it says
-		// sessionLine.
+		// sessionLine. No jump: the master has made it (overMaster).
 		out = append(out, "-v", "-o", "ControlMaster=no", "-o", `ControlPath="`+sock+`"`, "-o", "ProxyCommand=false")
+		opts = overMaster(opts)
 	} else {
 		out = append(out, "-o", "ControlMaster=no", "-o", "ControlPath=none")
 	}
-	out = append(out, h.Options...)
+	out = append(out, opts...)
 	out = append(out, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15")
 	if h.Port != 0 {
 		out = append(out, "-p", strconv.Itoa(h.Port))

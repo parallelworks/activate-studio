@@ -719,7 +719,7 @@ Every transfer is confirmed. The plan says what goes where, how many files and h
 
 ### Files left on the destination
 
-A transfer writes into a folder named `.studio-transfer-` and its id, and removes it at the end. If the other computer did not answer then, its details say **Files left on the destination**, with the path to copy.
+A transfer writes into a folder named `.studio-transfer-` and its id, and removes it at the end. If the other computer did not answer then, its details say **Files left on the destination**, with the path to copy. If the folder could not be made, they say it may be there.
 
 The Studio removes that folder when it next reaches that place over a connection already open, never signing in for it. You can also remove it yourself. A folder left by an older Studio stays until you do.
 

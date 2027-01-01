@@ -2,6 +2,7 @@ package transfers
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // flakyFS is a folder on this computer whose staging folders cannot be
@@ -18,6 +20,9 @@ type flakyFS struct {
 	*LocalFS
 	refuse atomic.Bool
 	mkdir  func(rel string)
+	// mkErr: a staging folder is not made, as by a computer that refused
+	// or did not answer.
+	mkErr error
 }
 
 func (f *flakyFS) RemoveStaging(ctx context.Context, rel string) error {
@@ -30,6 +35,9 @@ func (f *flakyFS) RemoveStaging(ctx context.Context, rel string) error {
 func (f *flakyFS) Mkdir(ctx context.Context, rel string) error {
 	if f.mkdir != nil {
 		f.mkdir(rel)
+	}
+	if f.mkErr != nil && strings.HasPrefix(baseName(rel), stagingPrefix) && !strings.HasPrefix(baseName(rel), stagingPrefix+"probe-") {
+		return f.mkErr
 	}
 	return f.LocalFS.Mkdir(ctx, rel)
 }
@@ -209,5 +217,136 @@ func TestTwoStudiosRemoveOnlyTheirOwnStagingFolders(t *testing.T) {
 	gone(t, filepath.Join(dst, "b", stagingPrefix+tb.ID))
 	if _, err := os.Stat(stranger); err != nil {
 		t.Fatal("a folder no Studio recorded was removed")
+	}
+}
+
+// A library missing from lists that were not all read may still be there:
+// its record waits, and is not taken for one whose location was removed.
+// Once the lists read and it is not there, it is.
+func TestALibraryMissingFromAListNotReadWaits(t *testing.T) {
+	r, f, dst := leftRig(t)
+	f.refuse.Store(true)
+	tr := r.copyToShare()
+	stage := filepath.Join(dst, stagingPrefix+tr.ID)
+	read := false
+	r.s.d.LibrariesRead = func(Viewer) bool { return read }
+	r.more = nil
+	r.s.sweepLeft(context.Background(), "", false)
+	if got, _ := r.s.Get(single, tr.ID); got.Left == nil || got.Left.Moved {
+		t.Fatalf("with the lists not read: %+v", got.Left)
+	}
+	// There, and not reachable now: it waits too.
+	r.more = []LibraryLoc{{ID: "share", Label: "Lab share", Why: "the library's folder on its host is not known"}}
+	r.s.sweepLeft(context.Background(), "", false)
+	if got, _ := r.s.Get(single, tr.ID); got.Left == nil || got.Left.Moved {
+		t.Fatalf("not reachable now: %+v", got.Left)
+	}
+	read = true
+	r.more = nil
+	r.s.sweepLeft(context.Background(), "", false)
+	if got, _ := r.s.Get(single, tr.ID); got.Left == nil || !got.Left.Moved {
+		t.Fatalf("gone from lists that read: %+v", got.Left)
+	}
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatal("the folder was removed")
+	}
+}
+
+// openOnlyStub is the rig's runner, with OpenOnly: while open is not set
+// nothing is open there, so a call over what is open finds nothing.
+type openOnlyStub struct {
+	*localRunner
+	open  atomic.Bool
+	tried atomic.Int32
+}
+
+func (o *openOnlyStub) OpenOnly(notOpen *atomic.Bool) Runner {
+	return openOnlyCalls{o, notOpen}
+}
+
+type openOnlyCalls struct {
+	o       *openOnlyStub
+	notOpen *atomic.Bool
+}
+
+func (c openOnlyCalls) RunOnce(ctx context.Context, site, key string, argv []string, timeout time.Duration, input io.Reader) (remote.Result, error) {
+	c.o.tried.Add(1)
+	if !c.o.open.Load() {
+		c.notOpen.Store(true)
+		return remote.Result{}, remote.ErrNotOpen
+	}
+	return c.o.localRunner.RunOnce(ctx, site, key, argv, timeout, input)
+}
+
+func (c openOnlyCalls) Command(site, key string, argv []string) (Cmd, error) {
+	c.notOpen.Store(true)
+	return nil, remote.ErrNotOpen
+}
+
+// A cluster's staging folder is tried with no list of clusters asked for
+// (the platform lists only those that are on, and asking is a call with
+// the person's key): not where no session is open, nor taken for a
+// cluster gone; over one open, it goes.
+func TestAClusterFolderAsksForNoList(t *testing.T) {
+	r := newRig(t)
+	stub := &openOnlyStub{localRunner: r.runner}
+	r.s.d.Runner = stub
+	asked := 0
+	r.s.d.Clusters = func(context.Context, Viewer) ([]string, error) { asked++; return nil, nil }
+	key := "k-1"
+	r.s.viewerFor = func(owner string) Viewer { return Viewer{ID: owner, Key: key} }
+	stage := filepath.Join(t.TempDir(), stagingPrefix+"job-c")
+	os.MkdirAll(filepath.Join(stage, "half"), 0o755)
+	r.s.left.add(leftRec{ID: "job-c", Location: KindCluster + ":gpu-x", Label: "gpu-x", Address: "remote|gpu-x|/",
+		Path: strings.TrimPrefix(filepath.ToSlash(stage), "/"), Shown: stage, Made: iso(time.Now())})
+	// The owner has no key now: nothing is tried.
+	key = ""
+	r.s.sweepLeft(context.Background(), "", false)
+	if stub.tried.Load() != 0 {
+		t.Fatalf("tried with no key: %d", stub.tried.Load())
+	}
+	key = "k-1"
+	r.s.sweepLeft(context.Background(), "", false)
+	rec, ok := r.s.left.get("job-c")
+	if !ok || rec.Moved != "" || rec.Tries != 0 || stub.tried.Load() == 0 {
+		t.Fatalf("with nothing open: %+v, %d tries over what is open", rec, stub.tried.Load())
+	}
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatal(err)
+	}
+	stub.open.Store(true)
+	r.s.sweepLeft(context.Background(), "", false)
+	if r.s.left.any("") {
+		t.Fatalf("over a session open: %+v", r.s.left.all())
+	}
+	gone(t, stage)
+	if asked != 0 {
+		t.Fatalf("the list of clusters was asked for %d times", asked)
+	}
+}
+
+// A staging folder that could not be made is tried only over what is
+// open: where that confirms it is not there, the record goes; where it
+// cannot, the record stays and the page says the folder may be there.
+func TestAFolderNotMadeIsTriedOnlyOverWhatIsOpen(t *testing.T) {
+	r, f, dst := leftRig(t)
+	f.mkErr = apierr.New(502, "Lab share did not answer")
+	tr := r.copyToShare()
+	if tr.State != StateFailed || !strings.Contains(tr.Error, "could not be made") {
+		t.Fatalf("%s %s", tr.State, tr.Error)
+	}
+	if tr.Left != nil || r.s.left.any("") {
+		t.Fatalf("a folder not there is left: %+v %s", tr.Left, r.leftFile())
+	}
+	f.refuse.Store(true)
+	tr = r.copyToShare()
+	stage := filepath.Join(dst, stagingPrefix+tr.ID)
+	if tr.State != StateFailed || tr.Left == nil || !tr.Left.Maybe || tr.Left.Path != stage {
+		t.Fatalf("%s %s, left %+v", tr.State, tr.Error, tr.Left)
+	}
+	f.refuse.Store(false)
+	r.s.sweepLeft(context.Background(), "", false)
+	if got, _ := r.s.Get(single, tr.ID); got.Left != nil {
+		t.Fatalf("once a try confirmed it is not there: %+v", got.Left)
 	}
 }

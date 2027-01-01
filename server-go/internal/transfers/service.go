@@ -125,6 +125,10 @@ type Deps struct {
 	Shell func(site, key string) (argv, env []string, err error)
 	// Libraries are the viewer's libraries.
 	Libraries func(ctx context.Context, v Viewer) []LibraryLoc
+	// LibrariesRead is whether every list Libraries reads for the viewer
+	// was read; nil: they always are. A library missing from lists not
+	// read may still be there.
+	LibrariesRead func(v Viewer) bool
 	// Machine is the user@host an ssh site lands on, as ssh -G resolves
 	// it (cached by the pool); "" when it is not ssh or ssh cannot say.
 	Machine func(site string) string

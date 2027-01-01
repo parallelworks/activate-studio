@@ -35,6 +35,14 @@ describe('a staging folder a transfer left', () => {
     expect(line.textContent).toContain('removed or changed, so the Studio removes nothing there')
   })
 
+  it('says a folder may be there where it could not be made', async () => {
+    show({ ...base, left: { path: '/data/in/.studio-transfer-job-1', location: 'Lab disk', maybe: true } })
+    const line = await screen.findByTestId('xfer-left')
+    expect(line.textContent).toContain('a folder may be there: /data/in/.studio-transfer-job-1 on Lab disk')
+    expect(line.textContent).not.toContain('This transfer left files')
+    expect(screen.getByRole('button', { name: /Copy the folder's path/ })).toBeTruthy()
+  })
+
   it('is not there for a transfer that left nothing', async () => {
     show(base)
     await screen.findByText('Why it failed')
