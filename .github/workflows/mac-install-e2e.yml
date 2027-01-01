@@ -45,7 +45,7 @@ on:
         description: The release the update job starts from
         default: v1.239
       restart:
-        description: Also run the restart job (about 45 minutes)
+        description: Also run the restart job (about 10 minutes)
         type: boolean
         default: true
   pull_request:
