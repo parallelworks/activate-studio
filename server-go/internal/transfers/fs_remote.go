@@ -1035,6 +1035,10 @@ func (r *RemoteFS) Read(ctx context.Context, rel string) (io.ReadCloser, error) 
 	}
 	var stderr bytes.Buffer
 	cmd.SetStderr(&stderr)
+	if err := ctx.Err(); err != nil {
+		// Given up before it started: no ssh.
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, r.named(502, err.Error())
 	}
@@ -1110,6 +1114,10 @@ func (r *RemoteFS) Write(ctx context.Context, rel string, src io.Reader, mtime i
 	}
 	var stderr bytes.Buffer
 	cmd.SetStderr(&stderr)
+	if err := ctx.Err(); err != nil {
+		// Given up before it started: no ssh.
+		return 0, err
+	}
 	if err := cmd.Start(); err != nil {
 		return 0, r.named(502, err.Error())
 	}

@@ -189,6 +189,11 @@ func dialSFTP(ctx context.Context, run Runner, site, key string) (*sftpConn, err
 	var stderr bytes.Buffer
 	errw := &lockedWriter{w: &stderr}
 	cmd.SetStderr(errw)
+	if err := ctx.Err(); err != nil {
+		// Given up before it started: no ssh, nothing noted of the host.
+		login.End()
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		login.Failed("", -1)
 		return nil, apierr.New(502, "%s: %s", remote.SiteName(site), err.Error())

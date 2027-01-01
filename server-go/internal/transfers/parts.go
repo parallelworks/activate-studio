@@ -7,6 +7,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
@@ -65,6 +66,10 @@ func (r *RemoteFS) WritePart(ctx context.Context, dir string, off, n int64, src 
 	}
 	var stderr bytes.Buffer
 	cmd.SetStderr(&stderr)
+	if err := ctx.Err(); err != nil {
+		// Given up before it started: no ssh.
+		return err
+	}
 	if err := cmd.Start(); err != nil {
 		return r.named(502, err.Error())
 	}
@@ -123,6 +128,11 @@ func (f *failing) Read(p []byte) (int, error) {
 // partNoRoom is what the helper says when a part did not fit.
 const partNoRoom = "there is no space left there"
 
+// cleanWait is how long a clean-up the Studio makes on purpose after its
+// request may have ended (a write check's probe, a parts folder) may take,
+// in a context of its own.
+var cleanWait = 2 * time.Minute
+
 // LandParts gives the file in dir its name, replacing a plain file of that
 // name, once it holds size bytes, and removes dir.
 func (r *RemoteFS) LandParts(ctx context.Context, dir, final string, size int64) error {
@@ -139,7 +149,10 @@ func (r *RemoteFS) LandParts(ctx context.Context, dir, final string, size int64)
 	if _, err := r.Land(ctx, []LandPair{{Staged: data, Final: final, Replace: true}}); err != nil {
 		return err
 	}
-	_ = r.DropParts(ctx, dir)
+	// The parts folder goes in its own time, should the request end now.
+	c, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanWait)
+	_ = r.DropParts(c, dir)
+	cancel()
 	return nil
 }
 

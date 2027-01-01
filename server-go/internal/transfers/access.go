@@ -111,8 +111,12 @@ func (s *Service) checkWritable(ctx context.Context, l *loc, dirs []string, what
 			s.d.Log.Info("transfers: write check failed", "location", l.ID, "folder", d, "error", messageOf(err))
 			return apierr.New(400, "you cannot write in %s on %s (%s), so %s", folderName(d, l.fs), l.fs.Where(), l.Label, what)
 		}
+		// The probe goes even where the request ended meanwhile: its own
+		// time, not the request's.
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanWait)
 		if objects {
-			removed, err := l.fs.Remove(ctx, []string{probe}, nil)
+			removed, err := l.fs.Remove(c, []string{probe}, nil)
+			cancel()
 			if err == nil && len(removed) != 1 {
 				err = apierr.New(502, "it is still there")
 			}
@@ -121,7 +125,9 @@ func (s *Service) checkWritable(ctx context.Context, l *loc, dirs []string, what
 			}
 			continue
 		}
-		if err := l.fs.RemoveStaging(ctx, probe); err != nil {
+		err = l.fs.RemoveStaging(c, probe)
+		cancel()
+		if err != nil {
 			s.d.Log.Warn("transfers: a write check's folder was not removed", "location", l.ID, "folder", probe, "error", messageOf(err))
 		}
 	}

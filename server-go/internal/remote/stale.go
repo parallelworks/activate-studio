@@ -199,6 +199,12 @@ func (p *Pool) proveShared(ctx context.Context, site, key string) {
 			p.staleMu.Unlock()
 			return
 		}
+		if ctx.Err() != nil {
+			// Given up: nothing is proved, and the silence stays for the
+			// next press.
+			p.staleMu.Unlock()
+			return
+		}
 		w := make(chan struct{})
 		p.proving[sock] = w
 		p.staleMu.Unlock()
