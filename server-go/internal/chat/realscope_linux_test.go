@@ -32,52 +32,7 @@ import (
 // names the pw (run it in a network of its own); no sign-in is used or
 // made: the model is the test's own.
 func TestRealPikoSearchKeepsToAnUntickedScope(t *testing.T) {
-	pw := os.Getenv("PIKO_REAL_PW")
-	if pw == "" || pw == "fetch" {
-		t.Skip("PIKO_REAL_PW names no pw")
-	}
-	env, _ := eightFolders(t, "")
-	dir, err := os.MkdirTemp("/tmp", "rs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	home, ws := filepath.Join(dir, "h"), filepath.Join(dir, "w")
-	for _, d := range []string{filepath.Join(home, ".config", "pw"), ws} {
-		os.MkdirAll(d, 0o700)
-	}
-	model := &searchModel{}
-	ms := httptest.NewServer(model)
-	t.Cleanup(ms.Close)
-	servers, _ := json.Marshal(map[string]any{"stand": map[string]any{"url": ms.URL + "/v1", "apiKeyEnv": "PIKO_KEY", "models": []any{map[string]any{"id": "bed-coder"}}}})
-	os.WriteFile(filepath.Join(home, ".config", "pw", "inference-servers.json"), servers, 0o600)
-	penv := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "PIKO_KEY=tok-bed"}
-	run := func(args ...string) error {
-		cmd := exec.Command(pw, args...)
-		cmd.Env, cmd.Dir = penv, home
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("%v: %s", err, out)
-		}
-		return nil
-	}
-	if err := run("code", "daemon", "start"); err != nil {
-		t.Fatalf("the daemon: %v", err)
-	}
-	t.Cleanup(func() { run("code", "daemon", "stop") })
-	socks, _ := filepath.Glob(filepath.Join(home, ".local", "state", "pw", "code-*.sock"))
-	if len(socks) != 1 {
-		t.Fatalf("the daemon's socket: %v", socks)
-	}
-	daemon := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) { r.Out.URL.Scheme, r.Out.URL.Host = "http", "daemon" },
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socks[0])
-		}},
-		FlushInterval: -1,
-	}
-	m, base, _ := pwModuleOn(t, daemon, env)
-	var seen [][]string
-	m.Tools = scopeTools{fakeTools: m.Tools.(fakeTools), m: m, mu: &sync.Mutex{}, seen: &seen}
+	m, base, ws, model := realPiko(t)
 	client := pwSites().Daemon.Local()
 	c := m.Conv.Create(nil, "")
 	tok, err := m.issueChatToken(nil, c.ID)
@@ -202,4 +157,104 @@ func (s *searchModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		chunk(map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"})
 	}
 	fmt.Fprint(w, "data: [DONE]\n\n")
+}
+
+// realPiko is a module whose machine's pw code daemon is the real pw's
+// (PIKO_REAL_PW, in a network of its own), with the eight libraries and a
+// model of the test's own (searchModel); ws is a workspace for sessions.
+func realPiko(t *testing.T) (m *Module, base, ws string, model *searchModel) {
+	t.Helper()
+	pw := os.Getenv("PIKO_REAL_PW")
+	if pw == "" || pw == "fetch" {
+		t.Skip("PIKO_REAL_PW names no pw")
+	}
+	env, _ := eightFolders(t, "")
+	dir, err := os.MkdirTemp("/tmp", "rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	home, w := filepath.Join(dir, "h"), filepath.Join(dir, "w")
+	for _, d := range []string{filepath.Join(home, ".config", "pw"), w} {
+		os.MkdirAll(d, 0o700)
+	}
+	model = &searchModel{}
+	ms := httptest.NewServer(model)
+	t.Cleanup(ms.Close)
+	servers, _ := json.Marshal(map[string]any{"stand": map[string]any{"url": ms.URL + "/v1", "apiKeyEnv": "PIKO_KEY", "models": []any{map[string]any{"id": "bed-coder"}}}})
+	os.WriteFile(filepath.Join(home, ".config", "pw", "inference-servers.json"), servers, 0o600)
+	penv := []string{"HOME=" + home, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "PIKO_KEY=tok-bed"}
+	run := func(args ...string) error {
+		cmd := exec.Command(pw, args...)
+		cmd.Env, cmd.Dir = penv, home
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("%v: %s", err, out)
+		}
+		return nil
+	}
+	if err := run("code", "daemon", "start"); err != nil {
+		t.Fatalf("the daemon: %v", err)
+	}
+	t.Cleanup(func() { run("code", "daemon", "stop") })
+	socks, _ := filepath.Glob(filepath.Join(home, ".local", "state", "pw", "code-*.sock"))
+	if len(socks) != 1 {
+		t.Fatalf("the daemon's socket: %v", socks)
+	}
+	daemon := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) { r.Out.URL.Scheme, r.Out.URL.Host = "http", "daemon" },
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socks[0])
+		}},
+		FlushInterval: -1,
+	}
+	m, base, _ = pwModuleOn(t, daemon, env)
+	var seen [][]string
+	m.Tools = scopeTools{fakeTools: m.Tools.(fakeTools), m: m, mu: &sync.Mutex{}, seen: &seen}
+	return m, base, w, model
+}
+
+// TestRealPikoFirstMessageHasItsScopeAfterTheTypedWords: a new chat's
+// first message, through the chat stream to the real pw's piko, with one
+// library in its Scope: the session gets the person's words first and the
+// Scope after relayInstructionsHead; its name and its transcript, as the
+// Studio reads them, are the person's words.
+func TestRealPikoFirstMessageHasItsScopeAfterTheTypedWords(t *testing.T) {
+	t.Setenv("PWCODE_MODEL", "inference-server/stand/bed-coder")
+	m, base, _, model := realPiko(t)
+	t.Setenv("STUDIO_MCP_URL", base+"/api/mcp")
+	c := m.Conv.Create(nil, "")
+	sse := post(t, base, map[string]any{"conversationId": c.ID, "userMessageId": "u1", "library": []any{"papers"},
+		"messages": []any{map[string]any{"role": "user", "content": "search papers for the survey"}}})
+	link := m.Conv.Get(c.ID).PWCode
+	if link == nil || link.Session == "" {
+		t.Fatalf("no session: %s", sse)
+	}
+	within(t, 90*time.Second, "the model to read the search's answer", func() bool { return model.answered() != "" })
+	// Searched (GUFI or not), not refused as outside the Scope.
+	if got := model.answered(); strings.Contains(got, "outside this chat's scope") {
+		t.Errorf("search_kb in the chat's one library: %q", got)
+	}
+	first := model.firstUser()
+	if !strings.Contains(first, "search papers for the survey"+relayInstructionsHead+"The user has scoped this conversation to one library: Papers.") || strings.Contains(first, scopeOpening) || strings.Contains(first, "changed") {
+		t.Errorf("the session got: %q", first)
+	}
+	client := pwSites().Daemon.Local()
+	var d *jsonv.Object
+	within(t, 30*time.Second, "the session's name", func() bool {
+		v, err := client.Call(context.Background(), http.MethodGet, "/v1/sessions/"+link.Session, nil, 0)
+		d = jsonv.Obj(v)
+		return err == nil && d != nil && jsonv.String(jsonv.Path(d, "name")) != ""
+	})
+	t.Logf("named %q (auto %q)", jsonv.String(jsonv.Path(d, "name")), jsonv.String(jsonv.Path(d, "autoName")))
+	if name := jsonv.String(jsonv.Path(d, "name")); name != "search papers for the survey" {
+		t.Errorf("the session's name: %q", name)
+	}
+	for _, x := range jsonv.Arr(jsonv.Path(d, "history")) {
+		if jsonv.String(jsonv.Path(x, "kind")) == "user" {
+			if typed := typedOf(jsonv.String(jsonv.Path(x, "text"))); typed != "search papers for the survey" {
+				t.Errorf("the transcript's first message, as read: %q", typed)
+			}
+			break
+		}
+	}
 }

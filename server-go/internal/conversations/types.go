@@ -573,11 +573,26 @@ type HarnessLink struct {
 	// Library and LabelScope are the conversation's scope as of its latest
 	// message, which its Studio tool calls run in; Tools is the kinds of
 	// tools the person left on (nil for all); ScopeNote is what it was last
-	// told of the scope.
-	Library    []string  `json:"library,omitempty"`
-	LabelScope []string  `json:"labelScope,omitempty"`
-	Tools      *[]string `json:"tools,omitempty"`
-	ScopeNote  string    `json:"scopeNote,omitempty"`
+	// told of the scope, and ScopeTold that scope by id.
+	Library    []string   `json:"library,omitempty"`
+	LabelScope []string   `json:"labelScope,omitempty"`
+	Tools      *[]string  `json:"tools,omitempty"`
+	ScopeNote  string     `json:"scopeNote,omitempty"`
+	ScopeTold  *ScopeTold `json:"scopeTold,omitempty"`
+}
+
+// ScopeTold is the Scope a session was last told of, by id: its libraries
+// (none where the Scope does not limit them), the name each was called by,
+// and its labels. Note is the ScopeNote it goes with: where a link's
+// ScopeNote is another, a version without ScopeTold wrote it since, and
+// the record is not the session's. Before: what the session was told is
+// not known by id (a link from before ScopeTold), and Names is empty.
+type ScopeTold struct {
+	Library []string `json:"library,omitempty"`
+	Names   []string `json:"names,omitempty"`
+	Labels  []string `json:"labels,omitempty"`
+	Note    string   `json:"note,omitempty"`
+	Before  bool     `json:"before,omitempty"`
 }
 
 // PWCodeLink is a conversation's pw code session: the site whose daemon
@@ -601,11 +616,13 @@ type PWCodeLink struct {
 	// Library and LabelScope are the conversation's scope as of its latest
 	// message, which the session's Studio tool calls run in; Tools is the
 	// kinds of tools the person left on (nil for all); ScopeNote is what
-	// the session was last told of the scope.
-	Library    []string  `json:"library,omitempty"`
-	LabelScope []string  `json:"labelScope,omitempty"`
-	Tools      *[]string `json:"tools,omitempty"`
-	ScopeNote  string    `json:"scopeNote,omitempty"`
+	// the session was last told of the scope, and ScopeTold that scope by
+	// id.
+	Library    []string   `json:"library,omitempty"`
+	LabelScope []string   `json:"labelScope,omitempty"`
+	Tools      *[]string  `json:"tools,omitempty"`
+	ScopeNote  string     `json:"scopeNote,omitempty"`
+	ScopeTold  *ScopeTold `json:"scopeTold,omitempty"`
 	// Continued: the session began outside this Studio (in a terminal, or
 	// in PW Code on the web) and the person continued it here from the
 	// Code page. The Studio never archives or replaces such a session.

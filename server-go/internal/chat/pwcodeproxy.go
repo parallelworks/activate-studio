@@ -561,7 +561,7 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 	}
 	from := c.PWCode.Session
 	if !m.changeLink(c, func(l *conversations.PWCodeLink) {
-		l.Session, l.URL, l.Owed, l.ScopeNote = next, page, nil, ""
+		l.Session, l.URL, l.Owed, l.ScopeNote, l.ScopeTold = next, page, nil, "", nil
 		l.Untold = l.Untold || l.HasTools
 	}) {
 		// Another page of the chat may have followed it first.
@@ -684,8 +684,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	// What the message brings the session besides the person's text: the
 	// turns it is owed, a scope it has not been told of, and the Studio's
 	// instructions (told).
-	sentText, owed, scope, told := "", "", "", false
-	scopeTold := false
+	sentText, owed, told := "", "", false
+	// toldNow: the Scope the session is told of with the message, kept
+	// on its link once the message is sent (ScopeTold).
+	var toldNow *conversations.ScopeTold
 	// The Scope the page had when the person sent it: the session's tool
 	// calls run in it from now on (pwcodescope.go). A session over a relay
 	// calls the tools as the person, with no chat's Scope. A send the
@@ -693,10 +695,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	// carries the Scope it began with, and a change the person made since
 	// is the one that holds.
 	var sent *scopeSent
-	said := ""
+	var wasTold, nowHeld *conversations.ScopeTold
 	if scopeTakers[key] && !t.relay && !again && !m.sentAlready(sendAt) {
 		if sent = scopeOfRequest(r); sent != nil {
-			said = m.takeScope(r, c, sent)
+			wasTold, nowHeld = m.takeScope(r, c, sent)
 		}
 	}
 	switch key {
@@ -739,13 +741,20 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 				told = true
 				text += m.relayInstructions(r)
 			} else if sent != nil {
-				if note := scopeNoteFor(c.PWCode, said, sentText); note != "" {
-					text += relayInstructionsHead + note
-					scope, scopeTold = said, true
+				// What the session is told of the Scope is decided by id
+				// (scopetold.go); a line pw code reads as a command is
+				// sent as it is.
+				if plain := strings.TrimSpace(sentText); plain != "" && !slashLine.MatchString(plain) {
+					if note := scopeLine(scopeToTell(wasTold, nowHeld)); note != "" {
+						text += relayInstructionsHead + note
+					}
+					if !sameTold(wasTold, nowHeld) {
+						toldNow = nowHeld
+					}
 				}
-			} else if scope = m.untoldScope(r, c, t, sentText); scope != "" {
+			} else if scope := m.untoldScope(r, c, t, sentText); scope != "" {
 				text += relayInstructionsHead + scope
-				scopeTold = true
+				toldNow = m.scopeHeld(r, c.PWCode.Library, c.PWCode.LabelScope, scope)
 			}
 			owed = owedContext(c, sentText)
 			if text = owed + text; text != sentText {
@@ -869,10 +878,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if again {
 			break
 		}
-		if scopeTold || owed != "" || told {
+		if toldNow != nil || owed != "" || told {
 			m.changeLink(c, func(l *conversations.PWCodeLink) {
-				if scopeTold {
-					l.ScopeNote = scope
+				if toldNow != nil {
+					l.ScopeNote, l.ScopeTold = toldNow.Note, toldNow
 				}
 				if owed != "" {
 					l.Owed = nil

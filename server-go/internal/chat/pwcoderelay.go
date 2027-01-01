@@ -191,6 +191,7 @@ func (m *Module) newRelaySession(ctx context.Context, t *pwTarget, c *conversati
 	link.URL = firstNonEmpty(jsonv.String(jsonv.Path(s, "url")), jsonv.String(jsonv.Path(s, "remoteUrl")))
 	link.Model = firstNonEmpty(jsonv.String(jsonv.Path(s, "model")), old.Model)
 	link.ModelNote, link.ModelFrom, link.ToolsError, link.ScopeNote = "", "", "", ""
+	link.ScopeTold = nil
 	link.Owed = nil
 	if n := len(c.Messages); n > 0 {
 		link.Owed = &conversations.PWCodeOwed{Upto: c.Messages[n-1].ID}
