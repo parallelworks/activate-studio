@@ -22,7 +22,7 @@ import (
 // taken away is not searched in the rest of a running turn.
 //
 // The session is told of a change once, with its next message, after what
-// the person typed (relayInstructionsHead), so the chat shows their words
+// the person typed (studioWords), so the chat shows their words
 // as they typed them. A message typed in piko's own terminal has the
 // chat's last scope.
 
@@ -93,11 +93,14 @@ func (m *Module) takeScope(r *http.Request, c *conversations.Conversation, s *sc
 const scopeChangeRule = "What came earlier in this chat from a library or label outside this scope is not to be used for this request unless the person asks for it, and do not read those libraries' folders in other ways (your own shell or file tools) either."
 
 // scopeChanged is what a session is told of a Scope changed to said (what
-// scopeWords says of it), with the person's next message: "" is a Scope
-// with no limit.
-func scopeChanged(said string) string {
-	if said == "" {
+// scopeWords says of it): "" is a Scope with no limit. lifted is a limit
+// taken away from a Scope that keeps another (scopeLifted), said first.
+func scopeChanged(said, lifted string) string {
+	switch {
+	case said == "":
 		return "The person changed this chat's Scope: it no longer limits the libraries or labels, so the Studio's tools search every library the person may use again."
+	case lifted != "":
+		return "The person changed this chat's Scope: " + lifted + " " + said + " " + scopeChangeRule
 	}
 	return "The person changed this chat's Scope. " + said + " " + scopeChangeRule
 }

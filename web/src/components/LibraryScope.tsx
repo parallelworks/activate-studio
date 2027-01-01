@@ -141,13 +141,16 @@ export function LibraryScope({ libraries, value, onChange, hint, single = false 
  * every one is All; the last one ticked cannot be unticked. The chat's Scope
  * menu shows the same list.
  */
-export function LibraryTicks({ libraries, value, onChange, className }: {
+export function LibraryTicks({ libraries, value, onChange, className, apart = false }: {
   libraries: PublicLibrary[]
   value: Scope
   onChange: (s: Scope) => void
   className?: string
+  /** Libraries whose rows would read the same say their ids (apartOf). */
+  apart?: boolean
 }) {
   const signIn = useAppConfig().signIn
+  const where = apart ? apartOf(libraries, signIn) : new Map<string, string>()
   const ticked = (id: string) => value === 'all' || value.includes(id)
   const count = value === 'all' ? libraries.length : value.length
   const toggle = (id: string, on: boolean) => {
@@ -172,13 +175,22 @@ export function LibraryTicks({ libraries, value, onChange, className }: {
         const last = on && count === 1
         return (
           <label key={l.id} className="library-scope-row" title={last ? 'At least one library stays ticked' : undefined}>
-            <Checkbox aria-label={libraryName(l, signIn)} checked={on} disabled={last} onCheckedChange={v => toggle(l.id, !!v)} />
-            <span className="truncate" title={libraryHint(l, signIn)}><LibraryLabel library={l} machine={false} /> · <LibraryAccessText library={l} /></span>
+            <Checkbox aria-label={[libraryName(l, signIn), where.get(l.id)].filter(Boolean).join(' · ')} checked={on} disabled={last} onCheckedChange={v => toggle(l.id, !!v)} />
+            <span className="truncate" title={libraryHint(l, signIn)}><LibraryLabel library={l} machine={false} /> · <LibraryAccessText library={l} />{where.has(l.id) && <> · <span className="library-scope-where">{where.get(l.id)}</span></>}</span>
           </label>
         )
       })}
     </div>
   )
+}
+
+/** The id of each library whose row would read as another's (the same
+ *  name and access, which says the system it is on), by id: it is drawn
+ *  beside the name to tell them apart. Others have none. */
+export function apartOf(libraries: readonly PublicLibrary[], signIn?: boolean): Map<string, string> {
+  const rows = new Map<string, number>()
+  for (const l of libraries) rows.set(libraryName(l, signIn), (rows.get(libraryName(l, signIn)) ?? 0) + 1)
+  return new Map(libraries.filter(l => (rows.get(libraryName(l, signIn)) ?? 0) > 1).map(l => [l.id, l.id]))
 }
 
 /** The picker's one-library form: the same button and list, one choice

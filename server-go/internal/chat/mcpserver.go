@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
@@ -240,11 +241,23 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 		out, err := m.Tools.Execute(r, name, string(jsRestringify(args)), tc)
 		if err != nil {
 			// A tool's failure is a result for the calling model to read.
-			return reqbody.OK(w, rpcResult(id, reqbody.O("content", []any{reqbody.O("type", "text", "text", err.Error())}, "isError", true)))
+			return reqbody.OK(w, rpcResult(id, reqbody.O("content", []any{reqbody.O("type", "text", "text", pwcode.QuotedStudioWords(err.Error()))}, "isError", true)))
 		}
 		text := out.Result
 		if person || chatGrant {
 			text = withCiteLinks(name, out)
+		}
+		// What the answer holds of its own that reads as the Studio's
+		// words is marked as quoted (pwcode/studiowords.go).
+		text = pwcode.QuotedStudioWords(text)
+		// A change of the chat's Scope the session was not told of, above
+		// the answer of a call that did what was asked (tooltold.go); an
+		// answer that did not reach it leaves it to the next.
+		var untell func()
+		if chatGrant && !out.Failed {
+			if words, undo := m.toolTold(r, chat); words != "" {
+				text, untell = m.studioWordsAbove(words, text), undo
+			}
 		}
 		// A call that did not do what was asked is an error to the client,
 		// whose row is then a failed one.
@@ -254,7 +267,11 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 				_ = res.SetValue("structuredContent", row)
 			}
 		}
-		return reqbody.OK(w, rpcResult(id, res))
+		err = reqbody.OK(w, rpcResult(id, res))
+		if untell != nil && (err != nil || r.Context().Err() != nil) {
+			untell()
+		}
+		return err
 	}
 	shown := "(none)"
 	if !jsonobj.IsNullish(rawMethod) {

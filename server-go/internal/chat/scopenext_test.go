@@ -181,24 +181,31 @@ func TestAScopeChangeInARunningPikoChat(t *testing.T) {
 	}
 	// A steer into a running turn carries the Scope: the next tool call is
 	// held to it. The steer itself is sent as typed; the session is told
-	// with the next message.
+	// by the first tool answer after it (tooltold.go), or else with the
+	// next message.
 	b.viewPost("/direction", `{"text":"only the recent ones","sendId":"snd-2"}`, scopeOf(allBut("papers"), nil, nil))
-	if !outside("papers") || outside("desktop") {
-		t.Errorf("after a steer: %+v", b.link().Library)
-	}
 	if b.link().ScopeNote != "" {
 		t.Errorf("told with a steer: %q", b.link().ScopeNote)
 	}
-	// A change in the Scope menu counts at once, from the next tool call.
-	if code := b.scopePost(`{"library":["desktop","projects"],"labelScope":[]}`); code != 200 || !outside("archive") || outside("projects") {
-		t.Errorf("a change while open: %d %+v", code, b.link().Library)
+	if !outside("papers") || outside("desktop") {
+		t.Errorf("after a steer: %+v", b.link().Library)
 	}
-	// The next message tells the session once, by name, with what not to
-	// use; the person's words stay as typed.
+	if told := b.link().ScopeTold; told == nil || slices.Contains(told.Library, "papers") || len(told.Library) != len(eightIDs)-1 {
+		t.Errorf("not told by the tool answer: %+v", told)
+	}
+	// A change in the Scope menu counts at once, from the next tool call.
+	// With no call before it, the next message tells the session once, by
+	// name, with what not to use; the person's words stay as typed.
+	if code := b.scopePost(`{"library":["desktop","projects"],"labelScope":[]}`); code != 200 {
+		t.Errorf("a change while open: %d", code)
+	}
 	b.viewPost("/messages", `{"text":"What changed?","sendId":"snd-3"}`, scopeOf([]any{"desktop", "projects"}, nil, nil))
 	typed, note, _ := strings.Cut(b.lastSent(), relayInstructionsHead)
 	if typed != "What changed?" || !strings.Contains(note, "these libraries: Desktop, Projects.") || !strings.Contains(note, scopeChangeRule) {
 		t.Errorf("told: %q", b.lastSent())
+	}
+	if !outside("archive") || outside("projects") {
+		t.Errorf("after the menu's change: %+v", b.link().Library)
 	}
 	// A command carries it as well, and is not told (pw code reads the line
 	// as a command); the next message is.
@@ -429,9 +436,9 @@ func TestAScopeNamingALibraryThatIsGone(t *testing.T) {
 }
 
 // TestWhatASessionIsToldOfEachScope: narrowed to one library, moved to
-// another, a label taken off, the main library alone, and back to every
-// library: each said as it is, and "no longer limits" only where the chat
-// has no limit. Read back from the message the session got each time.
+// another, a label taken off (said as no longer limiting), the main
+// library alone, and back to every library: each said as it is, and that
+// nothing limits it only where the chat has no limit. Read back from the message the session got each time.
 func TestWhatASessionIsToldOfEachScope(t *testing.T) {
 	b := newScopeBed(t)
 	for i, c := range []struct {
@@ -444,7 +451,7 @@ func TestWhatASessionIsToldOfEachScope(t *testing.T) {
 		{[]any{"desktop"}, nil, "one library: Desktop."},
 		{[]any{"archive"}, nil, "one library: Archive."},
 		{[]any{"desktop"}, []string{"finance"}, "labeled: finance."},
-		{[]any{"desktop"}, nil, "one library: Desktop."},
+		{[]any{"desktop"}, nil, "Scope: " + labelsLifted + " The user has scoped this conversation to one library: Desktop."},
 		{[]any{"desktop", "papers"}, nil, "these libraries: Desktop, Papers."},
 		{[]any{"kb"}, nil, "one library: " + b.m.primaryLabel() + "."},
 		{"all", nil, "no longer limits the libraries or labels"},
@@ -455,7 +462,7 @@ func TestWhatASessionIsToldOfEachScope(t *testing.T) {
 		}
 		typed, note, _ := strings.Cut(b.lastSent(), relayInstructionsHead)
 		limited := c.library != "all"
-		if typed != text || !strings.Contains(note, c.want) || strings.Contains(note, "no longer limits") == limited || strings.Contains(note, scopeChangeRule) != limited {
+		if typed != text || !strings.Contains(note, c.want) || strings.Contains(note, "no longer limits the libraries or labels") == limited || strings.Contains(note, scopeChangeRule) != limited {
 			t.Errorf("step %d %v %v: %q", i, c.library, c.labels, b.lastSent())
 		}
 	}

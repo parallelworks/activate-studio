@@ -57,7 +57,8 @@ type pikoSaid struct{ id, piko, text string }
 
 // pikoTurns is a session's history by turn, in order. live is the turn the
 // session is running ("" for none): the reply it is writing names it and
-// does not end it.
+// does not end it. history is read without the Studio's words
+// (Module.cutToldOf).
 func pikoTurns(session string, history []any, live string) []pikoTurn {
 	var out []pikoTurn
 	var cur *pikoTurn
@@ -151,7 +152,8 @@ type ownTurn struct{ id, first, piko string }
 // one piko gave; one that cannot be found so is left as it is.
 func (m *Module) fillFromHistory(convID, session string, history []any, live string, own *ownTurn) string {
 	from := 0
-	turns := pikoTurns(session, history, live)
+	// Read without the Studio's words, as the page reads them (toldcut.go).
+	turns := pikoTurns(session, jsonv.Arr(m.cutToldOf(history)), live)
 	lastEnded := -1
 	for k, tn := range turns {
 		if tn.ended {

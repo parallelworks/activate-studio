@@ -3117,6 +3117,7 @@ a.identity-btn { text-decoration: none; }
    libraries first. The list scrolls past a dozen or so. */
 .library-scope-list { display: flex; flex-direction: column; gap: 2px; min-width: 15rem; max-width: 24rem; max-height: 50vh; overflow-y: auto; }
 .library-scope-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; cursor: pointer; font-size: var(--t-ui); min-width: 0; }
+.library-scope-where { color: var(--pw-muted); }
 .library-scope-all { border-bottom: 1px solid var(--theme-border); padding-bottom: 6px; margin-bottom: 2px; }
 /* Search's refined form: names and paths beside text and meaning, the
    switch under both; one column on a narrow screen. */

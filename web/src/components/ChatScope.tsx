@@ -45,7 +45,7 @@ export function ChatScopeMenu({ scope: s }: { scope: ChatScopeState }) {
     <>
       {(s.none || s.libraries.length > 1) && <div className="scope-menu-head">Libraries</div>}
       {s.none && <p className="scope-none">{NO_LIBRARY_SAID}</p>}
-      {s.libraries.length > 1 && <LibraryTicks className="scope-libs" libraries={s.libraries} value={s.value} onChange={s.onChange} />}
+      {s.libraries.length > 1 && <LibraryTicks className="scope-libs" apart libraries={s.libraries} value={s.value} onChange={s.onChange} />}
       {s.vocab.length > 0 && (
         <>
           <div className="scope-menu-head">Labels</div>

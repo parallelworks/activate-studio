@@ -30,14 +30,19 @@ func (b *scopeBed) asWritten(library []string, note string) {
 }
 
 // said is what the session was told with the last message, after what
-// the person typed ("" for nothing), and whether the typed words stayed.
+// the person typed ("" for nothing), and whether the typed words stayed
+// and the Studio's were closed.
 func (b *scopeBed) said(typed string) string {
 	b.t.Helper()
-	got, note, _ := strings.Cut(b.lastSent(), relayInstructionsHead)
+	got, note, told := strings.Cut(b.lastSent(), relayInstructionsHead)
 	if got != typed {
 		b.t.Errorf("typed %q, sent %q", typed, b.lastSent())
 	}
-	return note
+	if told && b.m.cutMessage(b.lastSent()) != typed {
+		b.t.Errorf("the Studio's words not closed: %q", b.lastSent())
+	}
+	words, _, _ := strings.Cut(note, toldEndOpen)
+	return words
 }
 
 // TestAChatFromBeforeIsNotToldItsScopeChanged: a piko chat a version
@@ -288,13 +293,13 @@ func TestANewPikoChatsFirstMessageHasItsScopeAfterTheTypedWords(t *testing.T) {
 	for _, old := range []string{
 		scopeOpening + "The user has scoped this conversation to these libraries: kb, papers. search_kb and query_corpus search them.\n\nFind it.",
 		scopeOpening + "The person has scoped this conversation to material labeled: finance. " + labelsHold + "\n\nThe user has scoped this conversation to these libraries: kb, papers.\n\nFind it.\n\nAnd the older one.",
-		scopeOpening + "the person's default libraries.\n\nFind it." + relayInstructionsHead + "More.",
+		scopeOpening + "the person's default libraries.\n\nFind it." + relayInstructionsHead + "You are answering in ACTIVATE Studio.",
 	} {
 		want := "Find it."
 		if strings.Contains(old, "older") {
 			want = "Find it.\n\nAnd the older one."
 		}
-		if got := typedOf(old); got != want {
+		if got := typedOf(m.cutMessage(old)); got != want {
 			t.Errorf("typedOf(%q) = %q", old, got)
 		}
 	}

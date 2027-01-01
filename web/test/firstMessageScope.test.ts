@@ -25,6 +25,23 @@ describe("A piko chat's first message", () => {
     expect(typedPart("Is this the Scope from the Studio's chat bar: " + ONE)).toBe("Is this the Scope from the Studio's chat bar: " + ONE)
   })
 
+  it('keeps a message that begins as the opening did but is what the person typed', () => {
+    for (const typed of ["Scope from the Studio's chat bar: what is this line?", "Scope from the Studio's chat bar: " + ONE]) {
+      expect(typedPart(typed)).toBe(typed)
+    }
+  })
+
+  it("leaves out only the Studio's own words, at the end: a quote of the head the person typed stays", () => {
+    const END = '\n\n(End of what ACTIVATE Studio added for this session. 0123456789abcdef)'
+    const quoted = 'What does' + TOLD + 'mean in the logs?'
+    expect(typedPart(quoted)).toBe(quoted)
+    expect(typedPart('Find it.' + TOLD + ONE + END)).toBe('Find it.')
+    expect(typedPart(quoted + TOLD + ONE + END)).toBe(quoted)
+    expect(typedPart(quoted + TOLD + ONE)).toBe(quoted)
+    expect(typedPart('Find it.' + TOLD + ONE + END + ' More.')).toBe('Find it.' + TOLD + ONE + END + ' More.')
+    expect(typedPart('Find it.' + TOLD + 'The library is closed today.')).toBe('Find it.' + TOLD + 'The library is closed today.')
+  })
+
   it("is matched to the chat's record, so the earlier turns are drawn above it", () => {
     const record: ChatMessage[] = [
       { id: 'u1', role: 'user', content: 'hello' },

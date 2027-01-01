@@ -114,3 +114,22 @@ describe('the Scope button', () => {
     expect(scopeLabel(THREE, ['kb', 'projects'])).toBe('2 libraries')
   })
 })
+
+describe('two libraries of one name', () => {
+  it('say their ids in the Scope menu, where their rows would read the same', () => {
+    const libs = [lib('kb', 'Notes'), lib('papers-a', 'Papers'), lib('papers-b', 'Papers'), lib('far', 'Papers', { site: 'cluster-two' })]
+    render(<LibraryTicks apart libraries={libs} value="all" onChange={() => {}} />)
+    const group = within(screen.getByRole('group', { name: 'Libraries to include' }))
+    expect(group.getByRole('checkbox', { name: /^Papers · Read and write · papers-a$/ })).toBeTruthy()
+    expect(group.getByRole('checkbox', { name: /^Papers · Read and write · papers-b$/ })).toBeTruthy()
+    // One whose row says where it is needs nothing more, nor one of its own name.
+    expect(group.getByRole('checkbox', { name: /^Papers · Read and write \(on cluster-two\)$/ })).toBeTruthy()
+    expect(group.getByRole('checkbox', { name: /^Notes · Read and write$/ })).toBeTruthy()
+  })
+
+  it('are drawn as they were elsewhere', () => {
+    const libs = [lib('papers-a', 'Papers'), lib('papers-b', 'Papers')]
+    render(<LibraryTicks libraries={libs} value="all" onChange={() => {}} />)
+    expect(screen.queryByText('papers-a')).toBeNull()
+  })
+})

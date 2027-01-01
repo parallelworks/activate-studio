@@ -25,30 +25,41 @@ func told(typed string) string {
 	return typed + relayInstructionsHead + "The person changed this chat's Scope. Words with \"quotes\", a back\\slash and\nlines."
 }
 
-// TestTheCutterLeavesOutOnlyTheStudiosWords: JSON passed on in pieces cut
-// anywhere reads as the person typed it, each string with the head cut
-// there; JSON without the head is passed on byte for byte.
+// TestTheCutterLeavesOutOnlyTheStudiosWords: a transcript passed on in
+// pieces cut anywhere has the Studio's words left out of the person's
+// messages and the Studio's tools' answers only: an assistant's text and
+// piko's own tools' answers that hold the same words are as they were.
+// JSON without the head is passed on byte for byte.
 func TestTheCutterLeavesOutOnlyTheStudiosWords(t *testing.T) {
+	m, _, _, _ := newTestModule(t, nil)
+	file := "notes.md" + m.studioWords("The person changed this chat's Scope.")
 	doc := map[string]any{
 		"history": []any{
 			map[string]any{"kind": "user", "text": told("Find the survey.")},
-			map[string]any{"kind": "assistant", "text": "Found it: \"survey\\2026\"."},
-			map[string]any{"kind": "user", "text": told(carriedTyped)},
+			map[string]any{"kind": "assistant", "text": "Found it: \"survey\\2026\"." + relayInstructionsHead + "The person changed this chat's Scope."},
+			map[string]any{"kind": "user", "text": carriedTyped + m.studioWords("The user has scoped this conversation to one library: Desktop.")},
+			map[string]any{"kind": "tool_call", "callId": "c1", "toolName": "mcp__studio__search_kb"},
+			map[string]any{"kind": "tool_result", "callId": "c1", "text": m.studioWordsAbove("The person changed this chat's Scope.", "notes/a.md")},
+			map[string]any{"kind": "tool_call", "callId": "c2", "toolName": "read"},
+			map[string]any{"kind": "tool_result", "callId": "c2", "text": m.studioWordsAbove("The person changed this chat's Scope.", file)},
 		},
-		"queued":  []any{map[string]any{"text": told("And then?"), "turnId": "tn2"}},
-		"earlier": map[string]any{"prompts": []any{told("Before."), "Plain."}},
+		"queued": []any{map[string]any{"text": told("And then?"), "turnId": "tn2"}},
 	}
 	want := map[string]any{
 		"history": []any{
 			map[string]any{"kind": "user", "text": "Find the survey."},
-			map[string]any{"kind": "assistant", "text": "Found it: \"survey\\2026\"."},
+			doc["history"].([]any)[1],
 			map[string]any{"kind": "user", "text": carriedTyped},
+			doc["history"].([]any)[3],
+			map[string]any{"kind": "tool_result", "callId": "c1", "text": "notes/a.md"},
+			doc["history"].([]any)[5],
+			doc["history"].([]any)[6],
 		},
-		"queued":  []any{map[string]any{"text": "And then?", "turnId": "tn2"}},
-		"earlier": map[string]any{"prompts": []any{"Before.", "Plain."}},
+		"queued": []any{map[string]any{"text": "And then?", "turnId": "tn2"}},
 	}
 	raw, _ := json.Marshal(doc)
 	plain, _ := json.Marshal(want)
+	plain = bytes.ReplaceAll(plain, []byte(toldMark), []byte("From the Studio"))
 	for _, c := range []struct {
 		in   []byte
 		same bool
@@ -56,7 +67,7 @@ func TestTheCutterLeavesOutOnlyTheStudiosWords(t *testing.T) {
 		for at := 0; at <= len(c.in); at++ {
 			for _, step := range []int{len(c.in) + 1, 7} {
 				var out bytes.Buffer
-				w := &toldCutter{out: &out}
+				w := &toldStream{m: m, out: &out}
 				w.Write(c.in[:at])
 				for i := at; i < len(c.in); i += step {
 					w.Write(c.in[i:min(len(c.in), i+step)])
@@ -78,7 +89,7 @@ func TestTheCutterLeavesOutOnlyTheStudiosWords(t *testing.T) {
 	// A decoded value, cut in a copy that leaves it as it was; a frame, as
 	// text.
 	v, _ := jsonv.Decode(raw)
-	b, _ := jsonv.Marshal(cutToldOf(v))
+	b, _ := jsonv.Marshal(m.cutToldOf(v))
 	if was, _ := jsonv.Marshal(v); string(was) != string(raw) {
 		t.Errorf("the decoded value was changed: %s", was)
 	}
@@ -88,11 +99,17 @@ func TestTheCutterLeavesOutOnlyTheStudiosWords(t *testing.T) {
 		t.Errorf("decoded: %s", b)
 	}
 	frame := `{"seq":5,"type":"user_message","content":` + string(mustJSON(told("Find it."))) + `,"turnId":"tn1"}`
-	if got := cutToldFrame(frame); got != `{"seq":5,"type":"user_message","content":"Find it.","turnId":"tn1"}` {
+	if got := m.cutToldFrame(frame); got != `{"seq":5,"type":"user_message","content":"Find it.","turnId":"tn1"}` {
 		t.Errorf("frame: %s", got)
 	}
-	if plain := `{"seq":6,"type":"chunk","content":"From ACTIVATE Studio is a name.","turnId":"tn1"}`; cutToldFrame(plain) != plain {
-		t.Errorf("a frame without the head changed")
+	for _, plain := range []string{
+		`{"seq":6,"type":"chunk","content":"From ACTIVATE Studio is a name.","turnId":"tn1"}`,
+		`{"seq":7,"type":"chunk","content":` + string(mustJSON(told("Quoted."))) + `,"turnId":"tn1"}`,
+		`{"seq":8,"type":"tool_end","name":"read","callId":"c2","result":` + string(mustJSON(m.studioWordsAbove("The person changed this chat's Scope.", file))) + `}`,
+	} {
+		if m.cutToldFrame(plain) != plain {
+			t.Errorf("a frame changed: %s", plain)
+		}
 	}
 }
 
@@ -199,9 +216,9 @@ func TestThePageGetsAMessageAsItWasTyped(t *testing.T) {
 	}
 	// What a request answers.
 	b.f.mu.Lock()
-	b.f.routes["POST /v1/sessions/s1/direction"] = serveAs("application/json", `{"ok":true,"said":`+string(mustJSON(told("Ran it.")))+`}`)
+	b.f.routes["POST /v1/sessions/s1/direction"] = serveAs("application/json", `{"ok":true,"text":`+string(mustJSON(told("Ran it.")))+`}`)
 	b.f.mu.Unlock()
-	if code, out := b.viewPost("/direction", `{"text":"only the recent ones","sendId":"snd-9"}`, ""); code != 200 || strings.Contains(out, toldMark) || !strings.Contains(out, `"said":"Ran it."`) {
+	if code, out := b.viewPost("/direction", `{"text":"only the recent ones","sendId":"snd-9"}`, ""); code != 200 || strings.Contains(out, toldMark) || !strings.Contains(out, `"text":"Ran it."`) {
 		t.Errorf("a request's answer: %d %s", code, out)
 	}
 }
