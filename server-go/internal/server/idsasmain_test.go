@@ -137,6 +137,12 @@ func idsAsMainChanged(signin bool, route, b string) string {
 	return b
 }
 
+// idsAsMainOwn are routes that read the main library whatever id they were
+// given at BASE, and read the library named since: asked here only for the
+// main library. TestKbDagOfAnotherLibrary (internal/workflows) asks for the
+// others.
+var idsAsMainOwn = map[string]bool{"GET /api/kb/dag": true}
+
 var idsAsMainRef = regexp.MustCompile(`\(ref [a-z0-9]+\)`)
 
 // idsAsMainGap is an index's absence as a query says it, in its error, its
@@ -321,6 +327,9 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 			for _, who := range whos {
 				if m == "GET" {
 					for _, id := range idsAsMain {
+						if idsAsMainOwn[p] && id != "kb" && id != "" {
+							continue
+						}
 						if strings.Contains(pat, "{id}") {
 							ask(p, who, m, at(id)+"?path=open&q=hello", nil)
 						} else {
@@ -331,7 +340,9 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 					if !strings.Contains(pat, "{id}") {
 						ask(p, who, m, at("")+"?path=open/a.md&q=hello", nil)
 						ask(p, who, m, at(""), nil)
-						ask(p, who, m, at("")+"?library=other&library=kb&path=open&q=hello", nil)
+						if !idsAsMainOwn[p] {
+							ask(p, who, m, at("")+"?library=other&library=kb&path=open&q=hello", nil)
+						}
 					}
 					continue
 				}

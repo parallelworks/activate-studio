@@ -55,6 +55,11 @@ for pkg in server chat; do
 	if grep -q quietAtEnd "$to/idsasmain_test.go" && ! grep -q 'func quietAtEnd' "$to"/*_test.go; then
 		printf 'package %s\n\nimport (\n\t"testing"\n\n\t"github.com/parallelworks/activate-studio/server-go/internal/app"\n)\n\nfunc quietAtEnd(*testing.T, *app.App) {}\n' "$pkg" >"$to/quietatbase_test.go"
 	fi
+	# A request at the Studio's own address (main_test.go or beside it), which
+	# the Studio before the setting does not ask for, made the same way.
+	if grep -q 'localRequest(' "$to/idsasmain_test.go" && ! grep -q 'func localRequest' "$to"/*_test.go; then
+		printf 'package %s\n\nimport (\n\t"io"\n\t"net/http"\n\t"net/http/httptest"\n)\n\nfunc localRequest(method, target string, body io.Reader) *http.Request {\n\treturn httptest.NewRequest(method, target, body)\n}\n' "$pkg" >"$to/localatbase_test.go"
+	fi
 done
 cd "$tree/server-go"
 # No network but loopback, and the tests run as this account: a user

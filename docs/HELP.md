@@ -1021,6 +1021,7 @@ You can also ask for a piko agent on one of your clusters, such as "start an age
 A workflow from GitHub that asks for your account variables waits until you tick the approval.
 
 - **Sessions** lists the apps your runs open, such as a notebook, and your ACTIVATE desktops. Click one to show it beside the list, or click **Window** or **New tab**. Click a run's id for its form, graph and session.
+- A workflow file opened in the Library has a **Workflow** tab that draws its jobs. Its **Form** tab previews the form a run shows, and submits nothing. A field that breaks ACTIVATE's rules for workflows is named above them, with what it needs.
 - In a **desktop**, click to type. The bar above it has **Fit**, the picture quality, **Clipboard**, **Ctrl+Alt+Del** and **Logs**.
 
 Without ACTIVATE, run workflow files of your own with [Meridian](https://github.com/parallelworks/meridian), the open-source workflow engine.

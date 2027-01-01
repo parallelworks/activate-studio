@@ -1,13 +1,17 @@
 package workflows
 
 import (
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
 // GET /api/workflows, GET /api/workflows/{name} and GET /api/kb/dag of
@@ -128,6 +132,31 @@ func TestKbDagDrawsALibraryYAML(t *testing.T) {
 	a = f.do("GET", "/api/kb/dag?path=flows/absent.yaml", nil)
 	eq(t, "absent", jsonv.Path(a.json, "error"), `"Not parseable as workflow YAML: ENOENT: no such file or directory, open '`+filepath.Join(kb, "flows", "absent.yaml")+`'"`)
 	eq(t, "no jobs", jsonv.Path(f.do("GET", "/api/kb/dag?path=flows/nojobs.yaml", nil).json, "error"), `"This YAML has no jobs section, so there is no DAG to draw."`)
+}
+
+// A workflow file of another library is read from that library, not from the
+// same path of the main one.
+func TestKbDagOfAnotherLibrary(t *testing.T) {
+	fakeNet(t)
+	f := newFixture(t, nil)
+	src := t.TempDir()
+	os.WriteFile(filepath.Join(src, "flow.yaml"), []byte(dagYAML), 0o644)
+	os.WriteFile(filepath.Join(f.p.KBRoot(), "flow.yaml"), []byte("jobs: {other: {steps: [{run: 'true'}]}}\n"), 0o644)
+	defs := string(jsonv.MustMarshal([]any{jsonv.NewObject("id", "field", "indexRoot", filepath.Join(f.p.IndexBase(), "field-index"), "sourceRoot", src)}))
+	os.WriteFile(filepath.Join(f.p.IndexBase(), "libraries.json"), []byte(defs), 0o644)
+	old := kb.Default
+	t.Cleanup(func() { kb.Default = old })
+	kb.Register(http.NewServeMux(), app.New(config.Config{KBRoot: f.p.KBRoot(), IndexBase: f.p.IndexBase()}, slog.New(slog.DiscardHandler), nil, nil))
+
+	for lib, first := range map[string]string{"field": `"prep"`, "kb": `"other"`} {
+		a := f.do("GET", "/api/kb/dag?path=flow.yaml&library="+lib, nil)
+		eq(t, lib, jsonv.Path(jsonv.Arr(jsonv.Path(a.json, "nodes"))[0], "id"), first)
+	}
+	for q, want := range map[string]int{"path=none.yaml&library=field": 404, "path=../flow.yaml&library=field": 400, "path=flow.yaml&library=nope": 404} {
+		if a := f.do("GET", "/api/kb/dag?"+q, nil); a.status != want {
+			t.Errorf("%s: %d %s", q, a.status, a.body)
+		}
+	}
 }
 
 func TestKbDagCarriesTheSchemaErrors(t *testing.T) {

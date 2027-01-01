@@ -1035,7 +1035,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   const views: { key: Tab; label: string; node: ReactElement }[] = []
   if (isWorkflowYaml) {
     // First, so a workflow file opens on its DAG rather than on the tree.
-    views.push({ key: 'workflow', label: 'Workflow', node: <div className="workflow-tab-body"><DagViewer path={path} /></div> })
+    views.push({ key: 'workflow', label: 'Workflow', node: <div className="workflow-tab-body"><DagViewer path={path} inLibrary /></div> })
   }
   const hasRendered = isStructured || isDelimited || isMarkdown || isHtml || isImage || ((isPdf || isOffice) && previewGone === null) || isModel
   if (hasRendered) views.push({ key: 'preview', label: previewLabel, node: previewView })

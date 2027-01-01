@@ -25,7 +25,7 @@ false  GET /api/index/settings	e03e1215a4578a4dffa8e17fa556460162bd5a9ecceedcfdc
 false  GET /api/index/skip	460dd1efbccf2425ebaef03c1bc3dac7442e3e391c57779dc185109dc441511d
 false  GET /api/index/status	e10371fd559cd24cb2cd382a9486960c68f541d6cee22ef45f1b6bcb80f8494e
 false  GET /api/jobs/{id}	c16d665ebb1f7905cdfaf7aa3714b7f5cce1d676627e21d45d931e7845bb4c5a
-false  GET /api/kb/dag	3f9d4397c43490debc89938a0d848a726e4c699300e16aad04cb4298e42060ef
+false  GET /api/kb/dag	e3ec3daad42f4381e4e2859a9197a03e43bfc740c4caf82832e23406d8ebff7e
 false  GET /api/kb/details	7423c539c17802ebc9310cf0aa7a067152cddfd1cddb24b5495563b6b2b68cc9
 false  GET /api/kb/dirs	20766e69e9aabbdcb404ba1aed16d1daea8fda5e805ad2679ae0bfc097f20c47
 false  GET /api/kb/download	c0b767c90352cee53b46d7ba6a8a711105695b7ec3a0acec260dd42e9d8322c5
@@ -228,9 +228,9 @@ true  GET /api/index/status	b2a22c2546eca17cef2531537232da49aa07ca59e389c60bf598
 true ada GET /api/jobs/{id}	1f6e2f057b586e4b366399d5a2faef3c25d39783c1c960b8744fc7c390dd9c67
 true boss GET /api/jobs/{id}	1cbb308ac3dcbcf7ddde601b7c3aaa1b79904fc3efc42ed1bfcfc0eae2170a2c
 true  GET /api/jobs/{id}	617991115d51c4c3d7fcf87b9d6c7668ddfa722d31e9c1f2201580b44ec7975e
-true ada GET /api/kb/dag	025533784d01a5bd1d0895b58c6142e565eb7d5c4032f15acb1592e689613906
-true boss GET /api/kb/dag	0000eafa723b3efadcc7a4f549ce05b84dc931febcdd8c72680edf6d1e3f94ba
-true  GET /api/kb/dag	c4051cdc4d8e995201afbdd79b4579c174c53940b0729fff9742b5500cd0dd56
+true ada GET /api/kb/dag	69a19d09d61c5daf5ad59f912d577a9eed35787501d8062f173ece1cdd193b5e
+true boss GET /api/kb/dag	ba9d9714cc961c2e6baf1bf3445caafe79fef0186252c603f229e79732d50396
+true  GET /api/kb/dag	bddc6c31839a6ce396f8d28d620a4d922285fb2b52a23ff6a58731980a6ec2c0
 true ada GET /api/kb/details	5dfde6cdcbdab843370b2ab4ab4ab1fff7c77f63756a32185463d1781d2a3e70
 true boss GET /api/kb/details	4d26494ad54e34113a78bdb21f00adf715177e4bdd117e217a5e556b1e945167
 true  GET /api/kb/details	f65f2482b53484b2c9bb57aa58ce46c1e698308ff0982a4d3b803b206ff7485b

@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -152,6 +153,10 @@ func (s *Schema) Validate(ctx context.Context, doc any) SchemaVerdict {
 	}
 	var out []string
 	flatten(ve, &out)
+	// The validator walks objects in no fixed order: sorted, the same
+	// document gives the same list, and the same line is said once.
+	slices.Sort(out)
+	out = slices.Compact(out)
 	if len(out) == 0 {
 		out = []string{"(document root): invalid"}
 	}
@@ -173,8 +178,13 @@ func pointer(loc []string) string {
 }
 
 // flatten lists the errors as ajv does with allErrors: the failing
-// keywords below a composite before the composite's own.
+// keywords below a composite before the composite's own. Below the inputs a
+// failed choice is told by its field (fielderrors.go).
 func flatten(e *jsonschema.ValidationError, out *[]string) {
+	if choiceOfInputs(e) {
+		*out = append(*out, choiceErrors(e)...)
+		return
+	}
 	for _, c := range e.Causes {
 		flatten(c, out)
 	}
@@ -222,6 +232,9 @@ func ajvMessage(k jsonschema.ErrorKind) string {
 	case *kind.Const:
 		return "must be equal to constant"
 	case *kind.Pattern:
+		if k.Want == expressionPattern {
+			return "must be an expression, written ${{ ... }}"
+		}
 		return `must match pattern "` + k.Want + `"`
 	case *kind.Format:
 		return `must match format "` + k.Want + `"`
