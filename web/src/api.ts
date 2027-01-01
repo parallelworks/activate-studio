@@ -387,6 +387,21 @@ export interface PwSystem {
 }
 export interface PwSystems { usable: boolean; why: string | null; systems: PwSystem[]; error: string | null }
 
+/** The threads a library's computer runs queries and builds with, and
+ *  where the count comes from: set here for the computer, set for all by
+ *  STUDIO_REMOTE_THREADS, its processors (up to `own`), "unsaid" for the 4
+ *  where it does not say, or "notRead" before it is first asked. */
+export interface ComputerThreads {
+  threads: number
+  from: 'computer' | 'variable' | 'processors' | 'unsaid' | 'notRead'
+  /** The processors the computer said it has, where it did. */
+  processors?: number
+  most: number
+  own: number
+  mayChange: boolean
+  why?: string
+}
+
 export interface UserLibrary {
   id: string; label: string; site: string; sourceDir: string; sourceRoot: string | null; indexRoot: string | null
   transport?: 'pw' | 'ssh'
@@ -1583,6 +1598,10 @@ export const api = {
   moveUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/move`, {}),
   /** The viewer knows the folder a library moved from can be deleted. */
   forgetOldFolder: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/old-folder`, {}),
+  computerThreads: (id: string) => getJson<ComputerThreads>(`/api/user-libraries/${encodeURIComponent(id)}/threads`),
+  /** Keeps a count for the library's computer; null takes it back. */
+  setComputerThreads: (id: string, threads: number | null) =>
+    putJson<ComputerThreads>(`/api/user-libraries/${encodeURIComponent(id)}/threads`, { threads }),
   refreshUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/refresh`, {}),
   /** Check on the card of a library on another computer: its computer is
    *  asked again, as something the person did, and nothing changes. A 502

@@ -146,7 +146,7 @@ The server side of transfers (locations, plans, movers, history and routes) is i
 - Both ways return the same matches. `gufi_vt` answers its libraries one after another, so the parallel default is faster. The environment variable `STUDIO_SEARCH_ENGINE=gufi_vt` sets the default for a deployment.
 - Libraries on the same remote host and account share one walk (the account and host are where ssh lands, from `ssh -G`, below): their index roots go to one `gufi_query` in one remote command, so a search across them is one round trip, and each row goes back to its library by the root it is under. A walk that does not answer in its 20 seconds names every library in it.
 - Several local index paths in one `gufi_query` measured no faster than a run each at once (about 0.84 s either way for four libraries of 6,000 directories), so libraries on this computer keep a walk each with its own deadline; `STUDIO_STACK_LOCAL=1` stacks them too.
-- Local `gufi_query` runs use one thread per core up to 16; a remote system's use its own processor count up to 16, or `STUDIO_REMOTE_THREADS` ([`LIBRARIES.md`](LIBRARIES.md)).
+- Local `gufi_query` runs use one thread per core up to 16; a remote system's use the count set for that computer on a library's card, else `STUDIO_REMOTE_THREADS`, else its own processor count up to 16, else 4 ([`LIBRARIES.md`](LIBRARIES.md)).
 
 ### Which libraries a request covers
 

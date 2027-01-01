@@ -79,7 +79,7 @@ var OwnNames = map[string]bool{
 	"library-caps.json": false, "library-names.json": false, "links.json": false, "memory-limit": false,
 	"model-cache": false, "models": false, "no-token-cap.json": false, "pdf-pages": false,
 	"pdf-preview": false, "people.json": false, "piko-install.json": false, "pw-cli.json": false, "pwcode": false,
-	"pwcode-commands.json": false, "pwcode-models.json": false, "remote-direct.json": false,
+	"computers.json": false, "pwcode-commands.json": false, "pwcode-models.json": false, "remote-direct.json": false,
 	"remote-stats.json": false, "remotes": false, "runs.jsonl": false, "semantic-map.json": false,
 	"service-credentials.json": false, "settings.json": false, "skip-dirs.txt": false,
 	"skip-types.txt": false, "ssh": false, "stash": false, "state-format.json": false,
