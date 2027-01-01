@@ -376,12 +376,16 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 	turns := m.transcriptTurnEnd(c)
 	defer turns.Close()
 	writeStreamed(w, r, func(out io.Writer, flush func()) {
+		// Without the Studio's words after what the person typed
+		// (toldcut.go); the chat's last turn is read from it whole.
+		cut := &toldCutter{out: out}
+		defer cut.Flush()
 		buf := make([]byte, 32<<10)
 		reading := true
 		for {
 			n, rerr := s.Body.Read(buf)
 			if n > 0 {
-				if _, werr := out.Write(buf[:n]); werr != nil {
+				if _, werr := cut.Write(buf[:n]); werr != nil {
 					return
 				}
 				flush()
@@ -426,6 +430,8 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	m.fillOnOpen(c, v)
 	m.settleLost(c.ID, v, readAt)
 	m.settleSteers(c.ID, v, readAt)
+	// The page reads it without the Studio's words (toldcut.go).
+	o = jsonv.Obj(cutToldOf(o))
 	if !t.relay {
 		o.Set("machineId", directMachine)
 	}
@@ -904,6 +910,10 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	case "POST /direction/withdraw":
 		m.steerWithdrawn(c, v)
 	}
+	// What the page reads of the session has none of the Studio's words
+	// after what the person typed (toldcut.go); the readers above had it
+	// whole, and keep what they took of it.
+	v = cutToldOf(v)
 	if sendAt != "" && v != nil {
 		// Kept before release: a repeat waiting in oneSend finds it.
 		m.keepAnswer(sendAt, v)
@@ -1340,7 +1350,9 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 			if took != nil {
 				took(s)
 			}
-			if sendUp(s) != nil {
+			// The page never gets the Studio's words after what the
+			// person typed (toldcut.go).
+			if sendUp(cutToldFrame(s)) != nil {
 				return
 			}
 		}
