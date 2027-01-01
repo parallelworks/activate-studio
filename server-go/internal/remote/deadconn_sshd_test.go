@@ -6,7 +6,9 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -60,8 +62,12 @@ func (s *realSSHD) masterOf() string {
 	return ""
 }
 
-// quick makes a proof's waits short for a test, and puts them back.
+// quick makes a proof's waits short for a test, and puts them back;
+// STUDIO_TEST_REAL_WAITS=1 keeps the Studio's own (to measure).
 func quick(t *testing.T) {
+	if os.Getenv("STUDIO_TEST_REAL_WAITS") == "1" {
+		return
+	}
 	was := [...]time.Duration{silentMin, oldAlone, deadQuiet, proofMax}
 	silentMin, oldAlone, deadQuiet, proofMax = time.Second, 500*time.Millisecond, 1500*time.Millisecond, 4*time.Second
 	t.Cleanup(func() { silentMin, oldAlone, deadQuiet, proofMax = was[0], was[1], was[2], was[3] })
@@ -86,7 +92,12 @@ func (s *realSSHD) shareUp() string {
 // ends at its own 2 s, having heard nothing.
 func (s *realSSHD) quiet() {
 	s.t.Helper()
-	if _, err := s.p.RunOnce(Auto(context.Background()), s.site, "", []string{"echo", "q"}, 2*time.Second, nil); err == nil || !strings.Contains(err.Error(), "did not finish in 2 s") {
+	wait := 2 * time.Second
+	if os.Getenv("STUDIO_TEST_REAL_WAITS") == "1" {
+		// Past the Studio's own 5 s of silence.
+		wait = 6 * time.Second
+	}
+	if _, err := s.p.RunOnce(Auto(context.Background()), s.site, "", []string{"echo", "q"}, wait, nil); err == nil || !strings.Contains(err.Error(), "did not finish in "+strconv.Itoa(int(wait/time.Second))+" s") {
 		s.t.Fatalf("a call over the dead connection: %v", err)
 	}
 }
@@ -112,7 +123,7 @@ func TestAPressAfterASilenceEndsADeadConnection(t *testing.T) {
 	if err != nil || strings.TrimSpace(r.Stdout) != "y" {
 		t.Fatalf("the press: %+v %v after %v", r, err, took)
 	}
-	if took > 4*time.Second {
+	if limit := 4 * time.Second; took > limit && (os.Getenv("STUDIO_TEST_REAL_WAITS") != "1" || took > 6*time.Second) {
 		t.Fatalf("the press took %v", took)
 	}
 	if n := s.signIns(); n != before+2 {
@@ -327,4 +338,100 @@ func TestASecondPressDuringAHungRequest(t *testing.T) {
 		t.Fatalf("sign-ins: %d, want %d", n, before+2)
 	}
 	t.Logf("the first request: %v after %v; the second answered after %v", a.err, a.took.Round(10*time.Millisecond), time.Since(began).Round(10*time.Millisecond))
+}
+
+// Output a program riding on the shared connection says it heard
+// (Pool.Heard: the terminal's shell, a transfer's command, rsync) ends a
+// silence: the next press proves nothing.
+func TestWhatIsHeardEndsASilence(t *testing.T) {
+	p := New(Options{Getenv: func(string) string { return "" }})
+	defer p.Close()
+	sock := filepath.Join(t.TempDir(), "sock")
+	p.socks = func(site, login string) string { return sock }
+	site, _ := SSHSite("someone@lab-host", 0, nil)
+	p.noteSilent(sock, time.Now().Add(-10*time.Second), silentMin)
+	p.Heard(site)()
+	p.proveShared(press(), site, "")
+	p.staleMu.Lock()
+	_, still := p.silent[sock]
+	p.staleMu.Unlock()
+	if still {
+		t.Fatal("the silence is still marked")
+	}
+}
+
+// slowShell is an sshd whose every command waits secs first while the file
+// slow is in dir (a busy login node, a home folder on a slow file system,
+// a long profile), before any shell runs: the session itself is confirmed
+// at once.
+func slowShell(t *testing.T, dir string, secs int) []string {
+	w := filepath.Join(dir, "wrap.sh")
+	script := "#!/bin/sh\n[ -e " + filepath.Join(dir, "slow") + " ] && sleep " + strconv.Itoa(secs) + "\nexec \"${SHELL:-/bin/sh}\" -c \"$SSH_ORIGINAL_COMMAND\"\n"
+	if err := os.WriteFile(w, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"ForceCommand " + w}
+}
+
+// A login whose shell takes 8 s, and a new sign-in refused (a ticket run
+// out, a code typed once in the terminal): a silent call, then a press.
+// The old connection works, so it is kept: the press answers as it always
+// did, with at most one refused connection, and that refusal is not kept,
+// so the Studio's own calls go on using the connection.
+func TestASlowShellWithARefusedNewSignInKeepsItsConnection(t *testing.T) {
+	quick(t)
+	dir := t.TempDir()
+	s := startSSHDConf(t, slowShell(t, dir, 8))
+	old := s.shareUp()
+	os.WriteFile(filepath.Join(dir, "slow"), nil, 0o644)
+	s.refuse(true)
+	before := s.settled()
+	s.quiet()
+	began := time.Now()
+	r, err := s.p.RunOnce(press(), s.site, "", []string{"echo", "y"}, 10*time.Second, nil)
+	took := time.Since(began)
+	if err != nil || strings.TrimSpace(r.Stdout) != "y" {
+		t.Fatalf("the press: %v after %v; %d more connections, master %q (was %s)", err, took, s.settled()-before, s.masterOf(), old)
+	}
+	if m := s.masterOf(); m != old {
+		t.Fatalf("master %q, was %s", m, old)
+	}
+	if n := s.settled(); n > before+1 {
+		t.Fatalf("connections: %d, at most %d", n, before+1)
+	}
+	if err, ok := s.p.Unreached(s.site, ""); ok {
+		t.Fatalf("a refusal is kept: %v", err)
+	}
+	if _, err := s.p.RunOnce(Auto(context.Background()), s.site, "", []string{"echo", "z"}, 10*time.Second, nil); err != nil {
+		t.Fatalf("a call by the Studio itself: %v", err)
+	}
+	if m := s.masterOf(); m != old {
+		t.Fatalf("after: master %q, was %s", m, old)
+	}
+	t.Logf("the press answered after %v, %d more connections", took.Round(100*time.Millisecond), s.settled()-before)
+}
+
+// A login whose shell takes 6 s, the key taken: a silent call, then a press
+// with 10 s. The proof takes one round trip, so the press answers, with no
+// sign-in and the old master kept.
+func TestASlowShellKeepsItsConnectionAndThePressItsTime(t *testing.T) {
+	quick(t)
+	dir := t.TempDir()
+	s := startSSHDConf(t, slowShell(t, dir, 6))
+	old := s.shareUp()
+	os.WriteFile(filepath.Join(dir, "slow"), nil, 0o644)
+	before := s.signIns()
+	s.quiet()
+	began := time.Now()
+	r, err := s.p.RunOnce(press(), s.site, "", []string{"echo", "y"}, 10*time.Second, nil)
+	if err != nil || strings.TrimSpace(r.Stdout) != "y" {
+		t.Fatalf("the press: %v after %v; %d sign-ins, master %q (was %s)", err, time.Since(began), s.signIns()-before, s.masterOf(), old)
+	}
+	if n := s.signIns(); n != before {
+		t.Fatalf("sign-ins: %d, want %d", n, before)
+	}
+	if m := s.masterOf(); m != old {
+		t.Fatalf("master %q, was %s", m, old)
+	}
+	t.Logf("the press answered after %v", time.Since(began).Round(100*time.Millisecond))
 }

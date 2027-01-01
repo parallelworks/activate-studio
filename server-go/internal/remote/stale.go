@@ -1,11 +1,14 @@
 package remote
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,15 +31,22 @@ import (
 //   - Anything heard on the connection since the silence began (a byte
 //     of any call or transfer riding on it, heardOn) proves it works: a
 //     busy computer, a slow listing. Nothing is asked.
-//   - Else a command that does nothing goes over the old connection; one
-//     that answers proves it works.
+//   - Else a command that does nothing goes over the old connection, with
+//     ssh's first level of debug (-v). The far side's confirmation of the
+//     session, which ssh says as sessionLine, proves the connection works,
+//     in one round trip and before any shell starts there (a slow login
+//     shell is no sign of a dead connection). So does the command's end.
 //   - One that has not answered in oldAlone is joined by the same command
 //     on a connection of its own beside the master (ControlPath=none), a
-//     sign-in. If that answers, or refuses the sign-in, while the old one
-//     has still said nothing after deadQuiet, the old connection is dead:
-//     its master is ended, with the Studio's kept sessions on it, and the
-//     press goes on over a new one. A refusal is kept as any refused
-//     sign-in is, so the press makes no second try.
+//     sign-in. If that ends well while the old one has said nothing after
+//     deadQuiet, the old connection is dead: its master is ended, with the
+//     Studio's kept sessions on it, and the press goes on over a new one.
+//     A refused sign-in there, which sshd says before any shell, counts
+//     the same only where this ssh is known to say sessionLine (lineSure);
+//     it is then kept as any refused sign-in is, so the press makes no
+//     second try. Where it is not known, a refusal ends nothing, and the
+//     connection is not proved again until something is heard on it, so
+//     a press there makes no refused try each time (held).
 //   - Neither answering by proofMax: the computer is away, as before, and
 //     nothing is ended.
 //
@@ -56,11 +66,23 @@ type staleState struct {
 	// under way, closed as it ends.
 	proved  map[string]time.Time
 	proving map[string]chan struct{}
+	// held: when a proof of a socket met a refusal that ended nothing; it
+	// is not proved again until something is heard on it.
+	held map[string]time.Time
+	// noLine: an answer over an old connection came without sessionLine,
+	// so this ssh does not say it (another release).
+	noLine atomic.Bool
 }
 
 func newStaleState() staleState {
-	return staleState{silent: map[string]time.Time{}, heard: map[string]*atomic.Int64{}, proved: map[string]time.Time{}, proving: map[string]chan struct{}{}}
+	return staleState{silent: map[string]time.Time{}, heard: map[string]*atomic.Int64{}, proved: map[string]time.Time{}, proving: map[string]chan struct{}{}, held: map[string]time.Time{}}
 }
+
+// sessionLine is what ssh says at -v once the master has the far side's
+// confirmation of a new session, before the command runs there
+// (mux_client_request_session in OpenSSH's mux.c, as every release with
+// connection sharing says it).
+const sessionLine = "mux_client_request_session: master session id: "
 
 var (
 	// silentMin is how long a call must have heard nothing to mark its
@@ -104,9 +126,10 @@ func (p *Pool) Heard(site string) func() {
 }
 
 // noteSilent marks sock silent: a call that rode on its live master, begun
-// at began, heard nothing before it was ended.
-func (p *Pool) noteSilent(sock string, began time.Time) {
-	if sock == "" || time.Since(began) < silentMin {
+// at began, heard nothing before it was ended. least is silentMin as the
+// call read it when it began, as a timer may mark after the call.
+func (p *Pool) noteSilent(sock string, began time.Time, least time.Duration) {
+	if sock == "" || time.Since(began) < least {
 		return
 	}
 	p.staleMu.Lock()
@@ -149,6 +172,15 @@ func (p *Pool) proveShared(ctx context.Context, site, key string) {
 			p.staleMu.Unlock()
 			return
 		}
+		if at, ok := p.held[sock]; ok {
+			if !p.heardSinceLocked(sock, at) {
+				// A refusal that ended nothing: no new try there until the
+				// connection is heard again.
+				p.staleMu.Unlock()
+				return
+			}
+			delete(p.held, sock)
+		}
 		if w := p.proving[sock]; w != nil {
 			p.staleMu.Unlock()
 			select {
@@ -174,6 +206,9 @@ func (p *Pool) proveShared(ctx context.Context, site, key string) {
 
 		p.staleMu.Lock()
 		p.proved[sock] = time.Now()
+		if v == verdictHeld {
+			p.held[sock] = time.Now()
+		}
 		if v != verdictAway {
 			delete(p.silent, sock)
 		}
@@ -193,6 +228,9 @@ const (
 	verdictDead
 	// verdictAway: neither it nor a new one answered.
 	verdictAway
+	// verdictHeld: a new one was refused where the refusal says nothing
+	// of the old one (lineSure); nothing is ended.
+	verdictHeld
 )
 
 // probeEnd is how a probe's ssh ended.
@@ -203,13 +241,17 @@ type probeEnd struct {
 }
 
 // probe runs argv (ssh's arguments) until it ends or stop is closed, and
-// sends how it ended; a probe stopped sends nothing.
-func probe(argv []string, stop <-chan struct{}) <-chan probeEnd {
+// sends how it ended; a probe stopped sends nothing. line, where set, is
+// told each line of its standard error as it comes.
+func probe(argv []string, stop <-chan struct{}, line func(string)) <-chan probeEnd {
 	out := make(chan probeEnd, 1)
 	cmd := exec.Command("ssh", argv...)
 	var errb tailBuf
 	h := Hold(cmd)
 	h.Stderr = &errb
+	if line != nil {
+		h.Stderr = &lineWriter{w: &errb, f: line}
+	}
 	if err := h.Start(); err != nil {
 		out <- probeEnd{code: 255, stderr: err.Error(), at: time.Now()}
 		return out
@@ -245,7 +287,9 @@ func (p *Pool) probeArgv(site, sock string, old bool) ([]string, error) {
 	}
 	out := []string{"-T"}
 	if old {
-		out = append(out, "-o", "ControlMaster=no", "-o", `ControlPath="`+sock+`"`, "-o", "ProxyCommand=false")
+		// -v first, so a LogLevel of the site's does not win: it says
+		// sessionLine.
+		out = append(out, "-v", "-o", "ControlMaster=no", "-o", `ControlPath="`+sock+`"`, "-o", "ProxyCommand=false")
 	} else {
 		out = append(out, "-o", "ControlMaster=no", "-o", "ControlPath=none")
 	}
@@ -268,7 +312,21 @@ func (p *Pool) prove(ctx context.Context, site, key, sock string, began time.Tim
 	stop := make(chan struct{})
 	defer close(stop)
 	start := time.Now()
-	old := probe(oldArgv, stop)
+	confirmed := make(chan struct{})
+	var once sync.Once
+	var openssh atomic.Bool
+	old := probe(oldArgv, stop, func(l string) {
+		if strings.HasPrefix(l, "OpenSSH_") {
+			openssh.Store(true)
+		}
+		if strings.Contains(l, sessionLine) {
+			once.Do(func() { close(confirmed) })
+		}
+	})
+	// lineSure: this ssh says sessionLine, so its absence after deadQuiet
+	// means the far side has not confirmed the session: an OpenSSH, by the
+	// version line -v begins with, and no answer in this run without it.
+	lineSure := func() bool { return openssh.Load() && !p.noLine.Load() }
 	var fresh <-chan probeEnd
 	alone := time.NewTimer(oldAlone)
 	defer alone.Stop()
@@ -283,24 +341,41 @@ func (p *Pool) prove(ctx context.Context, site, key, sock string, began time.Tim
 	}
 	for {
 		select {
-		case <-old:
+		case <-confirmed:
+			// The far side confirmed the session: the connection works.
+			return verdictFine
+		case e := <-old:
 			// The old connection answered, or its master ended by itself
 			// (a probe that finds none makes no login): either way there
 			// is nothing to end. One that ends with 255 while the master
 			// is still there was answered by the computer (a session it
-			// refused).
+			// refused). An answer that ended well without sessionLine
+			// says this ssh does not say it.
+			if e.code == 0 && !strings.Contains(e.stderr, sessionLine) {
+				p.noLine.Store(true)
+			}
 			return verdictFine
 		case <-alone.C:
 			if heard() {
 				return verdictFine
 			}
-			fresh = probe(freshArgv, stop)
+			fresh = probe(freshArgv, stop, nil)
 		case e := <-fresh:
 			fresh = nil
 			refused := e.code == 255 && SignInText(e.stderr)
-			if e.code == 255 && !refused {
+			switch {
+			case e.code == 0:
+			case refused && lineSure():
+			case refused:
+				// A refusal says nothing of the old connection here.
+				return verdictHeld
+			case e.code == 255:
 				// No answer beside it either, said by ssh at once (no
 				// route, refused): the computer is away.
+				return verdictAway
+			case !lineSure():
+				// It reached a shell and did not end well: only a command
+				// that ended well counts against the old one here.
 				return verdictAway
 			}
 			newEnd = &e
@@ -347,6 +422,29 @@ func (p *Pool) endDead(site, key, sock string, e probeEnd, heard func() bool) ve
 	}
 	p.mu.Unlock()
 	return verdictDead
+}
+
+// lineWriter is w, telling f each whole line written to it.
+type lineWriter struct {
+	w    io.Writer
+	f    func(string)
+	part []byte
+}
+
+func (l *lineWriter) Write(b []byte) (int, error) {
+	l.part = append(l.part, b...)
+	for {
+		i := bytes.IndexByte(l.part, '\n')
+		if i < 0 {
+			break
+		}
+		l.f(strings.TrimRight(string(l.part[:i]), "\r"))
+		l.part = l.part[i+1:]
+	}
+	if len(l.part) > 4096 {
+		l.part = l.part[len(l.part)-4096:]
+	}
+	return l.w.Write(b)
 }
 
 // masterPid is in what `ssh -O check` says.

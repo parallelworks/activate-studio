@@ -36,6 +36,13 @@ type realSSHD struct {
 // STUDIO_TEST_SSHD=1; run it in a network of its own (unshare -rn).
 func startSSHD(t *testing.T, extra ...string) *realSSHD {
 	t.Helper()
+	return startSSHDConf(t, nil, extra...)
+}
+
+// startSSHDConf is startSSHD with the lines in conf added to the sshd's
+// configuration.
+func startSSHDConf(t *testing.T, conf []string, extra ...string) *realSSHD {
+	t.Helper()
 	if os.Getenv("STUDIO_TEST_SSHD") != "1" {
 		t.Skip("set STUDIO_TEST_SSHD=1 to start a local sshd")
 	}
@@ -63,11 +70,11 @@ func startSSHD(t *testing.T, extra ...string) *realSSHD {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	conf := filepath.Join(dir, "sshd.conf")
+	confFile := filepath.Join(dir, "sshd.conf")
 	logf := filepath.Join(dir, "sshd.log")
-	os.WriteFile(conf, []byte(fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nAuthorizedKeysFile %s\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nUsePAM no\nStrictModes no\nMaxStartups 100\nLogLevel VERBOSE\n",
-		port, filepath.Join(dir, "host"), filepath.Join(dir, "sshd.pid"), keys)), 0o600)
-	d := exec.Command(sshd, "-D", "-E", logf, "-f", conf)
+	os.WriteFile(confFile, []byte(fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nAuthorizedKeysFile %s\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nUsePAM no\nStrictModes no\nMaxStartups 100\nLogLevel VERBOSE\n",
+		port, filepath.Join(dir, "host"), filepath.Join(dir, "sshd.pid"), keys)+strings.Join(append(conf, ""), "\n")), 0o600)
+	d := exec.Command(sshd, "-D", "-E", logf, "-f", confFile)
 	if err := d.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -1032,9 +1032,10 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 		}
 		w = &heardWriter{w: w, f: hear}
 	}
+	least := silentMin
 	silent := func(sent time.Time) {
 		if t != nil && t.rider && !heard.Load() {
-			p.noteSilent(shared, sent)
+			p.noteSilent(shared, sent, least)
 		}
 	}
 	// What is left of the call's time; it is said as the whole.
@@ -1062,7 +1063,7 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 	go func() { done <- h.Wait() }()
 	// A call still waiting with nothing heard marks the connection as it
 	// does at its end, so a press meanwhile proves it (stale.go).
-	quiet := time.AfterFunc(silentMin, func() { silent(sent) })
+	quiet := time.AfterFunc(least, func() { silent(sent) })
 	defer quiet.Stop()
 	timer := time.NewTimer(left)
 	defer timer.Stop()
@@ -1277,9 +1278,9 @@ type channel struct {
 
 // silentSince marks the shared connection c rides on silent where c has
 // sent nothing since sent, a request's start (stale.go).
-func (p *Pool) silentSince(c *channel, sent time.Time) {
+func (p *Pool) silentSince(c *channel, sent time.Time, least time.Duration) {
 	if c.shared != "" && c.heardNs.Load() < sent.UnixNano() {
-		p.noteSilent(c.shared, sent)
+		p.noteSilent(c.shared, sent, least)
 	}
 }
 
@@ -2403,7 +2404,7 @@ type goneOnceKey struct{}
 var requestID atomic.Uint64
 
 func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string, timeout time.Duration) (Result, error) {
-	grace := writeGrace
+	grace, least := writeGrace, silentMin
 	if len(argv) == 0 {
 		return Result{}, apierr.New(400, "no command")
 	}
@@ -2445,7 +2446,7 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 			// A session opening on a live master that never said it
 			// runs.
 			if sock := p.sockFor(site, ""); sock != "" && masterLive(sock) {
-				p.noteSilent(sock, start)
+				p.noteSilent(sock, start, least)
 			}
 		}
 		return Result{}, timedOut()
@@ -2517,7 +2518,7 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 	pd.sent = time.Now()
 	pd.timer = time.AfterFunc(max(timeout-time.Since(start), 0), func() {
 		if !person {
-			p.silentSince(c, pd.sent)
+			p.silentSince(c, pd.sent, least)
 			drop()
 			return
 		}
@@ -2548,12 +2549,12 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 		// A request still waiting with nothing heard on its session marks
 		// the connection as its end does, so a press meanwhile proves it
 		// (stale.go).
-		quiet := time.AfterFunc(silentMin, func() {
+		quiet := time.AfterFunc(least, func() {
 			c.mu.Lock()
 			waiting := slices.Contains(c.queue, pd)
 			c.mu.Unlock()
 			if waiting {
-				p.silentSince(c, pd.sent)
+				p.silentSince(c, pd.sent, least)
 			}
 		})
 		defer quiet.Stop()
@@ -2643,7 +2644,7 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 			pd.timer.Stop()
 			c.kill()
 		}
-		p.silentSince(c, pd.sent)
+		p.silentSince(c, pd.sent, least)
 		return Result{}, ctx.Err()
 	}
 }
