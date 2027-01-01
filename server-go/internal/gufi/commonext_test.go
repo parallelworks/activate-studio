@@ -55,13 +55,22 @@ func TestCommonExternalStages(t *testing.T) {
 	}
 	for _, want := range []string{
 		"CROSS JOIN extdb.ext_vectors x ",
-		"(c.vector_model_name LIKE '%all-MiniLM-L6-v2')",
-		"LIMIT -1) x CROSS JOIN vrpentries e ON " + InodeIs("e.inode", "x.i") + " AND x.t = e.mtime",
-		"c.vector_native_dimensions * 4 = 1536",
-		"LIMIT 3;",
+		"(o LIKE '%all-MiniLM-L6-v2') AND w * 4 = 1536 AND (i, t) IN (SELECT ",
+		"x.vector_model_name AS o, x.vector_native_dimensions AS w FROM ",
+		"AND x.k = 3 LIMIT -1);",
 	} {
 		if !strings.Contains(copies[2], want) {
-			t.Errorf("ext_vectors copy lacks %q: %s", want, copies[2])
+			t.Errorf("the nearest search lacks %q: %s", want, copies[2])
+		}
+	}
+	for _, want := range []string{
+		"(x.vector_model_name LIKE '%all-MiniLM-L6-v2')",
+		"x.vector_native_dimensions * 4 = 1536",
+		"FROM kn x CROSS JOIN vrpentries e ON " + InodeIs("e.inode", "x.i") + " AND x.t = e.mtime",
+		"LIMIT 3;",
+	} {
+		if !strings.Contains(copies[3], want) {
+			t.Errorf("the rows that count lack %q: %s", want, copies[3])
 		}
 	}
 

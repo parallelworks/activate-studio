@@ -200,8 +200,7 @@ const (
 	// found here that has no facts row yet, so the second read sends those
 	// of the files the first did not reach.
 	stretchRowsView = "qp"
-	// extFactsView is extStretches' rows, read in a statement that
-	// attaches GUFI's tables.
+	// extFactsView is extStretches' rows.
 	extFactsView = "qx"
 )
 
@@ -289,46 +288,87 @@ func extPassages(measured, count string, tag, passages int) string {
 		"LEFT JOIN bw ON bw.a = z.a WHERE rn <= %d);", bw, tag, count, measured, 2*passages)
 }
 
+// The tables a walk with passages reads GUFI's tables through (extInit),
+// each filled in every folder by a short statement. As parts of one
+// statement they were cheap to run and dear to prepare: GUFI prepares every
+// statement again in every folder, and SQLite works a WITH clause out again
+// at each place that names it, which for the facts and stretches alone took
+// 2.5 ms a folder, more than all else a small folder needs.
+const (
+	// foundTable is the files found in the folder by then (extFoundNow):
+	// inode as text, mtime, path and name.
+	foundTable = "fe"
+	// textTable is the text of each asset of those files (extTextsView),
+	// with its path and name, its length, the text with the words searched
+	// marked, and where its last passage by meaning ends (le, NULL where
+	// not known).
+	textTable = "fx"
+	// extTextsView is textTable's rows.
+	extTextsView = "qw"
+)
+
+// extInit makes the tables and views of extFoundNow and extStretchesNow.
+// The tables are in the walk's own database, which is in memory, as kn is:
+// a TEMP table of whole texts may go to a file.
+func extInit(words bool, passages int) string {
+	return "CREATE TABLE " + foundTable + " (ie TEXT, mt INT64, p TEXT, n TEXT); " +
+		"CREATE TABLE " + textTable + " (a TEXT, len INTEGER, marked TEXT, p TEXT, n TEXT, le INTEGER); " +
+		"CREATE TEMP VIEW " + extTextsView + " AS " + extTexts(words) + "; " +
+		"CREATE TEMP VIEW " + extFactsView + " AS " + extStretches(words, passages) + ";"
+}
+
+// extFoundNow fills foundTable with the files of the folder found so far
+// that may yet be in the answer (trimNow).
+func extFoundNow(entries string) string {
+	return trimNow + " DELETE FROM " + foundTable + "; INSERT INTO " + foundTable + " SELECT " + inodeText("e.inode") + ", e.mtime, " + filePath + ", e.name FROM " + entries + " e WHERE " + foundHere + ";"
+}
+
+// extStretchesNow inserts the facts and stretches of foundTable's files.
+const extStretchesNow = "DELETE FROM " + textTable + "; INSERT INTO " + textTable + " SELECT * FROM " + extTextsView + "; INSERT INTO t SELECT * FROM " + extFactsView + ";"
+
+// extTexts is textTable's rows: each asset of each file found here, its
+// text put together from its ext_bm25 chunks (extText), those of anyView
+// with the words marked where the search has words.
+func extTexts(words bool) string {
+	inFound := "(" + inodeText("inode") + ", CAST(mtime AS INT64)) IN (SELECT ie, mt FROM " + foundTable + ")"
+	bq := "bq AS MATERIALIZED (SELECT " + inodeText("inode") + " AS bi, CAST(mtime AS INT64) AS bt, " + extChunks(inFound)[len("SELECT "):] + ")"
+	// lv is each asset's last passage by meaning in kn, where kn holds
+	// them all and the passage is whole there (shorter than quoteChunk).
+	// MATERIALIZED: each file found looks its own up here, and without it
+	// SQLite sorted all of kn again for every file.
+	lv := fmt.Sprintf("lv AS MATERIALIZED (SELECT a, x FROM (SELECT a, x, row_number() OVER (PARTITION BY a ORDER BY c DESC) AS rn FROM kn) WHERE rn = 1 AND length(x) < %d AND (SELECT count(*) FROM kn) < %d)", quoteChunk, knnMax)
+	col, hb := "c", ""
+	// rows: each chunk, with its text marked where hb has it. A join of
+	// bq to hb found no index and read hb for each chunk: with long files
+	// that is the square of their chunks. Both are put together by a sort.
+	rows := "SELECT bq.* FROM bq"
+	if words {
+		col = "coalesce(h, c)"
+		hb = "hb AS MATERIALIZED (SELECT asset_id AS ha, CAST(chunk_sequence AS INTEGER) AS hs, " + flatSQL("highlight(ext_bm25, 13, char(2), '')") + " AS h FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM " + anyView + ") AND " + inFound + "), "
+		rows = "SELECT a, cs, max(st) AS st, max(en) AS en, max(c) AS c, max(h) AS h FROM (SELECT a, cs, st, en, c, NULL AS h FROM bq UNION ALL SELECT ha, hs, NULL, NULL, NULL, h FROM hb) GROUP BY a, cs HAVING max(c) IS NOT NULL"
+	}
+	return "WITH " + bq + ", " + hb + lv +
+		" SELECT a, len, marked, p, n, (SELECT instr(plain, lv.x) + length(lv.x) - 1 FROM lv WHERE lv.a = ft.a AND instr(plain, lv.x) > 0) FROM " +
+		"(SELECT b.*, replace(m.W, char(2), '') AS plain, m.W AS marked FROM (SELECT bi, bt, a, max(en) AS len FROM bq GROUP BY bi, bt, a) b " +
+		"JOIN (" + extText(rows, col) + ") m ON m.a = b.a) ft JOIN " + foundTable + " ON ie = bi AND mt = bt"
+}
+
 // extStretches is studioStretches for GUFI's own tables, each asset of
-// each file found here a space of its own (extText): its facts (its
+// each file found here (textTable) a space of its own: its facts (its
 // meaning whole where its last vector's passage ends where its text
 // does, known where kn, the nearest rows of the last model searched,
 // holds every row of the folder's files), and where the search has words
 // (any of them in anyView) the stretches of it that hold them, at most
 // stretchesFor(passages) for each file, those that hold the most of
 // the words weighed (termsView).
-func extStretches(entries string, words bool, passages int) string {
+func extStretches(words bool, passages int) string {
 	k := stretchesFor(passages)
-	fe := "fe AS MATERIALIZED (SELECT " + InodeText("e.inode") + " AS ie, e.mtime AS mt, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + foundHere + " LIMIT -1)"
-	inFound := "(" + InodeText("inode") + ", CAST(mtime AS INT64)) IN (SELECT ie, mt FROM fe)"
-	bq := "bq AS MATERIALIZED (SELECT " + InodeText("inode") + " AS bi, CAST(mtime AS INT64) AS bt, " + extChunks(inFound)[len("SELECT "):] + ")"
-	// lv is each asset's last passage by meaning in kn, where kn holds
-	// them all and the passage is whole there (shorter than quoteChunk).
-	lv := fmt.Sprintf("lv AS (SELECT a, x FROM (SELECT a, x, row_number() OVER (PARTITION BY a ORDER BY c DESC) AS rn FROM kn) WHERE rn = 1 AND length(x) < %d AND (SELECT count(*) FROM kn) < %d)", quoteChunk, knnMax)
-	col, hb := "c", ""
+	with, found := "", "0"
 	if words {
-		col = "coalesce(h, c)"
-		hb = "hb AS MATERIALIZED (SELECT asset_id AS ha, CAST(chunk_sequence AS INTEGER) AS hs, " + flatSQL("highlight(ext_bm25, 13, char(2), '')") + " AS h FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM " + anyView + ") AND " + inFound + "), "
+		with = "WITH RECURSIVE " + stretchParts(textTable, "a", "marked", "p") +
+			fmt.Sprintf(" SELECT 'w', 1000 + rn, p, n, 0, %d, 's|' || a || '|' || %s FROM pk JOIN %s ON a = pk.sk WHERE rn <= %d UNION ALL ", stretchTag, stretchText("marked"), textTable, k)
+		found = "coalesce((SELECT max(qn) FROM pk WHERE pk.sf = p), 0)"
 	}
-	// rows: each chunk, with its text marked where hb has it. A join of
-	// bq to hb found no index and read hb for each chunk: with long files
-	// that is the square of their chunks. Both are put together by a sort.
-	rows := "SELECT bq.* FROM bq"
-	if words {
-		rows = "SELECT a, cs, max(st) AS st, max(en) AS en, max(c) AS c, max(h) AS h FROM (SELECT a, cs, st, en, c, NULL AS h FROM bq UNION ALL SELECT ha, hs, NULL, NULL, NULL, h FROM hb) GROUP BY a, cs HAVING max(c) IS NOT NULL"
-	}
-	// ft: each asset's file, length, text, and text with the words marked.
-	ft := "ft AS MATERIALIZED (SELECT b.bi, b.bt, b.a, b.len, replace(m.W, char(2), '') AS plain, m.W AS marked FROM (SELECT bi, bt, a, max(en) AS len FROM bq GROUP BY bi, bt, a) b " +
-		"JOIN (" + extText(rows, col) + ") m ON m.a = b.a), "
-	le := "(SELECT instr(ft.plain, lv.x) + length(lv.x) - 1 FROM lv WHERE lv.a = ft.a AND instr(ft.plain, lv.x) > 0)"
-	fi := "fi AS (SELECT ft.*, fe.p, fe.n, " + le + " AS le FROM ft JOIN fe ON fe.ie = ft.bi AND fe.mt = ft.bt)"
-	with := "WITH " + fe + ", " + bq + ", " + hb + lv + ", " + ft + fi
-	found, stretches := "0", ""
-	if words {
-		with = "WITH RECURSIVE" + with[4:] + ", " + stretchParts("fi", "a", "marked", "p")
-		stretches = fmt.Sprintf("SELECT 'w', 1000 + rn, p, n, 0, %d, 's|' || a || '|' || %s FROM pk JOIN fi ON fi.a = pk.sk WHERE rn <= %d UNION ALL ", stretchTag, stretchText("marked"), k)
-		found = "coalesce((SELECT max(qn) FROM pk WHERE pk.sf = fi.p), 0)"
-	}
-	return fmt.Sprintf("%s %sSELECT 'w', 0, p, n, 0, %d, 'i|' || a || '|' || len || '|' || CASE WHEN le IS NULL THEN -1 ELSE le >= len END || '|' || %s || '|%d|0|' || coalesce(le, -1) FROM fi",
-		with, stretches, infoTag, found, k)
+	return fmt.Sprintf("%sSELECT 'w', 0, p, n, 0, %d, 'i|' || a || '|' || len || '|' || CASE WHEN le IS NULL THEN -1 ELSE le >= len END || '|' || %s || '|%d|0|' || coalesce(le, -1) FROM %s",
+		with, infoTag, found, k, textTable)
 }

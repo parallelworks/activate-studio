@@ -44,9 +44,9 @@ func TestAWalkWithNoLabelIsAsBefore(t *testing.T) {
 		"names, kiln -drum":              "60c2012caac676b9",
 		"names, kiln drum":               "63cca9b2b78bd473",
 		"names, kiln":                    "ec71812c93cb54e0",
-		"passages in shards, kiln":       "c7c4e5516f061837",
-		"passages in shards, kiln -drum": "64f762f92ace0264",
-		"passages in shards, kiln drum":  "805030146abf64e5",
+		"passages in shards, kiln":       "a7f2dc23a314af03",
+		"passages in shards, kiln -drum": "48da4a8855187c5d",
+		"passages in shards, kiln drum":  "31fe76deeacf364f",
 		"refined":                        "6731c710b6a7717e",
 	}
 	for name, s := range unlimitedWalks() {

@@ -33,15 +33,19 @@ func TestExternalVectorsAreFoundByVec0(t *testing.T) {
 		t.Fatalf("want vec0's search and the plain one for each model, got %d: %q", len(copies), copies)
 	}
 	for i, k := range map[int]string{0: "x.k = 3 ", 2: "x.k = 7 "} {
-		for _, want := range []string{"x.embedding MATCH ", k, "x.rowid IN (SELECT "} {
+		for _, want := range []string{"x.embedding MATCH ", k} {
 			if !strings.Contains(copies[i], want) {
 				t.Errorf("statement %d lacks %q: %s", i, want, copies[i])
 			}
 		}
+		// Whether a row counts is asked of those found, not of every row.
+		if strings.Contains(copies[i], "x.rowid IN (SELECT ") {
+			t.Errorf("statement %d asks it of every row first: %s", i, copies[i])
+		}
 	}
-	for _, i := range []int{1, 3} {
-		if !strings.Contains(copies[i], "WHERE NOT "+standardVectors+" AND ") || strings.Contains(copies[i], "MATCH") {
-			t.Errorf("statement %d is not kept to tables vec0 cannot search: %s", i, copies[i])
+	for i, k := range map[int]string{1: "count(*) IN (0, 3) ", 3: "count(*) IN (0, 7) "} {
+		if !strings.Contains(copies[i], "WHERE (SELECT "+k+"AND NOT coalesce(min(g), 0) FROM kn) AND ") || strings.Contains(copies[i], "MATCH") {
+			t.Errorf("statement %d measures every row where vec0's are enough: %s", i, copies[i])
 		}
 	}
 	stages := strings.Join(OnePassStages("budget", lim, []string{"/ix"}, vecs, nil), "\n")
