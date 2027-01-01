@@ -1,0 +1,6 @@
+.pwcode-not-sent { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; }
+.pwcode-not-sent-text { flex-basis: 100%; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pwcode-not-sent-note { margin: 0; }
+.pwcode-not-sent-files { flex-basis: 100%; margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; overflow-wrap: anywhere; }
+.pwcode-not-sent-actions { display: inline-flex; gap: 0.25rem; }
+.pwcode-not-sent-files li { border: 1px solid var(--pw-border); border-radius: 4px; padding: 0 0.375rem; }

@@ -11,6 +11,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
+import { haveOpenssl, httpsServer, makeCerts } from './tlsFixture.mjs'
 
 const REPO = path.resolve(import.meta.dirname, '..', '..')
 const MAC = path.join(REPO, 'deploy', 'mac')
@@ -72,7 +73,7 @@ function archiveOf(version, opts) {
   const dir = fs.mkdtempSync(path.join(tmp, 'build-'))
   appTree(path.join(dir, 'ACTIVATE Studio.app'), version, opts)
   const file = path.join(dir, ASSET)
-  const r = spawnSync('tar', ['-czf', file, '-C', dir, 'ACTIVATE Studio.app'])
+  const r = spawnSync('tar', ['-czf', file, '-C', dir, 'ACTIVATE Studio.app'], { timeout: 120_000 })
   assert.equal(r.status, 0, String(r.stderr))
   return file
 }
@@ -159,6 +160,10 @@ const settled = async () => {
 
 /** The app at `version`, nothing beside it, no updates state. */
 async function fresh(version = 'v1.139', opts = {}) {
+  // A check the last test left running would save its time here, and with it
+  // whether one is due.
+  U.resetUpdatesForTests()
+  await U.settleUpdatesForTests()
   fs.rmSync(APPS, { recursive: true, force: true })
   fs.rmSync(UPD, { recursive: true, force: true })
   fs.rmSync(CALLS, { force: true })
@@ -271,7 +276,7 @@ test('a newer signed release installs: swapped in, the previous copy kept, the m
   assert.ok(await until(() => calls().includes(kickstart)), calls())
   assert.ok(await until(() => calls().includes(`lsregister -f ${APP}`)), 'LaunchServices looks at the new copy, for its icon')
   assert.deepEqual(fs.readdirSync(APPS).sort(), ['.ACTIVATE Studio.app.previous', 'ACTIVATE Studio.app'])
-  assert.deepEqual(fs.readdirSync(UPD).sort(), ['pending.json', 'reopen', 'state.json'])
+  assert.deepEqual(fs.readdirSync(UPD).sort(), ['pending.json', 'reopen', 'state-snapshots', 'state.json'], 'the state was saved before the change')
   // A second request while restarting changes nothing.
   assert.equal((await j('POST', '/api/updates/install')).body.state, 'restarting')
 
@@ -285,6 +290,9 @@ test('a newer signed release installs: swapped in, the previous copy kept, the m
   assert.equal(t.reopen, false)
   assert.equal(versionIn(APP), 'v1.141')
   assert.equal(versionIn(PREVIOUS), 'v1.140')
+  // The restart is a process of its own: left running, its call lands in the
+  // next test's log.
+  assert.ok(await until(() => calls().includes(kickstart)), calls())
 })
 
 test('where the app started its run loop itself (no LaunchAgent), the installed update restarts through the run loop, not launchd', async () => {
@@ -431,6 +439,16 @@ test('after an update the server clears the mark once up, and reports a rollback
   U.resetUpdatesForTests()
 })
 
+// The updates state once a check has finished with this latest version.
+async function checkDone(version) {
+  let body
+  assert.ok(await until(async () => {
+    body = (await j('GET', '/api/updates')).body
+    return body.state === 'idle' && body.latest?.version === version
+  }), `the check finished with ${version}`)
+  return body
+}
+
 test('the app takes the newest release that carries the signed app, and checks again soon while a newer one waits for it', async () => {
   await fresh('v1.139', { timings: { firstCheckMs: 20, soonMs: 150, intervalMs: 3_600_000, pollMs: 20 } })
   // v1.141 was just published; its macOS build has not attached the app yet.
@@ -438,7 +456,8 @@ test('the app takes the newest release that carries the signed app, and checks a
   const before = apiRequests.length
   U.startUpdates(() => {})
   assert.ok(await until(() => apiRequests.length > before), 'the first check')
-  const s = (await j('GET', '/api/updates')).body
+  // The request arrives while the check is still running: read it once done.
+  const s = await checkDone('v1.140')
   assert.equal(s.latest.version, 'v1.140')
   assert.equal(s.available, true)
   assert.equal(s.canInstall, true, s.reason)
@@ -454,7 +473,7 @@ test('a release the macOS build was not asked for, published hours ago, does not
   const before = apiRequests.length
   U.startUpdates(() => {})
   assert.ok(await until(() => apiRequests.length > before), 'the first check')
-  assert.equal((await j('GET', '/api/updates')).body.latest.version, 'v1.140')
+  assert.equal((await checkDone('v1.140')).latest.version, 'v1.140')
   await sleep(300)
   assert.equal(apiRequests.length, before + 1, 'no sooner check')
   U.resetUpdatesForTests()
@@ -479,6 +498,26 @@ test('a check is due by the clock: time the Mac slept counts, though its timers 
   }
 })
 
+test('by default a check is due 15 minutes after the last one, not before', async () => {
+  // The default interval and poll; only the first check is brought forward.
+  await fresh('v1.139', { timings: { firstCheckMs: 20, pollMs: 20 } })
+  setReleases([release('v1.140')])
+  const before = apiRequests.length
+  U.startUpdates(() => {})
+  assert.ok(await until(() => apiRequests.length > before), 'the first check')
+  const realNow = Date.now
+  try {
+    Date.now = () => realNow() + 14 * 60_000
+    await sleep(150)
+    assert.equal(apiRequests.length, before + 1, 'not due after 14 minutes')
+    Date.now = () => realNow() + 16 * 60_000
+    assert.ok(await until(() => apiRequests.length > before + 1), 'due after 16 minutes')
+  } finally {
+    Date.now = realNow
+    U.resetUpdatesForTests()
+  }
+})
+
 test('the window asking for the status starts a check that is due, once', async () => {
   await fresh('v1.139', { timings: { firstCheckMs: 3_600_000, pollMs: 3_600_000 } })
   setReleases([release('v1.140')])
@@ -490,6 +529,25 @@ test('the window asking for the status starts a check that is due, once', async 
   await j('GET', '/api/updates')
   assert.equal(apiRequests.length, before + 1, 'not checked again while it is not due')
   U.resetUpdatesForTests()
+})
+
+test('a release server whose certificate this computer does not trust is an error that says so, not being offline', { skip: !haveOpenssl && 'openssl not installed' }, async () => {
+  await fresh('v1.139')
+  // A network that inspects HTTPS with its own authority, as seen by Node's
+  // own certificate list: this test process never added the system's.
+  const site = await httpsServer(makeCerts(path.join(tmp, 'tls')), (req, res) => { res.setHeader('content-type', 'application/json'); res.end('[]') })
+  const was = process.env.STUDIO_UPDATE_URL
+  process.env.STUDIO_UPDATE_URL = `https://localhost:${site.port}`
+  try {
+    const r = (await j('POST', '/api/updates/check')).body
+    assert.equal(r.state, 'error')
+    assert.equal(r.offline, false, 'not taken for an offline computer, which would only retry')
+    assert.match(r.error, /^The check for updates failed\. The connection to localhost:\d+ used a certificate this computer does not trust \(unable to verify the first certificate\)\. If your network inspects HTTPS, its certificate authority has to be /)
+  } finally {
+    process.env.STUDIO_UPDATE_URL = was
+    await site.close()
+    U.resetUpdatesForTests()
+  }
 })
 
 test('a failed check waits out the interval instead of retrying at every poll', async () => {
@@ -544,7 +602,7 @@ test('the status lists every release an update brings, a failed macOS build incl
   assert.deepEqual(Object.keys(s.releases[0]).sort(), ['entries', 'publishedAt', 'url', 'version'])
   assert.equal(s.releases[0].publishedAt, '2026-10-20T12:00:00Z')
   assert.match(s.releases[0].url, /\/releases\/v1\.142$/)
-  assert.deepEqual(Object.keys(s.releases[2].entries[0]).sort(), ['body', 'pr', 'title'])
+  assert.deepEqual(Object.keys(s.releases[2].entries[0]).sort(), ['body', 'pr', 'prs', 'title'])
   assert.equal(s.releases[2].entries[0].body, 'What "Search: faster" changed.')
   assert.ok(Number.isInteger(s.releases[2].entries[0].pr))
 
@@ -631,17 +689,17 @@ test('the change log: the bundled file, with the notes of releases up to the run
   }
 })
 
-const opensslVersion = spawnSync('openssl', ['version'], { encoding: 'utf8' }).stdout ?? ''
+const opensslVersion = spawnSync('openssl', ['version'], { encoding: 'utf8', timeout: 30_000 }).stdout ?? ''
 test('sign_release.sh signs a manifest the server accepts, from a key file or the key in a variable', { skip: /^OpenSSL [3-9]/.test(opensslVersion) ? false : 'needs OpenSSL 3' }, async () => {
   const dir = fs.mkdtempSync(path.join(tmp, 'sign-'))
   const key = path.join(dir, 'key.pem')
   const pub = path.join(dir, 'pub.pem')
-  assert.equal(spawnSync('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', key]).status, 0)
-  assert.equal(spawnSync('openssl', ['pkey', '-in', key, '-pubout', '-out', pub]).status, 0)
+  assert.equal(spawnSync('openssl', ['genpkey', '-algorithm', 'ed25519', '-out', key], { timeout: 30_000 }).status, 0)
+  assert.equal(spawnSync('openssl', ['pkey', '-in', key, '-pubout', '-out', pub], { timeout: 30_000 }).status, 0)
   // Built one commit past the tag; the manifest names the release.
   const archive = archiveOf('v1.140-1-gabc1234', { key: fs.readFileSync(pub, 'utf8') })
   const sign = (env, ...args) => spawnSync('bash', [path.join(MAC, 'sign_release.sh'), archive, ...args], {
-    env: { PATH: process.env.PATH, HOME: tmp, ...env }, encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, ...env }, encoding: 'utf8', timeout: 120_000,
   })
   let r = sign({ STUDIO_UPDATE_SIGNING_KEY_FILE: key })
   assert.notEqual(r.status, 0, 'a key that does not match the committed public key is refused')
@@ -669,7 +727,7 @@ test('sign_release.sh signs a manifest the server accepts, from a key file or th
   const nodePub = path.join(dir, 'node.pub')
   fs.writeFileSync(nodePub, PUB)
   r = spawnSync('bash', [path.join(MAC, 'sign_release.sh'), nodeArchive], {
-    env: { PATH: process.env.PATH, HOME: tmp, STUDIO_UPDATE_SIGNING_KEY: PRIV, STUDIO_UPDATE_PUBLIC_KEY: nodePub }, encoding: 'utf8',
+    env: { PATH: process.env.PATH, HOME: tmp, STUDIO_UPDATE_SIGNING_KEY: PRIV, STUDIO_UPDATE_PUBLIC_KEY: nodePub }, encoding: 'utf8', timeout: 120_000,
   })
   assert.equal(r.status, 0, r.stderr)
   assert.doesNotMatch(r.stdout + r.stderr, /PRIVATE KEY|BEGIN/)
@@ -752,7 +810,7 @@ test('the launcher names the app in the agent, clears a reopen request, and remo
   write(path.join(bin, 'curl'), `#!/bin/bash\n[ -f "${state}/loaded" ] || exit 7\necho '{"version":"v1.140","builtAt":"2026-10-01T00:00:00Z"}'\n`, 0o755)
   for (const b of ['open', 'osascript']) write(path.join(bin, b), '#!/bin/sh\n', 0o755)
   const run = (...args) => spawnSync(path.join(app, 'Contents', 'MacOS', 'ACTIVATE Studio'), args, {
-    env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, STUDIO_NO_BROWSER: '1' }, encoding: 'utf8',
+    env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, STUDIO_NO_BROWSER: '1' }, encoding: 'utf8', timeout: 120_000,
   })
   let r = run()
   assert.equal(r.status, 0, r.stderr)

@@ -1,0 +1,1508 @@
+{
+ "queries": [
+  {
+   "q": "budget report",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "budget",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "report",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": false,
+    "exact": false
+   },
+   "fts": "(\"budget\" AND \"report\")",
+   "bare": "(budget AND report)",
+   "semantic": true,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE (name LIKE '%budget%' AND name LIKE '%report%') ORDER BY CASE WHEN name LIKE 'budget report' OR name LIKE 'budget report.%' THEN 0 WHEN name LIKE 'budget%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'budget report' OR name LIKE 'budget report.%' THEN 0 WHEN name LIKE 'budget%' THEN 1 ELSE 2 END",
+   "where": "(name LIKE '%budget%' AND name LIKE '%report%')"
+  },
+  {
+   "q": "\"exact phrase\" draft",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "exact phrase",
+        "phrase": true,
+        "prefix": false
+       },
+       {
+        "text": "draft",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": true,
+    "exact": false
+   },
+   "fts": "(\"exact phrase\" AND \"draft\")",
+   "bare": null,
+   "semantic": false,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE (name LIKE '%exact phrase%' AND name LIKE '%draft%') ORDER BY CASE WHEN name LIKE 'exact phrase draft' OR name LIKE 'exact phrase draft.%' THEN 0 WHEN name LIKE 'exact phrase%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'exact phrase draft' OR name LIKE 'exact phrase draft.%' THEN 0 WHEN name LIKE 'exact phrase%' THEN 1 ELSE 2 END",
+   "where": "(name LIKE '%exact phrase%' AND name LIKE '%draft%')"
+  },
+  {
+   "q": "plan* -old",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "plan",
+        "phrase": false,
+        "prefix": true
+       }
+      ],
+      "negatives": [
+       {
+        "text": "old",
+        "phrase": false,
+        "prefix": false
+       }
+      ]
+     }
+    ],
+    "hasOperators": true,
+    "exact": false
+   },
+   "fts": "(\"plan\"* NOT \"old\")",
+   "bare": "(plan* NOT old)",
+   "semantic": false,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE name LIKE '%plan%' ORDER BY CASE WHEN name LIKE 'plan' OR name LIKE 'plan.%' THEN 0 WHEN name LIKE 'plan%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'plan' OR name LIKE 'plan.%' THEN 0 WHEN name LIKE 'plan%' THEN 1 ELSE 2 END",
+   "where": "name LIKE '%plan%'"
+  },
+  {
+   "q": "alpha OR beta NOT gamma",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "alpha",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     },
+     {
+      "items": [
+       {
+        "text": "beta",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": [
+       {
+        "text": "gamma",
+        "phrase": false,
+        "prefix": false
+       }
+      ]
+     }
+    ],
+    "hasOperators": true,
+    "exact": false
+   },
+   "fts": "\"alpha\" OR (\"beta\" NOT \"gamma\")",
+   "bare": "alpha OR (beta NOT gamma)",
+   "semantic": false,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE name LIKE '%alpha%' OR name LIKE '%beta%' ORDER BY CASE WHEN name LIKE 'alpha' OR name LIKE 'alpha.%' THEN 0 WHEN name LIKE 'alpha%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'alpha' OR name LIKE 'alpha.%' THEN 0 WHEN name LIKE 'alpha%' THEN 1 ELSE 2 END",
+   "where": "name LIKE '%alpha%' OR name LIKE '%beta%'"
+  },
+  {
+   "q": "the of and",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "the",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "of",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "and",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": false,
+    "exact": false
+   },
+   "fts": "(\"the\" AND \"of\" AND \"and\")",
+   "bare": "(the AND of AND and)",
+   "semantic": true,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE ((name LIKE 'the%' OR name LIKE '% the%' OR name LIKE '%-the%' OR name LIKE '%\\_the%' ESCAPE '\\' OR name LIKE '%.the%' OR name LIKE '%(the%' OR name LIKE '%[the%' OR name LIKE '%,the%') AND (name LIKE 'of%' OR name LIKE '% of%' OR name LIKE '%-of%' OR name LIKE '%\\_of%' ESCAPE '\\' OR name LIKE '%.of%' OR name LIKE '%(of%' OR name LIKE '%[of%' OR name LIKE '%,of%') AND (name LIKE 'and%' OR name LIKE '% and%' OR name LIKE '%-and%' OR name LIKE '%\\_and%' ESCAPE '\\' OR name LIKE '%.and%' OR name LIKE '%(and%' OR name LIKE '%[and%' OR name LIKE '%,and%')) ORDER BY CASE WHEN name LIKE 'the of and' OR name LIKE 'the of and.%' THEN 0 WHEN name LIKE 'the%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'the of and' OR name LIKE 'the of and.%' THEN 0 WHEN name LIKE 'the%' THEN 1 ELSE 2 END",
+   "where": "((name LIKE 'the%' OR name LIKE '% the%' OR name LIKE '%-the%' OR name LIKE '%\\_the%' ESCAPE '\\' OR name LIKE '%.the%' OR name LIKE '%(the%' OR name LIKE '%[the%' OR name LIKE '%,the%') AND (name LIKE 'of%' OR name LIKE '% of%' OR name LIKE '%-of%' OR name LIKE '%\\_of%' ESCAPE '\\' OR name LIKE '%.of%' OR name LIKE '%(of%' OR name LIKE '%[of%' OR name LIKE '%,of%') AND (name LIKE 'and%' OR name LIKE '% and%' OR name LIKE '%-and%' OR name LIKE '%\\_and%' ESCAPE '\\' OR name LIKE '%.and%' OR name LIKE '%(and%' OR name LIKE '%[and%' OR name LIKE '%,and%'))"
+  },
+  {
+   "q": "  Ünïcode   naïve café  ",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "Ünïcode",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "naïve",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "café",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": false,
+    "exact": false
+   },
+   "fts": "(\"Ünïcode\" AND \"naïve\" AND \"café\")",
+   "bare": "(Ünïcode AND naïve AND café)",
+   "semantic": true,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE ((replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%ünïcode%' OR name LIKE '%Ünïcode%') AND (replace(name, 'Ï', 'ï') LIKE '%naïve%' OR name LIKE '%naïve%') AND (replace(name, 'É', 'é') LIKE '%café%' OR name LIKE '%café%')) ORDER BY CASE WHEN (replace(replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï'), 'É', 'é') LIKE 'ünïcode naïve café' OR name LIKE 'Ünïcode naïve café') OR (replace(replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï'), 'É', 'é') LIKE 'ünïcode naïve café.%' OR name LIKE 'Ünïcode naïve café.%') THEN 0 WHEN (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE 'ünïcode%' OR name LIKE 'Ünïcode%') THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN (replace(replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï'), 'É', 'é') LIKE 'ünïcode naïve café' OR name LIKE 'Ünïcode naïve café') OR (replace(replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï'), 'É', 'é') LIKE 'ünïcode naïve café.%' OR name LIKE 'Ünïcode naïve café.%') THEN 0 WHEN (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE 'ünïcode%' OR name LIKE 'Ünïcode%') THEN 1 ELSE 2 END",
+   "where": "((replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%ünïcode%' OR name LIKE '%Ünïcode%') AND (replace(name, 'Ï', 'ï') LIKE '%naïve%' OR name LIKE '%naïve%') AND (replace(name, 'É', 'é') LIKE '%café%' OR name LIKE '%café%'))"
+  },
+  {
+   "q": "it's a 'quoted' *star*",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "its",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "quoted",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "star",
+        "phrase": false,
+        "prefix": true
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": true,
+    "exact": false
+   },
+   "fts": "(\"it's\" AND \"quoted\" AND \"star\"*)",
+   "bare": null,
+   "semantic": false,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE ((name LIKE 'its%' OR name LIKE '% its%' OR name LIKE '%-its%' OR name LIKE '%\\_its%' ESCAPE '\\' OR name LIKE '%.its%' OR name LIKE '%(its%' OR name LIKE '%[its%' OR name LIKE '%,its%') AND name LIKE '%quoted%' AND name LIKE '%star%') ORDER BY CASE WHEN name LIKE 'its quoted star' OR name LIKE 'its quoted star.%' THEN 0 WHEN name LIKE 'its%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'its quoted star' OR name LIKE 'its quoted star.%' THEN 0 WHEN name LIKE 'its%' THEN 1 ELSE 2 END",
+   "where": "((name LIKE 'its%' OR name LIKE '% its%' OR name LIKE '%-its%' OR name LIKE '%\\_its%' ESCAPE '\\' OR name LIKE '%.its%' OR name LIKE '%(its%' OR name LIKE '%[its%' OR name LIKE '%,its%') AND name LIKE '%quoted%' AND name LIKE '%star%')"
+  },
+  {
+   "q": "FY26 GPU-H100 cluster",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "FY26",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "GPU-H100",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "cluster",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": false,
+    "exact": false
+   },
+   "fts": "(\"FY26\" AND \"GPU-H100\" AND \"cluster\")",
+   "bare": null,
+   "semantic": true,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE (name LIKE '%FY26%' AND name LIKE '%GPU-H100%' AND name LIKE '%cluster%') ORDER BY CASE WHEN name LIKE 'FY26 GPU-H100 cluster' OR name LIKE 'FY26 GPU-H100 cluster.%' THEN 0 WHEN name LIKE 'FY26%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'FY26 GPU-H100 cluster' OR name LIKE 'FY26 GPU-H100 cluster.%' THEN 0 WHEN name LIKE 'FY26%' THEN 1 ELSE 2 END",
+   "where": "(name LIKE '%FY26%' AND name LIKE '%GPU-H100%' AND name LIKE '%cluster%')"
+  },
+  {
+   "q": "how do we onboard new users",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "onboard",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "new",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "users",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": false,
+    "exact": false
+   },
+   "fts": "(\"onboard\" AND \"new\" AND \"users\")",
+   "bare": "(onboard AND new AND users)",
+   "semantic": true,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE (name LIKE '%onboard%' AND (name LIKE 'new%' OR name LIKE '% new%' OR name LIKE '%-new%' OR name LIKE '%\\_new%' ESCAPE '\\' OR name LIKE '%.new%' OR name LIKE '%(new%' OR name LIKE '%[new%' OR name LIKE '%,new%') AND name LIKE '%users%') ORDER BY CASE WHEN name LIKE 'onboard new users' OR name LIKE 'onboard new users.%' THEN 0 WHEN name LIKE 'onboard%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'onboard new users' OR name LIKE 'onboard new users.%' THEN 0 WHEN name LIKE 'onboard%' THEN 1 ELSE 2 END",
+   "where": "(name LIKE '%onboard%' AND (name LIKE 'new%' OR name LIKE '% new%' OR name LIKE '%-new%' OR name LIKE '%\\_new%' ESCAPE '\\' OR name LIKE '%.new%' OR name LIKE '%(new%' OR name LIKE '%[new%' OR name LIKE '%,new%') AND name LIKE '%users%')"
+  },
+  {
+   "q": "report_2026%final",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "report_2026%final",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": false,
+    "exact": false
+   },
+   "fts": "\"report_2026%final\"",
+   "bare": null,
+   "semantic": false,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE name LIKE '%report\\_2026final%' ESCAPE '\\' ORDER BY CASE WHEN name LIKE 'report2026final' OR name LIKE 'report2026final.%' THEN 0 WHEN name LIKE 'report2026final%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'report2026final' OR name LIKE 'report2026final.%' THEN 0 WHEN name LIKE 'report2026final%' THEN 1 ELSE 2 END",
+   "where": "name LIKE '%report\\_2026final%' ESCAPE '\\'"
+  },
+  {
+   "q": "NEAR AND",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "NEAR",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": true,
+    "exact": false
+   },
+   "fts": "\"NEAR\"",
+   "bare": "near",
+   "semantic": false,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE name LIKE '%NEAR%' ORDER BY CASE WHEN name LIKE 'NEAR' OR name LIKE 'NEAR.%' THEN 0 WHEN name LIKE 'NEAR%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'NEAR' OR name LIKE 'NEAR.%' THEN 0 WHEN name LIKE 'NEAR%' THEN 1 ELSE 2 END",
+   "where": "name LIKE '%NEAR%'"
+  },
+  {
+   "q": "",
+   "parsed": {
+    "groups": [],
+    "hasOperators": false,
+    "exact": false
+   },
+   "fts": "",
+   "bare": null,
+   "semantic": false,
+   "names": null,
+   "rank": "2",
+   "where": "0"
+  },
+  {
+   "q": "-only -negatives",
+   "parsed": {
+    "groups": [
+     {
+      "items": [],
+      "negatives": [
+       {
+        "text": "only",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "negatives",
+        "phrase": false,
+        "prefix": false
+       }
+      ]
+     }
+    ],
+    "hasOperators": true,
+    "exact": false
+   },
+   "fts": "",
+   "bare": null,
+   "semantic": false,
+   "names": null,
+   "rank": "2",
+   "where": "0"
+  },
+  {
+   "q": "a b　c",
+   "parsed": {
+    "groups": [
+     {
+      "items": [
+       {
+        "text": "b",
+        "phrase": false,
+        "prefix": false
+       },
+       {
+        "text": "c",
+        "phrase": false,
+        "prefix": false
+       }
+      ],
+      "negatives": []
+     }
+    ],
+    "hasOperators": false,
+    "exact": false
+   },
+   "fts": "(\"b\" AND \"c\")",
+   "bare": "(b AND c)",
+   "semantic": true,
+   "names": "SELECT rpath(sname, sroll)||'/'||name, name, size, mtime FROM vrpentries WHERE ((name LIKE 'b%' OR name LIKE '% b%' OR name LIKE '%-b%' OR name LIKE '%\\_b%' ESCAPE '\\' OR name LIKE '%.b%' OR name LIKE '%(b%' OR name LIKE '%[b%' OR name LIKE '%,b%') AND (name LIKE 'c%' OR name LIKE '% c%' OR name LIKE '%-c%' OR name LIKE '%\\_c%' ESCAPE '\\' OR name LIKE '%.c%' OR name LIKE '%(c%' OR name LIKE '%[c%' OR name LIKE '%,c%')) ORDER BY CASE WHEN name LIKE 'b c' OR name LIKE 'b c.%' THEN 0 WHEN name LIKE 'b%' THEN 1 ELSE 2 END, name LIMIT 20;",
+   "rank": "CASE WHEN name LIKE 'b c' OR name LIKE 'b c.%' THEN 0 WHEN name LIKE 'b%' THEN 1 ELSE 2 END",
+   "where": "((name LIKE 'b%' OR name LIKE '% b%' OR name LIKE '%-b%' OR name LIKE '%\\_b%' ESCAPE '\\' OR name LIKE '%.b%' OR name LIKE '%(b%' OR name LIKE '%[b%' OR name LIKE '%,b%') AND (name LIKE 'c%' OR name LIKE '% c%' OR name LIKE '%-c%' OR name LIKE '%\\_c%' ESCAPE '\\' OR name LIKE '%.c%' OR name LIKE '%(c%' OR name LIKE '%[c%' OR name LIKE '%,c%'))"
+  }
+ ],
+ "nameFilters": [
+  {
+   "f": "*.docx",
+   "groups": [
+    [
+     {
+      "kind": "glob",
+      "text": "*.docx",
+      "neg": false
+     }
+    ]
+   ]
+  },
+  {
+   "f": "report-??.pdf OR notes",
+   "groups": [
+    [
+     {
+      "kind": "glob",
+      "text": "report-??.pdf",
+      "neg": false
+     }
+    ],
+    [
+     {
+      "kind": "word",
+      "text": "notes",
+      "neg": false
+     }
+    ]
+   ]
+  },
+  {
+   "f": "reports/*.pdf -draft",
+   "groups": [
+    [
+     {
+      "kind": "glob",
+      "text": "reports/*.pdf",
+      "neg": false
+     },
+     {
+      "kind": "word",
+      "text": "draft",
+      "neg": true
+     }
+    ]
+   ]
+  },
+  {
+   "f": "\"two words\" NOT tmp",
+   "groups": [
+    [
+     {
+      "kind": "word",
+      "text": "two words",
+      "neg": false
+     },
+     {
+      "kind": "word",
+      "text": "tmp",
+      "neg": true
+     }
+    ]
+   ]
+  },
+  {
+   "f": "100%_done",
+   "groups": [
+    [
+     {
+      "kind": "word",
+      "text": "100%_done",
+      "neg": false
+     }
+    ]
+   ]
+  },
+  {
+   "f": "",
+   "groups": []
+  }
+ ],
+ "stages": [
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t);",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "--external-copy",
+   "\\.db$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"budget\" AND \"report\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END), CAST(bmtime AS INT64), bm25(ext_bm25_by_file) FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END) = k.i AND CAST(bmtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p;",
+   "--external-copy",
+   "\\.db$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"budget\" AND \"report\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END), CAST(mtime AS INT64), bm25(ext_bm25) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, min(m.b) AS b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) GROUP BY p ORDER BY b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END) = k.i AND CAST(mtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p;",
+   "-a",
+   "1",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 0 END LIMIT CASE WHEN (SELECT count(*) FROM t) > 320 THEN -1 ELSE 0 END); INSERT INTO t SELECT * FROM (SELECT 'n', CASE WHEN name LIKE 'budget report' OR name LIKE 'budget report.%' THEN 0 WHEN name LIKE 'budget%' THEN 1 ELSE 2 END, rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM vrpentries WHERE (name LIKE '%budget%' AND name LIKE '%report%') ORDER BY 2, 3 LIMIT 10) UNION ALL SELECT * FROM (SELECT 'p', length(substr(rpath(sname, sroll), 15)), rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM vrpentries WHERE ((substr(rpath(sname, sroll), 15) LIKE '%budget%' AND substr(rpath(sname, sroll), 15) LIKE '%report%')) AND NOT ((name LIKE '%budget%' AND name LIKE '%report%')) ORDER BY 2, 3 LIMIT 10); DELETE FROM wq; INSERT INTO wq VALUES ('(\"budget\" AND \"report\")'); DELETE FROM wm_t; INSERT INTO wm_t (r, i, b) SELECT rowid, CAST(tinode AS TEXT), bm25(words) FROM words WHERE wordf MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_t m ON m.i = e.inode WHERE EXISTS (SELECT 1 FROM wm_t) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM words WHERE wordf MATCH (SELECT e FROM wq) AND rowid = k.r AND CAST(tinode AS TEXT) = k.i) FROM k ORDER BY k.b, k.p;",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 0 END), fused AS (SELECT p AS fp, sum(1.0 / (60.0 + rn)) AS score FROM kept GROUP BY p) SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+  ],
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "-a",
+   "1",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 0 WHEN 'f' THEN 0 ELSE 0 END LIMIT CASE WHEN (SELECT count(*) FROM t) > 40 THEN -1 ELSE 0 END); INSERT INTO t SELECT * FROM (SELECT 'n', CASE WHEN name LIKE 'budget' OR name LIKE 'budget.%' THEN 0 WHEN name LIKE 'budget%' THEN 1 ELSE 2 END, rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM vrpentries WHERE name LIKE '%budget%' ORDER BY 2, 3 LIMIT 10);",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 0 WHEN 'f' THEN 0 ELSE 0 END), fused AS (SELECT p AS fp, sum(1.0 / (60.0 + rn)) AS score FROM kept GROUP BY p) SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+  ],
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t); CREATE TEMP TABLE xt (i INTEGER PRIMARY KEY); CREATE TEMP TABLE xf (k INTEGER PRIMARY KEY, p TEXT);",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "-a",
+   "1",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > CASE k WHEN 'n' THEN 0 WHEN 'p' THEN 0 WHEN 'f' THEN 40 ELSE 0 END LIMIT CASE WHEN (SELECT count(*) FROM t) > 160 THEN -1 ELSE 0 END); DELETE FROM xt WHERE (SELECT p FROM xf) IS NOT path()||'/'||epath(); REPLACE INTO xf VALUES (0, path()||'/'||epath()); INSERT OR IGNORE INTO xt SELECT inode FROM vrpentries WHERE (lower(' ' || name || ' ') GLOB '*[^0-9a-z-￿]old[^0-9a-z-￿]*'); DELETE FROM t WHERE p IN (SELECT rpath(e.sname, e.sroll)||'/'||e.name FROM vrpentries e WHERE e.inode IN xt); INSERT OR IGNORE INTO xt SELECT e.inode FROM vrpentries e WHERE e.inode IN (SELECT tinode FROM words WHERE wordf MATCH '\"old\"'); DELETE FROM t WHERE p IN (SELECT rpath(e.sname, e.sroll)||'/'||e.name FROM vrpentries e WHERE e.inode IN xt); DELETE FROM wq; INSERT INTO wq VALUES ('(\"exact phrase\" NOT \"old\")'); DELETE FROM wm_t; INSERT INTO wm_t (r, i, b) SELECT rowid, CAST(tinode AS TEXT), bm25(words) FROM words WHERE wordf MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_t m ON m.i = e.inode WHERE EXISTS (SELECT 1 FROM wm_t) AND (e.inode NOT IN xt) ORDER BY m.b, p LIMIT 10) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM words WHERE wordf MATCH (SELECT e FROM wq) AND rowid = k.r AND CAST(tinode AS TEXT) = k.i) FROM k ORDER BY k.b, k.p;",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 0 WHEN 'p' THEN 0 WHEN 'f' THEN 40 ELSE 0 END), fused AS (SELECT p AS fp, sum(1.0 / (60.0 + rn)) AS score FROM kept GROUP BY p) SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+  ],
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t); CREATE TABLE qv (pat TEXT, qe BLOB); INSERT INTO qv SELECT column1, X'00ff7f80' FROM (VALUES ('minilm-l6-mean-int8')); INSERT INTO qv SELECT column1, X'0102' FROM (VALUES ('%all-MiniLM-L6-v2'));",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "--external-copy",
+   "\\.db$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"deployment\" AND \"process\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END), CAST(bmtime AS INT64), bm25(ext_bm25_by_file) FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END) = k.i AND CAST(bmtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p; INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat JOIN vrpentries e ON (CASE WHEN x.vinode < 0 THEN iif(typeof(x.vinode) = 'integer', printf('%u', x.vinode), CAST(x.vinode AS TEXT)) ELSE CAST(x.vinode AS TEXT) END) = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND CAST(x.vmtime AS INT64) = e.mtime WHERE length(x.embedding) >= 1536 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"deployment\" AND \"process\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END), CAST(mtime AS INT64), bm25(ext_bm25) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, min(m.b) AS b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) GROUP BY p ORDER BY b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END) = k.i AND CAST(mtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t SELECT 'v', x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s FROM (SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 4), v.qe)) AS d, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') AS s, CAST((CASE WHEN x.inode < 0 THEN iif(typeof(x.inode) = 'integer', printf('%u', x.inode), CAST(x.inode AS TEXT)) ELSE CAST(x.inode AS TEXT) END) AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM (SELECT qe FROM qv WHERE pat = 'minilm-l6-mean-int8') v CROSS JOIN extdb.ext_vectors x WHERE x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(16380)))) AND x.k = 3 AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE (c.vector_model_name LIKE 'minilm-l6-mean-int8') AND c.vector_native_dimensions * 4 = 4 AND ((CASE WHEN c.inode < 0 THEN iif(typeof(c.inode) = 'integer', printf('%u', c.inode), CAST(c.inode AS TEXT)) ELSE CAST(c.inode AS TEXT) END), CAST(c.mtime AS INT64)) IN (SELECT (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END), e.mtime FROM vrpentries e WHERE 1)) LIMIT -1) x CROSS JOIN vrpentries e ON (CAST(e.inode AS TEXT) = x.i OR (e.inode < 0 AND (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) = x.i)) AND x.t = e.mtime WHERE 1 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t SELECT 'v', x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s FROM (SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 4), v.qe)) AS d, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') AS s, CAST((CASE WHEN x.inode < 0 THEN iif(typeof(x.inode) = 'integer', printf('%u', x.inode), CAST(x.inode AS TEXT)) ELSE CAST(x.inode AS TEXT) END) AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM (SELECT qe FROM qv WHERE pat = 'minilm-l6-mean-int8') v CROSS JOIN extdb.ext_vectors x WHERE x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT EXISTS (SELECT 1 FROM extdb.sqlite_master WHERE name = 'ext_vectors' AND sql LIKE 'CREATE VIRTUAL TABLE%vec0%[4096]%') AND (c.vector_model_name LIKE 'minilm-l6-mean-int8') AND c.vector_native_dimensions * 4 = 4 AND ((CASE WHEN c.inode < 0 THEN iif(typeof(c.inode) = 'integer', printf('%u', c.inode), CAST(c.inode AS TEXT)) ELSE CAST(c.inode AS TEXT) END), CAST(c.mtime AS INT64)) IN (SELECT (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END), e.mtime FROM vrpentries e WHERE 1) ORDER BY vec_distance_cosine(substr(c.embedding, 1, 4), (SELECT qe FROM qv WHERE pat = 'minilm-l6-mean-int8')), c.rowid LIMIT 3) LIMIT -1) x CROSS JOIN vrpentries e ON (CAST(e.inode AS TEXT) = x.i OR (e.inode < 0 AND (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) = x.i)) AND x.t = e.mtime WHERE 1 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t SELECT 'v', x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s FROM (SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 2), v.qe)) AS d, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') AS s, CAST((CASE WHEN x.inode < 0 THEN iif(typeof(x.inode) = 'integer', printf('%u', x.inode), CAST(x.inode AS TEXT)) ELSE CAST(x.inode AS TEXT) END) AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM (SELECT qe FROM qv WHERE pat = '%all-MiniLM-L6-v2') v CROSS JOIN extdb.ext_vectors x WHERE x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(16382)))) AND x.k = 3 AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE (c.vector_model_name LIKE '%all-MiniLM-L6-v2') AND c.vector_native_dimensions * 4 = 2 AND ((CASE WHEN c.inode < 0 THEN iif(typeof(c.inode) = 'integer', printf('%u', c.inode), CAST(c.inode AS TEXT)) ELSE CAST(c.inode AS TEXT) END), CAST(c.mtime AS INT64)) IN (SELECT (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END), e.mtime FROM vrpentries e WHERE 1)) LIMIT -1) x CROSS JOIN vrpentries e ON (CAST(e.inode AS TEXT) = x.i OR (e.inode < 0 AND (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) = x.i)) AND x.t = e.mtime WHERE 1 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t SELECT 'v', x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s FROM (SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 2), v.qe)) AS d, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') AS s, CAST((CASE WHEN x.inode < 0 THEN iif(typeof(x.inode) = 'integer', printf('%u', x.inode), CAST(x.inode AS TEXT)) ELSE CAST(x.inode AS TEXT) END) AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM (SELECT qe FROM qv WHERE pat = '%all-MiniLM-L6-v2') v CROSS JOIN extdb.ext_vectors x WHERE x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT EXISTS (SELECT 1 FROM extdb.sqlite_master WHERE name = 'ext_vectors' AND sql LIKE 'CREATE VIRTUAL TABLE%vec0%[4096]%') AND (c.vector_model_name LIKE '%all-MiniLM-L6-v2') AND c.vector_native_dimensions * 4 = 2 AND ((CASE WHEN c.inode < 0 THEN iif(typeof(c.inode) = 'integer', printf('%u', c.inode), CAST(c.inode AS TEXT)) ELSE CAST(c.inode AS TEXT) END), CAST(c.mtime AS INT64)) IN (SELECT (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END), e.mtime FROM vrpentries e WHERE 1) ORDER BY vec_distance_cosine(substr(c.embedding, 1, 2), (SELECT qe FROM qv WHERE pat = '%all-MiniLM-L6-v2')), c.rowid LIMIT 3) LIMIT -1) x CROSS JOIN vrpentries e ON (CAST(e.inode AS TEXT) = x.i OR (e.inode < 0 AND (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) = x.i)) AND x.t = e.mtime WHERE 1 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t WITH fu AS MATERIALIZED (SELECT iif(typeof(e.inode) = 'integer' AND e.inode < 0, printf('%u', e.inode), CAST(e.inode AS TEXT)) AS ie, e.mtime AS mt, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n FROM vrpentries e WHERE rpath(e.sname, e.sroll)||'/'||e.name IN (SELECT p FROM t WHERE k = 'f') LIMIT -1), lv AS MATERIALIZED (SELECT iif(typeof(c.inode) = 'integer' AND c.inode < 0, printf('%u', c.inode), CAST(c.inode AS TEXT)) AS i, CAST(c.mtime AS INT64) AS m, length(c.chunk_content) AS L, row_number() OVER (PARTITION BY c.asset_id ORDER BY c.chunk_id DESC, c.embedding_id DESC) AS rn FROM extdb.ext_vectors c WHERE (c.vector_model_name LIKE 'minilm-l6-mean-int8' OR c.vector_model_name LIKE '%all-MiniLM-L6-v2')) SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE (ie, mt) IN (SELECT iif(typeof(inode) = 'integer' AND inode < 0, printf('%u', inode), CAST(inode AS TEXT)), CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH 'NEAR(\"deployment\" \"process\", 30)') AND ((ie, mt) IN (SELECT i, m FROM lv WHERE rn = 1 AND L = 1000) OR ((ie, mt) IN (SELECT i, m FROM lv) AND p NOT IN (SELECT p FROM t WHERE k GLOB 'v*') AND (SELECT count(*) FROM lv) > 3));",
+   "-a",
+   "1",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, p, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t WHERE k <> 'u') WHERE rn > CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 30 END UNION ALL SELECT rowid FROM t WHERE k = 'u' AND p NOT IN (SELECT p FROM (SELECT rowid, k, p, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t WHERE k <> 'u') WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 30 END) LIMIT CASE WHEN (SELECT count(*) FROM t) > 440 THEN -1 ELSE 0 END); INSERT INTO t SELECT * FROM (SELECT 'n', CASE WHEN name LIKE 'deployment process' OR name LIKE 'deployment process.%' THEN 0 WHEN name LIKE 'deployment%' THEN 1 ELSE 2 END, rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM vrpentries WHERE (name LIKE '%deployment%' AND name LIKE '%process%') ORDER BY 2, 3 LIMIT 10) UNION ALL SELECT * FROM (SELECT 'p', length(substr(rpath(sname, sroll), 15)), rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM vrpentries WHERE ((substr(rpath(sname, sroll), 15) LIKE '%deployment%' AND substr(rpath(sname, sroll), 15) LIKE '%process%')) AND NOT ((name LIKE '%deployment%' AND name LIKE '%process%')) ORDER BY 2, 3 LIMIT 10); DELETE FROM wq; INSERT INTO wq VALUES ('(\"deployment\" AND \"process\")'); DELETE FROM wm_t; INSERT INTO wm_t (r, i, b) SELECT rowid, CAST(tinode AS TEXT), bm25(words) FROM words WHERE wordf MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_t m ON m.i = e.inode WHERE EXISTS (SELECT 1 FROM wm_t) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM words WHERE wordf MATCH (SELECT e FROM wq) AND rowid = k.r AND CAST(tinode AS TEXT) = k.i) FROM k ORDER BY k.b, k.p; SELECT 1 FROM gvec LIMIT 0; INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, CASE WHEN g.seq > 0 AND instr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), ' ') > 0 THEN substr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), instr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), ' ') + 1, 200) ELSE substr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), 1, 200) END FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH (SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1) ORDER BY distance LIMIT 3) k JOIN gchunks g ON g.cid = k.cid JOIN vrpentries e ON e.inode = g.tinode; INSERT INTO t WITH fu AS MATERIALIZED (SELECT CAST(e.inode AS TEXT) AS ti, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n FROM vrpentries e WHERE rpath(e.sname, e.sroll)||'/'||e.name IN (SELECT p FROM t WHERE k = 'f') LIMIT -1), lc AS MATERIALIZED (SELECT tinode AS ti, max(seq), length(ctext) AS L FROM gchunks WHERE tinode IN (SELECT ti FROM fu) GROUP BY tinode) SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE ti IN (SELECT CAST(tinode AS TEXT) FROM words WHERE words MATCH 'NEAR(\"deployment\" \"process\", 30)') AND (ti IN (SELECT ti FROM lc WHERE L = 1000) OR (ti IN (SELECT ti FROM lc) AND p NOT IN (SELECT p FROM t WHERE k GLOB 'v*') AND (SELECT count(*) FROM gchunks) > 3));",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg WHERE k <> 'u' GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 10 END), kc AS (SELECT k, p, 1.0 / (60.0 + rn) AS c FROM kept), fused AS (SELECT p AS fp, sum(c) AS score FROM (SELECT p, c FROM kc UNION ALL SELECT f.p, max(0.0, f.c - coalesce(v.c, 0.0)) FROM kc f JOIN (SELECT DISTINCT k FROM kc WHERE k GLOB 'v*') vk LEFT JOIN kc v ON v.p = f.p AND v.k = vk.k WHERE f.k = 'f' AND f.p IN (SELECT p FROM agg WHERE k = 'u')) GROUP BY p) SELECT k, r, p, n, s, m, x FROM (SELECT k, r, p, n, s, m, x, score FROM kept JOIN fused ON p = fp UNION ALL SELECT 'u', 0, fp, '', 0, 0, '', score FROM fused WHERE fp IN (SELECT p FROM agg WHERE k = 'u')) ORDER BY score DESC, p, k;"
+  ],
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t);",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "--external-copy",
+   "\\.sqlite$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"café\" AND \"ünï\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END), CAST(bmtime AS INT64), bm25(ext_bm25_by_file) FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) ORDER BY m.b, p LIMIT 5) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END) = k.i AND CAST(bmtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p;",
+   "--external-copy",
+   "\\.sqlite$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"café\" AND \"ünï\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END), CAST(mtime AS INT64), bm25(ext_bm25) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, min(m.b) AS b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) GROUP BY p ORDER BY b, p LIMIT 5) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END) = k.i AND CAST(mtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p;",
+   "-a",
+   "1",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > CASE k WHEN 'n' THEN 5 WHEN 'p' THEN 5 WHEN 'f' THEN 5 ELSE 0 END LIMIT CASE WHEN (SELECT count(*) FROM t) > 60 THEN -1 ELSE 0 END); INSERT INTO t SELECT * FROM (SELECT 'n', CASE WHEN (replace(replace(replace(name, 'É', 'é'), 'Ü', 'ü'), 'Ï', 'ï') LIKE 'café ünï' OR name LIKE 'café ünï') OR (replace(replace(replace(name, 'É', 'é'), 'Ü', 'ü'), 'Ï', 'ï') LIKE 'café ünï.%' OR name LIKE 'café ünï.%') THEN 0 WHEN (replace(name, 'É', 'é') LIKE 'café%' OR name LIKE 'café%') THEN 1 ELSE 2 END, rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM vrpentries WHERE ((replace(name, 'É', 'é') LIKE '%café%' OR name LIKE '%café%') AND ((replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE 'ünï%' OR name LIKE 'ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '% ünï%' OR name LIKE '% ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%-ünï%' OR name LIKE '%-ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%\\_ünï%' ESCAPE '\\' OR name LIKE '%\\_ünï%' ESCAPE '\\') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%.ünï%' OR name LIKE '%.ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%(ünï%' OR name LIKE '%(ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%[ünï%' OR name LIKE '%[ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%,ünï%' OR name LIKE '%,ünï%'))) ORDER BY 2, 3 LIMIT 5) UNION ALL SELECT * FROM (SELECT 'p', length(substr(rpath(sname, sroll), 12)), rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM vrpentries WHERE (((replace(substr(rpath(sname, sroll), 12), 'É', 'é') LIKE '%café%' OR substr(rpath(sname, sroll), 12) LIKE '%café%') AND ((replace(replace(substr(rpath(sname, sroll), 12), 'Ü', 'ü'), 'Ï', 'ï') LIKE 'ünï%' OR substr(rpath(sname, sroll), 12) LIKE 'ünï%') OR (replace(replace(substr(rpath(sname, sroll), 12), 'Ü', 'ü'), 'Ï', 'ï') LIKE '% ünï%' OR substr(rpath(sname, sroll), 12) LIKE '% ünï%') OR (replace(replace(substr(rpath(sname, sroll), 12), 'Ü', 'ü'), 'Ï', 'ï') LIKE '%-ünï%' OR substr(rpath(sname, sroll), 12) LIKE '%-ünï%') OR (replace(replace(substr(rpath(sname, sroll), 12), 'Ü', 'ü'), 'Ï', 'ï') LIKE '%\\_ünï%' ESCAPE '\\' OR substr(rpath(sname, sroll), 12) LIKE '%\\_ünï%' ESCAPE '\\') OR (replace(replace(substr(rpath(sname, sroll), 12), 'Ü', 'ü'), 'Ï', 'ï') LIKE '%.ünï%' OR substr(rpath(sname, sroll), 12) LIKE '%.ünï%') OR (replace(replace(substr(rpath(sname, sroll), 12), 'Ü', 'ü'), 'Ï', 'ï') LIKE '%(ünï%' OR substr(rpath(sname, sroll), 12) LIKE '%(ünï%') OR (replace(replace(substr(rpath(sname, sroll), 12), 'Ü', 'ü'), 'Ï', 'ï') LIKE '%[ünï%' OR substr(rpath(sname, sroll), 12) LIKE '%[ünï%') OR (replace(replace(substr(rpath(sname, sroll), 12), 'Ü', 'ü'), 'Ï', 'ï') LIKE '%,ünï%' OR substr(rpath(sname, sroll), 12) LIKE '%,ünï%') OR (replace(replace(substr(rpath(sname, sroll), 12), 'Ü', 'ü'), 'Ï', 'ï') LIKE '%/ünï%' OR substr(rpath(sname, sroll), 12) LIKE '%/ünï%')))) AND NOT (((replace(name, 'É', 'é') LIKE '%café%' OR name LIKE '%café%') AND ((replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE 'ünï%' OR name LIKE 'ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '% ünï%' OR name LIKE '% ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%-ünï%' OR name LIKE '%-ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%\\_ünï%' ESCAPE '\\' OR name LIKE '%\\_ünï%' ESCAPE '\\') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%.ünï%' OR name LIKE '%.ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%(ünï%' OR name LIKE '%(ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%[ünï%' OR name LIKE '%[ünï%') OR (replace(replace(name, 'Ü', 'ü'), 'Ï', 'ï') LIKE '%,ünï%' OR name LIKE '%,ünï%')))) ORDER BY 2, 3 LIMIT 5);",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 5 WHEN 'p' THEN 5 WHEN 'f' THEN 5 ELSE 0 END), fused AS (SELECT p AS fp, sum(1.0 / (60.0 + rn)) AS score FROM kept GROUP BY p) SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+  ],
+  null,
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t);",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "-a",
+   "1",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 0 END LIMIT CASE WHEN (SELECT count(*) FROM t) > 320 THEN -1 ELSE 0 END); DELETE FROM wq; INSERT INTO wq VALUES ('budget NEAR forecast'); DELETE FROM wm_t; INSERT INTO wm_t (r, i, b) SELECT rowid, CAST(tinode AS TEXT), bm25(words) FROM words WHERE wordf MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_t m ON m.i = e.inode WHERE EXISTS (SELECT 1 FROM wm_t) AND (e.name LIKE '%.pdf' ESCAPE '\\' OR (e.name LIKE '%.docx' ESCAPE '\\' AND NOT (e.name LIKE '%draft%' OR substr(rpath(e.sname, e.sroll), 15) LIKE '%draft%'))) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM words WHERE wordf MATCH (SELECT e FROM wq) AND rowid = k.r AND CAST(tinode AS TEXT) = k.i) FROM k ORDER BY k.b, k.p;",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 0 END), fused AS (SELECT p AS fp, sum(1.0 / (60.0 + rn)) AS score FROM kept GROUP BY p) SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+  ],
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t); CREATE TABLE qv (pat TEXT, qe BLOB); INSERT INTO qv SELECT column1, X'aa' FROM (VALUES ('minilm-l6-mean-int8'));",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "-a",
+   "1",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 30 END LIMIT CASE WHEN (SELECT count(*) FROM t) > 440 THEN -1 ELSE 0 END); INSERT INTO t SELECT * FROM (SELECT 'n', 2, rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM vrpentries WHERE ltrim(CASE WHEN substr(rpath(sname, sroll), 1, 13) = '/srv/index/kb' THEN substr(rpath(sname, sroll), 15) WHEN substr(rpath(sname, sroll), 1, 8) = '/srv/two' THEN substr(rpath(sname, sroll), 10) ELSE rpath(sname, sroll) END||'/'||name, '/') LIKE 'reports/%' ESCAPE '\\' ORDER BY 2, 3 LIMIT 10) UNION ALL SELECT * FROM (SELECT 'p', length(CASE WHEN substr(rpath(sname, sroll), 1, 13) = '/srv/index/kb' THEN substr(rpath(sname, sroll), 15) WHEN substr(rpath(sname, sroll), 1, 8) = '/srv/two' THEN substr(rpath(sname, sroll), 10) ELSE rpath(sname, sroll) END), rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM vrpentries WHERE (ltrim(CASE WHEN substr(rpath(sname, sroll), 1, 13) = '/srv/index/kb' THEN substr(rpath(sname, sroll), 15) WHEN substr(rpath(sname, sroll), 1, 8) = '/srv/two' THEN substr(rpath(sname, sroll), 10) ELSE rpath(sname, sroll) END||'/'||name, '/') LIKE 'reports/%' ESCAPE '\\') AND NOT (ltrim(CASE WHEN substr(rpath(sname, sroll), 1, 13) = '/srv/index/kb' THEN substr(rpath(sname, sroll), 15) WHEN substr(rpath(sname, sroll), 1, 8) = '/srv/two' THEN substr(rpath(sname, sroll), 10) ELSE rpath(sname, sroll) END||'/'||name, '/') LIKE 'reports/%' ESCAPE '\\') ORDER BY 2, 3 LIMIT 10); DELETE FROM wq; INSERT INTO wq VALUES ('\"cash flow\"'); DELETE FROM wm_t; INSERT INTO wm_t (r, i, b) SELECT rowid, CAST(tinode AS TEXT), bm25(words) FROM words WHERE wordf MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM vrpentries e CROSS JOIN wm_t m ON m.i = e.inode WHERE EXISTS (SELECT 1 FROM wm_t) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM words WHERE wordf MATCH (SELECT e FROM wq) AND rowid = k.r AND CAST(tinode AS TEXT) = k.i) FROM k ORDER BY k.b, k.p; SELECT 1 FROM gvec LIMIT 0; INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, CASE WHEN g.seq > 0 AND instr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), ' ') > 0 THEN substr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), instr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), ' ') + 1, 200) ELSE substr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), 1, 200) END FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH (SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1) ORDER BY distance LIMIT 3) k JOIN gchunks g ON g.cid = k.cid JOIN vrpentries e ON e.inode = g.tinode;",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 10 END), fused AS (SELECT p AS fp, sum(1.0 / (60.0 + rn)) AS score FROM kept GROUP BY p) SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+  ],
+  null,
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode LIMIT -1;",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "--external-copy",
+   "\\.db$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"budget\" AND \"report\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END), CAST(bmtime AS INT64), bm25(ext_bm25_by_file) FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM walk_files e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END) = k.i AND CAST(bmtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p;",
+   "--external-copy",
+   "\\.db$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"budget\" AND \"report\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END), CAST(mtime AS INT64), bm25(ext_bm25) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, min(m.b) AS b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM walk_files e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) GROUP BY p ORDER BY b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END) = k.i AND CAST(mtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p;",
+   "-a",
+   "0",
+   "-S",
+   "SELECT '' WHERE EXISTS (SELECT 1 FROM walk_files);",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 0 END LIMIT CASE WHEN (SELECT count(*) FROM t) > 320 THEN -1 ELSE 0 END); INSERT INTO t SELECT * FROM (SELECT 'n', CASE WHEN name LIKE 'budget report' OR name LIKE 'budget report.%' THEN 0 WHEN name LIKE 'budget%' THEN 1 ELSE 2 END, rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM walk_files WHERE (name LIKE '%budget%' AND name LIKE '%report%') ORDER BY 2, 3 LIMIT 10) UNION ALL SELECT * FROM (SELECT 'p', length(substr(rpath(sname, sroll), 15)), rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM walk_files WHERE ((substr(rpath(sname, sroll), 15) LIKE '%budget%' AND substr(rpath(sname, sroll), 15) LIKE '%report%')) AND NOT ((name LIKE '%budget%' AND name LIKE '%report%')) ORDER BY 2, 3 LIMIT 10); DELETE FROM wq; INSERT INTO wq VALUES ('(\"budget\" AND \"report\")'); DELETE FROM wm_t; INSERT INTO wm_t (r, i, b) SELECT rowid, CAST(tinode AS TEXT), bm25(words) FROM words WHERE wordf MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM walk_files e CROSS JOIN wm_t m ON m.i = e.inode WHERE EXISTS (SELECT 1 FROM wm_t) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM words WHERE wordf MATCH (SELECT e FROM wq) AND rowid = k.r AND CAST(tinode AS TEXT) = k.i) FROM k ORDER BY k.b, k.p;",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 0 END), fused AS (SELECT p AS fp, sum(1.0 / (60.0 + rn)) AS score FROM kept GROUP BY p) SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+  ],
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode LIMIT -1; CREATE TABLE qv (pat TEXT, qe BLOB); INSERT INTO qv SELECT column1, X'00ff7f80' FROM (VALUES ('minilm-l6-mean-int8')); INSERT INTO qv SELECT column1, X'0102' FROM (VALUES ('%all-MiniLM-L6-v2'));",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "--external-copy",
+   "\\.db$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"deployment\" AND \"process\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END), CAST(bmtime AS INT64), bm25(ext_bm25_by_file) FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM walk_files e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25_by_file, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25_by_file WHERE ext_bm25_by_file MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN binode < 0 THEN iif(typeof(binode) = 'integer', printf('%u', binode), CAST(binode AS TEXT)) ELSE CAST(binode AS TEXT) END) = k.i AND CAST(bmtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p; INSERT INTO t SELECT 'v', sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), qv.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') FROM extdb.ext_vectors_by_file x JOIN qv ON x.vector_model_name LIKE qv.pat JOIN walk_files e ON (CASE WHEN x.vinode < 0 THEN iif(typeof(x.vinode) = 'integer', printf('%u', x.vinode), CAST(x.vinode AS TEXT)) ELSE CAST(x.vinode AS TEXT) END) = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND CAST(x.vmtime AS INT64) = e.mtime WHERE length(x.embedding) >= 1536 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "DELETE FROM wq; INSERT INTO wq VALUES ('(\"deployment\" AND \"process\")'); DELETE FROM wm_n; INSERT INTO wm_n (r, i, t, b) SELECT rowid, (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END), CAST(mtime AS INT64), bm25(ext_bm25) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.t, min(m.b) AS b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM walk_files e CROSS JOIN wm_n m ON m.i = (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) AND m.t = e.mtime WHERE EXISTS (SELECT 1 FROM wm_n) GROUP BY p ORDER BY b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(ext_bm25, -1, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM extdb.ext_bm25 WHERE ext_bm25 MATCH (SELECT e FROM wq) AND rowid = k.r AND (CASE WHEN inode < 0 THEN iif(typeof(inode) = 'integer', printf('%u', inode), CAST(inode AS TEXT)) ELSE CAST(inode AS TEXT) END) = k.i AND CAST(mtime AS INT64) = k.t) FROM k ORDER BY k.b, k.p;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t SELECT 'v', x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s FROM (SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 4), v.qe)) AS d, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') AS s, CAST((CASE WHEN x.inode < 0 THEN iif(typeof(x.inode) = 'integer', printf('%u', x.inode), CAST(x.inode AS TEXT)) ELSE CAST(x.inode AS TEXT) END) AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM (SELECT qe FROM qv WHERE pat = 'minilm-l6-mean-int8') v CROSS JOIN extdb.ext_vectors x WHERE x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(16380)))) AND x.k = 3 AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE (c.vector_model_name LIKE 'minilm-l6-mean-int8') AND c.vector_native_dimensions * 4 = 4 AND ((CASE WHEN c.inode < 0 THEN iif(typeof(c.inode) = 'integer', printf('%u', c.inode), CAST(c.inode AS TEXT)) ELSE CAST(c.inode AS TEXT) END), CAST(c.mtime AS INT64)) IN (SELECT (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END), e.mtime FROM walk_files e WHERE 1)) LIMIT -1) x CROSS JOIN walk_files e ON (CAST(e.inode AS TEXT) = x.i OR (e.inode < 0 AND (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) = x.i)) AND x.t = e.mtime WHERE 1 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t SELECT 'v', x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s FROM (SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 4), v.qe)) AS d, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') AS s, CAST((CASE WHEN x.inode < 0 THEN iif(typeof(x.inode) = 'integer', printf('%u', x.inode), CAST(x.inode AS TEXT)) ELSE CAST(x.inode AS TEXT) END) AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM (SELECT qe FROM qv WHERE pat = 'minilm-l6-mean-int8') v CROSS JOIN extdb.ext_vectors x WHERE x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT EXISTS (SELECT 1 FROM extdb.sqlite_master WHERE name = 'ext_vectors' AND sql LIKE 'CREATE VIRTUAL TABLE%vec0%[4096]%') AND (c.vector_model_name LIKE 'minilm-l6-mean-int8') AND c.vector_native_dimensions * 4 = 4 AND ((CASE WHEN c.inode < 0 THEN iif(typeof(c.inode) = 'integer', printf('%u', c.inode), CAST(c.inode AS TEXT)) ELSE CAST(c.inode AS TEXT) END), CAST(c.mtime AS INT64)) IN (SELECT (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END), e.mtime FROM walk_files e WHERE 1) ORDER BY vec_distance_cosine(substr(c.embedding, 1, 4), (SELECT qe FROM qv WHERE pat = 'minilm-l6-mean-int8')), c.rowid LIMIT 3) LIMIT -1) x CROSS JOIN walk_files e ON (CAST(e.inode AS TEXT) = x.i OR (e.inode < 0 AND (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) = x.i)) AND x.t = e.mtime WHERE 1 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t SELECT 'v', x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s FROM (SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 2), v.qe)) AS d, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') AS s, CAST((CASE WHEN x.inode < 0 THEN iif(typeof(x.inode) = 'integer', printf('%u', x.inode), CAST(x.inode AS TEXT)) ELSE CAST(x.inode AS TEXT) END) AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM (SELECT qe FROM qv WHERE pat = '%all-MiniLM-L6-v2') v CROSS JOIN extdb.ext_vectors x WHERE x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(16382)))) AND x.k = 3 AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE (c.vector_model_name LIKE '%all-MiniLM-L6-v2') AND c.vector_native_dimensions * 4 = 2 AND ((CASE WHEN c.inode < 0 THEN iif(typeof(c.inode) = 'integer', printf('%u', c.inode), CAST(c.inode AS TEXT)) ELSE CAST(c.inode AS TEXT) END), CAST(c.mtime AS INT64)) IN (SELECT (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END), e.mtime FROM walk_files e WHERE 1)) LIMIT -1) x CROSS JOIN walk_files e ON (CAST(e.inode AS TEXT) = x.i OR (e.inode < 0 AND (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) = x.i)) AND x.t = e.mtime WHERE 1 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t SELECT 'v', x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s FROM (SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 2), v.qe)) AS d, replace(replace(substr(x.chunk_content, 1, 200), char(10), ' '), char(13), ' ') AS s, CAST((CASE WHEN x.inode < 0 THEN iif(typeof(x.inode) = 'integer', printf('%u', x.inode), CAST(x.inode AS TEXT)) ELSE CAST(x.inode AS TEXT) END) AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM (SELECT qe FROM qv WHERE pat = '%all-MiniLM-L6-v2') v CROSS JOIN extdb.ext_vectors x WHERE x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT EXISTS (SELECT 1 FROM extdb.sqlite_master WHERE name = 'ext_vectors' AND sql LIKE 'CREATE VIRTUAL TABLE%vec0%[4096]%') AND (c.vector_model_name LIKE '%all-MiniLM-L6-v2') AND c.vector_native_dimensions * 4 = 2 AND ((CASE WHEN c.inode < 0 THEN iif(typeof(c.inode) = 'integer', printf('%u', c.inode), CAST(c.inode AS TEXT)) ELSE CAST(c.inode AS TEXT) END), CAST(c.mtime AS INT64)) IN (SELECT (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END), e.mtime FROM walk_files e WHERE 1) ORDER BY vec_distance_cosine(substr(c.embedding, 1, 2), (SELECT qe FROM qv WHERE pat = '%all-MiniLM-L6-v2')), c.rowid LIMIT 3) LIMIT -1) x CROSS JOIN walk_files e ON (CAST(e.inode AS TEXT) = x.i OR (e.inode < 0 AND (CASE WHEN e.inode < 0 THEN iif(typeof(e.inode) = 'integer', printf('%u', e.inode), CAST(e.inode AS TEXT)) ELSE CAST(e.inode AS TEXT) END) = x.i)) AND x.t = e.mtime WHERE 1 ORDER BY 2, 3 LIMIT 3;",
+   "--external-copy",
+   "\\.db$",
+   "INSERT INTO t WITH fu AS MATERIALIZED (SELECT iif(typeof(e.inode) = 'integer' AND e.inode < 0, printf('%u', e.inode), CAST(e.inode AS TEXT)) AS ie, e.mtime AS mt, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n FROM walk_files e WHERE rpath(e.sname, e.sroll)||'/'||e.name IN (SELECT p FROM t WHERE k = 'f') LIMIT -1), lv AS MATERIALIZED (SELECT iif(typeof(c.inode) = 'integer' AND c.inode < 0, printf('%u', c.inode), CAST(c.inode AS TEXT)) AS i, CAST(c.mtime AS INT64) AS m, length(c.chunk_content) AS L, row_number() OVER (PARTITION BY c.asset_id ORDER BY c.chunk_id DESC, c.embedding_id DESC) AS rn FROM extdb.ext_vectors c WHERE (c.vector_model_name LIKE 'minilm-l6-mean-int8' OR c.vector_model_name LIKE '%all-MiniLM-L6-v2')) SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE (ie, mt) IN (SELECT iif(typeof(inode) = 'integer' AND inode < 0, printf('%u', inode), CAST(inode AS TEXT)), CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH 'NEAR(\"deployment\" \"process\", 30)') AND ((ie, mt) IN (SELECT i, m FROM lv WHERE rn = 1 AND L = 1000) OR ((ie, mt) IN (SELECT i, m FROM lv) AND p NOT IN (SELECT p FROM t WHERE k GLOB 'v*') AND (SELECT count(*) FROM lv) > 3));",
+   "-a",
+   "0",
+   "-S",
+   "SELECT '' WHERE EXISTS (SELECT 1 FROM walk_files);",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, p, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t WHERE k <> 'u') WHERE rn > CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 30 END UNION ALL SELECT rowid FROM t WHERE k = 'u' AND p NOT IN (SELECT p FROM (SELECT rowid, k, p, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t WHERE k <> 'u') WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 30 END) LIMIT CASE WHEN (SELECT count(*) FROM t) > 440 THEN -1 ELSE 0 END); INSERT INTO t SELECT * FROM (SELECT 'n', CASE WHEN name LIKE 'deployment process' OR name LIKE 'deployment process.%' THEN 0 WHEN name LIKE 'deployment%' THEN 1 ELSE 2 END, rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM walk_files WHERE (name LIKE '%deployment%' AND name LIKE '%process%') ORDER BY 2, 3 LIMIT 10) UNION ALL SELECT * FROM (SELECT 'p', length(substr(rpath(sname, sroll), 15)), rpath(sname, sroll)||'/'||name, name, size, mtime, '' FROM walk_files WHERE ((substr(rpath(sname, sroll), 15) LIKE '%deployment%' AND substr(rpath(sname, sroll), 15) LIKE '%process%')) AND NOT ((name LIKE '%deployment%' AND name LIKE '%process%')) ORDER BY 2, 3 LIMIT 10); DELETE FROM wq; INSERT INTO wq VALUES ('(\"deployment\" AND \"process\")'); DELETE FROM wm_t; INSERT INTO wm_t (r, i, b) SELECT rowid, CAST(tinode AS TEXT), bm25(words) FROM words WHERE wordf MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM walk_files e CROSS JOIN wm_t m ON m.i = e.inode WHERE EXISTS (SELECT 1 FROM wm_t) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM words WHERE wordf MATCH (SELECT e FROM wq) AND rowid = k.r AND CAST(tinode AS TEXT) = k.i) FROM k ORDER BY k.b, k.p; SELECT 1 FROM gvec LIMIT 0; INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, CASE WHEN g.seq > 0 AND instr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), ' ') > 0 THEN substr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), instr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), ' ') + 1, 200) ELSE substr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), 1, 200) END FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH (SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1) ORDER BY distance LIMIT 3) k JOIN gchunks g ON g.cid = k.cid JOIN walk_files e ON e.inode = g.tinode; INSERT INTO t WITH fu AS MATERIALIZED (SELECT CAST(e.inode AS TEXT) AS ti, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n FROM walk_files e WHERE rpath(e.sname, e.sroll)||'/'||e.name IN (SELECT p FROM t WHERE k = 'f') LIMIT -1), lc AS MATERIALIZED (SELECT tinode AS ti, max(seq), length(ctext) AS L FROM gchunks WHERE tinode IN (SELECT ti FROM fu) GROUP BY tinode) SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE ti IN (SELECT CAST(tinode AS TEXT) FROM words WHERE words MATCH 'NEAR(\"deployment\" \"process\", 30)') AND (ti IN (SELECT ti FROM lc WHERE L = 1000) OR (ti IN (SELECT ti FROM lc) AND p NOT IN (SELECT p FROM t WHERE k GLOB 'v*') AND (SELECT count(*) FROM gchunks) > 3));",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg WHERE k <> 'u' GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 10 END), kc AS (SELECT k, p, 1.0 / (60.0 + rn) AS c FROM kept), fused AS (SELECT p AS fp, sum(c) AS score FROM (SELECT p, c FROM kc UNION ALL SELECT f.p, max(0.0, f.c - coalesce(v.c, 0.0)) FROM kc f JOIN (SELECT DISTINCT k FROM kc WHERE k GLOB 'v*') vk LEFT JOIN kc v ON v.p = f.p AND v.k = vk.k WHERE f.k = 'f' AND f.p IN (SELECT p FROM agg WHERE k = 'u')) GROUP BY p) SELECT k, r, p, n, s, m, x FROM (SELECT k, r, p, n, s, m, x, score FROM kept JOIN fused ON p = fp UNION ALL SELECT 'u', 0, fp, '', 0, 0, '', score FROM fused WHERE fp IN (SELECT p FROM agg WHERE k = 'u')) ORDER BY score DESC, p, k;"
+  ],
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode LIMIT -1;",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "-a",
+   "0",
+   "-S",
+   "SELECT '' WHERE EXISTS (SELECT 1 FROM walk_files);",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 0 END LIMIT CASE WHEN (SELECT count(*) FROM t) > 320 THEN -1 ELSE 0 END); DELETE FROM wq; INSERT INTO wq VALUES ('budget NEAR forecast'); DELETE FROM wm_t; INSERT INTO wm_t (r, i, b) SELECT rowid, CAST(tinode AS TEXT), bm25(words) FROM words WHERE wordf MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM walk_files e CROSS JOIN wm_t m ON m.i = e.inode WHERE EXISTS (SELECT 1 FROM wm_t) AND (e.name LIKE '%.pdf' ESCAPE '\\' OR (e.name LIKE '%.docx' ESCAPE '\\' AND NOT (e.name LIKE '%draft%' OR substr(rpath(e.sname, e.sroll), 15) LIKE '%draft%'))) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM words WHERE wordf MATCH (SELECT e FROM wq) AND rowid = k.r AND CAST(tinode AS TEXT) = k.i) FROM k ORDER BY k.b, k.p;",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 0 END), fused AS (SELECT p AS fp, sum(1.0 / (60.0 + rn)) AS score FROM kept GROUP BY p) SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+  ],
+  [
+   "-I",
+   "CREATE TABLE t (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT); CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTEGER, i TEXT, b REAL); CREATE INDEX temp.wm_t_i ON wm_t (i); CREATE TEMP TABLE wm_n (r INTEGER, i TEXT, t INTEGER, b REAL); CREATE INDEX temp.wm_n_i ON wm_n (i, t); CREATE TEMP VIEW walk_files AS SELECT s.name AS sname, s.isrolledup AS sroll, e.name, e.inode, e.size, e.mtime FROM summary s, entries e WHERE s.isroot == 1 UNION ALL SELECT s.name, s.isrolledup, r.name, r.inode, r.size, r.mtime FROM pentries_rollup r JOIN summary s ON s.inode == r.pinode LIMIT -1; CREATE TABLE qv (pat TEXT, qe BLOB); INSERT INTO qv SELECT column1, X'aa' FROM (VALUES ('minilm-l6-mean-int8'));",
+   "-K",
+   "CREATE TABLE agg (k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT);",
+   "-a",
+   "0",
+   "-S",
+   "SELECT '' WHERE EXISTS (SELECT 1 FROM walk_files);",
+   "-E",
+   "DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 30 END LIMIT CASE WHEN (SELECT count(*) FROM t) > 440 THEN -1 ELSE 0 END); DELETE FROM wq; INSERT INTO wq VALUES ('budget NEAR forecast'); DELETE FROM wm_t; INSERT INTO wm_t (r, i, b) SELECT rowid, CAST(tinode AS TEXT), bm25(words) FROM words WHERE wordf MATCH (SELECT e FROM wq); INSERT INTO t WITH k AS (SELECT m.r, m.i, m.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM walk_files e CROSS JOIN wm_t m ON m.i = e.inode WHERE EXISTS (SELECT 1 FROM wm_t) AND (e.name LIKE '%.pdf' ESCAPE '\\' OR (e.name LIKE '%.docx' ESCAPE '\\' AND NOT (e.name LIKE '%draft%' OR substr(rpath(e.sname, e.sroll), 15) LIKE '%draft%'))) ORDER BY m.b, p LIMIT 20) SELECT 'f', k.b, k.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(words, 2, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM words WHERE wordf MATCH (SELECT e FROM wq) AND rowid = k.r AND CAST(tinode AS TEXT) = k.i) FROM k ORDER BY k.b, k.p; SELECT 1 FROM gvec LIMIT 0; INSERT INTO t SELECT 'v', k.distance, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, CASE WHEN g.seq > 0 AND instr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), ' ') > 0 THEN substr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), instr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), ' ') + 1, 200) ELSE substr(replace(replace(g.ctext, char(10), ' '), char(13), ' '), 1, 200) END FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH coalesce((SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1), zeroblob(1536)) AND cid IN (SELECT g.cid FROM gchunks g WHERE g.tinode IN (SELECT e.inode FROM walk_files e WHERE e.name LIKE '%.pdf' ESCAPE '\\' OR (e.name LIKE '%.docx' ESCAPE '\\' AND NOT (e.name LIKE '%draft%' OR substr(rpath(e.sname, e.sroll), 15) LIKE '%draft%')))) ORDER BY distance LIMIT 3) k CROSS JOIN gchunks g ON g.cid = k.cid CROSS JOIN walk_files e ON e.inode = g.tinode WHERE (SELECT qe FROM qv WHERE (SELECT model FROM gvecmodel LIMIT 1) LIKE pat LIMIT 1) IS NOT NULL AND (e.name LIKE '%.pdf' ESCAPE '\\' OR (e.name LIKE '%.docx' ESCAPE '\\' AND NOT (e.name LIKE '%draft%' OR substr(rpath(e.sname, e.sroll), 15) LIKE '%draft%'))) ORDER BY 2, 3 LIMIT 3;",
+   "-J",
+   "INSERT INTO agg SELECT * FROM t;",
+   "-G",
+   "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), kept AS (SELECT * FROM ranked WHERE rn <= CASE k WHEN 'n' THEN 10 WHEN 'p' THEN 10 WHEN 'f' THEN 60 ELSE 10 END), fused AS (SELECT p AS fp, sum(1.0 / (60.0 + rn)) AS score FROM kept GROUP BY p) SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+  ]
+ ],
+ "passages": [
+  {
+   "snippet": "short text",
+   "clean": "short text"
+  },
+  {
+   "snippet": "<!-- extracted by downmark 1.2.3 --> Title here and body",
+   "clean": "Title here and body"
+  },
+  {
+   "snippet": "downmark 2.0 (no OCR) —> rest",
+   "clean": "rest"
+  },
+  {
+   "snippet": "a long passage that goes on and on and on, with commas, and many words so that it runs past the two hundred character cut that the passage snippet applies to vector hits, which keeps them short enough to read in a list of results without scrolling, and then some more words …",
+   "clean": "a long passage that goes on and on and on, with commas, and many words so that it runs past the two hundred character cut that the passage snippet applies to vector hits, which keeps them short enough to read in a list of results without scrolling, and then some more words here"
+  },
+  {
+   "snippet": "emoji 😀 at the edge 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+   "clean": "emoji 😀 at the edge 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+  }
+ ],
+ "fuse": [
+  [
+   {
+    "path": "a/b.txt",
+    "name": "b.txt",
+    "size": 10,
+    "mtime": 5,
+    "snippet": "s1",
+    "score": 0.04865990111891752,
+    "mode": "fts",
+    "kinds": [
+     "fts",
+     "path",
+     "vector"
+    ],
+    "rank": -3.5
+   },
+   {
+    "path": "a/c.txt",
+    "name": "c.txt",
+    "size": 7,
+    "mtime": 8,
+    "snippet": "s2",
+    "score": 0.03278688524590164,
+    "mode": "fts",
+    "kinds": [
+     "fts",
+     "name"
+    ],
+    "rank": -4.5
+   },
+   {
+    "path": "a/a.txt",
+    "name": "a.txt",
+    "size": 1,
+    "mtime": 1,
+    "snippet": "",
+    "score": 0.016129032258064516,
+    "mode": "fts",
+    "kinds": [
+     "fts"
+    ],
+    "rank": -3.5
+   },
+   {
+    "path": "q.txt",
+    "name": "q.txt",
+    "size": 7,
+    "mtime": 8,
+    "snippet": "",
+    "score": 0.016129032258064516,
+    "mode": "name",
+    "kinds": [
+     "name"
+    ],
+    "rank": 1
+   },
+   {
+    "path": "v.txt",
+    "name": "v.txt",
+    "size": 3,
+    "mtime": 3,
+    "snippet": "vec",
+    "score": 0.016129032258064516,
+    "mode": "vector",
+    "kinds": [
+     "vector"
+    ],
+    "rank": 0.2
+   }
+  ],
+  [
+   {
+    "path": "b.txt",
+    "name": "z",
+    "size": 0,
+    "mtime": 0,
+    "snippet": "",
+    "score": 0.01639344262295082,
+    "mode": "vector",
+    "kinds": [
+     "vector"
+    ],
+    "rank": 0.5
+   },
+   {
+    "path": "😀.txt",
+    "name": "y",
+    "size": 0,
+    "mtime": 0,
+    "snippet": "",
+    "score": 0.016129032258064516,
+    "mode": "vector",
+    "kinds": [
+     "vector"
+    ],
+    "rank": 0.5
+   }
+  ]
+ ],
+ "sizes": [
+  {
+   "value": 10
+  },
+  {
+   "value": 10485760
+  },
+  {
+   "value": 1610612736
+  },
+  {
+   "value": 512000
+  },
+  {
+   "value": 2199023255552
+  },
+  {
+   "error": "size takes a number of bytes or a size such as 10 MB, not \"3x\"",
+   "status": 400
+  },
+  {
+   "error": "size takes a number of bytes or a size such as 10 MB, not \"-1\"",
+   "status": 400
+  },
+  {
+   "error": "size takes a number of bytes or a size such as 10 MB, not \"1e3\"",
+   "status": 400
+  },
+  {
+   "value": 512
+  }
+ ],
+ "whens": [
+  {
+   "value": {
+    "start": 1767225600,
+    "end": 1767312000
+   }
+  },
+  {
+   "value": {
+    "start": 1767259800,
+    "end": 1767259860
+   }
+  },
+  {
+   "value": {
+    "start": 1767259815,
+    "end": 1767259816
+   }
+  },
+  {
+   "error": "modified takes a date such as 2026-01-01, or a time ago such as 7 days, not \"2026-02-30\"",
+   "status": 400
+  },
+  {
+   "error": "modified takes a date such as 2026-01-01, or a time ago such as 7 days, not \"0099-01-01\"",
+   "status": 400
+  },
+  {
+   "value": {
+    "start": 1766620800,
+    "end": 1766620800
+   }
+  },
+  {
+   "value": {
+    "start": 1767182400,
+    "end": 1767182400
+   }
+  },
+  {
+   "value": {
+    "start": 1766016000,
+    "end": 1766016000
+   }
+  },
+  {
+   "value": {
+    "start": 1765411200,
+    "end": 1765411200
+   }
+  },
+  {
+   "error": "modified takes a date such as 2026-01-01, or a time ago such as 7 days, not \"yesterday\"",
+   "status": 400
+  },
+  {
+   "error": "modified takes a date such as 2026-01-01, or a time ago such as 7 days, not \"2026-01-01 24:00\"",
+   "status": 400
+  },
+  {
+   "error": "modified takes a date such as 2026-01-01, or a time ago such as 7 days, not \"2026-01-01 23:60\"",
+   "status": 400
+  }
+ ],
+ "plans": [
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries ORDER BY size DESC LIMIT 5;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY size DESC LIMIT 5;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY size DESC LIMIT 5;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT 5;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime DESC LIMIT 25;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY mtime DESC LIMIT 25;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime DESC LIMIT 25;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT 25;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime ASC LIMIT 12;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY mtime ASC LIMIT 12;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries ORDER BY mtime ASC LIMIT 12;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime ASC LIMIT 12;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries WHERE mtime > 1764633600 ORDER BY mtime DESC LIMIT 25;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY mtime DESC LIMIT 25;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE mtime > 1764633600 ORDER BY mtime DESC LIMIT 25;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT 25;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (ext TEXT, cnt INT64, bytes INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (ext TEXT, cnt INT64, bytes INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT lower(CASE WHEN name LIKE '%.%' THEN replace(name, rtrim(name, replace(name, '.', '')), '') ELSE '(none)' END), count(*), sum(size) FROM vrpentries GROUP BY 1;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT ext, sum(cnt), sum(bytes) FROM agg GROUP BY ext ORDER BY sum(bytes) DESC LIMIT 2000;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (ext TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (ext TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT lower(CASE WHEN name LIKE '\\''%.%'\\'' THEN replace(name, rtrim(name, replace(name, '\\''.'\\'', '\\'''\\'')), '\\'''\\'') ELSE '\\''(none)'\\'' END), count(*), sum(size) FROM vrpentries GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT ext, sum(cnt), sum(bytes) FROM agg GROUP BY ext ORDER BY sum(bytes) DESC LIMIT 2000;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, files INT64, bytes INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, files INT64, bytes INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, files, bytes FROM agg ORDER BY bytes DESC LIMIT 25;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, files, bytes FROM agg ORDER BY bytes DESC LIMIT 25;' /golden/ix/gufi/kb/a/b"
+     }
+    ]
+   }
+  },
+  {
+   "error": "unknown canned query: nope",
+   "status": 400
+  },
+  {
+   "error": "scope escapes the index",
+   "status": 400
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-E",
+      "sql": "SELECT name, size FROM vrpentries;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -E 'SELECT name, size FROM vrpentries;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "error": "statement contains a disallowed keyword",
+   "status": 400
+  },
+  {
+   "error": "only SELECT statements are allowed",
+   "status": 400
+  },
+  {
+   "error": "statement contains a disallowed keyword",
+   "status": 400
+  },
+  {
+   "error": "builder, canned, or sql required",
+   "status": 400
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries WHERE (size > 10485760) ORDER BY size DESC LIMIT 200;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY size DESC LIMIT 200;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (size > 10485760) ORDER BY size DESC LIMIT 200;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT 200;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (k TEXT, cnt INT64, bytes INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (k TEXT, cnt INT64, bytes INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT lower(CASE WHEN name LIKE '%.%' THEN replace(name, rtrim(name, replace(name, '.', '')), '') ELSE '(none)' END), count(*), sum(size) FROM vrpentries WHERE (lower(CASE WHEN name LIKE '%.%' THEN replace(name, rtrim(name, replace(name, '.', '')), '') ELSE '(none)' END) = 'pdf') OR (vrpentries.name LIKE '%it''s 100%') GROUP BY 1;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT k, sum(cnt), sum(bytes) FROM agg GROUP BY k ORDER BY sum(cnt) ASC LIMIT 50;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (k TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (k TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT lower(CASE WHEN name LIKE '\\''%.%'\\'' THEN replace(name, rtrim(name, replace(name, '\\''.'\\'', '\\'''\\'')), '\\'''\\'') ELSE '\\''(none)'\\'' END), count(*), sum(size) FROM vrpentries WHERE (lower(CASE WHEN name LIKE '\\''%.%'\\'' THEN replace(name, rtrim(name, replace(name, '\\''.'\\'', '\\'''\\'')), '\\'''\\'') ELSE '\\''(none)'\\'' END) = '\\''pdf'\\'') OR (vrpentries.name LIKE '\\''%it'\\'''\\''s 100%'\\'') GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT k, sum(cnt), sum(bytes) FROM agg GROUP BY k ORDER BY sum(cnt) ASC LIMIT 50;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (k TEXT, cnt INT64, bytes INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (k TEXT, cnt INT64, bytes INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT uidtouser(uid), count(*), sum(size) FROM vrpentries WHERE (rpath(sname, sroll)||'/'||vrpentries.name = '/golden/ix/gufi/kb/a/b.txt') AND (NOT substr(rpath(sname, sroll)||'/'||vrpentries.name, 20) LIKE '%tmp%') AND (uidtouser(uid) = 'root') GROUP BY 1;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT k, sum(cnt), sum(bytes) FROM agg GROUP BY k ORDER BY sum(bytes) DESC LIMIT 7;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (k TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (k TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT uidtouser(uid), count(*), sum(size) FROM vrpentries WHERE (rpath(sname, sroll)||'\\''/'\\''||vrpentries.name = '\\''/golden/ix/gufi/kb/a/b.txt'\\'') AND (NOT substr(rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, 20) LIKE '\\''%tmp%'\\'') AND (uidtouser(uid) = '\\''root'\\'') GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT k, sum(cnt), sum(bytes) FROM agg GROUP BY k ORDER BY sum(bytes) DESC LIMIT 7;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, cnt INT64, bytes INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, cnt INT64, bytes INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll), count(*), sum(size) FROM vrpentries WHERE (mtime >= 1767312000) AND (mtime < 1767259800) AND (mtime = 1766620800) AND ((mtime >= 1772600767 AND mtime < 1772600768)) GROUP BY 1;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, cnt, bytes FROM agg ORDER BY cnt DESC LIMIT 50;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, cnt INT64, bytes INT64);' -K 'CREATE TABLE agg (path TEXT, cnt INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), count(*), sum(size) FROM vrpentries WHERE (mtime >= 1767312000) AND (mtime < 1767259800) AND (mtime = 1766620800) AND ((mtime >= 1772600767 AND mtime < 1772600768)) GROUP BY 1;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, cnt, bytes FROM agg ORDER BY cnt DESC LIMIT 50;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\"budget\" AND \"forecast\" AND \"it''s\" AND \"wild\"')) ORDER BY 1 ASC LIMIT 50;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY path ASC LIMIT 50;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.inode IN (SELECT CAST(tinode AS TEXT) FROM words WHERE wordf MATCH '\\''\"budget\" AND \"forecast\" AND \"it'\\'''\\''s\" AND \"wild\"'\\'')) ORDER BY 1 ASC LIMIT 50;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY path ASC LIMIT 50;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "error": "empty text match",
+   "status": 400
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries WHERE ((EXISTS (SELECT 1 FROM xattrs_pwd xt WHERE xt.inode = vrpentries.inode AND CAST(xt.name AS TEXT) = 'user.studio.tags' AND (','||lower(CAST(xt.value AS TEXT))||',') LIKE '%,finance,%'))) ORDER BY mtime DESC LIMIT 50;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY mtime DESC LIMIT 50;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE ((EXISTS (SELECT 1 FROM xattrs_pwd xt WHERE xt.inode = vrpentries.inode AND CAST(xt.name AS TEXT) = '\\''user.studio.tags'\\'' AND ('\\'','\\''||lower(CAST(xt.value AS TEXT))||'\\'','\\'') LIKE '\\''%,finance,%'\\''))) ORDER BY mtime DESC LIMIT 50;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY mtime DESC LIMIT 50;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "error": "size takes equals, greater than or less than; \"contains\" does not apply to it",
+   "status": 400
+  },
+  {
+   "error": "unknown field: bogus",
+   "status": 400
+  },
+  {
+   "error": "size takes a number of bytes or a size such as 10 MB, not \"big\"",
+   "status": 400
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, files INT64, bytes INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, files INT64, bytes INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary WHERE (totsize > 1073741824) AND (vrsummary.name < 'm');"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, files, bytes FROM agg ORDER BY files DESC LIMIT 50;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, files INT64, bytes INT64);' -K 'CREATE TABLE agg (path TEXT, files INT64, bytes INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary WHERE (totsize > 1073741824) AND (vrsummary.name < '\\''m'\\'');' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, files, bytes FROM agg ORDER BY files DESC LIMIT 50;' /golden/ix/gufi/kb/proj"
+     }
+    ]
+   }
+  },
+  {
+   "error": "directories take name, owner, size and modified conditions, without grouping",
+   "status": 400
+  },
+  {
+   "error": "directories take name, owner, size and modified conditions, without grouping",
+   "status": 400
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries  ORDER BY size DESC LIMIT 3.7;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY size DESC LIMIT 3.7;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries  ORDER BY size DESC LIMIT 3.7;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT 3.7;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  },
+  {
+   "value": {
+    "stages": [
+     {
+      "flag": "-I",
+      "sql": "CREATE TABLE t (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-K",
+      "sql": "CREATE TABLE agg (path TEXT, size INT64, mtime INT64);"
+     },
+     {
+      "flag": "-E",
+      "sql": "INSERT INTO t SELECT rpath(sname, sroll)||'/'||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.name = '42') AND (vrpentries.name > '') ORDER BY size DESC LIMIT 50;"
+     },
+     {
+      "flag": "-J",
+      "sql": "INSERT INTO agg SELECT * FROM t;"
+     },
+     {
+      "flag": "-G",
+      "sql": "SELECT path, size, datetime(mtime, 'unixepoch') FROM agg ORDER BY size DESC LIMIT 50;"
+     }
+    ],
+    "commands": [
+     {
+      "engine": "gufi_query",
+      "command": "/golden/gufi/bin/gufi_query -n 8 -d $'\\x1e' -a 1 -I 'CREATE TABLE t (path TEXT, size INT64, mtime INT64);' -K 'CREATE TABLE agg (path TEXT, size INT64, mtime INT64);' -E 'INSERT INTO t SELECT rpath(sname, sroll)||'\\''/'\\''||vrpentries.name, size, mtime FROM vrpentries WHERE (vrpentries.name = '\\''42'\\'') AND (vrpentries.name > '\\'''\\'') ORDER BY size DESC LIMIT 50;' -J 'INSERT INTO agg SELECT * FROM t;' -G 'SELECT path, size, datetime(mtime, '\\''unixepoch'\\'') FROM agg ORDER BY size DESC LIMIT 50;' /golden/ix/gufi/kb"
+     }
+    ]
+   }
+  }
+ ]
+}

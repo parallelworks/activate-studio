@@ -1,4 +1,6 @@
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -51,13 +53,33 @@ export interface CreateSessionRequest {
 }
 export interface ApprovalAnswer { allowed: boolean; denyMessage?: string }
 
-/** The daemon's socket: $XDG_STATE_HOME/pw/code-<hostname>.sock, the
- *  path the CLI uses. PW_CODE_SOCKET overrides it (tests, and a daemon
- *  run under another state directory). */
+/** The name the pw CLI gives this machine in its daemon's files: on a Mac
+ *  a hash of its hardware UUID, elsewhere the hostname
+ *  (server-go/internal/pwcode/hostkey.go). */
+let hostKey = ''
+function cliHostKey(): string {
+  if (hostKey) return hostKey
+  hostKey = os.hostname()
+  if (process.platform === 'darwin') {
+    try {
+      const out = execFileSync('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], { encoding: 'utf8', timeout: 5_000 })
+      const uuid = /"IOPlatformUUID" = "([^"]+)"/.exec(out)?.[1]
+      if (uuid) hostKey = `mac-${createHash('sha256').update(uuid).digest('hex').slice(0, 12)}`
+    } catch { /* the hostname, as the CLI */ }
+  }
+  return hostKey
+}
+
+/** The daemon's socket: $XDG_STATE_HOME/pw/code-<cliHostKey>.sock, the
+ *  path the CLI uses, or the one an older CLI made by the hostname.
+ *  PW_CODE_SOCKET overrides it (tests, and a daemon run under another
+ *  state directory). */
 export function socketPath(): string {
   if (process.env.PW_CODE_SOCKET) return process.env.PW_CODE_SOCKET
   const state = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state')
-  return path.join(state, 'pw', `code-${os.hostname()}.sock`)
+  const at = (key: string) => path.join(state, 'pw', `code-${key}.sock`)
+  const own = at(cliHostKey()), older = at(os.hostname())
+  return !existsSync(own) && existsSync(older) ? older : own
 }
 
 export class DaemonError extends Error {

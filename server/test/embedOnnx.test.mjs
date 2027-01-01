@@ -23,7 +23,7 @@ const py = process.env.PYTHON_BIN || 'python3'
 const onnxWhy = (() => {
   if (!onnxDir) return 'STUDIO_TEST_ONNX_DIR is not set'
   const r = spawnSync(py, ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import embed_onnx; print(embed_onnx.unavailable(sys.argv[2]) or "")',
-    path.join(ROOT, 'indexer'), onnxDir], { encoding: 'utf8' })
+    path.join(ROOT, 'indexer'), onnxDir], { encoding: 'utf8', timeout: 30_000 })
   return r.status === 0 ? r.stdout.trim() : (r.stderr || 'python failed').trim()
 })()
 const skipOnnx = !hasGufi ? 'GUFI not installed' : onnxWhy || false
@@ -96,7 +96,7 @@ test('a worker that stops mid-request fails that request, and the next one start
 })
 
 test('embed.py says why it cannot embed when neither model is there', () => {
-  const r = spawnSync(py, [path.join(ROOT, 'indexer', 'embed.py'), '--index', path.join(dir, 'nowhere'), '--onnx', path.join(dir, 'no-model')], { encoding: 'utf8' })
+  const r = spawnSync(py, [path.join(ROOT, 'indexer', 'embed.py'), '--index', path.join(dir, 'nowhere'), '--onnx', path.join(dir, 'no-model')], { encoding: 'utf8', timeout: 60_000 })
   assert.notEqual(r.status, 0)
   assert.match(r.stderr, /no embedding model/)
 })
@@ -105,18 +105,18 @@ const index = path.join(dir, 'ix', 'gufi', 'kb')
 function buildIndex() {
   fs.rmSync(path.join(dir, 'ix', 'gufi'), { recursive: true, force: true })
   fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
-  execFileSync(py, [path.join(ROOT, 'indexer', 'enrich.py'), '--kb-root', path.join(dir, 'kb'), '--index', index, '--extract-cache', path.join(dir, 'extract')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(py, [path.join(ROOT, 'indexer', 'enrich.py'), '--kb-root', path.join(dir, 'kb'), '--index', index, '--extract-cache', path.join(dir, 'extract')], { stdio: 'ignore', timeout: 120_000 })
   G.invalidateDbList()
 }
 function embed(...extra) {
   const out = execFileSync(py, [path.join(ROOT, 'indexer', 'embed.py'), '--index', index, '--gufi-sqlite3', path.join(gufiBin, 'gufi_sqlite3'),
-    '--jobs', '2', '--cache', path.join(dir, 'cache.db'), ...extra], { encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } })
+    '--jobs', '2', '--cache', path.join(dir, 'cache.db'), ...extra], { encoding: 'utf8', timeout: 120_000, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } })
   G.invalidateDbList()
   return out
 }
 const markerOf = (rel) => execFileSync(py, ['-c', 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT model FROM gvecmodel").fetchone()[0])',
-  path.join(index, rel, 'db.db')], { encoding: 'utf8' }).trim()
+  path.join(index, rel, 'db.db')], { encoding: 'utf8', timeout: 30_000 }).trim()
 
 test('an index embedded with the ONNX model names it per directory, and a search embeds the query with it', { skip: skipOnnx }, async () => {
   W.setQueryWorkerCommand(null)

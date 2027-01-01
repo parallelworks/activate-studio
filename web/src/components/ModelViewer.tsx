@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Callout, Loader } from '@parallelworks/ui'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { withLibrary } from '../api'
+import { AUTO_REQUEST } from '../ownRequest'
 
 interface ModelMesh {
   name?: string
@@ -40,7 +42,20 @@ function decodeModel(buf: ArrayBuffer): ModelPayload {
   }
 }
 
-export function ModelViewer({ path }: { path: string }) {
+/**
+ * The route that serves a model. A chat reply's embed names its library,
+ * the main one when its link names none, as the reply's images and pages
+ * do, so its path is read there whichever library the tab has open. With
+ * All libraries open, the tab would take the path's first folder for a
+ * library. The Library's own viewer passes no library and its path as the
+ * tab reads it.
+ */
+export function modelUrl(path: string, library?: string): string {
+  const url = `/api/kb/model?path=${encodeURIComponent(path)}`
+  return library ? `${url}&library=${encodeURIComponent(library)}` : withLibrary(url)
+}
+
+export function ModelViewer({ path, library }: { path: string; library?: string }) {
   const mountRef = useRef<HTMLDivElement | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -78,7 +93,9 @@ export function ModelViewer({ path }: { path: string }) {
     const ro = new ResizeObserver(size)
     ro.observe(mount)
 
-    fetch(`/api/kb/model?path=${encodeURIComponent(path)}`)
+    // Drawn after the file's own read (the person's try), and in a chat
+    // reply's embed each time the chat is shown: the page's own read.
+    fetch(modelUrl(path, library), { headers: AUTO_REQUEST })
       .then(async r => {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${r.status}`)
         return decodeModel(await r.arrayBuffer())
@@ -144,7 +161,7 @@ export function ModelViewer({ path }: { path: string }) {
       })
       mount.removeChild(renderer.domElement)
     }
-  }, [path])
+  }, [path, library])
 
   return (
     <div className="model-viewer">

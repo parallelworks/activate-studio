@@ -1,13 +1,20 @@
 import { Suspense, useEffect, useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import {
-  Button, Callout, Checkbox, Field, Loader, RunStatusIcon, Select, StatusBadge, StatusDot, Table, type RunStatus,
+  Button, Callout, Checkbox, Field, Loader, RunStatusLabel, Select, StatusBadge, StatusDot, Table,
 } from '@parallelworks/ui'
 import { DynamicForm, initializeValues } from '@parallelworks/ui/form'
 import { Streamdown } from 'streamdown'
+import { markdownRehypePlugins } from '../ownOriginImages'
 import { useWorkflowFields, forgetPlatformData } from '../components/WorkflowFields'
-import { openSessionWindow, sessionOfRun, type SessionInfo } from '../components/SessionView'
+import { openSessionWindow, sessionOfRun, showsInStudio, type SessionInfo } from '../components/SessionView'
 import { openInSideView, PageSideViewHost } from '../components/RunPane'
+import { NeedsActivate } from '../components/NeedsActivate'
+import { needsActivate } from '../accounts'
+import { useAppConfig } from '../config'
+import { readNow, useWatch } from '../live'
+import { runLook, statusLook } from '../statusLook'
+import { Dotted, MachineLabel } from '../components/MachineLabel'
 
 /**
  * The Workflows tab: this Studio's curated set of ACTIVATE workflows, as
@@ -45,13 +52,6 @@ function SourceLine({ source }: { source: WorkflowSource }) {
 }
 interface RunRow { slug: string; workflow: string; launchedAt: string; state: string; endedAt: string | null }
 
-const RUN_STATUSES = new Set(['started', 'running', 'completed', 'error', 'failed', 'canceled', 'skipped', 'faulted', 'canceling', 'skipped-failed'])
-/** A run's state as the status icon knows it, or null for one it does not. */
-function runStatus(state: string): RunStatus | null {
-  const s = state === 'cancelled' ? 'canceled' : state
-  return RUN_STATUSES.has(s) ? (s as RunStatus) : null
-}
-
 async function json<T>(res: Response): Promise<T> {
   const d = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error((d as { error?: string }).error ?? `${res.status}`)
@@ -66,7 +66,22 @@ function TileIcon({ src, letter }: { src: string | null; letter: string }) {
   return <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} />
 }
 
+/** The Workflows page, or, before the person has an ACTIVATE credential,
+ *  the prompt to sign in. */
 export function WorkflowsView() {
+  const cfg = useAppConfig()
+  // Nothing is asked of the platform before the configuration says whether
+  // the person reaches it.
+  if (!cfg.loaded) return null
+  if (!cfg.platform) return (
+    <div className="overview-view workflows-view">
+      <NeedsActivate>Workflows run ACTIVATE workflows on your clusters, each from its own form, as you.</NeedsActivate>
+    </div>
+  )
+  return <WorkflowsPage />
+}
+
+function WorkflowsPage() {
   const [tiles, setTiles] = useState<Tile[] | null>(null)
   const [configured, setConfigured] = useState(true)
   const [error, setError] = useState('')
@@ -82,10 +97,12 @@ export function WorkflowsView() {
       .catch(e => setError(String((e as Error).message)))
   }
   const loadRuns = () => {
-    fetch('/api/workflows/runs').then(r => json<{ runs: RunRow[] }>(r)).then(d => setRuns(d.runs)).catch(() => {})
-    fetch('/api/sessions').then(r => json<{ sessions: SessionInfo[] }>(r)).then(d => setSessions(d.sessions.filter(x => x.status === 'running'))).catch(() => {})
+    readNow('/api/workflows/runs').catch(() => {})
+    readNow('/api/sessions').catch(() => {})
   }
-  useEffect(() => { loadTiles(); loadRuns(); const id = window.setInterval(loadRuns, 15_000); return () => window.clearInterval(id) }, [])
+  useWatch<{ runs: RunRow[] }>('/api/workflows/runs', 15_000, true, d => setRuns(d.runs))
+  useWatch<{ sessions: SessionInfo[] }>('/api/sessions', 15_000, true, d => setSessions(d.sessions.filter(x => x.status === 'running')))
+  useEffect(() => { loadTiles() }, [])
   // The sidebar's Workflows item always leads back to this page.
   useEffect(() => {
     const home = () => setOpen(null)
@@ -95,11 +112,11 @@ export function WorkflowsView() {
 
   // A session the Studio can relay shows in the side view, as in chat;
   // one served only under the platform's address opens in a window.
-  const showSession = (x: SessionInfo) => { if (x.ownHost && x.url) openInSideView({ session: x }); else openSessionWindow(x) }
+  const showSession = (x: SessionInfo) => { if (showsInStudio(x)) openInSideView({ session: x }); else openSessionWindow(x) }
   const t = open ? tiles?.find(x => x.name === open) : undefined
   const list = (
     <div className="overview-view workflows-view">
-      {error && <Callout tone="error">{error}</Callout>}
+      {error && (needsActivate(error) ? <NeedsActivate>{error}</NeedsActivate> : <Callout tone="error">{error}</Callout>)}
       {!configured && <p className="muted">No workflows are offered yet. An administrator picks them under Settings, Workflows.</p>}
       {tiles && tiles.length > 0 && (
         <div className="wf-tiles">
@@ -121,12 +138,12 @@ export function WorkflowsView() {
           <div className="session-list">
             {sessions.map(x => (
               <div key={`${x.user}/${x.name}`} className="session-row">
-                <StatusDot variant="success" size={7} />
-                <Button variant="ghost" size="sm" className="session-row-name" onClick={() => showSession(x)} title={x.ownHost ? 'Show it in the side view' : 'Open in a window of its own'}>{x.name}</Button>
+                <StatusDot {...statusLook(x.status || 'running')} size={7} />
+                <Button variant="ghost" size="sm" className="session-row-name" onClick={() => showSession(x)} title={showsInStudio(x) ? 'Show it in the side view' : 'Open in a window of its own'}>{x.name}</Button>
                 <span className="muted session-meta">
-                  {[x.run ? `${x.run.workflow} · ${x.run.slug}` : x.type, x.resource ? `on ${x.resource}` : '', x.user].filter(Boolean).join(' · ')}
+                  <Dotted parts={[x.run ? `${x.run.workflow} · ${x.run.slug}` : x.type, x.resource && <>on <MachineLabel machine={{ name: x.resource }} /></>, x.user]} />
                 </span>
-                {x.ownHost && x.url && <Button variant="ghost" size="sm" title="Open in a window beside the Studio" onClick={() => openSessionWindow(x)}>Window</Button>}
+                {showsInStudio(x) && x.url && <Button variant="ghost" size="sm" title="Open in a window beside the Studio" onClick={() => openSessionWindow(x)}>Window</Button>}
                 {x.url && <Button variant="ghost" size="sm" href={x.url} target="_blank" rel="noopener noreferrer">New tab</Button>}
               </div>
             ))}
@@ -144,18 +161,16 @@ export function WorkflowsView() {
               <Table.Header>State</Table.Header>
               <Table.Header>Session</Table.Header>
               {runs.map(r => {
-                const status = runStatus(r.state)
                 return (
                   <tr key={r.slug}>
                     <Table.Item><Button variant="ghost" size="sm" title="Show the run's form, graph, and session in the side view" onClick={() => openInSideView({ run: r.slug })}><code>{r.slug}</code></Button></Table.Item>
                     <Table.Item>{tiles?.find(t => t.name === r.workflow)?.displayName ?? r.workflow}</Table.Item>
                     <Table.Item>{new Date(r.launchedAt).toLocaleString()}</Table.Item>
                     <Table.Item>
-                      {/* The word says the state; the icon only shows it. */}
-                      <span className="wf-run-state">{status && <span aria-hidden="true"><RunStatusIcon status={status} /></span>}{r.state}</span>
+                      <RunStatusLabel status={runLook(r.state)} />
                     </Table.Item>
                     <Table.Item>{sessions.filter(x => sessionOfRun(x, r.slug)).map(x => (
-                      <Button key={x.name} variant="ghost" size="sm" onClick={() => showSession(x)} title={x.ownHost ? 'Show it in the side view' : 'Open in a window of its own'}>{x.name}</Button>
+                      <Button key={x.name} variant="ghost" size="sm" onClick={() => showSession(x)} title={showsInStudio(x) ? 'Show it in the side view' : 'Open in a window of its own'}>{x.name}</Button>
                     ))}</Table.Item>
                   </tr>
                 )
@@ -299,7 +314,7 @@ function WorkflowRunner({ name, kind, title, onBack, onLaunched }: { name: strin
             <span>README</span>
             {readme?.web && <a href={readme.web} target="_blank" rel="noopener noreferrer">View in repository</a>}
           </div>
-          <div className="md-body"><Streamdown>{readme!.markdown!}</Streamdown></div>
+          <div className="md-body"><Streamdown rehypePlugins={markdownRehypePlugins}>{readme!.markdown!}</Streamdown></div>
         </aside>
       )}
       </div>

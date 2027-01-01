@@ -4,7 +4,7 @@ There are two ways to run the Studio on a Mac: the app, which carries
 everything it needs, and a clone of this repository. The app is the short
 path; the clone is for working on the Studio itself.
 
-## The app (Apple silicon)
+## The app (Apple silicon or Intel)
 
 *Install:* in Terminal,
 
@@ -13,10 +13,11 @@ curl -fsSL https://github.com/parallelworks/activate-studio/releases/download/ma
 ```
 
 This puts `ACTIVATE Studio.app` in `~/Applications`, without
-administrator rights, and opens it. The alternative is the disk image,
-`activate-studio-macos-arm64.dmg` on the
+administrator rights, and opens it; it takes the build for the Mac's
+processor. The alternative is the disk image on the
 [macOS release](https://github.com/parallelworks/activate-studio/releases/tag/macos)
-page, which always holds the newest app. Open it and double-click
+page, which always holds the newest app: `activate-studio-macos-arm64.dmg`
+for Apple silicon, `activate-studio-macos-x86_64.dmg` for Intel. Open it and double-click
 ACTIVATE Studio, then choose Install: the app copies itself to
 Applications in your home folder (`~/Applications`, created if missing)
 and opens from there, with no administrator rights needed, and it updates
@@ -75,8 +76,11 @@ process of your own in a session of its own, and records it in
 `server.pid` in the data folder; `logs/agent.log` says which way it
 started. That server keeps running when the window closes and restarts the
 same way, with one difference: it starts when the app is opened, not at
-login. Neither way needs administrator rights. The app carries Node, GUFI, Python for the indexer, tesseract
-for OCR, and the embedding models, so nothing else needs installing. No Parallel Works
+login. Neither way needs administrator rights. The app carries the Go
+server, GUFI, tesseract for OCR, the ONNX runtime and the embedding model,
+so nothing else needs installing; it has no Node and no Python (the app of
+v1.188 and earlier carried both, see [The Go version's
+window](#the-go-versions-window-wails)). No Parallel Works
 account is needed; where the `pw` CLI is installed and signed in, the
 platform features work too.
 
@@ -85,15 +89,16 @@ platform features work too.
 | | |
 |---|---|
 | Documents | `~/Documents/ACTIVATE Studio`, until another folder is chosen |
-| Index and logs | `~/Library/Application Support/ACTIVATE Studio/index` and `logs`; Settings, General, Indexing can keep the index elsewhere, such as on another disk |
-| Index log | `~/Library/Application Support/ACTIVATE Studio/logs/indexing.log`, also shown by View log at the bottom of the navigation and in Settings, Libraries |
+| Index and logs | `~/Library/Application Support/ACTIVATE Studio/index` and `logs`; Settings, Indexing, Storage and logs can keep the index elsewhere, such as on another disk |
+| Index log | `~/Library/Application Support/ACTIVATE Studio/logs/indexing.log`, also shown by View log at the bottom of the navigation and in Settings, Indexing, Libraries |
 | Settings | `~/Library/Application Support/ACTIVATE Studio/studio.env`: `KEY='value'` lines read before each start, such as `PORT='4180'` or a model endpoint (`OPENAI_BASE_URL`, `OPENAI_API_KEY`) |
 
 *What it reads:* PDFs and Word, PowerPoint and Excel files are read out
-of the box: downmark, which comes with the app, converts them, and the
-app's Python carries pypdf for a PDF downmark cannot read, xlrd and olefile
-for `.xls` and `.ppt` files, and onnxruntime, tokenizers and numpy for the
-ONNX embedding model, so poppler is not needed. OpenDocument files are read
+of the box by the Go server's own readers (downmark for PDFs and Office
+files, and readers for `.xls` and `.ppt`), and the ONNX runtime in the app
+runs the embedding model, so poppler is not needed. In the app of v1.188
+and earlier, Node ran downmark and the app's Python carried pypdf, xlrd,
+olefile, onnxruntime, tokenizers and numpy for the same jobs. OpenDocument files are read
 with the standard library. LibreOffice, when it is installed in
 Applications, renders previews of Office documents and reads any file the
 built-in readers cannot; the app does not include it. Text in images
@@ -102,28 +107,50 @@ with its English model (see [OCR in the app](#ocr-in-the-app)); downmark
 hands it each scanned page, so this needs no poppler either. Images are
 also described by a vision model when AI features are on and one is
 chosen under Settings, General, AI features.
-Settings, General, Indexing lists what this Mac reads and what is found by
+Settings, Indexing, Building lists what this Mac reads and what is found by
 name only.
 
 *Indexing:* the first build makes every file searchable by name within
 seconds, then reads documents, images and text, then makes the embeddings
 for search by meaning, each phase with its own count at the bottom of the
-navigation, in Settings, Libraries and on Stats. Each phase uses one thread
-per processor core unless Settings, General, Indexing says otherwise. A build can be
+navigation, in Settings, Indexing, Libraries and on Stats. Each phase uses one thread
+per processor core unless Settings, Indexing, Building says otherwise. A build can be
 stopped and resumed with Update index; the cached text and embeddings are
 kept, so it continues rather than starting over, and so does choosing a
 folder that was indexed before.
 
 *Stop or uninstall:* Stop Background Server, in the app menu, stops the
 server until the app is next opened. Uninstall ACTIVATE Studio…, in the same
-menu, lists everything it removes and keeps, with "Also remove indexes,
-settings and logs" ticked by default, and removes it once confirmed; then
-the app quits. The same from Terminal:
+menu, lists what it removes, and what it also removes with the data, and
+offers three buttons. **Uninstall** removes the app and its background
+server and keeps your indexes, settings and logs (`--uninstall`).
+**Uninstall and Delete Data** removes those too (`--uninstall --purge`).
+**Cancel**, the default, changes nothing. After an uninstall the app quits.
+The same from Terminal:
 
 ```
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" --stop
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" --uninstall [--purge]
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" --uninstall --dry-run [--purge]
+```
+
+*A server that was killed:* macOS does not end a program when the program
+that started it dies, as Linux does. Each program the index starts carries
+the Studio's data folder and its server in its environment, and so does
+what it starts. At its next start, before it takes the index lock, the
+Studio ends those of its own data folder whose server is no longer
+running, with their process groups where the group's leader is one of
+them: TERM, then KILL a second later. It never ends those of another data
+folder (a Preview beside a Stable), of a server still running, or of
+another account, and a server it cannot read counts as running. At its
+stop, after the index's wait, it also ends its own whose parent is gone,
+such as the helpers of an extraction pass that was killed. The log has
+one line with their names and count.
+
+The same command opens piko in Terminal on the Studio's chats, as `activate-studio piko` does on Linux (see LINUX-APP.md, Use): with `-r ID` one chat, by the chat's ID or piko's session ID, without it the list of chats to resume, and the rest of the line goes to piko. The Studio need not be open. The line it prints after piko, to open a chat again, names the command by this full path, and so does **Continue in a terminal**, the arrow beside a chat's terminal button. In the app's window, **Open in a terminal** opens it in Terminal: the window writes a `.command` file, holding the app's command and the chat's id only, in a new folder only you can read, and opens it with `open -a Terminal`. The file removes its folder as it starts. No permission prompt is shown, as AppleScript would need.
+
+```
+"$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" piko [-r ID]
 ```
 
 `--uninstall` removes the background server (its LaunchAgent, or the server
@@ -152,51 +179,62 @@ documents folder is never removed, and neither are indexes on other
 machines.
 
 *Updates:* the app checks this repository's releases a minute after it
-starts, then once an hour has passed by the clock, which counts time the
-Mac was asleep; the server looks every five minutes, and when the window
-asks for the status. A one-line notice at the top of
-every page, and Settings, General, Updates, show the newest release, with
-the changes in every version newer than the one running (the notice's
-What's new), and Update now; Later hides the notice
-until a newer version is out. It takes the newest release that carries
+starts, then once 15 minutes have passed by the clock, which counts time
+the Mac was asleep; the server looks every two minutes, and when the
+window asks for the status. Check for Updates in the app menu checks at
+once. It takes the newest release that carries
 the signed app. Not every release does: the macOS build runs only for the
-releases it is asked for, so the app skips the others and the notice lists
+releases it is asked for, so the app skips the others and What's new lists
 their changes with the next one it can install. While a release published
-in the last two hours has no app yet, it checks again after 30 minutes. The download
+in the last two hours has no app yet, it checks again after 5 minutes. The download
 goes to `~/Library/Application Support/ACTIVATE Studio/updates` and is
 installed only if the release's manifest is signed by the release key
 (the app carries its public half, `Contents/Resources/update-signing.pub`),
 names this app's archive and a newer version than the one running, and
 matches the download's size and SHA-256. The new copy then takes the app's place, the old one is
-kept beside it as `.ACTIVATE Studio.app.previous` (hidden in Finder), and
-the server restarts on the new version while the window reloads; the
-reloaded page lists, once, what the new version changed. The window is
+kept beside it as `.ACTIVATE Studio.app.previous` (hidden in Finder) until
+the new version has started cleanly and the old window has closed, and
+the server restarts on the new version while the window reloads. The window is
 part of the old copy until the app opens again, so if the update changed
 it (the title bar, the Dock icon), the app reopens: on its own after an
 update the person started with **Update now** or **Roll back**, and from
-**Reopen now** in the notice or in Settings after one installed
+**Reopen now** in the footer or in Settings after one installed
 automatically. The updater also has LaunchServices look at the new copy
-(`lsregister -f`), so Finder and the Dock show its icon.
-Settings can also turn the checks off, follow prereleases, or install
-updates automatically, which happens once an update is verified
-and the Studio has had no chat answer or indexing running for ten
-minutes. An app in a folder its user cannot write to, such as
-`/Applications` for a standard account, reports updates without
-installing them. A clone of the repository is told the newest version and
-the command that updates it; a Studio that signs users in, or that the
-platform deploys, does not check.
+(`lsregister -f`), so Finder and the Dock show its icon. An app in a folder
+its user cannot write to, such as `/Applications` for a standard account,
+reports updates without installing them. What the footer and Settings,
+General, Updates show is in the user guide's Updates part ([`HELP.md`](HELP.md)),
+and channels, installing a chosen version, the automatic install and which
+versions install are in [`UPDATES.md`](UPDATES.md).
 
-*Rolling back:* while the previous copy is there, Settings, General, Updates offers
-Roll back, which puts it back and restarts. The same happens without
-asking when a new version stops three times within two minutes of being
-installed; Settings then says so, and that version is not installed
-automatically again.
+*Networks that inspect HTTPS, and proxies:* the server trusts the
+certificate authorities macOS trusts (in Keychain Access, including one an
+administrator or the Mac's management installed) as well as the list of
+authorities the server carries (Mozilla's, from Go's `x509roots` bundle), so the update check, model providers and the platform work on a
+network that inspects HTTPS with its own authority. Without that authority
+installed, they report a certificate this computer does not trust, instead
+of being offline. The server uses the proxy in System Settings, Network,
+Proxies (the web and secure web proxies, and their exceptions), read each
+time it starts; a proxy set by an automatic configuration (PAC) file is not
+followed, and the log says so. To set a proxy for the Studio alone, put
+`HTTPS_PROXY='http://host:port'` (with `user:password@` before the host if
+the proxy asks for a sign-in) and, if needed, `NO_PROXY` in `studio.env`.
+`STUDIO_SYSTEM_CA=0` there trusts the server's own list alone.
 
-*Publishing an update:* a release carries the
-`activate-studio-macos-arm64.tar.gz` that `build_app.sh` writes, and the
-`.manifest.json` and `.manifest.json.sig` that
-`deploy/mac/sign_release.sh activate-studio-macos-arm64.tar.gz` writes
-beside it. The script reads the private key from
+*Rolling back:* Settings, General, Updates offers Roll back, which
+downloads the version installed before again and installs it. A new
+version that stops three times within two minutes of being installed is
+replaced by the copy kept beside it without asking. Both are in
+[`UPDATES.md`](UPDATES.md#the-copy-kept-beside-the-app-and-roll-back), and
+the state snapshot taken before every change of version is in its
+[State](UPDATES.md#state) part.
+
+*Publishing an update:* a release carries, for each architecture, the
+`activate-studio-macos-<arch>.tar.gz` that `build_app.sh` writes (`arm64`,
+`x86_64`), and the `.manifest.json` and `.manifest.json.sig` that
+`deploy/mac/sign_release.sh activate-studio-macos-<arch>.tar.gz` writes
+beside it. An installed app updates from the archive for its own
+architecture. The script reads the private key from
 `STUDIO_UPDATE_SIGNING_KEY` (the PEM text, as the repository secret of
 that name holds it) or from the file `STUDIO_UPDATE_SIGNING_KEY_FILE`,
 refuses a key that does not match `update-signing.pub`, takes the version
@@ -226,20 +264,28 @@ works for any release:
 xattr -dr com.apple.quarantine "$HOME/Applications/ACTIVATE Studio.app"
 ```
 
-*Requirements:* a Mac with Apple silicon, and the macOS release the app
-declares as its minimum, which its bundled GUFI sets: macOS 14 with GUFI
+*Requirements:* a Mac with Apple silicon or an Intel processor, and the
+macOS release the app declares as its minimum, which its bundled GUFI sets: macOS 14 with GUFI
 built by `deploy/mac/build_gufi.sh`, macOS 27 with GUFI's own package (see
 [GUFI in the app](#gufi-in-the-app)).
 
-*Building the app:* `deploy/mac/build_app.sh`, on macOS or Linux, writes
-the app, `activate-studio-macos-arm64.tar.gz` with its `.sha256`,
+*Building the app:* `deploy/mac/build_app.sh` writes the Go version by
+default (`STUDIO_SERVER=go-only`, with the Wails window, which builds only
+on a Mac); `STUDIO_SERVER=node` writes the app of v1.188 and earlier (Node,
+Python and the Swift window, on macOS or Linux, Apple silicon only). It
+builds for the Mac it runs on, or for `MACOS_ARCH` (`arm64` or `x86_64`).
+The Intel app is the Go version, takes the GUFI archive from
+`GUFI_TARBALL` (`deploy/mac/build_gufi.sh` on an Intel Mac, or
+`GUFI_LEMBED=0` for the lean build) and ONNX Runtime 1.23.2, the last
+onnxruntime with Intel macOS wheels (`macos-x86_64` in
+`indexer/embed_deps.json`). It writes the app, `activate-studio-macos-<arch>.tar.gz` with its `.sha256`,
 `install.sh`, and on a Mac the disk image to `deploy/mac/out`. On a Mac
 it also builds tesseract with `deploy/mac/build_ocr.sh`, once per version
 of that script; elsewhere, `OCR_TARBALL` gives it that archive, and without
 one the app has no OCR. It checks
 the app with `deploy/mac/check_app.sh`, which on a Mac also runs it with
 `--run`. `install.sh` installs from a local archive too:
-`bash install.sh path/to/activate-studio-macos-arm64.tar.gz`. The app's
+`bash install.sh path/to/activate-studio-macos-<arch>.tar.gz`. The app's
 icon is `deploy/mac/AppIcon-1024.png`, drawn from `deploy/mac/AppIcon.svg`
 on Apple's icon grid; the disk image's volume shows it too. The web icons
 come from `web/icons/`.
@@ -247,13 +293,42 @@ come from `web/icons/`.
 *Signing and notarizing:* on a Mac, `deploy/mac/sign_app.sh APP IDENTITY
 [KEYCHAIN]` signs every program and library in the app, then the bundle,
 with the hardened runtime, a secure timestamp, and the entitlements in
-`deploy/mac/entitlements` (Node's JIT, and the microphone for the window's
-voice input); `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
+`deploy/mac/entitlements` (`server.plist` for the Go server, whose STEP
+preview runs WebAssembly compiled in memory; `app.plist`, the microphone for
+the window's dictation and voice conversations; `node.plist`, Node's JIT, in a Node build). A file whose
+signing fails because Apple's timestamp service did not answer is signed
+again after 15, 30 and 60 s (`codesign_retry.sh`); any other failure stops
+it at once. `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
 `deploy/mac/notarize.sh APP DMG` signs the image, notarizes it with an
 App Store Connect API key, staples the ticket to the image and the app,
 and checks both with Gatekeeper. `deploy/mac/keychain.sh` keeps the
 certificate in a keychain of its own. The release workflow runs these in
 that order, then packs the archive from the stapled app.
+
+## The Go version's window (Wails)
+
+The Go version (`STUDIO_SERVER=go-only`, the default of `deploy/mac/build_app.sh`, which then defaults to `MAC_SHELL=wails`) is the app releases ship. It replaces the Swift window (`deploy/mac/shell/StudioShell.swift`) with `desktop/wails`, built for macOS with `-tags desktop,production` into `Contents/MacOS/ACTIVATE Studio`. Like the Swift window it does not supervise the server: it runs `Resources/launcher.sh` with `STUDIO_NO_BROWSER=1`, reads the address the launcher prints, and leaves the server running when the window closes. The launcher restarts a server whose `builtAt` differs from its own copy, so the first start after the update to the Go version stops the Node server the LaunchAgent ran and starts the Go one.
+
+| Swift window | Wails window |
+| --- | --- |
+| Runs `launcher.sh`, opens the address it prints, keeps the server on close | Same (`launcher_darwin.go`) |
+| Starting and failure pages, Try Again | Same (the shell's start page), plus the server log's end |
+| Open Logs on the failure page | Same |
+| About, Check for Updates, Run Setup, Stop Background Server | Same menu items |
+| Uninstall, with the dry-run plan and the keep-data choice | Same (`launcher.sh --uninstall --dry-run`, then the chosen run) |
+| Hide, Hide Others, Show All, Quit; Edit menu; Minimize, Zoom, Close | Same |
+| Reload, Actual Size, Zoom In, Zoom Out, Enter Full Screen | Same: the zoom is the web view's own page zoom (`WKWebView.pageZoom`, `desktop/wails/zoom.go`), in steps from 50% to 300%, kept in `run/window-zoom` in the data folder for the next launch. v1.190 and v1.191 zoomed with CSS zoom on the page's body, which in WebKit opened menus away from their buttons and made dragged edges run ahead of the pointer |
+| Folder chooser, file open panel, alert and confirm dialogs | Same (the shell's bridge) |
+| Downloads to ~/Downloads, revealed in Finder | Same |
+| Reopen after an update that changed the window | Same: the bundle is opened again after this process ends |
+| Title bar in the page's color, light or dark ink | No title bar of its own: the page runs to the window's top edge, and the title bar is a unified toolbar row 52px tall (`TitleBarHiddenInset`, set to the unified style in `macwindow_darwin.go`) with the window controls centered in it. The shell sets `html.shell-inset`, `--shell-top` (the row's height) and `--shell-controls` (how far in the controls reach) (`shell/shim.js`, `titlebar_darwin.go`). Each column's first row is that row (`web/src/styles.css`): the sidebar's holds the controls and, at its right end, the collapse button, with the brand row under it; the page's heading, the library rail's head and the status panel's head are the row's height. The collapsed sidebar is as wide as the controls and keeps their row empty. With a classification banner the window drops its toolbar row, so the controls sit at a plain title bar's height (28px), and the banner is that strip with the controls over its left end. The page marks the banner on its html element (`data-banner`), the shim calls `SetCompactTitle`, and the switch happens live when the banner is turned on or off in Settings; the layout is kept in `run/compact-title` in the data folder, so the next launch opens in it. A press on an empty part of the row drags the window and a double click zooms it; a button, field, link or anything with a pointer cursor does not. `deploy/mac/window_shots.sh` takes screenshots of the window on a Mac (the `hardened` job uploads them as `window-shots`) |
+| Microphone permission for dictation and voice conversations | Same: granted to the Studio's page (127.0.0.1) after macOS asks, refused elsewhere (`macwindow_darwin.go`) |
+| Window size and place remembered | Same, under the Swift window's autosave name, so they carry over from it |
+| Popup windows for Studio pages | Same: a window of its own for the Studio's pages, the browser for other sites (`macwindow_darwin.go`) |
+| Install offer when run from the disk image or a translocated download, asking before it replaces an installed copy | Same (`installoffer_darwin.go`, then `launcher.sh --install`); the launcher only prints how to install when the window runs it. While the installed copy's window is open, opening the image brings that window forward instead |
+| Purge of the window's own web data on uninstall | Same: the frame is forgotten, and with the data the web data and preferences are cleared |
+
+Code signing and notarization are as for the Swift window: `deploy/mac/sign_app.sh` signs every Mach-O file in the bundle (the Wails window with `app.plist`, `studio-server` with `server.plist`, `semantic-map`, the macOS `studio-remote` helper in `Resources/app/bin/remote/darwin-arm64`, the ONNX runtime library, GUFI's programs and libraries, tesseract and leptonica), then the bundle. The `mac-app` workflow's release path signs, notarizes and staples this build; on every other run its `hardened` job signs it with a throwaway identity and runs it, and `check_app.sh` then checks that every Mach-O file has the hardened runtime and the bundle's team and that `studio-server` carries its entitlement. A throwaway identity cannot show that the entitlement is enough, since macOS enforces the hardened runtime only under Apple's certificate chain; the release's own run of the signed app shows that. The releases from v1.180 on install a bundle that has `Resources/node/bin/node`, `Resources/app/server/dist/main.js` and `Resources/studio-run.sh` and the manifest's signature; the Go version carries stand-ins at the first two paths (docs/UPDATES.md, "The Go version").
 
 ## From a clone
 
@@ -266,10 +341,10 @@ full suite.
 ### 1. Prerequisites
 
 ```
-brew install node pnpm
+brew install node pnpm go
 ```
 
-Node 26 or newer. Nothing else is needed to start.
+Node 26 or newer and Go 1.26 or newer. Nothing else is needed to start: `pnpm start` builds the Go server and runs it, as the app does (`pnpm start:node` runs the Node reference server).
 
 ### 2. Run it
 
@@ -283,9 +358,16 @@ pnpm start                       # http://localhost:4080
 
 With no `KB_ROOT` set, the corpus is `knowledge-base/` beside the code
 and is created with a few starter folders on first start. Point it at
-your own material instead with `KB_ROOT=/path/to/corpus pnpm start`, and
-put anything you want to keep across restarts in a `.env` at the repo
-root.
+your own material instead with `KB_ROOT=/path/to/corpus pnpm start`.
+`pnpm start` reads settings from the environment only and does not load a
+`.env` file. To keep them across restarts, put `KEY='value'` lines in a
+file such as `.env` (copy `.env.example`) and load it in the shell before
+starting:
+
+```
+set -a; . ./.env; set +a
+pnpm start
+```
 
 At this point the file tree, the viewers, document previews, grep
 search, and the assistant all work. Indexed search and the query page
@@ -371,7 +453,7 @@ semantic search, and treat the vector build as a separate exercise.
 
 *Searches return nothing after adding files:* the index updates when the
 Studio writes a file itself, and the sync picks up material copied in from
-outside within its interval (Settings, General), or at once with sync now
+outside within its interval (Settings, Indexing, Sync and search), or at once with sync now
 at the bottom of the navigation. View log there shows what each index job
 did, and which files could not be read.
 
@@ -388,11 +470,11 @@ from one of two sources:
 
 | Source | Set with | Oldest macOS |
 |---|---|---|
-| An archive from `deploy/mac/build_gufi.sh`; the app's releases use the published one | `GUFI_TARBALL=path/to/gufi-macos-arm64.tar.gz` | its deployment target, 14 by default |
-| GUFI's own macOS package, with Homebrew's `libomp` and `pcre2` bottles (when no archive is given) | `GUFI_PKG`, or the pinned download | 27 |
+| An archive from `deploy/mac/build_gufi.sh`; the app's releases use the published one | `GUFI_TARBALL=path/to/gufi-macos-<arch>.tar.gz` | its deployment target, 14 by default |
+| GUFI's own macOS package, with Homebrew's `libomp` and `pcre2` bottles (when no archive is given; Apple silicon only) | `GUFI_PKG`, or the pinned download | 27 |
 
 The app's `LSMinimumSystemVersion` is the newest macOS any bundled binary
-declares, and GUFI is the one that sets it (the bundled Node needs 13.5).
+declares, and GUFI is the one that sets it (the window is built for macOS 14).
 GUFI's package is built without a deployment target, so its binaries need
 the macOS release that built them. [`GUFI-MACOS.md`](GUFI-MACOS.md) covers
 the published archive, how to build and check it, and how a new one is
@@ -415,7 +497,8 @@ sets `TESSDATA_PREFIX` to `share/tessdata`, unless `studio.env` sets
 another. The indexer runs it on pictures (`.png`, `.jpg`, `.jpeg`, `.gif`,
 `.webp`), and downmark on the pages of a scanned PDF, up to 30 pages per
 document, whose images it decodes itself, so poppler is not needed. A PDF
-downmark cannot read at all is read by pypdf without OCR. English is the
+downmark cannot convert is read with `pdftotext` where it is installed,
+and otherwise with the Go server's own PDF reader. English is the
 only language.
 
 `deploy/mac/build_ocr.sh` downloads each source pinned by version and
@@ -424,9 +507,12 @@ SHA-256, builds it with Apple's compilers for `MACOSX_DEPLOYMENT_TARGET`
 `/usr/local`, or targets a newer macOS. It checks that every file loads only
 the tree's library and the system's, signs them ad hoc, and reads the text
 in a sample of each image format (`deploy/mac/testdata`) before it packs
-`ocr-macos-arm64.tar.gz` with its `.sha256` and manifest. The macOS app
-workflow builds it on each run and hands it to `build_app.sh` as
-`OCR_TARBALL`. `check_app.sh --run` then reads each sample with the app's
+`ocr-macos-<arch>.tar.gz` (`arm64` or `x86_64`: the Mac it runs on, or
+`MACOS_ARCH`, which on Apple silicon builds the Intel tree too) with its
+`.sha256` and manifest. The macOS app workflow builds both apps on Apple
+silicon, the Intel one with `MACOS_ARCH=x86_64`, hands the tree to
+`build_app.sh` as `OCR_TARBALL`, and runs the Intel app on an Intel Mac in
+its hardened and sign jobs. `check_app.sh --run` then reads each sample with the app's
 tesseract, reads the scanned sample PDF through downmark, and has the
 server's own index find the picture and the PDF by words only OCR could
 read.

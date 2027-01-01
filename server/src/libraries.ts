@@ -18,10 +18,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
-import { GUFI_BIN, GUFI_INDEX, INDEX_BASE, KB_ROOT, gufiAvailable, gufiEnv } from './config.js'
+import os from 'node:os'
+import { GUFI_BIN, GUFI_INDEX, INDEX_BASE, KB_ROOT, gufiAvailable, gufiEnv, gufiInstalled } from './config.js'
 import { forgetIndexSettings, indexSettings, type IndexDepth, type MeaningLevel } from './indexSettings.js'
 import { KbError } from './kb.js'
-import { loadUserLibraries, ownerOf, remoteRootOf } from './userLibraries.js'
+import { REMOTE_PREFIX, learnReached, loadUserLibraries, ownerOf, reachedLabel, remoteRootOf } from './userLibraries.js'
+import { rmTreeSync } from './indexModes.js'
+import { execRun, noteGufi } from './gufiTrace.js'
+import { formatNote, formatOfColumns, type FormatRecord } from './indexFormat.js'
+import { publicReadThrough, storedReadThrough, type ReadThrough } from './originals.js'
 
 export interface LibraryCaps {
   /** A GUFI tree: a db.db at the root. */
@@ -55,8 +60,17 @@ export interface Library {
   /** Pinned by the deployment; cannot be removed from Settings. */
   pinned: boolean
   caps: LibraryCaps
+  /** For a library on another system, that whether its index has vectors
+   *  was never told (one connected before the connection test looked):
+   *  caps.vectors false then means unknown, and search looks there. */
+  vectorsUnknown?: boolean
   /** A user's library on one of their clusters (userLibraries.ts). */
   site?: string | null
+  /** Which GUFI wrote the index (indexFormat.ts); unknown until it is probed. */
+  format?: FormatRecord | null
+  /** Another host over ssh that has this library's files, tried for an
+   *  original after the library's own location (originals.ts). */
+  readThrough?: ReadThrough | null
 }
 
 export interface LibraryDef {
@@ -67,6 +81,8 @@ export interface LibraryDef {
   /** Set for an index the Studio built of a folder on this computer
    *  (libraryBuild.ts), which it keeps in sync with the folder. */
   build?: LocalBuild
+  /** Another host that has the library's files (originals.ts). */
+  readThrough?: ReadThrough | null
 }
 
 /** An index the Studio builds of a folder on this computer. */
@@ -79,6 +95,9 @@ export interface LocalBuild {
   /** The index folder is the Studio's own, removed with the library. */
   managed: boolean
   state: 'building' | 'ready' | 'updating' | 'failed'
+  /** What an 'updating' library is in the middle of: applying a new depth
+   *  (which a restart finishes with a sync), or a rebuild. */
+  pending?: 'depth' | null
   error: string | null
   builtAt: string | null
   files: number | null
@@ -101,6 +120,9 @@ export interface PublicLibrary {
   meaning: MeaningLevel | null
   /** How deep it is indexed, for a library the Studio builds; null otherwise. */
   depth: IndexDepth | null
+  /** What to tell the person about the GUFI that wrote the index, where it
+   *  matters (an index from before 0.8.0); null otherwise. */
+  formatNote: string | null
 }
 
 /** Where a library the Studio built keeps its own files: the extraction
@@ -112,10 +134,115 @@ const FILE = path.join(INDEX_BASE, 'libraries.json')
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/
 
 let added: LibraryDef[] | null = null
+let addedStamp = ''
+/** A file's size, modification time and inode: the Go server writes these
+ *  files too, so each is read again when it has changed on disk. */
+function stampOf(file: string): string {
+  try { const st = fs.statSync(file); return `${st.size}:${st.mtimeMs}:${st.ino}` } catch { return 'none' }
+}
+/** When each tree was last probed, in this process: a probe younger than
+ *  PROBE_TTL_MS is not repeated. */
 let probeCache = new Map<string, { caps: LibraryCaps; at: number }>()
+const PROBE_TTL_MS = 300_000
+/** A probe that could read none of the tree's databases is tried again this soon. */
+const PROBE_RETRY_MS = 30_000
+
+/**
+ * What each tree was last found to support, kept on disk
+ * (INDEX_BASE/library-caps.json) so that neither a restart nor a rebuild
+ * resets a library to "no words, no vectors" until the next probe: a
+ * library's words were once left out of search after every build, until
+ * Settings happened to probe it again. A record marked stale is still used;
+ * it is probed again in the background.
+ */
+export interface KnownCaps {
+  caps: LibraryCaps; probedAt: string; stale: boolean; error?: string
+  /** The GUFI that wrote the tree, from its top summary table (indexFormat.ts). */
+  format?: FormatRecord
+  /** When the whole tree was last looked at for words and vectors, so a
+   *  false there is known rather than a sample's miss. */
+  exactAt?: string
+}
+const CAPS_FILE = path.join(INDEX_BASE, 'library-caps.json')
+let known: Map<string, KnownCaps> | null = null
+let knownStamp = ''
+const probing = new Map<string, Promise<LibraryCaps>>()
+/** Each tree's changes, as staleProbe marks them: a count that began
+ *  before one is not taken, and the tree is counted again. */
+const generation = new Map<string, number>()
+const counting = new Set<string>()
+
+function knownCapsMap(): Map<string, KnownCaps> {
+  const stamp = stampOf(CAPS_FILE)
+  if (known && stamp === knownStamp) return known
+  knownStamp = stamp
+  known = new Map()
+  try {
+    const raw = JSON.parse(fs.readFileSync(CAPS_FILE, 'utf8')) as Record<string, KnownCaps>
+    for (const [root, r] of Object.entries(raw)) {
+      if (r && r.caps && typeof r.caps.index === 'boolean') {
+        known.set(root, {
+          caps: { index: !!r.caps.index, fullText: !!r.caps.fullText, vectors: !!r.caps.vectors }, probedAt: String(r.probedAt ?? ''), stale: !!r.stale,
+          ...(r.error ? { error: String(r.error) } : {}), ...(r.exactAt ? { exactAt: String(r.exactAt) } : {}),
+          ...(r.format && ['current', 'earlier', 'older'].includes(r.format.format) ? { format: { format: r.format.format, ...(r.format.rolledUp != null ? { rolledUp: !!r.format.rolledUp } : {}) } } : {}),
+        })
+      }
+    }
+  } catch { /* none yet */ }
+  return known
+}
+
+function saveKnownCaps(): void {
+  try {
+    fs.mkdirSync(path.dirname(CAPS_FILE), { recursive: true })
+    const tmp = `${CAPS_FILE}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(knownCapsMap()), null, 1))
+    fs.renameSync(tmp, CAPS_FILE)
+    knownStamp = stampOf(CAPS_FILE)
+  } catch (e) { console.warn(`library capabilities not saved: ${(e as Error).message}`) }
+}
+
+/** What a tree was last found to support, and whether that is stale; null
+ *  when it was never probed. */
+export function knownCaps(indexRoot: string): KnownCaps | null {
+  return knownCapsMap().get(path.resolve(indexRoot)) ?? null
+}
+
+/**
+ * Whether a library is known to hold no words (fullText) or no vectors:
+ * its capabilities say so and, for one on this computer, a look at the
+ * whole tree found none since it last changed. Until then (before its
+ * first probe, or while a build or sync has marked it stale) it is not
+ * known, and search looks there. A library on another system says what it
+ * holds when it is built or connected; one connected before its vectors
+ * were looked for (vectorsUnknown) is not known to lack them.
+ */
+export function lacks(l: Pick<Library, 'caps' | 'indexRoot' | 'vectorsUnknown'>, what: 'fullText' | 'vectors'): boolean {
+  if (l.caps[what]) return false
+  if (l.indexRoot.startsWith(REMOTE_PREFIX)) return !(what === 'vectors' && l.vectorsUnknown)
+  const k = knownCapsMap().get(path.resolve(l.indexRoot))
+  return !!k && !!k.exactAt && !k.stale && !k.caps[what]
+}
+
+/** The capabilities a listing shows: this process's probe, else the record
+ *  on disk, else `fallback`. Where there is no fresh probe, one runs in the
+ *  background, so the next request has it. */
+function capsOf(abs: string, fallback: () => LibraryCaps): LibraryCaps {
+  // Whether the index is there is looked at every time (one stat); what it
+  // holds comes from the probe, or the record when there is no fresh one.
+  const index = fs.existsSync(path.join(abs, 'db.db'))
+  const fresh = probeCache.get(abs)
+  if (fresh && Date.now() - fresh.at < PROBE_TTL_MS) return { ...fresh.caps, index }
+  const k = knownCapsMap().get(abs)
+  if (gufiInstalled() && index) void probeLibrary(abs).catch(() => {})
+  const caps = k?.caps ?? fresh?.caps ?? fallback()
+  return { ...caps, index }
+}
 
 function loadAdded(): LibraryDef[] {
-  if (added) return added
+  const stamp = stampOf(FILE)
+  if (added && stamp === addedStamp) return added
+  addedStamp = stamp
   try {
     const raw = JSON.parse(fs.readFileSync(FILE, 'utf8')) as unknown
     added = Array.isArray(raw) ? raw.filter(isDef) : []
@@ -126,7 +253,12 @@ function loadAdded(): LibraryDef[] {
 function saveAdded(defs: LibraryDef[]): void {
   added = defs
   fs.mkdirSync(path.dirname(FILE), { recursive: true })
-  fs.writeFileSync(FILE, JSON.stringify(defs, null, 2))
+  // Through a temporary file renamed over the old one, so the Go server
+  // never reads half a list.
+  const tmp = `${FILE}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(defs, null, 2))
+  fs.renameSync(tmp, FILE)
+  addedStamp = stampOf(FILE)
 }
 
 function isDef(x: unknown): x is LibraryDef {
@@ -147,9 +279,13 @@ function pinnedDefs(): LibraryDef[] {
 }
 
 function sqlite(script: string, timeoutMs = 10_000): Promise<string> {
+  const bin = path.join(GUFI_BIN, 'gufi_sqlite3')
+  const t0 = Date.now()
   return new Promise((resolve, reject) => {
-    const child = execFile(path.join(GUFI_BIN, 'gufi_sqlite3'), [], { timeout: timeoutMs, maxBuffer: 1 << 20, env: gufiEnv() },
-      (err, so) => (err && !so ? reject(err) : resolve(so)))
+    const child = execFile(bin, [], { timeout: timeoutMs, maxBuffer: 1 << 20, env: gufiEnv() }, (err, so, se) => {
+      noteGufi([bin], { engine: 'gufi_sqlite3', script, show: false, source: 'libraries', ...execRun(err, se, t0) })
+      return err && !so ? reject(err) : resolve(so)
+    })
     child.stdin?.end(script)
   })
 }
@@ -170,33 +306,182 @@ function sampleDbs(root: string, max = 12): string[] {
   return out
 }
 
+/** How long a count over the whole tree stands, while nothing marks the
+ *  tree stale, before a probe whose sample missed something counts again. */
+const EXACT_TTL_MS = 60 * 60_000
+
+/** The directories whose database holds the Studio's words and vector
+ *  tables, over the whole tree, in one aggregate gufi_query (it attaches
+ *  each directory's database as `tree`): 50 ms for 1,300 directories.
+ *  Null where it could not run. */
+function countTables(abs: string): Promise<{ words: number; vectors: number } | null> {
+  const bin = path.join(GUFI_BIN, 'gufi_query')
+  if (!fs.existsSync(bin)) return Promise.resolve(null)
+  const has = (name: string) => `(SELECT count(*) FROM tree.sqlite_master WHERE name = '${name}')`
+  const threads = Math.min(Math.max(os.availableParallelism?.() ?? os.cpus().length, 1), 8)
+  const args = ['-n', String(threads), '-a', '1', '-d', '|',
+    '-I', 'CREATE TABLE t (w INT64, v INT64);',
+    '-K', 'CREATE TABLE agg (w INT64, v INT64);',
+    '-E', `INSERT INTO t SELECT ${has('words')}, ${has('gvec')};`,
+    '-J', 'INSERT INTO agg SELECT sum(w), sum(v) FROM t;',
+    '-G', 'SELECT sum(w), sum(v) FROM agg;', abs]
+  const t0 = Date.now()
+  return new Promise(resolve => {
+    execFile(bin, args, { timeout: 10 * 60_000, maxBuffer: 1 << 20, env: gufiEnv() }, (err, so, se) => {
+      noteGufi([bin, ...args], { show: false, source: 'libraries', ...execRun(err, se, t0) })
+      const m = /^(\d+)\|(\d+)\s*$/m.exec(String(so ?? ''))
+      resolve(m ? { words: Number(m[1]), vectors: Number(m[2]) } : null)
+    })
+  })
+}
+
+/** Whether any directory of a tree written before GUFI 0.8.0 was rolled up
+ *  (rollupscore above 0), in one aggregate gufi_query: GUFI 0.8.0 cannot
+ *  tell a rolled-up directory of such a tree, and lists its entries wrongly. */
+function countRolledUp(abs: string): Promise<boolean | null> {
+  const bin = path.join(GUFI_BIN, 'gufi_query')
+  if (!fs.existsSync(bin)) return Promise.resolve(null)
+  const threads = Math.min(Math.max(os.availableParallelism?.() ?? os.cpus().length, 1), 8)
+  const args = ['-n', String(threads), '-a', '1', '-d', '|',
+    '-I', 'CREATE TABLE t (n INT64);', '-K', 'CREATE TABLE agg (n INT64);',
+    '-E', 'INSERT INTO t SELECT count(*) FROM summary WHERE rollupscore > 0;',
+    '-J', 'INSERT INTO agg SELECT sum(n) FROM t;',
+    '-G', 'SELECT sum(n) FROM agg;', abs]
+  const t0 = Date.now()
+  return new Promise(resolve => {
+    execFile(bin, args, { timeout: 10 * 60_000, maxBuffer: 1 << 20, env: gufiEnv() }, (err, so, se) => {
+      noteGufi([bin, ...args], { show: false, source: 'libraries', ...execRun(err, se, t0) })
+      const m = /^(\d+)\s*$/m.exec(String(so ?? ''))
+      resolve(m ? Number(m[1]) > 0 : null)
+    })
+  })
+}
+
+/** Which GUFI wrote a tree: its top directory's summary columns (one
+ *  gufi_sqlite3 call), and for a tree from before 0.8.0 whether any folder
+ *  was rolled up. Null where the columns could not be read. */
+export async function detectFormat(abs: string): Promise<FormatRecord | null> {
+  const out = await sqlite(`ATTACH '${path.join(abs, 'db.db').replace(/'/g, "''")}' AS d;\nSELECT group_concat(name) FROM pragma_table_info('summary', 'd');\n`)
+  const format = formatOfColumns(out.trim().split('\n').pop() ?? '')
+  if (!format) return null
+  if (format !== 'older') return { format }
+  return { format, rolledUp: (await countRolledUp(abs)) ?? undefined }
+}
+
 /**
  * Learn what a tree supports. A GUFI index has a db.db at its root; the
- * Studio's own tables are looked for in a sample of directory databases,
- * which is enough to say whether search will answer without walking the
- * whole tree of a large index.
+ * Studio's own tables are looked for first in a sample of directory
+ * databases, which finds them at once where they are common. What the
+ * sample does not find is counted over the whole tree (countTables), in
+ * the background, since a library's vectors can be in a few folders only
+ * (where its documents are): after every build or sync, which marks the
+ * tree stale, and at most once an hour otherwise.
  */
 export async function probeLibrary(indexRoot: string): Promise<LibraryCaps> {
   const abs = path.resolve(indexRoot)
   const cached = probeCache.get(abs)
-  if (cached && Date.now() - cached.at < 300_000) return cached.caps
+  if (cached && Date.now() - cached.at < PROBE_TTL_MS) return cached.caps
+  const inFlight = probing.get(abs)
+  if (inFlight) return inFlight
+  const p = probeNow(abs).finally(() => probing.delete(abs))
+  probing.set(abs, p)
+  return p
+}
+
+async function probeNow(abs: string): Promise<LibraryCaps> {
   const caps: LibraryCaps = { index: false, fullText: false, vectors: false }
+  let tried = 0, failed = 0, lastError = ''
+  let exactAt: string | undefined
+  let count = false
+  const was = knownCapsMap().get(abs)
   if (fs.existsSync(path.join(abs, 'db.db'))) {
     caps.index = true
-    if (gufiAvailable()) {
+    if (gufiInstalled()) {
       for (const db of sampleDbs(abs)) {
+        tried++
         try {
           const out = await sqlite(`ATTACH '${db.replace(/'/g, "''")}' AS d;\nSELECT name FROM d.sqlite_master WHERE name IN ('words','gvec');\n`)
           if (/\bwords\b/.test(out)) caps.fullText = true
           if (/\bgvec\b/.test(out)) caps.vectors = true
           if (caps.fullText && caps.vectors) break
-        } catch { /* an unreadable db says nothing */ }
+        } catch (e) { failed++; lastError = String((e as Error).message ?? e).split('\n')[0].slice(0, 200) }
+      }
+      if (caps.fullText && caps.vectors) exactAt = new Date().toISOString()
+      else if (!(tried > 0 && failed === tried)) {
+        const recent = was?.exactAt && !was.stale && Date.now() - Date.parse(was.exactAt) < EXACT_TTL_MS
+        if (recent) {
+          caps.fullText ||= was.caps.fullText
+          caps.vectors ||= was.caps.vectors
+          exactAt = was.exactAt
+        } else {
+          count = true
+        }
       }
     }
   }
+  // Which GUFI wrote the tree. A tree that could not be read keeps the last
+  // answer; a stale probe does not clear it.
+  let format = was?.format
+  if (caps.index && gufiInstalled() && !(tried > 0 && failed === tried)) {
+    const found = await detectFormat(abs).catch(() => null)
+    if (found) format = found
+  }
+  const map = knownCapsMap()
+  if (tried > 0 && failed === tried) {
+    // Not one database could be read: say nothing new about the tree. The
+    // last known capabilities stay, marked stale, and the probe runs again
+    // soon (a busy disk, a database being swapped in).
+    const keep = was?.caps ?? caps
+    map.set(abs, { caps: keep, probedAt: was?.probedAt ?? '', stale: true, error: lastError, ...(was?.format ? { format: was.format } : {}) })
+    saveKnownCaps()
+    probeCache.set(abs, { caps: keep, at: Date.now() - PROBE_TTL_MS + PROBE_RETRY_MS })
+    return keep
+  }
+  const changed = !was || was.stale || was.caps.index !== caps.index || was.caps.fullText !== caps.fullText || was.caps.vectors !== caps.vectors || was.exactAt !== exactAt
+    || was.format?.format !== format?.format || was.format?.rolledUp !== format?.rolledUp
+  map.set(abs, { caps, probedAt: new Date().toISOString(), stale: false, ...(exactAt ? { exactAt } : {}), ...(format ? { format } : {}) })
+  if (changed) saveKnownCaps()
   probeCache.set(abs, { caps, at: Date.now() })
+  // Without exactAt the record says only what the sample found, and search
+  // looks for the rest (lacks) until the count says.
+  if (count) countInBackground(abs)
   return caps
 }
+
+/** Counts a tree's words and vector tables (countTables) without holding
+ *  up the probe that asked, which a listing or the start waits for. */
+function countInBackground(abs: string): void {
+  if (counting.has(abs)) return
+  counting.add(abs)
+  const gen = generation.get(abs) ?? 0
+  void countTables(abs).then(n => {
+    counting.delete(abs)
+    if ((generation.get(abs) ?? 0) !== gen) { countInBackground(abs); return }
+    const map = knownCapsMap()
+    const cur = map.get(abs)
+    if (!n || !cur || cur.stale) return
+    const caps = { ...cur.caps, fullText: cur.caps.fullText || n.words > 0, vectors: cur.caps.vectors || n.vectors > 0 }
+    map.set(abs, { ...cur, caps, exactAt: new Date().toISOString() })
+    saveKnownCaps()
+    const fresh = probeCache.get(abs)
+    if (fresh) probeCache.set(abs, { caps, at: fresh.at })
+  }, () => { counting.delete(abs) })
+}
+
+/** For tests: what a tree holds, as a probe left it, counted (exact) or not. */
+export function setKnownCapsForTests(indexRoot: string, caps: LibraryCaps, exact = true): void {
+  const at = new Date().toISOString()
+  knownCapsMap().set(path.resolve(indexRoot), { caps, probedAt: at, stale: false, ...(exact ? { exactAt: at } : {}) })
+}
+
+/** For tests: wait until no tree is being counted. */
+export async function capsCountedForTests(): Promise<void> {
+  while (counting.size) await new Promise(r => setTimeout(r, 20))
+}
+
+/** Whether the main folder's index has been built: GUFI is set up and its
+ *  index has a db.db at the root. */
+const primaryIndexed = () => gufiAvailable() && fs.existsSync(path.join(GUFI_INDEX, 'db.db'))
 
 function primaryLibrary(label: string): Library {
   return {
@@ -207,9 +492,13 @@ function primaryLibrary(label: string): Library {
     writable: true,
     primary: true,
     pinned: true,
-    caps: probeCache.get(path.resolve(GUFI_INDEX))?.caps ?? { index: gufiAvailable(), fullText: gufiAvailable(), vectors: false },
+    // The main folder is indexed once its index has a db.db at its root
+    // (indexing.ts's indexStatus says the same); an empty index folder, made
+    // before the first build, is not, so search and Query name it alike.
+    caps: (c => (primaryIndexed() ? { ...c, index: true } : { index: false, fullText: false, vectors: false }))(capsOf(path.resolve(GUFI_INDEX), () => ({ index: primaryIndexed(), fullText: primaryIndexed(), vectors: false }))),
     meaning: indexSettings(PRIMARY_ID).meaning,
     depth: indexSettings(PRIMARY_ID).depth,
+    format: knownCapsMap().get(path.resolve(GUFI_INDEX))?.format ?? null,
   }
 }
 
@@ -225,9 +514,11 @@ function fromDef(d: LibraryDef, pinned: boolean): Library {
     writable: false,
     primary: false,
     pinned,
-    caps: probeCache.get(abs)?.caps ?? { index: fs.existsSync(path.join(abs, 'db.db')), fullText: false, vectors: false },
+    caps: capsOf(abs, () => ({ index: fs.existsSync(path.join(abs, 'db.db')), fullText: false, vectors: false })),
     meaning: d.build ? indexSettings(d.id).meaning : null,
     depth: d.build ? indexSettings(d.id).depth : null,
+    format: knownCapsMap().get(abs)?.format ?? null,
+    readThrough: storedReadThrough(d.readThrough, d.id),
   }
 }
 
@@ -238,11 +529,18 @@ function userLibrariesOf(viewerId: string | null | undefined): Library[] {
   if (viewerId === undefined) return []
   const owner = ownerOf(viewerId)
   if (!owner) return []
-  return loadUserLibraries(owner).filter(d => d.indexRoot && d.gufiBin).map(d => ({
+  const defs = loadUserLibraries(owner)
+  // Where each ssh library lands, for the next listing to name (never waited on).
+  learnReached(defs)
+  // gufiBin '' is gufi_query from the login's PATH, on a host whose login runs nothing else.
+  return defs.filter(d => d.indexRoot && d.gufiBin != null).map(d => ({
     id: d.id, label: d.label, indexRoot: remoteRootOf(owner, d.id), sourceRoot: null,
-    writable: false, primary: false, pinned: false, caps: { index: true, fullText: !!d.fullText, vectors: !!d.vectors }, site: d.site,
+    writable: false, primary: false, pinned: false, caps: { index: true, fullText: !!d.fullText, vectors: !!d.vectors }, site: reachedLabel(d) ?? d.site,
+    ...(d.vectors === undefined && !d.build ? { vectorsUnknown: true } : {}),
     meaning: d.build ? indexSettings(d.id).meaning : null,
     depth: d.build ? indexSettings(d.id).depth : null,
+    format: d.indexFormat ?? null,
+    readThrough: storedReadThrough(d.readThrough, d.id),
   }))
 }
 
@@ -271,6 +569,9 @@ export async function probeAll(primaryLabel?: string): Promise<Library[]> {
 
 export function getLibrary(id: string | undefined | null, primaryLabel?: string, viewerId?: string | null): Library {
   const want = (id || PRIMARY_ID).trim()
+  // "all" names every library at once, which an action on files cannot
+  // take: say so, instead of looking for a library of that name.
+  if (want.toLowerCase() === 'all') throw new KbError(400, 'This action works in one library at a time, and the items are in more than one (All libraries is selected).')
   const lib = listLibraries(primaryLabel, viewerId).find(l => l.id === want)
   if (!lib) throw new KbError(404, `no library named ${want}`)
   return lib
@@ -333,6 +634,18 @@ export function addedDef(id: string): LibraryDef | null {
   return loadAdded().find(d => d.id === id) ?? null
 }
 
+/** Sets, or with null clears, the host a library's originals are also read
+ *  through. False when no library added in Settings has this id. */
+export function setAddedReadThrough(id: string, readThrough: ReadThrough | null): boolean {
+  const defs = loadAdded()
+  const d = defs.find(x => x.id === id)
+  if (!d) return false
+  if (readThrough) d.readThrough = readThrough
+  else delete d.readThrough
+  saveAdded(defs)
+  return true
+}
+
 /** Records a built library's state. */
 export function updateBuild(id: string, patch: Partial<LocalBuild>): LibraryDef | null {
   const defs = loadAdded()
@@ -343,8 +656,24 @@ export function updateBuild(id: string, patch: Partial<LocalBuild>): LibraryDef 
   return d
 }
 
-/** Forget what a tree was found to support, after it was built again. */
-export function forgetProbe(indexRoot: string): void { probeCache.delete(path.resolve(indexRoot)) }
+/** After a tree was built or changed: what it was found to support is
+ *  stale, and is probed again (at once, in the background). Until then the
+ *  last known capabilities stand; they are never reset to "none", which
+ *  would leave the library's words and vectors out of search. */
+export function staleProbe(indexRoot: string): void {
+  const abs = path.resolve(indexRoot)
+  probeCache.delete(abs)
+  generation.set(abs, (generation.get(abs) ?? 0) + 1)
+  const k = knownCapsMap().get(abs)
+  if (k && !k.stale) { k.stale = true; saveKnownCaps() }
+  if (gufiInstalled()) void probeLibrary(abs).catch(() => {})
+}
+
+/** Set by the modules that keep something of their own per library and
+ *  import this one (libraryLabels.ts, semanticMap.ts): each drops what it
+ *  holds for a removed library. */
+const removedHooks = new Set<(id: string) => void>()
+export function onLibraryRemoved(fn: (id: string) => void): void { removedHooks.add(fn) }
 
 export function removeLibrary(id: string): void {
   const lib = getLibrary(id)
@@ -357,12 +686,18 @@ export function removeLibrary(id: string): void {
   // A built library's extraction cache is the Studio's, and so is its index
   // when it is in the Studio's own folder; an index in a folder that was
   // chosen for it stays where it is.
-  if (def?.build) fs.rmSync(builtLibraryDir(id), { recursive: true, force: true })
+  if (def?.build) rmTreeSync(builtLibraryDir(id))
+  // The labels the Studio kept for its files go with it.
+  fs.rmSync(path.join(builtLibraryDir(id), 'labels.json'), { force: true })
+  fs.rmSync(path.join(builtLibraryDir(id), 'labels.json.bak'), { force: true })
+  for (const fn of removedHooks) {
+    try { fn(id) } catch (e) { console.warn(`removing ${id}: ${(e as Error).message}`) }
+  }
   void forgetIndexSettings(id)
 }
 
 export function publicLibrary(l: Library): PublicLibrary {
-  return { id: l.id, label: l.label, primary: l.primary, writable: l.writable, pinned: l.pinned, source: !!l.sourceRoot || !!l.site, caps: l.caps, site: l.site ?? null, meaning: l.meaning ?? null, depth: l.depth ?? null }
+  return { id: l.id, label: l.label, primary: l.primary, writable: l.writable, pinned: l.pinned, source: !!l.sourceRoot || !!l.site, caps: l.caps, site: l.site ?? null, meaning: l.meaning ?? null, depth: l.depth ?? null, formatNote: formatNote(l.format) }
 }
 
 /** What Settings shows of a build: its state and, while it runs, how far it
@@ -376,16 +711,21 @@ export function setBuildProgressSource(fn: (id: string) => BuildProgress | null)
  *  whoever manages the libraries can see what each one points at. Only the
  *  Settings routes send this; the client config every viewer loads keeps
  *  to publicLibrary, without paths. */
-export function settingsLibrary(l: Library): PublicLibrary & { indexRoot: string; sourceRoot: string | null; build?: PublicBuild } {
+export function settingsLibrary(l: Library): PublicLibrary & { indexRoot: string; sourceRoot: string | null; readThrough: ReturnType<typeof publicReadThrough>; build?: PublicBuild } {
   const b = l.build
   return {
-    ...publicLibrary(l), indexRoot: l.indexRoot, sourceRoot: l.sourceRoot,
+    ...publicLibrary(l), indexRoot: l.indexRoot, sourceRoot: l.sourceRoot, readThrough: publicReadThrough(l.readThrough),
     ...(b ? { build: { indexDir: b.indexDir, managed: b.managed, state: b.state, error: b.error, builtAt: b.builtAt, files: b.files, dirs: b.dirs, progress: progressOf(l.id) } } : {}),
   }
 }
 
 /** Tests replace the stored set and the probe memory between cases. */
-export function resetLibrariesForTests(): void {
+export function resetLibrariesForTests(opts: { keepKnownCaps?: boolean } = {}): void {
   added = null
   probeCache = new Map()
+  probing.clear()
+  // A restart: the record on disk is read again; without keepKnownCaps it
+  // is gone too, as for a new Studio.
+  known = null
+  if (!opts.keepKnownCaps) fs.rmSync(CAPS_FILE, { force: true })
 }

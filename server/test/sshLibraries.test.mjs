@@ -46,8 +46,8 @@ write(path.join(home, 'holder', 'sub', 'db.db'), '')
 fs.mkdirSync(path.join(home, 'idx'), { recursive: true })
 fs.mkdirSync(path.join(dir, 'ix', 'gufi'), { recursive: true })
 if (haveGufi) {
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore' })
-  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore' })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(home, 'proj'), path.join(home, 'idx')], { stdio: 'ignore', timeout: 120_000 })
+  execFileSync(path.join(gufiBin, 'gufi_dir2index'), ['-x', path.join(dir, 'kb'), path.join(dir, 'ix', 'gufi')], { stdio: 'ignore', timeout: 120_000 })
 }
 const index = path.join(home, 'idx', 'proj')
 
@@ -56,7 +56,7 @@ const index = path.join(home, 'idx', 'proj')
 const macGufi = path.join(dir, 'mac-gufi')
 const dyldLog = path.join(dir, 'dyld.log')
 exe(path.join(dir, 'mac-bin', 'uname'), '#!/bin/sh\necho Darwin\n')
-exe(path.join(macGufi, 'bin', 'gufi_query'), `#!/bin/sh\nprintf '%s\\n' "\${DYLD_LIBRARY_PATH:-none}" >> ${dyldLog}\nexec ${gufiBin}/gufi_query "$@"\n`)
+exe(path.join(macGufi, 'bin', 'gufi_query'), `#!/bin/sh\nprintf '%s\\n' "\${DYLD_FALLBACK_LIBRARY_PATH:-none}" >> ${dyldLog}\nexec ${gufiBin}/gufi_query "$@"\n`)
 
 // A host with three processors whose gufi_query notes its arguments and,
 // while slow.on exists, answers two seconds late; one with 64 processors;
@@ -120,11 +120,11 @@ test('the connection test passes step by step, finding GUFI and counting the ind
   assert.equal(mine.length, 1)
   assert.equal(mine[0].key, '')
   const argv = mine[0].argv
-  assert.deepEqual(argv.slice(0, 7), ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30'])
+  assert.deepEqual(argv.slice(0, 9), ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', '-o', 'Compression=yes'])
   // The connection is shared through a socket in a folder of the user's own.
-  assert.deepEqual([argv[8], argv[12]], ['ControlMaster=auto', 'ControlPersist=600'])
-  assert.ok(argv[10].startsWith(`ControlPath="${R.socketDir()}/`), argv[10])
-  assert.deepEqual(argv.slice(13, 16), ['-p', '2222', 'me@linux-box'])
+  assert.deepEqual([argv[10], argv[14]], ['ControlMaster=auto', 'ControlPersist=600'])
+  assert.ok(argv[12].startsWith(`ControlPath="${R.socketDir()}/`), argv[12])
+  assert.deepEqual(argv.slice(15, 18), ['-p', '2222', 'me@linux-box'])
 })
 
 test('each failing step says what to change', { skip }, async () => {
@@ -192,6 +192,29 @@ test('added over ssh, the library is ready, read only, and answers the tree, sea
   await assert.rejects(U.remoteFile(lib.indexRoot, '../../etc/passwd'), /invalid path/)
 })
 
+test('read_kb_file gives a document\'s text from the index on that host, and says so plainly when there is none', { skip }, async () => {
+  // The files are on the host; their text is in the index's words, as a
+  // build there leaves it. The Studio opens only plain text files there.
+  write(path.join(home, 'proj', 'data', 'report.docx'), 'PK\x03\x04 not text')
+  write(path.join(home, 'proj', 'data', 'photo.png'), '\x89PNG not text')
+  execFileSync('python3', ['-c', `
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute('CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)')
+db.execute("INSERT INTO words VALUES ('1', 'report.docx', ?)", ('<!-- extracted by downmark 0.10.0 -->\\n\\n# Report\\n\\nIt\\'s the quarterly report.\\n',))
+db.commit()
+`, path.join(index, 'data', 'db.db')], { timeout: 30_000 })
+  const { executeTool } = await import('../dist/chat/tools.js')
+  const read = async p => executeTool('read_kb_file', JSON.stringify({ path: p, library: lib.id }), {})
+  const doc = await read('data/report.docx')
+  assert.equal(doc.result, "[source: index; it can lag behind the file]\n# Report\n\nIt's the quarterly report.\n")
+  assert.match(doc.summary, /chars \(index\)/)
+  const img = await read('data/photo.png')
+  assert.equal(img.result, 'The text of data/photo.png is not available: it is an image in Remote project on me@linux-box, where the Studio opens only plain text files, and the index holds no text for it. Answer from the search snippets, and say that the file itself was not read.')
+  assert.equal(img.summary, 'no text')
+  assert.equal((await read('readme.txt')).result, '[source: the original file on me@linux-box; the index holds no text for it]\nhello from the remote\n', 'a plain text file the index has no text for is read from the original, and says so')
+})
+
 test('one gufi_vt statement over the knowledge base and the library over ssh', { skip }, async t => {
   V.resetGufiVtForTests()
   if (!(await V.gufiVtAvailable())) return t.skip('this GUFI has no gufi_vt')
@@ -209,7 +232,7 @@ test('on a macOS host the test finds GUFI on the PATH and every GUFI command get
   assert.equal(r.gufiBin, path.join(macGufi, 'bin'))
   const lines = () => fs.readFileSync(dyldLog, 'utf8').trim().split('\n')
   assert.ok(lines().length >= 2, 'the version and the count')
-  assert.ok(lines().every(l => l === path.join(macGufi, 'lib')), lines().join(' '))
+  assert.ok(lines().every(l => l === `${path.join(macGufi, 'lib')}:/usr/local/lib:/usr/lib`), lines().join(' '))
   const added = await post('/api/user-libraries/ssh', { destination: 'me@mac-box', indexRoot: index, sourceRoot: path.join(home, 'proj') })
   assert.equal(added.status, 200, JSON.stringify(added.body))
   assert.equal(added.body.label, 'proj')
@@ -219,7 +242,7 @@ test('on a macOS host the test finds GUFI on the PATH and every GUFI command get
   const mac = L.listLibraries('kb', null).find(l => l.id === added.body.id)
   assert.deepEqual((await U.remoteTree(mac.indexRoot, '')).map(e => e.name), ['data', 'readme.txt'])
   assert.deepEqual(await G.searchNames('notes', 5, mac.indexRoot).then(h => h.map(x => x.path)), ['data/notes.md'])
-  assert.ok(lines().length >= 3 && lines().every(l => l === path.join(macGufi, 'lib')), lines().join(' '))
+  assert.ok(lines().length >= 3 && lines().every(l => l === `${path.join(macGufi, 'lib')}:/usr/local/lib:/usr/lib`), lines().join(' '))
 })
 
 test('a remote gufi_query runs with the host\'s processors up to 16, or STUDIO_REMOTE_THREADS', { skip }, async () => {

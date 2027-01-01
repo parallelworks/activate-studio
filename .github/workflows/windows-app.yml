@@ -1,0 +1,832 @@
+# Build the Windows app (docs/WINDOWS-NATIVE.md) and test it on Windows, as
+# mac-app tests the macOS app on a Mac and linux-app the Linux one in each
+# distribution: the window's own tests on Windows, then the zip installed and
+# used the way a person does on a Windows runner (windows-2025, Windows
+# Server 2025, which shares Windows 11 24H2's code; windows-11-arm, Windows 11
+# on ARM), by deploy/windows/test_install.ps1: unzipped from a download,
+# installed with install.ps1, opened from the Start menu, its window starting
+# the background server and drawing the Studio in WebView2, an index build and
+# searches through the window (by word, by meaning, by text OCR read), a
+# library added, a Query, the View menu's zoom, a second launch bringing the
+# first window forward, what the macOS app does too (the server running on
+# after the window closes or is killed, the next window attaching to it,
+# File, Stop Background Server, the server started at sign-in, the title bar
+# in the page's colour, the terminal on this computer, the index log shown in
+# Explorer, the page's permissions, a pop-out in a window of the app's own,
+# the window's size and place kept, the system proxy passed to the server),
+# the Visual C++ runtime offer, and uninstall.ps1 stopping the server and
+# keeping the data. The same test
+# then runs from the setup exe: deploy/windows/installer.iss compiled by Inno
+# Setup 7 (deploy/windows/build_installer.ps1), installed silently per-user
+# and used the same way, so CI proves the exe a release ships works. Both
+# runs check for updates against a stand-in release server on 127.0.0.1
+# (deploy/windows/update_e2e.go, throwaway keys): the next version downloads,
+# the app replaces its own folder once it has quit and opens the new one.
+# Screenshots of the window and the installer's wizard are in the
+# windows-window-shots and windows-installer-shots artifacts.
+#
+# GUFI and tesseract are built on Windows: GUFI in Cygwin (build_gufi.sh),
+# tesseract in MSYS2, CLANG64 for x64 and CLANGARM64 for ARM64
+# (build_ocr.sh). Cygwin has no ARM64 port, so the ARM64 app
+# carries the x64 GUFI, which Windows 11 on ARM runs emulated. The Visual C++
+# runtime DLLs come from the runner's Visual Studio (build_vc.ps1) and ship
+# beside the programs that load them. The rest of the app, Go and the web
+# build, is built on Linux by deploy/windows/build_app.sh, as a release would
+# build it. The zip, the setup exe and the Visual C++ DLLs are workflow
+# artifacts for 30 days; asked to for a published release (the release input),
+# the release job signs the update manifest and attaches the zip, its manifest
+# and signature and the setup exe to it, and on the stable channel puts the
+# same files in the fixed windows release, the address a person downloads the
+# app from; a preview release leaves that release alone.
+name: windows-app
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: A published release (such as v1.204) to attach the Windows app to; blank to build and check only
+        required: false
+        default: ''
+      channel:
+        description: For a release, the channel its manifest is signed for (stable, or preview for a prerelease that only Preview installs take; a preview release leaves the fixed windows release alone)
+        required: false
+        default: stable
+  # A change to the app, its build or the window, or to the Go server the
+  # window runs, is built and installed on Windows. The web client is only
+  # bundled, not exercised there, so it is left to CI.
+  pull_request:
+    paths:
+      - deploy/windows/**
+      - deploy/common/**
+      - desktop/wails/**
+      - server-go/**
+      - .github/workflows/windows-app.yml
+  # On main only when what GUFI is built from changes (its key, from
+  # deploy/common/native_key.sh), so that main's cache holds the new build
+  # until a release of it is made and pinned below: a pull request reads
+  # main's cache as well as its own (a release reads no cache). Such a run builds the
+  # GUFI zip (the native job) and nothing else.
+  push:
+    branches: [main]
+    paths:
+      - deploy/windows/build_gufi.sh
+      - deploy/windows/cygdlls.sh
+      - deploy/windows/cygwin_packages
+      - deploy/common/native_key.sh
+      - deploy/common/lib.sh
+      - deploy/common/pins.sh
+      - deploy/common/gufi-no-lembed.patch
+
+permissions: {}
+
+# A newer push to a pull request supersedes the running check; a run on main
+# (a push, or a release asked for) is left to finish. A release has a group
+# of its own, so a push to main queued behind it cannot replace it.
+concurrency:
+  group: windows-app-${{ inputs.release || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # GUFI from a gufi-KEY-windows release (.github/workflows/native-archives.yml)
+  # and the SHA-256 of its gufi-windows-x64.zip. Taken only when KEY is the
+  # key of the checkout (deploy/common/native_key.sh gufi-windows); otherwise
+  # GUFI is built, or, except for a release, taken from an earlier run's
+  # build of the same key.
+  GUFI_WINDOWS_RELEASE: gufi-3ab8dcee2935-windows
+  GUFI_WINDOWS_SHA256: bc2670da1c1560cb5c9fc915cf84f50857a291bf83f1a606eebaf88ebd1db6fa
+
+jobs:
+  # GUFI (the lean build, sqlite-vec without llama.cpp) with every Cygwin DLL
+  # it loads: from the release pinned above when it is this checkout's, else
+  # (not for a release) from an earlier run's build of the same key, else
+  # built in Cygwin for x64. A push to main runs only this, to keep that
+  # build in main's cache, which pull requests read.
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      # Cygwin's bash runs the scripts, which must keep their LF line ends.
+      - name: line ends
+        run: git config --global core.autocrlf input
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GUFI is built from pinned sources by the scripts in its key, with the
+      # Cygwin packages in deploy/windows/cygwin_packages.
+      - name: GUFI's key
+        id: key
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$(bash deploy/common/native_key.sh gufi-windows)"
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          echo "packages=$(cat deploy/windows/cygwin_packages)" >>"$GITHUB_OUTPUT"
+          if [ -n "$GUFI_WINDOWS_SHA256" ] && [ "$GUFI_WINDOWS_RELEASE" = "gufi-$key-windows" ]; then
+            echo "release=$GUFI_WINDOWS_RELEASE" >>"$GITHUB_OUTPUT"
+          else
+            echo "GUFI's key is $key; the pinned release is ${GUFI_WINDOWS_RELEASE:-none}, so it comes from an earlier run or is built" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: GUFI from its release
+        if: steps.key.outputs.release != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.key.outputs.release }}
+        run: |
+          set -euo pipefail
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p gufi-windows-x64.zip -D "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          echo "$GUFI_WINDOWS_SHA256  gufi-windows-x64.zip" >gufi-windows-x64.zip.sha256
+          sha256sum -c gufi-windows-x64.zip.sha256
+          echo "GUFI from the release $RELEASE" | tee -a "$GITHUB_STEP_SUMMARY"
+      # A run whose key matches an earlier run's takes that run's zip, Cygwin
+      # and its build skipped. Not a release: what it ships is built on the
+      # run or taken from the pinned release, whose SHA-256 is in this file.
+      - name: GUFI from an earlier run
+        id: cache
+        if: steps.key.outputs.release == '' && inputs.release == ''
+        # A cache that cannot be read means a build, not a failed run.
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/out/gufi-windows-x64.zip
+            ${{ runner.temp }}/out/gufi-windows-x64.zip.sha256
+          key: gufi-windows-x64-${{ steps.key.outputs.key }}
+      - uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18 # v7.0.0
+        if: steps.key.outputs.release == '' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          packages: ${{ steps.key.outputs.packages }}
+      - name: build gufi in Cygwin
+        if: steps.key.outputs.release == '' && steps.cache.outputs.cache-hit != 'true'
+        shell: C:\cygwin\bin\bash.exe --noprofile --norc -o igncr -eo pipefail '{0}'
+        run: |
+          export PATH="/usr/local/bin:/usr/bin:$(cygpath -u "$SYSTEMROOT")/system32"
+          cd "$(cygpath -u "$GITHUB_WORKSPACE")"
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          start=$(date +%s)
+          # build_gufi.sh makes the zip build_app.sh takes (GUFI_ZIP), with its .sha256.
+          OUT_DIR="$tmp/out" WORK="$tmp/work" CACHE_DIR="$tmp/cache" JOBS="$(nproc)" bash deploy/windows/build_gufi.sh
+          echo "build_gufi took $(( $(date +%s) - start )) s; $(du -sh "$tmp/out/gufi" | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+      - name: keep it for later runs
+        if: steps.key.outputs.release == '' && inputs.release == '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/out/gufi-windows-x64.zip
+            ${{ runner.temp }}/out/gufi-windows-x64.zip.sha256
+          key: gufi-windows-x64-${{ steps.key.outputs.key }}
+      - name: GUFI from the cache
+        if: steps.cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          sha256sum -c gufi-windows-x64.zip.sha256
+          echo "GUFI from an earlier run's build of these scripts, pins and Cygwin packages" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-gufi
+          path: |
+            ${{ runner.temp }}/out/*.zip
+            ${{ runner.temp }}/out/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  # tesseract, native, from MSYS2: CLANG64 for x64, CLANGARM64 for ARM64.
+  # Then Microsoft's Visual C++ runtime DLLs, from the runner's Visual Studio,
+  # for the same architecture: the app carries them so a computer without the
+  # redistributable can load ONNX Runtime and search by meaning. One job per
+  # architecture for both, as each is a minute's work on that runner.
+  # GUFI is not built for ARM64: Cygwin, which it is built in, has no ARM64
+  # port, and the ARM64 app carries the x64 GUFI above, which Windows 11 on
+  # ARM runs emulated (deploy/windows/build_app.sh writes that in its README).
+  ocr:
+    if: github.event_name != 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x64
+            arch: amd64
+            runner: windows-2025
+            msystem: CLANG64
+          - platform: arm64
+            arch: arm64
+            runner: windows-11-arm
+            msystem: CLANGARM64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: line ends
+        run: git config --global core.autocrlf input
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: true
+          install: curl python
+          pacboy: tesseract-ocr:p binutils:p
+          # The tesseract package is not cached with the rest: it changes
+          # when the environment's repository does.
+          cache: false
+      - name: build ocr in MSYS2
+        shell: msys2 {0}
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          start=$(date +%s)
+          OUT_DIR="$tmp/out" CACHE_DIR="$tmp/cache" bash deploy/windows/build_ocr.sh
+          cd "$tmp/out"
+          python3 -I -c 'import os, sys, zipfile
+          top, out = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+              for d, dirs, files in os.walk(top):
+                  dirs.sort()
+                  for f in sorted(files):
+                      z.write(os.path.join(d, f))' ocr "ocr-windows-$PLATFORM.zip"
+          sha256sum "ocr-windows-$PLATFORM.zip" >"ocr-windows-$PLATFORM.zip.sha256"
+          echo "build_ocr for $PLATFORM took $(( $(date +%s) - start )) s; $(du -sh ocr | cut -f1) unpacked" | tee -a "$(cygpath -u "$GITHUB_STEP_SUMMARY")"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-ocr-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/out/*.zip
+            ${{ runner.temp }}/out/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: the Visual C++ runtime
+        shell: powershell
+        env:
+          ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          & deploy/windows/build_vc.ps1 -Arch $env:ARCH -Out "$env:RUNNER_TEMP\vc-out\vc"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Entry names joined with /, as build_app.sh's python-written zips:
+          # Windows PowerShell's Compress-Archive writes \ there.
+          $src = Join-Path $env:RUNNER_TEMP 'vc-out\vc'
+          $zipPath = Join-Path $env:RUNNER_TEMP "vc-out\vc-windows-$env:PLATFORM.zip"
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::Open($zipPath, 'Create')
+          try {
+            Get-ChildItem -LiteralPath $src -Recurse -File | ForEach-Object {
+              $name = 'vc/' + $_.FullName.Substring($src.Length + 1).Replace('\', '/')
+              [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $_.FullName, $name)
+            }
+          } finally { $zip.Dispose() }
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zipPath).Hash.ToLowerInvariant()
+          # sha256sum -c reads it on Linux: LF, as the other artifacts' are.
+          [IO.File]::WriteAllText("$zipPath.sha256", "$sha  vc-windows-$env:PLATFORM.zip`n", (New-Object Text.UTF8Encoding $false))
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-vc-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/vc-out/*.zip
+            ${{ runner.temp }}/vc-out/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  # The window's tests (desktop/wails) on Windows itself: its paths, its
+  # environment, its file lock and the DLL search, which the build job only
+  # compiles.
+  shell:
+    if: github.event_name != 'push'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: desktop/wails/go.mod
+          cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh desktop/wails server-go
+      - name: go vet
+        working-directory: desktop/wails
+        run: go vet -tags desktop,production ./...
+      - name: the Wails window's tests
+        working-directory: desktop/wails
+        run: go test -tags desktop,production -p 4 ./...
+      # The server's own Windows code, which the install job then uses through
+      # the window: the terminal's pseudo console, Explorer for Show in
+      # Explorer, LibreOffice where its installer puts it, and the update's
+      # swap helper with no window open and when its swap fails; a
+      # setting saved while another reader has the settings file open; and
+      # the server's stop when the shell's pipe ends, never without the
+      # shell's variable, and its place last in the sign-out order.
+      - name: the server's Windows parts
+        working-directory: server-go
+        run: go test -count=1 -run 'TestConPTY|TestEnvBlock|TestExplorerSelect|TestInstalledSoffice|TestInstallCommandOnWindows|TestSwapScript|TestSaveLauncherSettingWhileOpen|TestTheServerStopsWhenItsStdinEnds|TestAServerStartedByHandDoesNotStopWhenItsStdinEnds|TestTheServerIsEndedLastAtSignOut' ./internal/terminal ./internal/index ./internal/kb ./internal/updates ./internal/app ./cmd/studio-server
+      # pw code as ci.yml's macOS job checks it: the daemon's sockets by the
+      # hardware's key and the hostname's, reading a process, a request to a
+      # socket a daemon left behind or to none at all read as not sent, and
+      # the chat's relays, against stand-in daemons (no pw CLI is installed).
+      - name: pw code on Windows
+        working-directory: server-go
+        run: go test -count=1 -v -run 'TestHostKey|TestSocketPaths|TestDaemonOnEitherSocket|TestReadsAProcess|TestNotSent' ./internal/pwcode
+      - name: the chat's relays on Windows
+        working-directory: server-go
+        run: go test -count=1 -v -run 'Relay|AMessage|SignInOffHasOne' ./internal/chat
+      # piko's offer on Windows: a pw.exe found for it where the platform's
+      # documented install puts it, the offer saying only an ACTIVATE
+      # sign-in answers, and the command to install pw yourself run in
+      # Windows PowerShell, started from this PowerShell 7 with its
+      # PSModulePath, against a stand-in release (the runner's own Path put
+      # back after).
+      - name: piko's offer on Windows
+        working-directory: server-go
+        run: go test -count=1 -v -run 'TestWindowsCLI|TestOfferOnWindows|TestWindowsByHand' ./internal/platform ./internal/pikoinstall
+      # The piko row's sentence on Windows, that piko answers with an ACTIVATE
+      # sign-in, held to a real pw: this machine's from the platform's public
+      # manifest, its SHA-256 the signed one, its code daemon started as the
+      # Studio starts it and its session list read by the Studio's own
+      # client, in a home and folders of the test's own. No sign-in or key
+      # is used or made, so a whole reply is not tried.
+      - name: piko's daemon on Windows, with a real pw
+        working-directory: server-go
+        env:
+          PIKO_REAL_PLATFORM: activate.parallel.works
+        run: go test -count=1 -v -run '^TestRealDaemonNoSignIn$' ./internal/pwcode
+
+  # A search on Windows itself with the GUFI built above, which Windows
+  # starts through CreateProcess with a command line of at most 32,767
+  # characters: a library here searched with an endpoint model beside it
+  # (a stand-in endpoint, a made-up vector) runs whole and finds by name.
+  search:
+    if: github.event_name != 'push'
+    needs: native
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-gufi
+          path: ${{ runner.temp }}/gufi-zip
+      - name: GUFI unpacked
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\gufi-zip\gufi-windows-x64.zip" -DestinationPath "$env:RUNNER_TEMP\gufi-x64"
+      - name: a search with an endpoint model
+        working-directory: server-go
+        env:
+          STUDIO_GUFI_BIN: ${{ runner.temp }}\gufi-x64\gufi\bin
+        run: go test -count=1 -v -run '^TestASearchWithAnEndpointModelRunsWhole$' ./internal/search
+
+  # The app: the Go server, the web app and the window built here, with the
+  # archives above, put together and checked (check_app.sh), for x64 and for
+  # ARM64. The ARM64 build's GUFI is the x64 one (Cygwin has no ARM64 port);
+  # everything else is ARM64.
+  app:
+    if: github.event_name != 'push'
+    needs: [native, ocr]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: x64
+            gufi: gufi-windows-x64.zip
+            ocr: ocr-windows-x64.zip
+          - arch: arm64
+            platform: arm64
+            gufi: gufi-windows-x64.zip
+            ocr: ocr-windows-arm64.zip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # git describe names the build.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # No cache: this job's output is what a release would ship.
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          # No cache: this job's output is what a release would ship.
+          cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/native
+          merge-multiple: true
+      # Main's Go modules (ci's go-modules job), checked against go.sum before
+      # anything is built from them, so a module cache can save the downloads
+      # without being trusted.
+      - name: the Go modules
+        id: gomod
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ hashFiles('server-go/go.sum', 'desktop/wails/go.sum') }}
+      - name: check them against go.sum
+        if: steps.gomod.outputs.cache-hit == 'true'
+        run: |
+          (cd server-go && go mod verify)
+          (cd desktop/wails && go mod verify)
+      - name: the scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shellcheck -x -s bash -S warning deploy/windows/*.sh
+          pwsh -NoProfile -NonInteractive -File deploy/windows/lint.ps1
+      - name: install and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: build the app
+        env:
+          ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.platform }}
+          GUFI: ${{ matrix.gufi }}
+          OCR: ${{ matrix.ocr }}
+          OUT_DIR: ${{ runner.temp }}/out
+          CACHE_DIR: ${{ runner.temp }}/cache
+          SKIP_BUILD: "1"
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/native" && sha256sum -c "$GUFI.sha256" "$OCR.sha256" "vc-windows-$PLATFORM.zip.sha256")
+          start=$(date +%s)
+          GUFI_ZIP="$RUNNER_TEMP/native/$GUFI" OCR_ZIP="$RUNNER_TEMP/native/$OCR" \
+            VC_ZIP="$RUNNER_TEMP/native/vc-windows-$PLATFORM.zip" ARCH="$ARCH" \
+            deploy/windows/build_app.sh 2>&1 | tee "$RUNNER_TEMP/build_app.log"
+          {
+            echo "### The app for $PLATFORM"
+            echo "build_app took $(( $(date +%s) - start )) s (the server, window and downloads included)"
+            echo '```'
+            ls -l "$OUT_DIR"/activate-studio-windows-$PLATFORM.*
+            du -sh "$OUT_DIR/ACTIVATE Studio"
+            echo '```'
+            echo '```'
+            cat "$OUT_DIR/ACTIVATE Studio/manifest.json"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: activate-studio-windows-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/out/activate-studio-windows-${{ matrix.platform }}.zip
+            ${{ runner.temp }}/out/activate-studio-windows-${{ matrix.platform }}.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  # The zip and the setup exe installed, used and uninstalled on Windows as a
+  # person would, in Windows PowerShell 5.1, the one every Windows has
+  # (deploy/windows/test_install.ps1, which runs by hand on any Windows 10 or
+  # 11 too), for each architecture, from the zip and from the setup exe each
+  # on a runner of its own: side by side, they take half as long as one
+  # after the other on one runner. Each of those is split in two runners
+  # again (-Part): the check for updates, the longest step, on one, and every
+  # other step on the other, both installing and uninstalling.
+  install:
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [x64, arm64]
+        from: [zip, setup]
+        part: [use, update]
+        include:
+          - platform: x64
+            runner: windows-2025
+          - platform: arm64
+            runner: windows-11-arm
+    name: install (${{ matrix.platform }}, from the ${{ matrix.from == 'zip' && 'zip' || 'setup exe' }}, ${{ matrix.part }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      # The zip's run keeps the artifact names it had before the setup exe's
+      # got a runner of its own, and the use part those it had before the
+      # check for updates got one.
+      SUFFIX: ${{ matrix.from == 'setup' && '-setup' || '' }}${{ matrix.part == 'update' && '-update' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            deploy/windows/test_install.ps1
+            deploy/windows/build_installer.ps1
+            deploy/windows/installer.iss
+            deploy/windows/update_e2e.go
+            server-go/go.mod
+          sparse-checkout-cone-mode: false
+      # The update check's helper (update_e2e.go) is run with Go.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.part == 'update'
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-windows-${{ matrix.platform }}
+          path: ${{ runner.temp }}/in
+      # Inno Setup 7 compiles installer.iss into the setup exe a release
+      # ships. The version and its hash are pinned here: the download is run,
+      # so what runs must be the file that was checked.
+      - name: Inno Setup 7
+        if: matrix.from == 'setup'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $sha = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          $exe = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          # Tried again where the host fails for a moment, as
+          # deploy/common/download.sh does: an answer of 5xx or 429, or the
+          # connection (no name, refused, reset, timed out, a TLS failure on
+          # the way). A 404 or any other answer, a certificate not trusted
+          # and a wrong hash fail at once.
+          $waits = 5, 10, 20, 40, 80, 80
+          for ($i = 0; ; $i++) {
+            try {
+              Invoke-WebRequest -UseBasicParsing -TimeoutSec 300 -Uri $url -OutFile $exe
+              break
+            } catch {
+              # Windows PowerShell 5.1 (this step) throws a WebException,
+              # with Status and, for an answer, Response; pwsh throws
+              # HttpResponseException for an answer, HttpRequestException
+              # for the connection (a certificate under it as an
+              # AuthenticationException), and TaskCanceledException for a
+              # timeout. Type names as text: 5.1 may not have loaded
+              # System.Net.Http.
+              $e = $_.Exception
+              $type = $e.GetType().FullName
+              $code = 0
+              if ($e.Response) { $code = [int]$e.Response.StatusCode }
+              $status = ''
+              if ($type -eq 'System.Net.WebException') { $status = "$($e.Status)" }
+              elseif ($type -eq 'System.Net.Http.HttpRequestException' -and $code -eq 0 -and
+                  -not ($e.InnerException -is [System.Security.Authentication.AuthenticationException])) { $status = 'ConnectFailure' }
+              elseif ($type -eq 'System.Threading.Tasks.TaskCanceledException') { $status = 'Timeout' }
+              $moment = ($code -ge 500 -and $code -le 599) -or $code -eq 429 -or ($code -eq 0 -and $status -in @(
+                  'NameResolutionFailure', 'ConnectFailure', 'ReceiveFailure', 'SendFailure', 'ConnectionClosed',
+                  'KeepAliveFailure', 'PipelineFailure', 'Timeout', 'SecureChannelFailure'))
+              if (-not $moment -or $i -ge $waits.Count) { throw }
+              Write-Host "$url failed for now ($code $status); trying again in $($waits[$i]) s"
+              Start-Sleep -Seconds $waits[$i]
+            }
+          }
+          $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+          if ($got -ne $sha) { throw "innosetup-7.1.1-x64.exe is $got, not $sha" }
+          $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the Inno Setup installer exited $($p.ExitCode)" }
+          # The x64 installer puts it under Program Files on a 64-bit Windows,
+          # the 32-bit one under Program Files (x86).
+          $iscc = @('C:\Program Files\Inno Setup 7\ISCC.exe', 'C:\Program Files (x86)\Inno Setup 7\ISCC.exe') |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { throw "no ISCC.exe after installing Inno Setup" }
+          (Split-Path -Parent $iscc) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: build the setup exe
+        if: matrix.from == 'setup'
+        shell: powershell
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $payload = Join-Path $env:RUNNER_TEMP 'payload'
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\in\activate-studio-windows-$env:PLATFORM.zip" -DestinationPath $payload
+          & deploy/windows/build_installer.ps1 -Payload $payload -Out "$env:RUNNER_TEMP\setup"
+      # Both parts build the same setup exe; the use part keeps it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.from == 'setup' && matrix.part == 'use'
+        with:
+          name: activate-studio-windows-${{ matrix.platform }}-setup
+          path: |
+            ${{ runner.temp }}/setup/ACTIVATE-Studio-Setup.exe
+            ${{ runner.temp }}/setup/ACTIVATE-Studio-Setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+      # The runner's desktop is 1024x768; a laptop's is larger. Not every
+      # runner image can change it, which the test's first line records.
+      - name: the screen
+        shell: powershell
+        run: |
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) {
+            try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Output "the screen stays as it is: $_" }
+          }
+      - name: install, use and uninstall it from the zip
+        if: matrix.from == 'zip'
+        shell: powershell
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          PART: ${{ matrix.part }}
+        run: |
+          & deploy/windows/test_install.ps1 -Zip "$env:RUNNER_TEMP\in\activate-studio-windows-$env:PLATFORM.zip" -Part $env:PART -Out "$env:RUNNER_TEMP\out"
+          exit $LASTEXITCODE
+      - name: install, use and uninstall it from the setup exe
+        if: matrix.from == 'setup'
+        shell: powershell
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          & deploy/windows/test_install.ps1 -Setup "$env:RUNNER_TEMP\setup\ACTIVATE-Studio-Setup.exe" -Part $env:PART -Out "$env:RUNNER_TEMP\out"
+          exit $LASTEXITCODE
+      # The screenshots and the log are for reading after: an upload that
+      # fails (the artifact service timing out) does not fail the install.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: shots
+        if: always()
+        continue-on-error: true
+        with:
+          name: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}${{ matrix.part == 'update' && '-update' || '' }}
+          path: ${{ runner.temp }}/out/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: windows-install-log-${{ matrix.platform }}${{ env.SUFFIX }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30
+      - name: summary
+        if: always()
+        shell: powershell
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          FROM: ${{ matrix.from == 'zip' && 'from the zip' || 'from the setup exe' }}, ${{ matrix.part == 'update' && 'the check for updates' || 'everything else' }}
+          ARTIFACT: ${{ matrix.from == 'zip' && 'windows-window-shots' || 'windows-installer-shots' }}-${{ matrix.platform }}${{ matrix.part == 'update' && '-update' || '' }}
+          SHOTS_URL: ${{ steps.shots.outputs.artifact-url }}
+        run: |
+          $lines = @("### Installed and used on Windows ($env:PLATFORM), $env:FROM", '```')
+          $log = Join-Path $env:RUNNER_TEMP 'out\test.log'
+          if (Test-Path -LiteralPath $log) {
+            $lines += Get-Content -LiteralPath $log | Where-Object { $_ -match '^(Windows:|  (ok|FAIL|note) |Result:)' }
+          } else {
+            $lines += 'the test wrote no log'
+          }
+          $lines += '```'
+          $shots = @(Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'out') -Filter *.png -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+          if ($shots.Count -gt 0 -and $env:SHOTS_URL) {
+            $lines += "Screenshots ($($shots -join ', ')): [$env:ARTIFACT]($env:SHOTS_URL)"
+          }
+          [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+
+  # Sign the update manifests and attach to a published release, as mac-app's
+  # release job does: asked to only for a workflow_dispatch naming a release,
+  # and only when the builds and both install tests passed. On the stable
+  # channel the same files go in the fixed windows release, the address a
+  # person downloads the app from; a preview release leaves it alone. The
+  # only job that can write, and the only one that sees the update signing
+  # key; it runs no build code.
+  release:
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release != ''
+      && needs.app.result == 'success' && needs.install.result == 'success'
+    needs: [app, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            uploads.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            deploy/windows/sign_release.sh
+            deploy/mac/update-signing.pub
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-windows-x64
+          path: ${{ runner.temp }}/x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-windows-arm64
+          path: ${{ runner.temp }}/arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-windows-x64-setup
+          path: ${{ runner.temp }}/x64-setup
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-windows-arm64-setup
+          path: ${{ runner.temp }}/arm64-setup
+      - name: sign the update manifests
+        env:
+          STUDIO_UPDATE_SIGNING_KEY: ${{ secrets.STUDIO_UPDATE_SIGNING_KEY }}
+          TAG: ${{ inputs.release }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in
+            stable) ;;
+            preview) export STUDIO_RELEASE_CHANNEL=preview ;;
+            *) echo "channel is stable or preview, not '$CHANNEL'"; exit 1 ;;
+          esac
+          # The Windows app always replaces itself and opens the new copy.
+          export STUDIO_REQUIRES_RELAUNCH=1
+          deploy/windows/sign_release.sh "$RUNNER_TEMP/x64/activate-studio-windows-x64.zip" "$TAG"
+          deploy/windows/sign_release.sh "$RUNNER_TEMP/arm64/activate-studio-windows-arm64.zip" "$TAG"
+      # Two setup exes cannot have one name in a release.
+      - name: name the ARM64 setup exe
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/arm64-setup"
+          mv ACTIVATE-Studio-Setup.exe ACTIVATE-Studio-Setup-arm64.exe
+          sha256sum ACTIVATE-Studio-Setup-arm64.exe >ACTIVATE-Studio-Setup-arm64.exe.sha256
+      - name: attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          files=(
+            "$RUNNER_TEMP/x64/activate-studio-windows-x64.zip"
+            "$RUNNER_TEMP/x64/activate-studio-windows-x64.zip.sha256"
+            "$RUNNER_TEMP/x64/activate-studio-windows-x64.manifest.json"
+            "$RUNNER_TEMP/x64/activate-studio-windows-x64.manifest.json.sig"
+            "$RUNNER_TEMP/arm64/activate-studio-windows-arm64.zip"
+            "$RUNNER_TEMP/arm64/activate-studio-windows-arm64.zip.sha256"
+            "$RUNNER_TEMP/arm64/activate-studio-windows-arm64.manifest.json"
+            "$RUNNER_TEMP/arm64/activate-studio-windows-arm64.manifest.json.sig"
+            "$RUNNER_TEMP/x64-setup/ACTIVATE-Studio-Setup.exe"
+            "$RUNNER_TEMP/x64-setup/ACTIVATE-Studio-Setup.exe.sha256"
+            "$RUNNER_TEMP/arm64-setup/ACTIVATE-Studio-Setup-arm64.exe"
+            "$RUNNER_TEMP/arm64-setup/ACTIVATE-Studio-Setup-arm64.exe.sha256"
+          )
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          # A Preview release reaches installs that chose Preview, through
+          # their updater; the fixed address new installs come from keeps the
+          # newest Stable app.
+          if [ "$CHANNEL" = preview ]; then
+            echo "A Preview release: the windows release is left as it is."
+            exit 0
+          fi
+          # The windows release holds the newest app at a fixed address: a
+          # prerelease that is never latest, which the app's update check
+          # skips (its tag is not a version). An older version than the one
+          # there leaves it alone.
+          if gh release view windows -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            have="$(gh release download windows -R "$GITHUB_REPOSITORY" -p activate-studio-windows-x64.manifest.json -O - 2>/dev/null |
+              python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])' 2>/dev/null || true)"
+            if [ -n "$have" ] && [ "$(printf '%s\n%s\n' "${have#v}" "${TAG#v}" | sort -V | tail -n 1)" != "${TAG#v}" ]; then
+              echo "The windows release has $have, newer than $TAG; left as it is."
+              exit 0
+            fi
+          else
+            gh release create windows -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "ACTIVATE Studio for Windows" --notes "The newest Windows app."
+          fi
+          gh release upload windows -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          gh release edit windows -R "$GITHUB_REPOSITORY" --notes "ACTIVATE Studio $TAG for Windows.
+
+          Download: \`https://github.com/$GITHUB_REPOSITORY/releases/download/windows/ACTIVATE-Studio-Setup.exe\` (x64), or \`ACTIVATE-Studio-Setup-arm64.exe\` for ARM64."

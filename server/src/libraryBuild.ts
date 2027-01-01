@@ -1,24 +1,29 @@
-import { execFile } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { FastifyInstance } from 'fastify'
 import { authEnabled } from './auth.js'
-import { EXCLUDE_DIRS, GUFI_BIN, INDEX_BASE, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, gufiEnv, indexerEnv } from './config.js'
+import { GUFI_BIN, INDEX_BASE, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, gufiEnv, indexerEnv } from './config.js'
 import { sofficeFound } from './extractors.js'
-import { invalidateDbList, treeStats } from './gufi.js'
+import { invalidateDbList, treeStats, verifyTree } from './gufi.js'
 import { getIndexJob, startIndexJob, type IndexJob } from './indexing.js'
-import { builtLibrarySettings, indexSettings, isIndexDepth, isMeaningLevel, meaningArgs, saveIndexSettings, textArgs, threadsFor, type IndexDepth, type IndexSettings } from './indexSettings.js'
+import { builtLibrarySettings, indexSettings, isIndexDepth, isMeaningLevel, meaningArgs, NEW_LIBRARY_DEPTH, saveIndexSettings, textArgs, threadsFor, type IndexDepth, type IndexSettings } from './indexSettings.js'
 import { KbError } from './kb.js'
 import {
-  addBuiltLibrary, addedDef, builtLibraryDir, checkNewId, forgetProbe, getLibrary, libraryIdFor, listLibraries, setBuildProgressSource,
-  settingsLibrary, updateBuild, type LibraryDef,
+  addBuiltLibrary, addedDef, builtLibraryDir, checkNewId, getLibrary, libraryIdFor, listLibraries, probeLibrary, setBuildProgressSource,
+  settingsLibrary, staleProbe, updateBuild, type LibraryDef,
 } from './libraries.js'
 import { runPreExtract } from './preextract.js'
 import { effectiveSettings } from './settings.js'
-import { scanLatest } from './dirScan.js'
+import { Ctimes, mergeSyncSteps, scanLatestDetail, syncSteps } from './dirScan.js'
+import { lockedUnder, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sourceOf, unmadeIndexDirs, type Locked } from './indexModes.js'
+import { deniedPaths, onlyDenied, plainBuildError, recordDenied } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
+import { scheduleSemanticMapRebuild } from './semanticMap.js'
+import { DEFAULT_SKIP, followSkip, mainSkipNames } from './skipfile.js'
+import { cleanIndexedText, markTextClean, textCleanNeeded } from './textCleanup.js'
 
 /**
  * Libraries the Studio builds of a folder on this computer, beside the
@@ -160,7 +165,9 @@ export function checkLocalBuild(a: BuildInput): LocalCheck {
     else { create.push(indexDir); steps.push({ name: 'index', ok: true, detail: `${indexDir} does not exist yet; it is created when the build starts.` }) }
   }
 
-  steps.push({ name: 'extract', ok: true, detail: extractDetail(isIndexDepth(a.depth) ? a.depth : indexSettings(id).depth) })
+  // A library not added yet is checked at the depth it would be given.
+  const depth = isIndexDepth(a.depth) ? a.depth : addedDef(id) ? indexSettings(id).depth : NEW_LIBRARY_DEPTH
+  steps.push({ name: 'extract', ok: true, detail: extractDetail(depth) })
   return { ok: steps.every(s => s.ok), steps, create, sourceRoot: source, indexDir, managed, id }
 }
 
@@ -185,7 +192,13 @@ setBuildProgressSource(id => {
   return p ? { phase: p.phase, done: p.done, total: p.total, current: p.current } : null
 })
 
-function run(cmd: string, args: string[], timeoutMs = 2 * 60 * 60_000, images = false): Promise<string> {
+/** Permission errors the programs of a build or sync printed, by library:
+ *  the folders and files they could not read (omissions.ts). */
+const denials = new Map<string, Set<string>>()
+const denied = (id: string) => { let d = denials.get(id); if (!d) denials.set(id, d = new Set()); return d }
+
+function run(cmd: string, args: string[], timeoutMs = 2 * 60 * 60_000, images = false, libraryId?: string, tolerateDenied = false,
+  onStderr?: (stderr: string) => void): Promise<string> {
   // Images are described only where the depth reads them (Text + OCR and
   // up); with AI features off, or descriptions off, they are indexed by OCR
   // and name only.
@@ -195,18 +208,105 @@ function run(cmd: string, args: string[], timeoutMs = 2 * 60 * 60_000, images = 
   const env = path.resolve(path.dirname(cmd)) === path.resolve(GUFI_BIN) ? gufiEnv(extra) : indexerEnv(extra)
   if (!vm) delete env.ADE_VISION_MODEL
   return new Promise((resolve, reject) => {
-    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, env }, (err, so, se) => {
-      if (err) return reject(new Error(`${path.basename(cmd)}: ${String(se || err.message).trim().split('\n').slice(-3).join(' ').slice(0, 300)}`))
+    // A process group of its own, so a stop or the time limit ends the
+    // program and everything it started: enrich.py's worker processes, left
+    // behind, held its output open and the build never ended. (execFile
+    // drops the detached option, so this spawns.)
+    const child = spawn(cmd, args, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const out: Buffer[] = [], err: Buffer[] = []
+    let size = 0
+    const take = (into: Buffer[]) => (b: Buffer) => { if (size < 32 * 1024 * 1024) { into.push(b); size += b.length } }
+    child.stdout!.on('data', take(out))
+    child.stderr!.on('data', take(err))
+    const limit = setTimeout(() => killGroup(child, 'SIGTERM'), timeoutMs)
+    limit.unref?.()
+    children.add(child)
+    const done = (e: Error | null, code: number | null, signal: NodeJS.Signals | null) => {
+      clearTimeout(limit)
+      children.delete(child)
+      const so = Buffer.concat(out).toString('utf8'), se = Buffer.concat(err).toString('utf8')
+      if (libraryId) for (const p of deniedPaths(se)) denied(libraryId).add(p)
+      onStderr?.(se)
+      const failed = e ?? (code !== 0 ? new Error(signal ? `stopped (${signal})` : `exit ${code}`) : null)
+      // A folder it may not read fails gufi_dir2index after it wrote the rest:
+      // the build stands, and the folder is named (omissions.ts).
+      if (failed && tolerateDenied && libraryId && !stopping && onlyDenied(se)) return resolve(so)
+      if (failed) return reject(new Error(`${path.basename(cmd)}: ${String(se || failed.message).trim().split('\n').slice(-3).join(' ').slice(0, 300)}`))
       resolve(so)
-    })
+    }
+    child.on('error', e => done(e, null, null))
+    child.on('close', (code, signal) => done(null, code, signal))
   })
 }
 
+/** Ends a program and every process it started (its process group), then
+ *  kills what is left five seconds later. */
+function killGroup(child: ChildProcess, sig: NodeJS.Signals): boolean {
+  const pid = child.pid
+  if (!pid) return false
+  const send = (s: NodeJS.Signals) => { try { process.kill(-pid, s) } catch { try { child.kill(s) } catch { /* gone */ } } }
+  send(sig)
+  setTimeout(() => { if (child.exitCode === null && child.signalCode === null) send('SIGKILL') }, 5000).unref?.()
+  return true
+}
+
+/** The programs library builds are running, so a stop can end them. */
+const children = new Set<ChildProcess>()
+/** Set once the server is stopping: a build cut off keeps its state, so the
+ *  next start takes it up again. */
+let stopping = false
+
+/**
+ * Ends the programs of every library build, as the server stops (SIGTERM,
+ * which a shutdown of the computer sends). Their state stays 'building' or
+ * 'updating', so the next start resumes them: a rebuild from the extraction
+ * cache, which keeps every file read so far, and a change of depth with a
+ * sync. Returns how many programs were stopped.
+ */
+export function stopLibraryJobs(): number {
+  stopping = true
+  for (const k of kicks.values()) clearTimeout(k)
+  kicks.clear()
+  let n = 0
+  for (const c of children) if (killGroup(c, 'SIGTERM')) n++
+  return n
+}
+
+/** The folders a library's index passes over: the list for all libraries
+ *  (the main folder's skip file), which this library's own file follows
+ *  until someone changes it (skipfile.followSkip), so a library of a home
+ *  folder keeps keys and tokens out of search too, and an edit to either
+ *  list applies at its next sync. */
 function skipFile(id: string): string {
   const f = path.join(builtLibraryDir(id), 'skip-dirs.txt')
   fs.mkdirSync(path.dirname(f), { recursive: true })
-  fs.writeFileSync(f, [...EXCLUDE_DIRS, '.claude', '.github'].join('\n') + '\n')
+  followSkip(f, mainSkipNames(INDEX_BASE))
   return f
+}
+
+/** The names a library's skip file lists now, following the list for all
+ *  until someone changes it: what a build or sync passes to the scan. */
+export function librarySkipNames(id: string): string[] { return skipNamesOf(id) }
+
+function skipNamesOf(id: string): string[] {
+  const f = path.join(builtLibraryDir(id), 'skip-dirs.txt')
+  fs.mkdirSync(path.dirname(f), { recursive: true })
+  return followSkip(f, mainSkipNames(INDEX_BASE)).names
+}
+
+/**
+ * gufi_dir2index of `src` into `stage`; returns the tree it wrote. The
+ * index folders inside the `locked` source folders are made first and
+ * opened after (indexModes.ts), so a read-only source is indexed whole; a
+ * folder it still could not make an index folder for is named as left out.
+ */
+async function dir2index(id: string, src: string, stage: string, locked: Locked[], extra: string[] = [], threads = threadsFor()): Promise<string> {
+  const built = path.join(stage, path.basename(src))
+  await prepareIndex(built, locked)
+  await run(path.join(GUFI_BIN, 'gufi_dir2index'), ['-x', '-n', String(threads), ...extra, '--skip-file', skipFile(id), src, stage], undefined, false, id, true,
+    se => { for (const d of unmadeIndexDirs(se)) { const p = sourceOf(d, built, src); if (p) denied(id).add(p) } })
+  openIndex(built, locked)
+  return built
 }
 
 /** db.db files under a tree, counted for progress, a few thousand at most per look. */
@@ -226,10 +326,25 @@ function countDbs(root: string, cap = 200_000): number {
 }
 
 /** Each folder's latest change (the folder and the files directly in it),
- *  keyed by its path in the source, '' for the top; as the main folder's
- *  sweep records them. */
-async function scanDirs(root: string): Promise<Record<string, number>> {
-  return Object.fromEntries(await scanLatest(root, EXCLUDE_DIRS))
+ *  keyed by its path in the source, '' for the top, as the main folder's
+ *  sweep records them; the folders that could not be listed for want of
+ *  permission, by their path below the root; and the folders whose owner
+ *  may not write them (indexModes.ts). */
+export async function scanDirsDetail(root: string, libraryId?: string): Promise<{ latest: Record<string, number>; ctime: Map<string, number>; files: Map<string, number>; deniedRel: string[]; locked: Locked[] }> {
+  // The skip file alone, as gufi_dir2index reads it: a name the person took
+  // off the list is indexed by the build, so the scan must see it change too.
+  const r = await scanLatestDetail(root, [], libraryId ? skipNamesOf(libraryId) : DEFAULT_SKIP)
+  if (libraryId) for (const rel of r.denied) denied(libraryId).add(rel ? path.join(root, rel) : root)
+  return { latest: Object.fromEntries(r.latest), ctime: r.ctime, files: r.files, deniedRel: r.denied, locked: r.locked }
+}
+
+/** Records what this build or sync could not read, and starts the next
+ *  count afresh: nothing denied clears the record. */
+function settleDenied(id: string): void {
+  const d = [...(denials.get(id) ?? [])]
+  denials.delete(id)
+  const folders = d.filter(p => isDir(p))
+  recordDenied(id, folders, d.length - folders.length)
 }
 
 const stateFile = (id: string) => path.join(builtLibraryDir(id), 'sync-state.json')
@@ -263,13 +378,20 @@ async function applyDepthChange(def: LibraryDef, ch: DepthChange, s: IndexSettin
   const steps = enrichSteps(def, {}, s)
   if (ch.text && steps.text) {
     if (steps.documents) await runPreExtract(steps.documents, m => console.warn(m))
-    await run(PYTHON_BIN, steps.text, undefined, s.ocr)
+    await run(PYTHON_BIN, steps.text, undefined, s.ocr, def.id)
   }
-  if (ch.meaning && steps.meaning) await run(PYTHON_BIN, steps.meaning)
+  if (ch.meaning && steps.meaning) await run(PYTHON_BIN, steps.meaning, undefined, false, def.id)
   await writeDepthRecord(depthFile(def.id), depthRecordOf(s))
 }
 
 type Scope = { subdir?: string; noRecurse?: boolean }
+
+/** A library whose depth reaches search by meaning gets its semantic map
+ *  made again once its embeddings changed: soon after a build or a new
+ *  depth, later after a sync, so a run of syncs makes one map. */
+function remapAfterMeaning(id: string, s: IndexSettings, delayMs: number): void {
+  if (s.meaning !== 'off') scheduleSemanticMapRebuild(delayMs, id)
+}
 
 /**
  * The steps that extract and embed one part of a library (a subtree, the
@@ -290,8 +412,11 @@ export function enrichSteps(def: LibraryDef, scope: Scope, s: IndexSettings = bu
   const extra = [...(scope.subdir ? ['--subdir', scope.subdir] : []), ...(scope.noRecurse ? ['--no-recurse'] : [])]
   const depth = textArgs(s.depth)
   if (!depth) return { documents: null, text: null, meaning: null }
+  // The folders left out are the person's list, as the build and the scan
+  // read it: a name taken off it is read for text here too.
+  const skipPath = skipFile(def.id)
   const text = [path.join(PROJECT_ROOT, 'indexer', 'enrich.py'), '--kb-root', def.sourceRoot!, '--index', def.indexRoot,
-    '--extract-cache', b.cacheRoot, '--jobs', String(threads), '--pdf-reader', s.pdfReader, ...extra, ...depth]
+    '--extract-cache', b.cacheRoot, '--jobs', String(threads), '--pdf-reader', s.pdfReader, '--skip-file', skipPath, ...extra, ...depth]
   const soffice = s.legacyOffice ? sofficeFound() : null
   if (soffice) text.push('--soffice', soffice)
   const level = meaningArgs(s.meaning, s.meaningSpeed)
@@ -301,27 +426,34 @@ export function enrichSteps(def: LibraryDef, scope: Scope, s: IndexSettings = bu
         '--cache', path.join(builtLibraryDir(def.id), 'embed-cache.db'), ...extra, ...(scope.subdir || scope.noRecurse ? [] : ['--prune']), ...level]
     : null
   return {
-    documents: { kbRoot: def.sourceRoot!, cacheRoot: b.cacheRoot, ...scope, jobs: threads, ocr: s.ocr },
+    documents: { kbRoot: def.sourceRoot!, cacheRoot: b.cacheRoot, ...scope, jobs: threads, ocr: s.ocr, skipFile: skipPath },
     text,
     meaning,
   }
 }
 
-async function enrich(def: LibraryDef, scope: Scope, progress: Progress, s = builtLibrarySettings(def.id)): Promise<void> {
+/** `live` is a first build, on the index search already reads. */
+async function enrich(def: LibraryDef, scope: Scope, progress: Progress, s = builtLibrarySettings(def.id), live = false): Promise<void> {
   const steps = enrichSteps(def, scope, s)
   if (!steps.text) return
   progress('Extracting text')
   if (steps.documents) await runPreExtract(steps.documents, m => console.warn(m))
-  await run(PYTHON_BIN, steps.text, undefined, s.ocr)
+  await run(PYTHON_BIN, steps.text, undefined, s.ocr, def.id)
   if (steps.meaning) {
-    progress('Embedding text')
-    await run(PYTHON_BIN, steps.meaning)
+    // Search by meaning comes last. Its words are found now, so search
+    // reads them while it runs and says meaning is still being computed.
+    if (live) { staleProbe(def.indexRoot); await probeLibrary(def.indexRoot).catch(() => {}) }
+    progress('Computing search by meaning')
+    await run(PYTHON_BIN, steps.meaning, undefined, false, def.id)
   }
 }
 
 /** Counts, the manifest, and the caches that remember the old tree. */
 async function settle(def: LibraryDef): Promise<{ files: number; dirs: number; builtAt: string }> {
-  forgetProbe(def.indexRoot)
+  // Probed again at once. Until it answers, the library keeps the
+  // capabilities last found (libraries.ts), never "none".
+  staleProbe(def.indexRoot)
+  await probeLibrary(def.indexRoot).catch(() => {})
   invalidateDbList()
   const st = await treeStats(def.indexRoot, '').catch(() => null)
   const builtAt = new Date().toISOString()
@@ -333,7 +465,11 @@ async function settle(def: LibraryDef): Promise<{ files: number; dirs: number; b
 }
 
 /** The whole folder, written beside the index there and swapped in when
- *  complete, so search keeps answering while it runs. */
+ *  complete, so search keeps answering while it runs. Where the library
+ *  has an index already (a rebuild, or a build a restart interrupted), the
+ *  new one gets its text before the swap, so the library's words stay
+ *  searchable throughout; a first build is swapped in at once, so its
+ *  names answer while the text is read. */
 async function fullBuild(id: string, job: IndexJob): Promise<{ ms: number }> {
   const t0 = Date.now()
   const def = addedDef(id)
@@ -343,72 +479,92 @@ async function fullBuild(id: string, job: IndexJob): Promise<{ ms: number }> {
   const progress: Progress = (phase, done = 0, current = null) => { job.progress = { phase, done, total: 0, current, failed: [] } }
   // Read once, so the depth recorded is the one the build read at.
   const s = builtLibrarySettings(id)
+  // A stop between the two renames of an earlier swap left the old index aside.
+  if (recoverSwap(tree, [path.join(b.indexDir, '.old')])) console.warn(`library ${id}: its index was put aside by a swap a stop cut off; restored it`)
   updateBuild(id, { state: fs.existsSync(path.join(tree, 'db.db')) ? 'updating' : 'building', error: null })
   try {
     if (!isDir(src)) throw new Error(`${src} is not a folder any more`)
     // Taken first, so a change made during the build is still new to the sync.
-    const snapshot = await scanDirs(src)
+    const { latest: snapshot, ctime, deniedRel, locked } = await scanDirsDetail(src, id)
     progress('Indexing folders')
     await fsp.mkdir(b.indexDir, { recursive: true })
     await fsp.mkdir(b.cacheRoot, { recursive: true })
     const stage = path.join(b.indexDir, '.build')
-    await fsp.rm(stage, { recursive: true, force: true })
+    await rmTree(stage)
     const counter = setInterval(() => { const n = countDbs(stage); progress('Indexing folders', n, `${n.toLocaleString('en-US')} folders`) }, 1000)
+    let built: string
     try {
-      await run(path.join(GUFI_BIN, 'gufi_dir2index'), ['-x', '-n', String(threadsFor()), '--skip-file', skipFile(id), src, stage])
+      built = await dir2index(id, src, stage, locked)
     } finally { clearInterval(counter) }
-    const built = path.join(stage, path.basename(src))
     if (!fs.existsSync(path.join(built, 'db.db'))) throw new Error(`gufi_dir2index wrote no index at ${built}`)
+    // The new index answers a query before it takes the old one's place.
+    await verifyTree(built)
+    const replacing = fs.existsSync(path.join(tree, 'db.db'))
+    if (replacing) await enrich({ ...def, indexRoot: built }, {}, progress, s)
     const old = path.join(b.indexDir, '.old')
-    await fsp.rm(old, { recursive: true, force: true })
-    if (fs.existsSync(tree)) await fsp.rename(tree, old)
+    await rmTree(old)
+    // Moving a folder to another changes its '..', which takes leave to write it.
+    if (fs.existsSync(tree)) { openDir(tree); await fsp.rename(tree, old) }
     await fsp.rename(built, tree)
-    await fsp.rm(old, { recursive: true, force: true })
-    await fsp.rm(stage, { recursive: true, force: true })
-    await enrich(def, {}, progress, s)
+    await rmTree(old)
+    await rmTree(stage)
+    if (!replacing) await enrich(def, {}, progress, s, true)
+    // Its words were written without the converter's provenance line.
+    await markTextClean(tree)
     progress('Counting')
     const counts = await settle(def)
+    settleDenied(id)
     await saveState(id, snapshot)
+    await new Ctimes(stateFile(id)).save(ctime, deniedRel)
     await writeDepthRecord(depthFile(id), depthRecordOf(s))
     updateBuild(id, { state: 'ready', error: null, ...counts })
+    remapAfterMeaning(id, s, 5_000)
     return { ms: Date.now() - t0 }
   } catch (e) {
-    const message = String((e as Error).message ?? e).slice(0, 400)
+    // Cut off by a stop: left 'building' or 'updating' for the next start.
+    if (stopping) throw e
+    const message = plainBuildError(String((e as Error).message ?? e)).slice(0, 400)
     updateBuild(id, { state: fs.existsSync(path.join(tree, 'db.db')) ? 'ready' : 'failed', error: message })
     throw e
   }
 }
 
-/** One subtree of a library indexed again into a staging folder and swapped in. */
-async function indexSubtree(def: LibraryDef, rel: string): Promise<void> {
+/** One subtree of a library indexed again into a staging folder and
+ *  swapped in. `locked` are the library's (scanDirsDetail). */
+async function indexSubtree(def: LibraryDef, rel: string, locked: Locked[]): Promise<void> {
   const b = def.build!
   const src = path.join(def.sourceRoot!, rel)
   const stage = path.join(b.indexDir, `.inc-${Date.now()}-${Math.floor(Math.random() * 1e6)}`)
   await fsp.mkdir(stage, { recursive: true })
   try {
-    await run(path.join(GUFI_BIN, 'gufi_dir2index'), ['-x', '-n', String(threadsFor()), '--skip-file', skipFile(def.id), src, stage])
+    const built = await dir2index(def.id, src, stage, lockedUnder(locked, rel))
     const target = path.join(def.indexRoot, rel)
     await fsp.mkdir(path.dirname(target), { recursive: true })
-    await fsp.rm(target, { recursive: true, force: true })
-    await fsp.rename(path.join(stage, path.basename(src)), target)
+    await rmTree(target)
+    await fsp.rename(built, target)
   } finally {
-    await fsp.rm(stage, { recursive: true, force: true })
+    await rmTree(stage)
   }
   await enrich(def, { subdir: rel }, () => {})
 }
 
-/** The top folder's own files: its db.db alone. */
-async function indexTop(def: LibraryDef): Promise<void> {
+/** One folder's own files, '' for the top folder: its db.db alone; the
+ *  folders in it keep their indexes. */
+async function indexAlone(def: LibraryDef, rel: string, locked: Locked[]): Promise<void> {
   const b = def.build!
-  const stage = path.join(b.indexDir, `.inc-top-${Date.now()}`)
+  const stage = path.join(b.indexDir, `.inc-alone-${Date.now()}-${Math.floor(Math.random() * 1e6)}`)
   await fsp.mkdir(stage, { recursive: true })
   try {
-    await run(path.join(GUFI_BIN, 'gufi_dir2index'), ['-x', '-n', String(Math.min(4, threadsFor())), '--max-level', '0', '--skip-file', skipFile(def.id), def.sourceRoot!, stage])
-    await fsp.rename(path.join(stage, path.basename(def.sourceRoot!), 'db.db'), path.join(def.indexRoot, 'db.db'))
+    // The folder alone: nothing inside it is indexed, so only it is opened.
+    const own = lockedUnder(locked, rel).filter(l => l.rel === '').map(l => ({ ...l, dirs: [] }))
+    const built = await dir2index(def.id, path.join(def.sourceRoot!, rel), stage, own, ['--max-level', '0'], Math.min(4, threadsFor()))
+    const dest = path.join(def.indexRoot, rel)
+    await fsp.mkdir(dest, { recursive: true })
+    await fsp.rename(path.join(built, 'db.db'), path.join(dest, 'db.db'))
   } finally {
-    await fsp.rm(stage, { recursive: true, force: true })
+    await rmTree(stage)
   }
-  await enrich(def, { noRecurse: true }, () => {})
+  await enrich(def, { ...(rel ? { subdir: rel } : {}), noRecurse: true }, () => {})
 }
 
 /**
@@ -426,36 +582,76 @@ export async function syncLibrary(id: string): Promise<string[]> {
     if (!isDir(def.sourceRoot)) { updateBuild(id, { error: `${def.sourceRoot} is not a folder any more` }); return [] }
     const s = builtLibrarySettings(id)
     const depth = await pendingDepthChange(id, s)
-    const scan = await scanDirs(def.sourceRoot)
-    const before = loadState(id) ?? scan
-    if (!loadState(id)) await saveState(id, scan)
-    const top = (before[''] ?? 0) < (scan[''] ?? 0)
-    let changed = Object.keys(scan).filter(rel => rel && (before[rel] ?? 0) < scan[rel]).sort()
-    changed = changed.filter(rel => !changed.some(o => o !== rel && rel.startsWith(`${o}/`)))
-    const removed = Object.keys(before).filter(rel => rel && !(rel in scan) && !Object.keys(scan).some(s => rel.startsWith(`${s}/`) && changed.includes(s)))
-    if (!top && !changed.length && !removed.length && !depth) return []
+    // An index from before enrich.py dropped the provenance line: cleaned in place once.
+    const tidy = textCleanNeeded(def.indexRoot)
+    const { latest: scan, ctime, files, deniedRel, locked } = await scanDirsDetail(def.sourceRoot, id)
+    // An index an earlier version built of a read-only folder has index
+    // folders this process may not write in: opened, so a sync, the text
+    // pass and a change of depth can write there (indexModes.ts).
+    openIndex(def.indexRoot, locked)
+    const saved = loadState(id)
+    const before = saved ?? scan
+    const ct = new Ctimes(stateFile(id))
+    const moved = (rel: string) => saved !== null && ct.moved(rel, ctime.get(rel) ?? 0)
+    // A folder the Studio may not read now (macOS privacy settings, say) is
+    // kept as it was last indexed: not taken for removed, and not indexed again.
+    for (const rel of deniedRel) for (const k of Object.keys(before)) if (k === rel || !rel || k.startsWith(`${rel}/`)) scan[k] = before[k]
+    if (!saved) await saveState(id, scan)
+    const top = (before[''] ?? 0) < (scan[''] ?? 0) || moved('')
+    let changed = Object.keys(scan).filter(rel => rel && ((before[rel] ?? 0) < scan[rel] || moved(rel)))
+    // Folders inside a read-only one that such a build left out: indexed now.
+    for (const l of locked) {
+      for (const d of l.dirs) {
+        const rel = l.rel ? `${l.rel}/${d}` : d
+        if (rel in scan && !fs.existsSync(path.join(def.indexRoot, rel, 'db.db'))) changed.push(rel)
+      }
+    }
+    changed = [...new Set(changed)].sort()
+    const steps = syncSteps(changed, rel => fs.existsSync(path.join(def.indexRoot, rel, 'db.db')))
+    // A folder indexed whole again drops what is gone below it.
+    const removed = Object.keys(before).filter(rel => rel && !(rel in scan) && !steps.some(st => !st.alone && rel.startsWith(`${st.rel}/`)))
+    if (!top && !steps.length && !removed.length && !depth && !tidy) {
+      if (!ct.recorded) await ct.save(ctime, deniedRel)
+      settleDenied(id)
+      return []
+    }
     const done: string[] = []
     const failed: string[] = []
     const next = { ...scan }
-    for (const rel of removed) { await fsp.rm(path.join(def.indexRoot, rel), { recursive: true, force: true }).catch(() => {}); done.push(`${rel} (removed)`) }
-    for (const rel of changed) {
-      try { await indexSubtree(def, rel); done.push(rel) } catch (e) {
+    const kept = new Set<string>()
+    for (const rel of removed) { await rmTree(path.join(def.indexRoot, rel)).catch(() => {}); done.push(`${rel} (removed)`) }
+    for (const { rel, alone, covers } of mergeSyncSteps(steps, files, deniedRel)) {
+      try { await (alone ? indexAlone(def, rel, locked) : indexSubtree(def, rel, locked)); done.push(...(covers ?? [rel])) } catch (e) {
         failed.push(`${rel}: ${(e as Error).message}`)
-        for (const k of Object.keys(next)) if (k === rel || k.startsWith(`${rel}/`)) { if (before[k] !== undefined) next[k] = before[k]; else delete next[k] }
+        for (const k of Object.keys(next)) if (k === rel || (!alone && k.startsWith(`${rel}/`))) { kept.add(k); if (before[k] !== undefined) next[k] = before[k]; else delete next[k] }
       }
     }
     if (top) {
-      try { await indexTop(def); done.push('(top folder)') } catch (e) { failed.push(`(top folder): ${(e as Error).message}`); if (before[''] !== undefined) next[''] = before['']; else delete next[''] }
+      try { await indexAlone(def, '', locked); done.push('(top folder)') } catch (e) { failed.push(`(top folder): ${(e as Error).message}`); kept.add(''); if (before[''] !== undefined) next[''] = before['']; else delete next[''] }
     }
     await saveState(id, next)
+    await ct.save(ctime, deniedRel, rel => kept.has(rel))
     if (depth) {
       // Shown as updating while it runs; a failure keeps the old record, so
       // the next sync tries again.
-      updateBuild(id, { state: 'updating' })
-      try { await applyDepthChange(def, depth, s); done.push(`(index depth: ${s.depth})`) } catch (e) { failed.push(`index depth: ${(e as Error).message}`) } finally { updateBuild(id, { state: 'ready' }) }
+      updateBuild(id, { state: 'updating', pending: 'depth' })
+      try { await applyDepthChange(def, depth, s); done.push(`(index depth: ${s.depth})`) } catch (e) { failed.push(`index depth: ${(e as Error).message}`) } finally {
+        // Cut off by a stop, it stays 'updating', and the next start finishes it with a sync.
+        if (!stopping) updateBuild(id, { state: 'ready', pending: null })
+      }
+      if (stopping) return done
+    }
+    if (tidy) {
+      try {
+        const r = await cleanIndexedText(def.indexRoot)
+        if (r) { await markTextClean(def.indexRoot); if (r.rows) done.push('(indexed text tidied)') }
+      } catch (e) { failed.push(`tidying the indexed text: ${(e as Error).message}`) }
     }
     const counts = await settle(def)
+    settleDenied(id)
     updateBuild(id, { error: failed.length ? failed.join('; ').slice(0, 400) : null, ...counts })
+    // A new depth that adds meaning maps soon; a sync's changes, later.
+    if (done.length) remapAfterMeaning(id, s, depth?.meaning ? 5_000 : 10 * 60_000)
     return done
   })
 }
@@ -475,8 +671,8 @@ export async function addLocalBuild(a: BuildInput): Promise<{ id: string; job: I
   if (!c.ok) throw new KbError(400, `The check did not pass. ${c.steps.find(s => !s.ok)?.detail ?? ''}`.trim())
   if (c.create.length && a.create !== true) throw new KbError(409, `These folders do not exist yet: ${c.create.join(', ')}. Confirm to create them.`)
   checkNewId(c.id)
-  if (a.meaning !== undefined && !isMeaningLevel(a.meaning)) throw new KbError(400, 'meaning: off, documents or full')
-  if (a.depth !== undefined && !isIndexDepth(a.depth)) throw new KbError(400, 'depth: names, text, ocr, meaning-documents or meaning-full')
+  if (a.meaning !== undefined && !isMeaningLevel(a.meaning)) throw new KbError(400, 'meaning: off, documents, full or whole')
+  if (a.depth !== undefined && !isIndexDepth(a.depth)) throw new KbError(400, 'depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole')
   for (const dir of c.create) await fsp.mkdir(dir, { recursive: true })
   const src = realOr(c.sourceRoot)
   const label = String(a.label ?? '').trim() || path.basename(src)
@@ -484,7 +680,9 @@ export async function addLocalBuild(a: BuildInput): Promise<{ id: string; job: I
     id: c.id, label, indexRoot: path.join(c.indexDir, path.basename(src)), sourceRoot: src,
     build: { indexDir: c.indexDir, cacheRoot: path.join(builtLibraryDir(c.id), 'extract'), managed: c.managed, state: 'building', error: null, builtAt: null, files: null, dirs: null },
   })
-  if (a.depth !== undefined || a.meaning !== undefined) await saveIndexSettings(c.id, a.depth !== undefined ? { depth: a.depth } : { meaning: a.meaning })
+  // The depth is stored with the library, the default included, so a later
+  // change of the default leaves it as it was built.
+  await saveIndexSettings(c.id, a.depth !== undefined ? { depth: a.depth } : a.meaning !== undefined ? { meaning: a.meaning } : { depth: NEW_LIBRARY_DEPTH })
   return { id: c.id, job: startBuild(c.id) }
 }
 
@@ -523,9 +721,23 @@ export function requestAllLibrarySyncs(): void {
  */
 export function startLibrarySync(log: (msg: string) => void): void {
   syncOn = true
+  stopping = false
   for (const id of builtIds()) {
-    const s = addedDef(id)?.build?.state
-    if (s === 'building' || s === 'updating') { log(`library ${id}: the build was interrupted; building it again`); startBuild(id) }
+    const def = addedDef(id)
+    const b = def?.build
+    // A swap a stop cut off between its renames: the old index is put back before anything else.
+    if (b && def && recoverSwap(def.indexRoot, [path.join(b.indexDir, '.old')])) log(`library ${id}: restored its index from a swap a stop cut off`)
+    const s = b?.state
+    if (s === 'updating' && b?.pending === 'depth' && fs.existsSync(path.join(addedDef(id)!.indexRoot, 'db.db'))) {
+      // A change of depth a stop cut off: its index is whole, and the depth
+      // record was not written, so a sync applies the change again.
+      updateBuild(id, { state: 'ready', pending: null })
+      log(`library ${id}: applying its index depth was interrupted; finishing it`)
+      void syncLibrary(id).catch(e => log(`library ${id}: sync failed: ${(e as Error).message}`))
+    } else if (s === 'building' || s === 'updating') {
+      log(`library ${id}: the build was interrupted; building it again from what was read so far`)
+      startBuild(id)
+    }
   }
   const tick = async (): Promise<void> => {
     const sec = effectiveSettings().sweepIntervalSec

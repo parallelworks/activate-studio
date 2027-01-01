@@ -5,10 +5,11 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import {
-  EMBED_CACHE, EXCLUDE_DIRS, EXTRACT_CACHE, GUFI_BIN, GUFI_INDEX, INDEX_BASE, INDEX_DIR, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, SEMANTIC_MAP_DIR,
+  EMBED_CACHE, EXTRACT_CACHE, GUFI_BIN, GUFI_INDEX, INDEX_BASE, INDEX_DIR, KB_ROOT, PROJECT_ROOT, PYTHON_BIN, SEMANTIC_MAP_DIR,
   gufiEnv, indexerEnv,
 } from './config.js'
-import { invalidateDbList } from './gufi.js'
+import { invalidateDbList, verifyTree } from './gufi.js'
+import { requireIndexWork } from './instanceLock.js'
 import { preextractCommand, downmarkNative } from './preextract.js'
 import { invalidateContext } from './chat/context.js'
 import { effectiveSettings } from './settings.js'
@@ -16,8 +17,12 @@ import { indexLog } from './indexLog.js'
 import { indexSettings, meaningArgs, textArgs, threadsFor, type IndexSettings } from './indexSettings.js'
 import { sofficeFound } from './extractors.js'
 import { scheduleSemanticMapRebuild } from './semanticMap.js'
-import { scanLatest } from './dirScan.js'
+import { Ctimes, ctimePath, mergeSyncSteps, scanLatestDetail, syncSteps } from './dirScan.js'
+import { lockedEntry, lockingUser, openDir, openIndex, prepareIndex, recoverSwap, rmTree, sourceOf, swapLeftovers, unmadeIndexDirs, type Locked } from './indexModes.js'
+import { deniedPaths, onlyDenied, readDenied, recordDenied, setPrimaryBuiltSource, setPrimaryIndexingSource } from './omissions.js'
 import { depthChange, depthRecordOf, readDepthRecord, writeDepthRecord, type DepthChange } from './depthState.js'
+import { cleanIndexedText, markTextClean, textCleanNeeded } from './textCleanup.js'
+import { DEFAULT_SKIP, skipToWrite } from './skipfile.js'
 
 /**
  * Building the index, and every later change to it, as jobs that run one at
@@ -150,6 +155,7 @@ function newPhases(): IndexPhase[] {
 }
 
 function enqueue(kind: JobKind, dir: string, label: string, run: (ctx: JobCtx) => Promise<void>, key: string | null = null): JobRec {
+  requireIndexWork()
   if (key) {
     const same = queue.find(r => r.key === key)
     if (same) return same
@@ -268,6 +274,13 @@ function phase(ctx: JobCtx, id: PhaseId) {
 }
 
 export function getIndexJob(id: number): IndexJob | null { return jobs.get(id)?.pub ?? null }
+
+// Search and Query say the main folder is being built, not missing, while its first build runs.
+setPrimaryIndexingSource(() => current?.pub.kind === 'build')
+setPrimaryBuiltSource(() => {
+  const b = loadRuns().lastBuild
+  return !!b && (!b.root || b.root === KB_ROOT) && b.kind === 'build' && b.state === 'done'
+})
 
 /** Whether any index job is queued or running (an update waits for none). */
 export function indexJobsRunning(): boolean { return !!current || queue.length > 0 }
@@ -388,13 +401,17 @@ const WATCHDOG_MS = 30 * 60_000
  * file that failed are counted as the job's warnings. The program runs in
  * a process group of its own, so stopping the job stops its workers too.
  */
-function runTool(ctx: JobCtx, ph: ReturnType<typeof phase> | null, cmd: string, args: string[], env: NodeJS.ProcessEnv): Promise<string[]> {
+function runTool(ctx: JobCtx, ph: ReturnType<typeof phase> | null, cmd: string, args: string[], env: NodeJS.ProcessEnv,
+  onDenied?: (paths: string[]) => void, onErrLine?: (line: string) => void): Promise<string[]> {
   if (ctx.signal.aborted) return Promise.reject(new IndexCancelled())
   const name = path.basename(args.find(a => /\.(py|js|ts)$/.test(a)) ?? cmd)
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     const out: string[] = []
     const errTail: string[] = []
+    // Permission errors, kept apart from the tail: a folder macOS will not
+    // let the Studio read fails gufi_dir2index after it wrote the rest.
+    const deniedLines: string[] = []
     let last = Date.now()
     const kill = (sig: NodeJS.Signals) => { try { if (child.pid) process.kill(-child.pid, sig) } catch { /* gone */ } }
     const onAbort = () => {
@@ -429,7 +446,9 @@ function runTool(ctx: JobCtx, ph: ReturnType<typeof phase> | null, cmd: string, 
       last = Date.now()
       const t = line.trim()
       if (!t || ALREADY_EXISTS.test(t)) return
+      onErrLine?.(t)
       ctx.log(`${name}: ${t.slice(0, 500)}`)
+      if (/Operation not permitted|Permission denied|EPERM|EACCES/i.test(t) && deniedLines.length < 500) deniedLines.push(t)
       errTail.push(t)
       if (errTail.length > 20) errTail.shift()
       if (/\bfailed\b|^preextract: .*: |embed error/.test(t)) {
@@ -446,33 +465,72 @@ function runTool(ctx: JobCtx, ph: ReturnType<typeof phase> | null, cmd: string, 
       clearInterval(watchdog)
       ctx.signal.removeEventListener('abort', onAbort)
       if (ctx.signal.aborted) return reject(new IndexCancelled())
+      if (code !== 0 && onDenied && deniedLines.length && onlyDenied(errTail.join('\n'))) {
+        onDenied(deniedPaths(deniedLines.join('\n')))
+        return resolve(out)
+      }
       if (code !== 0) return reject(new Error(`${name}: ${errTail.slice(-3).join(' ') || `exit ${code}`}`))
       resolve(out)
     })
   })
 }
 
+/** The skip file, written with the defaults when missing, and written
+ *  again with them where it still lists an earlier Studio's defaults in
+ *  their order: a file no one has changed (skipfile.ts). */
 function ensureSkipFile(): string {
   if (!fs.existsSync(SKIP_FILE)) {
     fs.mkdirSync(INDEX_BASE, { recursive: true })
-    fs.writeFileSync(SKIP_FILE, [...EXCLUDE_DIRS, '.claude', '.github'].join('\n') + '\n')
+    fs.writeFileSync(SKIP_FILE, DEFAULT_SKIP.join('\n') + '\n')
+    return SKIP_FILE
+  }
+  // A file that cannot be read or rewritten is left as it is: skipNames
+  // answers the defaults, and the build passes the path on as before.
+  try {
+    const names = fs.readFileSync(SKIP_FILE, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    const write = skipToWrite(names)
+    if (write) fs.writeFileSync(SKIP_FILE, write.join('\n') + '\n')
+  } catch {
+    // read-only index, or permissions: nothing to upgrade
   }
   return SKIP_FILE
 }
 
-/** Folders under a directory that indexing enters, for the names count. */
-async function countDirs(root: string, maxLevel: number | null): Promise<number> {
-  let n = 0
-  const walk = async (dir: string, level: number): Promise<void> => {
-    n++
-    if (maxLevel !== null && level >= maxLevel) return
-    let entries: fs.Dirent[]
-    try { entries = await fsp.readdir(dir, { withFileTypes: true }) } catch { return }
-    await Promise.all(entries.filter(e => e.isDirectory() && !EXCLUDE_DIRS.has(e.name) && e.name !== '.claude' && e.name !== '.github')
-      .map(e => walk(path.join(dir, e.name), level + 1)))
+/** The skip file's names, or the defaults where it cannot be written or
+ *  read, as Go's skipfile.Ensure answers: one bad file must not stop the
+ *  sweep. */
+function skipNames(): string[] {
+  try {
+    return fs.readFileSync(ensureSkipFile(), 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+  } catch {
+    return DEFAULT_SKIP
   }
-  await walk(root, 0)
-  return n
+}
+
+/** Folders under a directory that indexing enters, for the names count,
+ *  and those whose owner may not write them, which gufi_dir2index needs
+ *  help with (indexModes.ts). */
+async function surveyDirs(root: string, maxLevel: number | null): Promise<{ count: number; locked: Locked[] }> {
+  let n = 0
+  const locked: Locked[] = []
+  const skip = new Set(skipNames())
+  // Root writes in an index folder whatever its mode.
+  const modes = lockingUser()
+  const walk = async (dir: string, rel: string, level: number): Promise<void> => {
+    n++
+    const deeper = maxLevel === null || level < maxLevel
+    let entries: fs.Dirent[] = []
+    if (deeper) { try { entries = await fsp.readdir(dir, { withFileTypes: true }) } catch { return } }
+    if (modes) {
+      const st = await fsp.stat(dir).catch(() => null)
+      const l = st && lockedEntry(dir, rel, st.mode, entries, skip)
+      if (l) locked.push(l)
+    }
+    await Promise.all(entries.filter(e => e.isDirectory() && !skip.has(e.name))
+      .map(e => walk(path.join(dir, e.name), rel ? `${rel}/${e.name}` : e.name, level + 1)))
+  }
+  await walk(root, '', 0)
+  return { count: n, locked }
 }
 
 /** db.db files written so far under a tree, for the names count. */
@@ -500,11 +558,15 @@ const ALREADY_EXISTS = /Already exists!\s*$/
 async function namesPhase(ctx: JobCtx, src: string, staging: string, maxLevel0 = false): Promise<string> {
   const ph = phase(ctx, 'names')
   ph.start()
-  const total = await countDirs(src, maxLevel0 ? 0 : null)
+  const { count: total, locked } = await surveyDirs(src, maxLevel0 ? 0 : null)
   ph.progress(0, total)
-  await fsp.rm(staging, { recursive: true, force: true })
+  await rmTree(staging)
   await fsp.mkdir(staging, { recursive: true })
   const built = path.join(staging, path.basename(src))
+  // A read-only folder's index folders: those inside it made now, and it
+  // opened once written, so nothing in it is left out (indexModes.ts).
+  await prepareIndex(built, locked)
+  const unmade: string[] = []
   // gufi_dir2index says nothing until it is done; the databases it has
   // written so far are the count.
   let counting = false
@@ -516,8 +578,17 @@ async function namesPhase(ctx: JobCtx, src: string, staging: string, maxLevel0 =
   try {
     await runTool(ctx, null, path.join(GUFI_BIN, 'gufi_dir2index'),
       ['-x', '-n', String(ctx.threads), ...(maxLevel0 ? ['--max-level', '0'] : []), '--skip-file', ensureSkipFile(), src, staging],
-      gufiEnv())
+      gufiEnv(), paths => {
+        // The rest of the folder is indexed; these are named in search and Query.
+        ctx.log(`${paths.length} folder(s) could not be read and are left out: ${paths.slice(0, 5).join(', ')}`)
+        recordDenied('kb', paths)
+      }, line => { for (const d of unmadeIndexDirs(line)) { const p = sourceOf(d, built, src); if (p) unmade.push(p) } })
   } finally { clearInterval(poll) }
+  openIndex(built, locked)
+  if (unmade.length) {
+    ctx.log(`${unmade.length} folder(s) could not be indexed and are left out: ${unmade.slice(0, 5).join(', ')}`)
+    recordDenied('kb', [...(readDenied('kb')?.folders ?? []), ...unmade])
+  }
   ph.finish()
   return built
 }
@@ -527,7 +598,8 @@ async function documentsPhase(ctx: JobCtx, scope: { subdir?: string; noRecurse?:
   const ph = phase(ctx, 'documents')
   if (!ctx.settings.documents) { ph.skip('the index depth is names'); return }
   ph.start()
-  const args = ['--kb-root', KB_ROOT, '--extract-cache', EXTRACT_CACHE, '--jobs', String(ctx.threads), '--progress']
+  const args = ['--kb-root', KB_ROOT, '--extract-cache', EXTRACT_CACHE, '--jobs', String(ctx.threads), '--progress',
+    '--skip-file', ensureSkipFile()]
   if (scope.subdir) args.push('--subdir', scope.subdir)
   if (scope.noRecurse) args.push('--no-recurse')
   if (!ctx.settings.ocr) args.push('--no-ocr')
@@ -562,7 +634,8 @@ async function textPhase(ctx: JobCtx, o: { kbRoot: string; index: string; cache:
   if (!depth) { ph.skip('the index depth is names'); return }
   ph.start()
   const args = [path.join(PROJECT_ROOT, 'indexer', 'enrich.py'), '--kb-root', o.kbRoot, '--index', o.index,
-    '--extract-cache', o.cache, '--jobs', String(ctx.threads), '--progress', '--pdf-reader', ctx.settings.pdfReader, ...depth]
+    '--extract-cache', o.cache, '--jobs', String(ctx.threads), '--progress', '--pdf-reader', ctx.settings.pdfReader,
+    '--skip-file', ensureSkipFile(), ...depth]
   if (o.noRecurse) args.push('--no-recurse')
   const soffice = ctx.settings.legacyOffice ? sofficeFound() : null
   if (soffice) args.push('--soffice', soffice)
@@ -596,9 +669,11 @@ async function swapIn(built: string, dest: string): Promise<void> {
   await fsp.mkdir(path.dirname(dest), { recursive: true })
   const old = `${dest}.old-${process.pid}-${Date.now()}`
   let moved = false
+  // Moving a folder to another changes its '..', which takes leave to write it.
+  openDir(dest)
   try { await fsp.rename(dest, old); moved = true } catch { /* nothing there */ }
   await fsp.rename(built, dest)
-  if (moved) await fsp.rm(old, { recursive: true, force: true })
+  if (moved) await rmTree(old)
 }
 
 async function afterChange(rel: string): Promise<void> {
@@ -608,8 +683,8 @@ async function afterChange(rel: string): Promise<void> {
   // put them back. Lazy import avoids a module cycle.
   const { reapplyTagOverlay } = await import('./tags.js')
   await reapplyTagOverlay(rel).catch(() => {})
-  const { forgetProbe } = await import('./libraries.js')
-  forgetProbe(GUFI_INDEX)
+  const { staleProbe } = await import('./libraries.js')
+  staleProbe(GUFI_INDEX)
 }
 
 // ---- one folder, and the files at the top ----
@@ -631,27 +706,36 @@ async function indexSubtree(ctx: JobCtx, cleaned: string): Promise<void> {
     ctx.job.searchableAt = new Date().toISOString()
     await afterChange(cleaned)
   } finally {
-    await fsp.rm(staging, { recursive: true, force: true })
+    await rmTree(staging)
   }
 }
 
-async function indexRootFiles(ctx: JobCtx): Promise<void> {
-  const staging = path.join(INDEX_DIR, `inc-root-${ctx.job.id}`)
-  if (ctx.job.progress) ctx.job.progress.current = '(files at the top)'
+function indexRootFiles(ctx: JobCtx): Promise<void> {
+  return indexAlone(ctx, '')
+}
+
+/** A folder's own files indexed again, '' for the top: its db.db alone,
+ *  swapped in when built; the folders in it keep their indexes. */
+async function indexAlone(ctx: JobCtx, rel: string): Promise<void> {
+  const src = path.join(KB_ROOT, rel)
+  if (rel && (!fs.existsSync(src) || !fs.statSync(src).isDirectory())) throw new Error(`not a directory: ${rel}`)
+  if (ctx.job.progress) ctx.job.progress.current = rel || '(files at the top)'
+  const staging = path.join(INDEX_DIR, `inc-alone-${ctx.job.id}-${Math.floor(Math.random() * 1e6)}`)
   try {
-    const built = await namesPhase(ctx, KB_ROOT, staging, true)
-    await documentsPhase(ctx, { noRecurse: true })
-    await textPhase(ctx, { kbRoot: KB_ROOT, index: built, cache: EXTRACT_CACHE, noRecurse: true })
+    const built = await namesPhase(ctx, src, staging, true)
+    await documentsPhase(ctx, { ...(rel ? { subdir: rel } : {}), noRecurse: true })
+    await textPhase(ctx, { kbRoot: src, index: built, cache: path.join(EXTRACT_CACHE, rel), noRecurse: true })
     await meaningPhase(ctx, { index: built, noRecurse: true })
     if (ctx.signal.aborted) throw new IndexCancelled()
-    await fsp.mkdir(GUFI_INDEX, { recursive: true })
-    await fsp.rename(path.join(built, 'db.db'), path.join(GUFI_INDEX, 'db.db'))
+    const dest = path.join(GUFI_INDEX, rel)
+    await fsp.mkdir(dest, { recursive: true })
+    await fsp.rename(path.join(built, 'db.db'), path.join(dest, 'db.db'))
     ctx.job.searchableAt = new Date().toISOString()
-    // The rebuilt root db lost any overlay-stored labels on root-level
-    // entries; a full re-apply is idempotent and cheap.
-    await afterChange('')
+    // The rebuilt db lost any overlay-stored labels on its entries; a full
+    // re-apply is idempotent and cheap.
+    await afterChange(rel)
   } finally {
-    await fsp.rm(staging, { recursive: true, force: true })
+    await rmTree(staging)
   }
 }
 
@@ -713,6 +797,7 @@ export function startIndexJob(rel: string, work?: (job: IndexJob) => Promise<{ m
 }
 
 function startOwnJob(rel: string, work: (job: IndexJob) => Promise<{ ms: number }>): IndexJob {
+  requireIndexWork()
   const job: IndexJob = {
     id: ++jobSeq, kind: 'folder', dir: rel, label: `Indexing ${rel}`, state: 'running', startedAt: new Date().toISOString(),
     runningAt: new Date().toISOString(), finishedAt: null, ms: null, error: null, threads: threadsFor(), phases: [],
@@ -735,13 +820,14 @@ const stashDir = (root: string) => path.join(STASH, createHash('sha1').update(pa
 async function move(from: string, to: string): Promise<boolean> {
   try { await fsp.access(from) } catch { return false }
   await fsp.mkdir(path.dirname(to), { recursive: true })
-  await fsp.rm(to, { recursive: true, force: true })
+  await rmTree(to)
+  openDir(from)
   try {
     await fsp.rename(from, to)
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
     await fsp.cp(from, to, { recursive: true })
-    await fsp.rm(from, { recursive: true, force: true })
+    await rmTree(from)
   }
   return true
 }
@@ -789,6 +875,7 @@ async function reconcileOnce(log: (m: string) => void): Promise<void> {
       await move(EXTRACT_CACHE, path.join(to, 'extract')),
       await move(EMBED_CACHE, path.join(to, 'embed-cache.db')),
       await move(SWEEP_STATE, path.join(to, 'sweep-state.json')),
+      await move(ctimePath(SWEEP_STATE), path.join(to, 'sweep-state-ctime.json')),
       await move(DEPTH_STATE, path.join(to, 'index-depth.json')),
     ]
     await fsp.writeFile(path.join(to, 'root'), `${was}\n`)
@@ -799,18 +886,19 @@ async function reconcileOnce(log: (m: string) => void): Promise<void> {
     // Keep the few most recent.
     const kept = (await fsp.readdir(STASH).catch(() => [] as string[])).map(n => path.join(STASH, n))
     const dated = await Promise.all(kept.map(async d => ({ d, t: (await fsp.stat(d).catch(() => null))?.mtimeMs ?? 0 })))
-    for (const { d } of dated.sort((a, b) => b.t - a.t).slice(STASH_KEEP)) await fsp.rm(d, { recursive: true, force: true })
+    for (const { d } of dated.sort((a, b) => b.t - a.t).slice(STASH_KEEP)) await rmTree(d)
   }
   // A tree left for this folder's name by something else is not this folder's.
-  if (was) await fsp.rm(GUFI_INDEX, { recursive: true, force: true })
+  if (was) await rmTree(GUFI_INDEX)
   const mine = stashDir(KB_ROOT)
   if (fs.existsSync(path.join(mine, 'root')) && !fs.existsSync(path.join(GUFI_INDEX, 'db.db'))) {
     await move(path.join(mine, 'gufi'), GUFI_INDEX)
     await move(path.join(mine, 'extract'), EXTRACT_CACHE)
     await move(path.join(mine, 'embed-cache.db'), EMBED_CACHE)
     await move(path.join(mine, 'sweep-state.json'), SWEEP_STATE)
+    await move(path.join(mine, 'sweep-state-ctime.json'), ctimePath(SWEEP_STATE))
     await move(path.join(mine, 'index-depth.json'), DEPTH_STATE)
-    await fsp.rm(mine, { recursive: true, force: true })
+    await rmTree(mine)
     log(`folder: brought back the earlier index of ${KB_ROOT}; the next build updates it`)
   }
   await fsp.mkdir(INDEX_DIR, { recursive: true })
@@ -837,6 +925,8 @@ async function buildWholeFolder(ctx: JobCtx): Promise<void> {
   const staging = path.join(INDEX_DIR, `gufi.staging-${ctx.job.id}`)
   try {
     const built = await namesPhase(ctx, KB_ROOT, staging)
+    // The new index answers a query before it takes the old one's place.
+    await verifyTree(built)
     let target = built
     if (!live) {
       // Nothing to lose: names are searchable now, and the text and
@@ -849,6 +939,8 @@ async function buildWholeFolder(ctx: JobCtx): Promise<void> {
     }
     await documentsPhase(ctx, {})
     await textPhase(ctx, { kbRoot: KB_ROOT, index: target, cache: EXTRACT_CACHE })
+    // Its words were written without the converter's provenance line.
+    await markTextClean(target)
     if (!live) invalidateContext()
     await meaningPhase(ctx, { index: target, prune: true })
     if (ctx.signal.aborted) throw new IndexCancelled()
@@ -860,7 +952,7 @@ async function buildWholeFolder(ctx: JobCtx): Promise<void> {
     await saveSweepState(snapshot)
     await writeDepthRecord(DEPTH_STATE, depthRecordOf(ctx.settings))
   } finally {
-    await fsp.rm(staging, { recursive: true, force: true })
+    await rmTree(staging)
   }
 }
 
@@ -885,9 +977,9 @@ export function currentBuild(): IndexJob | null {
 export function startDelete(): IndexJob {
   cancelAllIndexJobs()
   return enqueue('delete', '', 'Deleting the index', async ctx => {
-    for (const p of [GUFI_INDEX, EXTRACT_CACHE, EMBED_CACHE, SWEEP_STATE, DEPTH_STATE, ROOT_MARK, SEMANTIC_MAP_DIR,
+    for (const p of [GUFI_INDEX, EXTRACT_CACHE, EMBED_CACHE, SWEEP_STATE, ctimePath(SWEEP_STATE), DEPTH_STATE, ROOT_MARK, SEMANTIC_MAP_DIR,
       path.join(INDEX_BASE, 'pdf-preview'), path.join(INDEX_BASE, 'pdf-pages'), path.join(INDEX_BASE, 'model-cache')]) {
-      await fsp.rm(p, { recursive: true, force: true })
+      await rmTree(p)
     }
     ctx.log(`deleted the index of ${KB_ROOT} (the folder's files are untouched)`)
     status.lastChanges = []
@@ -937,14 +1029,30 @@ async function pruneCache(cacheRoot: string, kind: '.txt' | '.pdf' | '.json'): P
   await walk(cacheRoot, '')
 }
 
-interface DirScan { latest: number }
+interface DirScan { latest: number; ctime: number; files: number }
 
-/** Latest mtime a directory presents: itself plus its direct files. */
+/** Latest mtime and ctime a directory presents: itself plus its direct files. */
 async function scanKbDirs(): Promise<Map<string, DirScan>> {
   const out = new Map<string, DirScan>()
-  for (const [rel, latest] of await scanLatest(KB_ROOT, EXCLUDE_DIRS)) out.set(rel, { latest })
+  // The same names gufi_dir2index passes over, the skip file's as written;
+  // a dot folder the build skips (.claude, .github) must not move its
+  // folder's time here, or the sweep re-indexes a folder nothing changed in.
+  const skip = skipNames()
+  // The skip file alone, as gufi_dir2index reads it: a name the person took
+  // off the list is indexed by the build, so the scan must see it change too.
+  const r = await scanLatestDetail(KB_ROOT, [], skip)
+  for (const [rel, latest] of r.latest) out.set(rel, { latest, ctime: r.ctime.get(rel) ?? 0, files: r.files.get(rel) ?? 0 })
+  // Folders macOS (or a plain permission) keeps the Studio out of: said in
+  // search and Query (omissions.ts), and kept as last indexed by the sweep.
+  kbDenied = r.denied
+  recordDenied('kb', r.denied.map(rel => (rel ? path.join(KB_ROOT, rel) : KB_ROOT)))
   return out
 }
+
+/** The main folder's folders the last scan could not list, below KB_ROOT. */
+let kbDenied: string[] = []
+const underDenied = (rel: string) => kbDenied.some(d => !d || rel === d || rel.startsWith(`${d}/`))
+const ctimesOf = (scan: Map<string, DirScan>) => new Map([...scan].map(([rel, s]) => [rel, s.ctime]))
 
 function loadSweepState(): Record<string, number> {
   try { return JSON.parse(fs.readFileSync(SWEEP_STATE, 'utf8')) } catch { return {} }
@@ -1045,26 +1153,43 @@ function runWantedSweep(): void {
 export async function sweep(log: (msg: string) => void): Promise<string[]> {
   if (sweeping || current || queue.length) return []
   sweeping = true
+  // This sweep reads the settings now, so it covers a sync asked for before
+  // it started; one asked for while it runs sets the flag again.
+  sweepWanted = false
+  if (kickTimer) { clearTimeout(kickTimer); kickTimer = null }
   const t0 = Date.now()
   try {
     const state = loadSweepState()
+    const ctimes = new Ctimes(SWEEP_STATE)
     const scan = await scanKbDirs()
+    const denied = kbDenied
 
     let rootChanged = false
     let changed: string[] = []
     for (const [rel, s] of scan) {
-      if ((state[rel === '' ? '.' : rel] ?? 0) < s.latest) {
+      if ((state[rel === '' ? '.' : rel] ?? 0) < s.latest || ctimes.moved(rel, s.ctime)) {
         if (rel === '') rootChanged = true
         else changed.push(rel)
       }
     }
-    const removed = Object.keys(state).filter(rel => rel && rel !== '.' && !scan.has(rel))
-    // A parent re-index covers its whole subtree; keep only subtree roots.
+    // A folder the Studio may not read now is not taken for removed.
+    const removed = Object.keys(state).filter(rel => rel && rel !== '.' && !scan.has(rel) && !underDenied(rel))
     changed.sort()
-    changed = changed.filter(rel => !changed.some(other => other !== rel && rel.startsWith(other + '/')))
+    const steps = mergeSyncSteps(
+      syncSteps(changed, rel => fs.existsSync(path.join(GUFI_INDEX, rel, 'db.db'))),
+      new Map([...scan].map(([rel, s]) => [rel, s.files])),
+      denied,
+    )
+    changed = steps.flatMap(st => st.covers ?? [st.rel])
+    const alone = new Set(steps.filter(st => st.alone).map(st => st.rel))
+    const covers = new Map(steps.map(st => [st.rel, st.covers ?? [st.rel]]))
     const depth = await pendingDepthChange(indexSettings())
     const filesChanged = rootChanged || changed.length > 0 || removed.length > 0
-    if (!filesChanged && !depth) {
+    // An index from before enrich.py dropped the provenance line: cleaned
+    // in place once (textCleanup.ts).
+    const tidy = textCleanNeeded(GUFI_INDEX)
+    if (!filesChanged && !depth && !tidy) {
+      if (!ctimes.recorded) await ctimes.save(ctimesOf(scan), denied)
       status.lastChanges = []
       return []
     }
@@ -1073,17 +1198,17 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
     const indexed: string[] = []
     let rootIndexed = false
     let depthApplied: string | null = null
-    const rec = enqueue('sweep', '', filesChanged ? 'Syncing changes' : `Applying the new index depth: ${depth!.label}`, async ctx => {
+    const rec = enqueue('sweep', '', filesChanged ? 'Syncing changes' : depth ? `Applying the new index depth: ${depth.label}` : 'Tidying the indexed text', async ctx => {
       // Removed directories: drop their index subtrees.
       for (const rel of removed) {
-        await fsp.rm(path.join(GUFI_INDEX, rel), { recursive: true, force: true }).catch(() => {})
+        await rmTree(path.join(GUFI_INDEX, rel)).catch(() => {})
       }
       // Stale extraction caches for files deleted outside the UI: prune them
       // so a later same-named file cannot reuse another file's text.
       await pruneCache(EXTRACT_CACHE, '.txt')
       await pruneCache(path.join(INDEX_BASE, 'pdf-preview'), '.pdf')
       await pruneCache(path.join(INDEX_BASE, 'model-cache'), '.json')
-      const todo = [...(rootChanged ? [''] : []), ...changed]
+      const todo = [...(rootChanged ? [''] : []), ...steps.map(st => st.rel)]
       if (ctx.job.progress) ctx.job.progress.total = todo.length
       // One directory failing (a bad file, a full disk) must not poison the
       // whole sweep: index each in isolation, keep the failed ones' old state
@@ -1094,7 +1219,7 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
         ctx.job.label = `Syncing changes (${i + 1} of ${todo.length}): ${rel || 'files at the top'}`
         log(`sweep: re-indexing ${rel || 'root files'}`)
         try {
-          if (rel) { await indexSubtree(ctx, rel); indexed.push(rel) } else { await indexRootFiles(ctx); rootIndexed = true }
+          if (!rel) { await indexRootFiles(ctx); rootIndexed = true } else { await (alone.has(rel) ? indexAlone(ctx, rel) : indexSubtree(ctx, rel)); indexed.push(...(covers.get(rel) ?? [rel])) }
         } catch (err) {
           if (err instanceof IndexCancelled || ctx.signal.aborted) throw err
           const msg = String((err as Error)?.message ?? err)
@@ -1106,21 +1231,31 @@ export async function sweep(log: (msg: string) => void): Promise<string[]> {
       }
       if (rootIndexed || indexed.length || removed.length) {
         const failedSet = new Set(changed.filter(rel => !indexed.includes(rel)))
+        // A failed dir keeps its old timestamp (or stays absent) so the next
+        // sweep still sees it as changed; likewise the root when it failed.
+        const keepOld = (rel: string) => (rel === '' ? rootChanged && !rootIndexed : failedSet.has(rel))
         const next: Record<string, number> = {}
         for (const [rel, s] of scan) {
           const key = rel === '' ? '.' : rel
-          // A failed dir keeps its old timestamp (or stays absent) so the next
-          // sweep still sees it as changed; likewise the root when it failed.
-          if (key === '.' ? (rootChanged && !rootIndexed) : failedSet.has(rel)) {
+          if (keepOld(rel)) {
             if (state[key] !== undefined) next[key] = state[key]
           } else {
             next[key] = s.latest
           }
         }
         await fsp.writeFile(SWEEP_STATE, JSON.stringify(next))
+        await ctimes.save(ctimesOf(scan), denied, keepOld)
       }
       // After the folders that changed, so their state is kept even if this fails.
       if (await applyDepthChange(ctx)) depthApplied = ctx.settings.depth
+      if (tidy && textCleanNeeded(GUFI_INDEX)) {
+        ctx.job.label = 'Tidying the indexed text'
+        const r = await cleanIndexedText(GUFI_INDEX, ctx.signal)
+        if (r) {
+          await markTextClean(GUFI_INDEX)
+          log(`sweep: took the converter's provenance line out of ${r.rows.toLocaleString('en-US')} files' text in ${r.dbs.toLocaleString('en-US')} folders`)
+        }
+      }
       if (filesChanged) ctx.job.label = 'Syncing changes'
     })
     await rec.done.catch(() => {})
@@ -1150,18 +1285,21 @@ async function primeSweepState(): Promise<void> {
   await saveSweepState(await sweepSnapshot())
 }
 
-/** Each directory's latest change, keyed as the sweep records them. */
-export async function sweepSnapshot(): Promise<Record<string, number>> {
+interface SweepSnapshot { state: Record<string, number>; ctime: Map<string, number>; denied: string[] }
+
+/** Each directory's latest change, keyed as the sweep records them, with its ctimes. */
+export async function sweepSnapshot(): Promise<SweepSnapshot> {
   const scan = await scanKbDirs()
-  const next: Record<string, number> = {}
-  for (const [rel, s] of scan) next[rel === '' ? '.' : rel] = s.latest
-  return next
+  const state: Record<string, number> = {}
+  for (const [rel, s] of scan) state[rel === '' ? '.' : rel] = s.latest
+  return { state, ctime: ctimesOf(scan), denied: kbDenied }
 }
 
 /** Record a snapshot as indexed, so the next sweep looks only for later changes. */
-export async function saveSweepState(state: Record<string, number>): Promise<void> {
+export async function saveSweepState(snap: SweepSnapshot): Promise<void> {
   await fsp.mkdir(INDEX_BASE, { recursive: true })
-  await fsp.writeFile(SWEEP_STATE, JSON.stringify(state))
+  await fsp.writeFile(SWEEP_STATE, JSON.stringify(snap.state))
+  await new Ctimes(SWEEP_STATE).save(snap.ctime, snap.denied)
 }
 
 export function startSweepTimer(log: (msg: string) => void): void {
@@ -1186,6 +1324,9 @@ export function startSweepTimer(log: (msg: string) => void): void {
     }
     setTimeout(() => { void tick() }, Math.max(sec, 60) * 1000).unref()
   }
+  // A swap a stop cut off between its two renames left the old index beside the path it is read at.
+  const back = recoverSwap(GUFI_INDEX, swapLeftovers(GUFI_INDEX))
+  if (back) log(`index: restored the index from ${path.basename(back)}, a swap that a stop cut off`)
   // A folder switched while the server was down is reconciled before the
   // sweep compares anything with what was recorded.
   void reconcileFolder().catch(e => log(`index: ${String((e as Error).message ?? e)}`))

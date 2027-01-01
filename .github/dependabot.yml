@@ -27,6 +27,10 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+    # downmark is a Go module of server-go as well, and both have to name one
+    # version (TestDownmarkVersionMatchesNPM): it is moved by hand, in both.
+    ignore:
+      - dependency-name: "@giraffesyo/downmark"
     commit-message:
       prefix: chore
       prefix-development: chore

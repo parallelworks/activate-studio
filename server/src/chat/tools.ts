@@ -4,10 +4,12 @@ import { withWorkspace } from '../workspace.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { gufiAvailable, isMissingCli, KB_ROOT, MAX_PREVIEW_BYTES, NO_CLI_MESSAGE, PROJECT_ROOT, PW_CLI } from '../config.js'
-import { listDir, readFileContent, KbError } from '../kb.js'
-import { blendHits, searchFts, searchNames, searchVector } from '../gufi.js'
-import { getLibrary } from '../libraries.js'
+import { EXTRACT_CACHE, gufiInstalled, isMissingCli, KB_ROOT, MAX_PREVIEW_BYTES, NO_CLI_MESSAGE, PROJECT_ROOT, PW_CLI } from '../config.js'
+import { REMOTE_PREFIX } from '../userLibraries.js'
+import { cachedText, classify, listDir, readFileContent, KbError } from '../kb.js'
+import { getLibrary, lacks, type Library } from '../libraries.js'
+import { INDEX_TEXT_CAP, indexedTextState } from '../gufi.js'
+import { openOriginal, OriginalUnreachable } from '../originals.js'
 import { annotateHits } from '../tags.js'
 import { effectiveSettings } from '../settings.js'
 import { composeWorkflows } from '../workflowCompose.js'
@@ -17,8 +19,10 @@ import { parseWorkflowEntry, entryTitle } from '../workflowEntries.js'
 import { workflowDefinition } from '../workflowsTab.js'
 import { browseGithub, githubSummary } from '../githubWorkflows.js'
 import { gatewayKey } from './gateway.js'
-import { formatCommands, traced } from '../gufiTrace.js'
+import { type GufiCommand, traced } from '../gufiTrace.js'
 import { ASKS_FIRST_TOOLS, asksFirst, platformToolSpecs, prepareArgs, runPlatformTool } from './platformTools.js'
+import type { CitedFile } from './citations.js'
+import { HIT_SNIPPET_MAX, LISTED_MAX, type FolderListing, type SearchHits } from '../conversations.js'
 
 export interface ToolSpec {
   type: 'function'
@@ -33,13 +37,14 @@ export interface ToolSpec {
  *  catalog so "built-in" is not a black box. */
 export const TOOL_CALLS: Record<string, string> = {
   search_kb: 'gufi_query full-text (fts5 words), filename, and vector (sqlite-lembed gvec) searches over the index, blended and label-annotated; grep -ri over the knowledge base when no index exists',
-  read_kb_file: 'reads the file under the knowledge base root; office documents and PDFs return the extracted text cached beside the index',
+  read_kb_file: 'reads the text the index holds for the file (gufi_query on its words table: extracted text, OCR, or a plain text file\'s contents, on another system too), else the library\'s extraction cache; a plain text file the index has no text for is read from the original',
+  read_original: 'opens the original file at its library\'s own location (this computer, or over ssh on the library\'s host), then on the host the library names for reading originals, over ssh as the user; plain text as it is, and the extraction cache\'s text for documents and images here',
   list_kb_dir: 'directory listing under the knowledge base root',
   query_corpus: 'canned gufi_query aggregations over the per-directory index databases',
   get_labels: 'reads the user.studio.tags xattr maps cached from the filesystem',
   write_kb_file: 'fs write into the knowledge base (path-checked, excluded dirs refused) followed by an incremental reindex of the touched subtree',
   suggest_labels: 'reads the first ~1200 characters of each unlabelled file and asks the deployment model to propose labels from the existing vocabulary (proposals only, nothing applied)',
-  apply_labels: 'setfattr user.studio.tags on the paths plus an in-place upsert into the index databases',
+  apply_labels: 'setfattr user.studio.tags on the main library\'s paths plus an in-place upsert into the index databases; another library\'s labels are kept by the Studio',
   list_workflows: 'pw workflows ls, plus the marketplace and GitHub entries in this Studio\'s collection',
   list_github_workflows: 'GitHub tree and README reads for a repository (no platform call)',
   get_workflow: 'pw workflows get <name> -o json',
@@ -50,7 +55,7 @@ export const TOOL_CALLS: Record<string, string> = {
   watch_run: 'pw workflows runs view <id>, polled until the run changes or exposes a session',
   workflow_runs: 'pw workflows runs ls',
   list_sessions: 'GET /api/sessions on the platform with the user\'s key',
-  agent_sites: 'pw clusters ls, and each site\'s pw code daemon status over pw ssh',
+  agent_sites: 'pw clusters ls',
   agent_sessions: 'GET /v1/sessions on the site\'s pw code daemon',
   start_agent: 'pw ssh to the site, then POST /v1/sessions, a message, and /goal on its pw code daemon',
   agent_status: 'GET /v1/sessions/<id> and its state on the site\'s pw code daemon',
@@ -61,9 +66,9 @@ export const TOOL_CALLS: Record<string, string> = {
   workflow_run_detail: 'pw workflows runs get <id>',
   compose_workflow: 'reads each source workflow with pw workflows get, then emits a workflow that runs them as `uses:` subworkflow steps',
   validate_workflow: 'parses the YAML (inline or a knowledge base file) and validates it against the platform\'s /workflow.schema.json',
-  pw_help: 'pw --help / pw <command> --help',
+  pw_help: 'pw help <command>, which runs no command',
   list_clusters: 'pw cluster ls -o json',
-  hpc_status: 'GET against the configured Status Monitor REST API (fleet, cluster-usage, placement, insights, storage, events); launch=true instead runs the deployment-configured monitor workflow via the pw CLI',
+  hpc_status: 'GET against the configured Status Monitor REST API (fleet, cluster-usage, placement, insights, storage, events)',
   cluster_command: 'pw ssh <resource> <command> (read-only scheduler guidance; state changes only on explicit request)',
   show_in_viewer: 'no external call; returns viewer deep-link or inline-embed markdown',
   studio_docs: 'reads one of the documents under docs/ in the app installation',
@@ -80,8 +85,9 @@ export const TOOL_CALLS: Record<string, string> = {
 
 /** The documents studio_docs can read, by the name the model passes. */
 const STUDIO_DOCS: Record<string, string> = {
-  help: 'HELP.md', reference: 'REFERENCE.md', deploy: 'DEPLOY.md', architecture: 'ARCHITECTURE.md', customization: 'CUSTOMIZATION.md', libraries: 'LIBRARIES.md',
-  workflows: 'WORKFLOWS.md', agents: 'AGENTS.md', 'multi-user': 'MULTI-USER.md', macos: 'MACOS.md',
+  help: 'HELP.md', reference: 'REFERENCE.md', deploy: 'DEPLOY.md', architecture: 'ARCHITECTURE.md', customization: 'DEPLOY.md', libraries: 'LIBRARIES.md',
+  workflows: 'WORKFLOWS.md', agents: 'DELEGATION.md', 'multi-user': 'MULTI-USER.md', macos: 'MACOS.md', updates: 'UPDATES.md', extraction: 'EXTRACTION.md',
+  'extdb-preview': 'EXTDB-PREVIEW.md',
 }
 
 export const TOOL_SPECS: ToolSpec[] = [
@@ -90,16 +96,19 @@ export const TOOL_SPECS: ToolSpec[] = [
     function: {
       name: 'search_kb',
       description:
-        'Full-text and semantic search over the connected knowledge base. Returns matching file paths with snippets. Use this before answering questions about the knowledge base content.',
+        'Full-text and semantic search over the connected knowledge base. Returns matching file paths with snippets. Use this before answering questions about the knowledge base content. Use query for a plain search, or name and text for a refined one: name for file and folder names (words, or patterns such as *.docx), text for the words in files and their meaning, with match "all" to look for the text only in files whose name or path matches.',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Search terms (plain words, no operators)' },
+          query: { type: 'string', description: 'Search terms: plain words, and -word to leave out the files holding it (write "-40" in quotes to search for the number); leave empty when name or text is given' },
+          name: { type: 'string', description: 'Refined search: words or patterns for file and folder names, such as "budget *.xlsx"' },
+          text: { type: 'string', description: 'Refined search: the words in files, in fts5 syntax (AND, OR, NOT, "phrase", prefix*); also searched by meaning without its operators' },
+          match: { type: 'string', enum: ['any', 'all'], description: 'Refined search: "any" lists matches of either kind (default); "all" looks for text only in files whose name or path matches' },
           limit: { type: 'number', description: 'Max results, default 10' },
           tags: { type: 'string', description: 'Comma-separated label filter: only return material carrying at least one of these labels (e.g. "validated" or "research,theoretical")' },
-          library: { type: 'string', description: 'Which library to search: an id from list_libraries, or "all" for every library; default the one selected in this conversation' },
+          library: { type: 'string', description: 'Which library to search: an id from list_libraries, several ids separated by commas, or "all" for every library; default the one selected in this conversation' },
         },
-        required: ['query'],
+        required: [],
       },
     },
   },
@@ -108,11 +117,28 @@ export const TOOL_SPECS: ToolSpec[] = [
     function: {
       name: 'read_kb_file',
       description:
-        'Read files from the knowledge base by relative path (as returned by search_kb or list_kb_dir). Returns text content; DOCX/PDF return extracted text when available. To read several files, pass them together in paths in one call: each comes back under its own heading, the first part of each when there are many.',
+        'Read the text the knowledge base holds for files, by relative path (as returned by search_kb or list_kb_dir): the text in the index, which is what search matched. That is the extracted text of an office document or PDF, the OCR or description of an image, and a plain text file\'s contents. It works when the original file cannot be reached. Each result says its source. It says plainly when the index holds no text for a file; for a plain text file the index has none for, the original is read. The index can lag behind a file changed since the library was last indexed, and holds at most the first 500,000 characters of a file: read_original opens the file itself. To read several files, pass them together in paths in one call: each comes back under its own heading, the first part of each when there are many. To show a file to the user, use show_in_viewer.',
       parameters: {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Path relative to the knowledge base root' },
+          paths: { type: 'array', items: { type: 'string' }, description: 'Several paths to read in one call, up to 25' },
+          offset: { type: 'number', description: 'Character offset to start from, default 0' },
+          library: { type: 'string', description: 'Which library: an id from list_libraries; default the one selected in this conversation' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'read_original',
+      description:
+        'Open the original file itself, by relative path (as returned by search_kb or list_kb_dir), not the index\'s copy of its text. Use it when read_kb_file says the index holds no text, when the file may have changed since it was indexed, when a file is longer than the index keeps, or when the exact bytes matter. It looks for the file at its library\'s own location first (this computer, or the library\'s host over ssh) and then on the other host the library names for reading originals, over ssh as the user; the result says where it read the file. Plain text files come back as text. A document or an image comes back as its extracted text where this Studio has it (use read_kb_file for the index\'s text of a document on another system). When no host has the file, it says which hosts were tried and why each failed. To read several files, pass them together in paths in one call; offset, and library are as in read_kb_file.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Path relative to the library\'s root' },
           paths: { type: 'array', items: { type: 'string' }, description: 'Several paths to read in one call, up to 25' },
           offset: { type: 'number', description: 'Character offset to start from, default 0' },
           library: { type: 'string', description: 'Which library: an id from list_libraries; default the one selected in this conversation' },
@@ -330,8 +356,8 @@ export const TOOL_SPECS: ToolSpec[] = [
     type: 'function',
     function: {
       name: 'agent_sites',
-      description: 'List where pw code agents can run: the user\'s active clusters, plus this Studio\'s host when it is offered. With probe, also check each named site\'s pw code daemon (starting it there if none runs) and report its version and host.',
-      parameters: { type: 'object', properties: { probe: { type: 'string', description: 'Comma-separated site names to check' } }, required: [] },
+      description: 'List where pw code agents can run: the user\'s active clusters, plus this Studio\'s host when it is offered. Lists only.',
+      parameters: { type: 'object', properties: {}, required: [] },
     },
   },
   {
@@ -494,9 +520,10 @@ export const TOOL_SPECS: ToolSpec[] = [
       parameters: {
         type: 'object',
         properties: {
-          paths: { type: 'string', description: 'Comma-separated KB-relative paths' },
+          paths: { type: 'string', description: 'Comma-separated paths relative to the library\'s root' },
           add: { type: 'string', description: 'Comma-separated labels to add' },
           remove: { type: 'string', description: 'Comma-separated labels to remove' },
+          library: { type: 'string', description: 'Which library the paths are in: an id from list_libraries; default the one selected in this conversation, or the knowledge base when all are selected' },
         },
         required: ['paths'],
       },
@@ -515,7 +542,7 @@ export const TOOL_SPECS: ToolSpec[] = [
     function: {
       name: 'studio_docs',
       description:
-        'Read this Studio\'s own documentation to answer questions about using the application itself: "help" is the in-app user guide (chat, library, search, agents, workflows, query, labels, adding material, installing as an app, navigation), "reference" the details behind each part of the guide (search syntax, keyboard use, model markers, query types, the external endpoints), "deploy" running it on ACTIVATE, in a container, or as a server and connecting models, "architecture" explains the index and retrieval design, "customization" covers deployment configuration, "libraries" several indexes at once, "workflows" the Workflows tab, "agents" delegated agents and pw code sessions, "multi-user" several people on one deployment, "macos" running on macOS. Use for any question about how the Studio works or how to do something in it; do not search the knowledge base for these.',
+        'Read this Studio\'s own documentation to answer questions about using the application itself: "help" is the in-app user guide (chat, library, search, agents, workflows, query, labels, adding material, installing as an app, navigation), "reference" the details behind each part of the guide (search syntax, keyboard use, model markers, query types, the external endpoints), "deploy" running it on ACTIVATE, in a container, or as a server and connecting models, "architecture" explains the index and retrieval design, "customization" covers deployment configuration, "libraries" several indexes at once, "workflows" the Workflows tab, "agents" delegated agents and pw code sessions, "multi-user" several people on one deployment, "macos" running on macOS, "extraction" the index-extract program that reads a list of files and writes their text for an index (on this computer, next to the storage, or as a scheduler job array), "extdb-preview" the GUFI common external database schema feature preview (what it writes, pointing GUFI\'s tools at it, its risks). Use for any question about how the Studio works or how to do something in it; do not search the knowledge base for these.',
       parameters: {
         type: 'object',
         properties: {
@@ -574,8 +601,6 @@ export const TOOL_SPECS: ToolSpec[] = [
         properties: {
           view: { type: 'string', description: "One of: summary (fleet at a glance), fleet (every system), queues (queue health; add cluster for one system), placement (where to submit), insights (open findings), storage (quotas and purge), events (recent changes)" },
           cluster: { type: 'string', description: 'System name, for queues' },
-          launch: { type: 'boolean', description: 'Deploy a Status Monitor for this user via the configured workflow, when none is running. Only when the user asked for one.' },
-          inputs: { type: 'string', description: 'JSON workflow inputs for the launch, when the workflow needs any' },
         },
         required: ['view'],
       },
@@ -627,7 +652,7 @@ export const TOOL_SPECS: ToolSpec[] = [
     type: 'function',
     function: {
       name: 'cluster_command',
-      description: 'Run a command on a running cluster over SSH (pw ssh <cluster> <command>). Intended for read-only scheduler and system queries: squeue, sinfo, sacct, scontrol show, qstat, pbsnodes, df, nvidia-smi, hostname. State-changing commands (sbatch, scancel, qsub, qdel, rm, kill) are appropriate when the user asked for that action in this conversation; the request itself is the authorization, so do not ask again for confirmation. Do not initiate state changes the user did not request.',
+      description: 'Run a command on a running cluster over SSH (pw ssh <cluster> <command>). Intended for read-only scheduler and system queries: squeue, sinfo, sacct, scontrol show, qstat, pbsnodes, df, nvidia-smi, hostname. State-changing commands (sbatch, scancel, qsub, qdel, rm, kill) are appropriate when the user asked for that action in this conversation; the request itself is the authorization, so do not ask again for confirmation. Do not initiate state changes the user did not request. The command line is read by the person\'s login shell on the cluster, which may be csh or tcsh: for sh syntax ($(...), for loops, 2>&1, VAR=value before a command), send sh -c \'<script>\' with no newline or ! inside the quotes.',
       parameters: {
         type: 'object',
         properties: {
@@ -869,9 +894,22 @@ export const TOOL_GROUPS: Record<string, { summary: string; names: string[]; cue
 }
 export const MORE_TOOLS = 'more_tools'
 
+/** The groups that work only with a platform: its workflows, sessions,
+ *  clusters and storage through the pw CLI and the platform API, changes to
+ *  them, and pw code agents, which run over it. A Studio that reaches no
+ *  platform offers none of them, so a small model is not handed tools that
+ *  can only fail. */
+export const PLATFORM_GROUPS = ['workflows', 'changes', 'agents']
+
 export function toolGroupOf(name: string): string | null {
   for (const [g, def] of Object.entries(TOOL_GROUPS)) if (def.names.includes(name)) return g
   return null
+}
+
+/** Whether a tool belongs to a group that needs a platform. */
+export function needsPlatform(name: string): boolean {
+  const g = toolGroupOf(name)
+  return !!g && PLATFORM_GROUPS.includes(g)
 }
 
 /** The groups a reply starts with: those its recent user text calls for, and those the conversation already used. */
@@ -1072,6 +1110,19 @@ export function summarizeRunDetail(viewText: string, errorsText: string, logsTex
   let text = lines.join('\n')
   if (text.length > cap) text = text.slice(0, cap) + '\n… (truncated)'
   return { text, status }
+}
+
+/** What pw's help command is asked about: the command's words up to the
+ *  first that is not a command name, and no further than ssh, whose words
+ *  after it are a machine and a command for it. */
+function helpTopic(command: string): string[] {
+  const parts: string[] = []
+  for (const p of command.split(/\s+/).filter(Boolean)) {
+    if (parts.length === 4 || !/^[a-z][a-z0-9-]*$/i.test(p)) break
+    parts.push(p.toLowerCase())
+    if (parts.at(-1) === 'ssh') break
+  }
+  return parts
 }
 
 function pwCli(args: string[], timeoutMs = 30_000): Promise<string> {
@@ -1347,9 +1398,32 @@ function grepFallback(query: string, limit: number): Promise<string[]> {
 export interface ToolOutcome {
   result: string
   summary: string
-  /** Shown under the summary in the chat's tool block and not sent to the
-   *  model: the GUFI commands the tool ran, for a person to copy. */
-  shown?: string
+  /** The GUFI commands the tool ran, for the chat's tool block to show
+   *  and a person to copy; never sent to the model. */
+  gufi?: GufiCommand[]
+  /** The files the result names, each with its library (null for the main
+   *  folder): what a citation in the reply may link to (citations.ts). */
+  files?: CitedFile[]
+  listing?: FolderListing
+  hits?: SearchHits
+}
+
+/** A hit as the call's row shows it: its snippet on one line, cut to
+ *  HIT_SNIPPET_MAX characters. */
+function rowHit(h: { path: string; snippet?: string; mode?: string; kinds?: string[] }, library: string): SearchHits['entries'][number] {
+  const one = (h.snippet ?? '').split(/\s+/).filter(Boolean).join(' ')
+  const chars = [...one]
+  const snippet = chars.length > HIT_SNIPPET_MAX ? chars.slice(0, HIT_SNIPPET_MAX).join('') + '…' : one
+  const kinds = h.kinds?.length ? h.kinds : h.mode ? [h.mode] : []
+  return { path: h.path, ...(library !== 'kb' ? { library } : {}), ...(kinds.length ? { kinds } : {}), ...(snippet ? { snippet } : {}) }
+}
+
+const rowHits = (entries: SearchHits['entries']): { hits?: SearchHits } => (entries.length ? { hits: { entries } } : {})
+
+/** A tool's files for citations: library ids as links take them, the main
+ *  folder as null, and a bounded number. */
+function citedFiles(rows: { path: string; library?: string | null }[]): CitedFile[] {
+  return rows.slice(0, 60).map(r => ({ path: r.path, library: r.library && r.library !== 'kb' ? r.library : null }))
 }
 
 // Per-invocation context (caller's own platform key for pw CLI executions)
@@ -1359,8 +1433,8 @@ const toolContext = new AsyncLocalStorage<{ userKey: string | null; conversation
 
 export async function executeTool(name: string, argsJson: string, ctx?: { labelScope?: string[]; userKey?: string | null; model?: string | null; library?: string | null; conversationId?: string | null; userId?: string | null }): Promise<ToolOutcome> {
   return toolContext.run({ userKey: ctx?.userKey ?? null, conversationId: ctx?.conversationId ?? null, userId: ctx?.userId ?? null, library: ctx?.library ?? null }, async () => {
-    const { result, commands } = await traced(() => executeToolImpl(name, argsJson, ctx))
-    return commands.length ? { ...result, shown: formatCommands(commands) } : result
+    const { result, commands } = await traced('tool', () => executeToolImpl(name, argsJson, ctx))
+    return commands.length ? { ...result, gufi: commands } : result
   })
 }
 
@@ -1386,6 +1460,165 @@ function scopeParam(name: unknown): string | null {
   return String(name ?? '').trim() || toolContext.getStore()?.library || null
 }
 
+/** What a read tool returns for one file: its text, with a line saying where
+ *  the text came from, or why there is none. */
+type ToolText = { text: string; source: string; label: string } | { text: null; why: string }
+
+/** The line that opens a file's text, so the model knows what it holds. */
+const labelOf = (what: string, note = '') => `[source: ${what}${note ? `; ${note}` : ''}]`
+
+const pathParts = (rel: string) => path.posix.normalize(rel).split('/').filter(p => p && p !== '.')
+
+/** What a file's kind is called in a sentence. */
+const kindName = (kind: string) => (kind === 'image' ? 'an image' : kind === 'extracted' ? 'a document' : kind === 'model' ? 'a 3D model' : 'a file')
+
+/**
+ * A file's text for read_kb_file: the text the library's index holds for it
+ * (the Studio's words table: what a build read out of a document or an
+ * image, or the contents of a plain text file, up to INDEX_TEXT_CAP
+ * characters), which works when the original cannot be reached, whether the
+ * library is on this computer or on another system. Where the index has none, a
+ * document or an image in a library here gives the text in the library's
+ * extraction cache (its entry only; the file need not be there), and any
+ * other file is read from the original, where the Studio can: a plain text
+ * file the index was built without, or a log with no known suffix. The
+ * source is named in each result. Without text, the reason, in a line the
+ * model can pass on.
+ */
+async function indexTextForTool(lib: Library, rel: string): Promise<ToolText> {
+  const parts = pathParts(rel)
+  if (!parts.length || parts.includes('..')) throw new KbError(400, 'invalid path')
+  const kind = classify(parts.at(-1)!, false)
+  // 1. The index. A library known to hold no words, or with no index, is not asked.
+  let unreadable = ''
+  const canAsk = lib.caps.index && (lib.indexRoot.startsWith(REMOTE_PREFIX) || gufiInstalled())
+  // A library here known to hold no words is not asked; one on another
+  // system is, since what it held when it was connected can have changed.
+  const knownNone = !lib.indexRoot.startsWith(REMOTE_PREFIX) && lacks(lib, 'fullText')
+  if (canAsk && !knownNone) {
+    const r = await indexedTextState(lib.indexRoot, parts.slice(0, -1).join('/'), parts.at(-1)!)
+    if (r.state === 'text') {
+      const cut = r.text.length >= INDEX_TEXT_CAP
+      return { text: r.text, source: 'index', label: labelOf('index', cut ? `the index keeps at most the first ${INDEX_TEXT_CAP.toLocaleString('en-US')} characters of a file` : 'it can lag behind the file') }
+    }
+    if (r.state === 'unreadable') unreadable = r.error
+  }
+  // 2. The extraction cache, for a document or an image in a library here.
+  if ((kind === 'extracted' || kind === 'image') && !lib.site) {
+    const c = await cachedText(rel, lib.cacheRoot ?? EXTRACT_CACHE)
+    if (c) return { text: c.content, source: 'extracted', label: labelOf('extracted text kept by the library') }
+  }
+  const noIndex = unreadable ? 'the index could not be read' : !canAsk ? 'there is no index to read' : knownNone ? 'the library was indexed without text' : 'the index holds no text for it'
+  if (kind === 'model') return { text: null, why: `${rel} is a 3D model: ${noIndex}, and it has no text. show_in_viewer opens it.` }
+  // 3. The original, for what the index holds no text of and the Studio can read as it is.
+  let o
+  try {
+    o = await openOriginal(lib, rel, { viewerId: toolContext.getStore()?.userId ?? null })
+  } catch (e) {
+    if (e instanceof OriginalUnreachable) throw new KbError(e.status, `${noIndex.charAt(0).toUpperCase()}${noIndex.slice(1)}${unreadable ? ` (${unreadable})` : ''}, and the original could not be reached. ${e.message} Answer from the search snippets, and say that the file itself was not read.`)
+    throw e
+  }
+  const fc = o.file
+  if (fc.content != null) {
+    return { text: fc.content, source: fc.source === 'extracted' ? 'extracted' : 'original', label: labelOf(fc.source === 'extracted' ? `extracted text of the original on ${o.where}` : `the original file on ${o.where}`, [canAsk ? noIndex : '', fc.truncated ? 'the first 512 KB of the file' : ''].filter(Boolean).join('; ')) }
+  }
+  if (kind === 'extracted' || kind === 'image') {
+    const what = kindName(kind)
+    return {
+      text: null,
+      why: lib.site || o.via === 'read-through'
+        ? `The text of ${rel} is not available: it is ${what} in ${lib.label} on ${o.where}, where the Studio opens only plain text files, and the index holds no text for it. Answer from the search snippets, and say that the file itself was not read.`
+        : `No text has been read out of ${rel} (${what}, ${fc.size} bytes): ${lib.label} has not extracted it${kind === 'image' ? ' (no OCR text or description)' : ''}, or could not. Answer from the search snippets, and say that the file itself was not read.`,
+    }
+  }
+  return { text: null, why: `Binary file (${fc.kind}, ${fc.size} bytes); no text available.` }
+}
+
+/**
+ * A file's text for read_original: the original, opened at the library's
+ * own location and then on the host named for reading originals
+ * (openOriginal). A text file as it is, and a document or an image as the
+ * text in the extraction cache of a library here, which is the only
+ * extraction a read does. Where no host has the file, the error names the
+ * hosts tried and what each said.
+ */
+async function originalTextForTool(lib: Library, rel: string): Promise<ToolText> {
+  const parts = pathParts(rel)
+  if (!parts.length || parts.includes('..')) throw new KbError(400, 'invalid path')
+  const kind = classify(parts.at(-1)!, false)
+  let o
+  try {
+    o = await openOriginal(lib, rel, { viewerId: toolContext.getStore()?.userId ?? null })
+  } catch (e) {
+    if (e instanceof OriginalUnreachable) throw new KbError(e.status, `${e.message} Answer from the search snippets or read_kb_file, and say that the file itself was not read.`)
+    throw e
+  }
+  const fc = o.file
+  const where = o.via === 'read-through' ? `${o.where}, after ${lib.site ?? 'this computer'} could not give it` : o.where
+  if (fc.content != null) {
+    return { text: fc.content, source: fc.source === 'extracted' ? 'extracted' : 'original', label: labelOf(fc.source === 'extracted' ? `extracted text of the original, found on ${where}` : `the original file on ${where}`, fc.truncated ? 'the first 512 KB of the file' : '') }
+  }
+  if (kind === 'extracted' || kind === 'image') {
+    const what = kindName(kind)
+    return {
+      text: null,
+      why: o.where === 'this computer'
+        ? `${rel} is there (${what}, ${fc.size} bytes on ${where}) but ${lib.label} has no extracted text for it, and reading a file does not extract it. read_kb_file returns the index's text for it, when it has any.`
+        : `${rel} is there (${what}, ${fc.size} bytes on ${where}), but the Studio opens only plain text files over ssh and does not extract documents or images from another host. read_kb_file returns the index's text for it, when it has any.`,
+    }
+  }
+  return { text: null, why: `${rel} is there on ${where} but is not text (${fc.kind}, ${fc.size} bytes); no text available.` }
+}
+
+/** A library with no files on this host can be searched, and read from its
+ *  index, but its originals can be opened only through the host named for them. */
+function noFilesHere(lib: Library, needsFiles: boolean): void {
+  if (needsFiles && !lib.site && !lib.sourceRoot && !lib.readThrough) {
+    throw new Error(`${lib.label} has no files on this host; it can be searched and read from its index (read_kb_file), but its originals cannot be opened. Settings, Indexing, Libraries can name another host that has them.`)
+  }
+  if (!needsFiles && !lib.site && !lib.sourceRoot && !lib.caps.index) throw new Error(`${lib.label} has no files on this host and no index to read; it can be searched but not read`)
+}
+
+/** read_kb_file and read_original: one file with an offset, or up to 25 in
+ *  one call, each under its own heading with its share of the budget. */
+async function readTool(args: any, read: (lib: Library, rel: string) => Promise<ToolText>, needsFiles: boolean): Promise<ToolOutcome> {
+  // Several files in one call: a question about every proposal read
+  // them one call each, and each round trip to the model is seconds.
+  if (Array.isArray(args.paths) && args.paths.length) {
+    const paths = (args.paths as unknown[]).map(String).filter(Boolean).slice(0, 25)
+    const lib = namedLibrary(args.library)
+    noFilesHere(lib, needsFiles)
+    // Split a 30,000-character budget between the files, at least 1,200
+    // each: every result rides along in each later round of the reply.
+    const each = Math.max(1_200, Math.floor(30_000 / paths.length))
+    const read1 = new Set<string>()
+    const parts = await Promise.all(paths.map(async rel => {
+      try {
+        const t = await read(lib, rel)
+        read1.add(rel)
+        if (t.text == null) return `### ${rel}\n${t.why}`
+        const more = t.text.length > each ? `\n[first ${each} of ${t.text.length} characters; read it alone with path and offset for the rest]` : ''
+        return `### ${rel}\n${t.label}\n${t.text.slice(0, each)}${more}`
+      } catch (e) {
+        return `### ${rel}\nnot read: ${String((e as Error).message ?? e).slice(0, 600)}`
+      }
+    }))
+    return { result: parts.join('\n\n'), summary: `${paths.length} files`, files: citedFiles(paths.filter(p => read1.has(p)).map(path => ({ path, library: lib.id }))) }
+  }
+  const rel = String(args.path ?? '')
+  if (!rel) throw new Error('path or paths is required')
+  const offset = Math.max(0, Number(args.offset) || 0)
+  const lib = namedLibrary(args.library)
+  noFilesHere(lib, needsFiles)
+  const t = await read(lib, rel)
+  const files = citedFiles([{ path: rel, library: lib.id }])
+  if (t.text == null) return { result: t.why, summary: 'no text', files }
+  const slice = t.text.slice(offset, offset + TOOL_OUTPUT_CAP)
+  const more = t.text.length > offset + TOOL_OUTPUT_CAP
+    ? `\n[truncated; continue with offset=${offset + TOOL_OUTPUT_CAP}]` : ''
+  return { result: `${t.label}\n${slice}${more}`, summary: `${slice.length} chars (${t.source})`, files }
+}
+
 async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScope?: string[]; userKey?: string | null; model?: string | null }): Promise<ToolOutcome> {
   let args: any = {}
   try { args = argsJson ? JSON.parse(argsJson) : {} } catch { /* tolerate bad JSON */ }
@@ -1394,12 +1627,23 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
       case 'search_kb': {
         const query = String(args.query ?? '').slice(0, 200)
         const limit = Math.min(Number(args.limit) || 10, 25)
-        const { scopeLibraries, searchScope } = await import('../libraryScope.js')
-        const libs = scopeLibraries(scopeParam(args.library), toolContext.getStore()?.userId ?? null)
-        if (gufiAvailable() || libs.some(l => l.site)) {
+        const { scopeWithOmitted, searchScope } = await import('../libraryScope.js')
+        const { omissionsText } = await import('../omissions.js')
+        const { refineOf, validateText } = await import('../refine.js')
+        const refine = refineOf({ name: args.name, text: args.text, match: args.match })
+        if (!query.trim() && !refine) return { result: 'Give query, or name or text.', summary: 'nothing to search for' }
+        if (refine) {
+          try { await validateText(refine.text) } catch (e) { return { result: String((e as Error).message ?? e), summary: 'text not readable' } }
+        }
+        const inScope = scopeWithOmitted(scopeParam(args.library), toolContext.getStore()?.userId ?? null)
+        const libs = inScope.libs
+        if (gufiInstalled() || libs.some(l => l.site)) {
           const slow: string[] = []
-          const scoped = await searchScope(libs, query, limit + 5, { semantic: true, nameLimit: 5, slow })
-          const lateNote = slow.length ? `\n${slow.join(', ')} did not answer in time and ${slow.length === 1 ? 'is' : 'are'} left out; search ${slow.length === 1 ? 'it' : 'one'} on its own to wait for it.` : ''
+          const omitted = inScope.omitted
+          const scoped = await searchScope(libs, refine ? '' : query, limit + 5, { semantic: refine ? !!refine.text : true, nameLimit: 5, slow, omitted, refine })
+          // Every library left out, or searched in part, is named, so an
+          // answer never takes a missing library's silence for "no matches".
+          const lateNote = omitted.length ? `\n${omissionsText(omitted)}${slow.length ? ` Search ${slow.length === 1 ? 'one that did not answer in time' : 'one of those that did not answer in time'} on its own to wait for it.` : ''}` : ''
           if (libs.length > 1 || libs[0].id !== 'kb') {
             const other = scoped.filter(h => h.library.id !== 'kb' || libs.length === 1)
             const own = libs.length > 1 ? await annotateHits(scoped.filter(h => h.library.id === 'kb'), args.tags ? String(args.tags).split(',').filter(Boolean) : undefined) : []
@@ -1407,9 +1651,8 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
             const result = (hits.length
               ? hits.map(h => `[library ${h.library.id}] ${h.path}\n  ${h.snippet || '(filename match)'}`).join('\n') + '\nRead a hit with read_kb_file and its library id.'
               : 'No matches.') + lateNote
-            return { result, summary: `${hits.length} hits in ${libs.length} librar${libs.length === 1 ? 'y' : 'ies'}` }
+            return { result, summary: `${hits.length} hits in ${libs.length} librar${libs.length === 1 ? 'y' : 'ies'}`, files: citedFiles(hits.map(h => ({ path: h.path, library: h.library.id }))), ...rowHits(hits.map(h => rowHit(h, h.library.id))) }
           }
-          const fts = scoped.filter(h => h.mode === 'fts'), names = scoped.filter(h => h.mode === 'name'), vec = scoped.filter(h => h.mode === 'vector')
           // A conversation-level label scope is enforced here regardless of
           // what the model asked for; model-requested tags narrow further
           // only when they fall inside the scope.
@@ -1420,57 +1663,32 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
             const within = requested?.filter(t => scope.includes(t))
             filter = within?.length ? within : scope
           }
-          const hits = await annotateHits(blendHits(fts, names, vec, limit + 5), filter)
-          const result = hits.length
+          // searchScope's order already fuses every kind of match.
+          const hits = await annotateHits(scoped.slice(0, limit + 5), filter)
+          const result = (hits.length
             ? hits.map(h => `${h.path}${h.tags?.length ? ` [labels: ${h.tags.join(', ')}]` : ''}\n  ${h.snippet || '(filename match)'}`).join('\n')
-            : 'No matches.'
-          return { result, summary: `${hits.length} hits` }
+            : 'No matches.') + lateNote
+          return { result, summary: `${hits.length} hits`, files: citedFiles(hits.map(h => ({ path: h.path, library: libs[0].id }))), ...rowHits(hits.map(h => rowHit(h, libs[0].id))) }
         }
-        const rels = await grepFallback(query, limit)
-        return { result: rels.length ? rels.join('\n') : 'No matches.', summary: `${rels.length} hits (grep fallback)` }
+        const rels = await grepFallback(refine ? (refine.text || refine.name) : query, limit)
+        return { result: rels.length ? rels.join('\n') : 'No matches.', summary: `${rels.length} hits (grep fallback)`, files: citedFiles(rels.map(r => ({ path: r }))), ...rowHits(rels.map(r => ({ path: r }))) }
       }
-      case 'read_kb_file': {
-        // Several files in one call: a question about every proposal read
-        // them one call each, and each round trip to the model is seconds.
-        if (Array.isArray(args.paths) && args.paths.length) {
-          const paths = (args.paths as unknown[]).map(String).filter(Boolean).slice(0, 25)
-          const lib = namedLibrary(args.library)
-          if (!lib.site && !lib.sourceRoot) throw new Error(`${lib.label} has no files on this host; it can be searched but not read`)
-          // Split a 30,000-character budget between the files, at least 1,200
-          // each: every result rides along in each later round of the reply.
-          const each = Math.max(1_200, Math.floor(30_000 / paths.length))
-          const parts = await Promise.all(paths.map(async rel => {
-            try {
-              const fc = lib.site ? await (await import('../userLibraries.js')).remoteFile(lib.indexRoot, rel) : await readFileContent(rel, lib.sourceRoot!)
-              if (fc.content == null) return `### ${rel}\nBinary file (${fc.kind}, ${fc.size} bytes); no text available.`
-              const more = fc.content.length > each ? `\n[first ${each} of ${fc.content.length} characters; read it alone with path and offset for the rest]` : ''
-              return `### ${rel}\n${fc.content.slice(0, each)}${more}`
-            } catch (e) {
-              return `### ${rel}\nnot read: ${String((e as Error).message ?? e).slice(0, 200)}`
-            }
-          }))
-          return { result: parts.join('\n\n'), summary: `${paths.length} files` }
-        }
-        const rel = String(args.path ?? '')
-        if (!rel) throw new Error('path or paths is required')
-        const offset = Math.max(0, Number(args.offset) || 0)
-        const lib = namedLibrary(args.library)
-        if (!lib.site && !lib.sourceRoot) throw new Error(`${lib.label} has no files on this host; it can be searched but not read`)
-        const fc = lib.site ? await (await import('../userLibraries.js')).remoteFile(lib.indexRoot, rel) : await readFileContent(rel, lib.sourceRoot!)
-        if (fc.content == null) {
-          return { result: `Binary file (${fc.kind}, ${fc.size} bytes); no text available.`, summary: 'binary' }
-        }
-        const slice = fc.content.slice(offset, offset + TOOL_OUTPUT_CAP)
-        const more = fc.content.length > offset + TOOL_OUTPUT_CAP
-          ? `\n[truncated; continue with offset=${offset + TOOL_OUTPUT_CAP}]` : ''
-        return { result: slice + more, summary: `${slice.length} chars (${fc.source})` }
-      }
+      case 'read_kb_file': return await readTool(args, indexTextForTool, false)
+      case 'read_original': return await readTool(args, originalTextForTool, true)
       case 'list_kb_dir': {
         const lib = namedLibrary(args.library)
         if (!lib.site && !lib.sourceRoot) throw new Error(`${lib.label} has no files on this host; it can be searched but not listed`)
         const entries = lib.site ? await (await import('../userLibraries.js')).remoteTree(lib.indexRoot, String(args.path ?? '')) : await listDir(String(args.path ?? ''), lib.sourceRoot!)
         const result = entries.map(e => `${e.type === 'dir' ? 'd' : '-'} ${e.path}${e.type === 'dir' ? '/' : ` (${e.size}b)`}`).join('\n')
-        return { result: result || '(empty)', summary: `${entries.length} entries` }
+        const listing: FolderListing = {
+          ...(lib.id !== 'kb' ? { library: lib.id } : {}),
+          total: entries.length,
+          entries: entries.slice(0, LISTED_MAX).map(e => (e.type === 'dir' ? { path: e.path, dir: true as const } : { path: e.path, size: e.size })),
+        }
+        return {
+          result: result || '(empty)', summary: `${entries.length} entries`, files: citedFiles(entries.filter(e => e.type === 'file').map(e => ({ path: e.path, library: lib.id }))),
+          ...(entries.length ? { listing } : {}),
+        }
       }
       case 'compose_workflow': {
         const list = (args.workflows ?? []) as { uses: string; name?: string; id?: string; needs?: string[] }[]
@@ -1523,10 +1741,9 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
         return { result: JSON.stringify(catalog, null, 1), summary: `${catalog.length} workflows${offered.length ? `, ${offered.length} offered here` : ''}` }
       }
       case 'pw_help': {
-        const parts = String(args.command ?? '').split(/\s+/).filter(Boolean)
-          .map(p => p.replace(/[^a-z0-9-]/gi, '')).filter(Boolean).slice(0, 4)
-        const out = await pwCli([...parts, '--help'])
-        return { result: out.trim().slice(0, TOOL_OUTPUT_CAP), summary: `pw ${parts.join(' ')} --help` }
+        const cli = ['help', ...helpTopic(String(args.command ?? ''))]
+        const out = await pwCli(cli)
+        return { result: out.trim().slice(0, TOOL_OUTPUT_CAP), summary: `pw ${cli.join(' ')}` }
       }
       case 'serve_model': {
         const { effectiveSettings } = await import('../settings.js')
@@ -1750,7 +1967,7 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
           }
           const moved = placeFlatInputs(merged, declared)
           const clusterSlot = declared.find(r => r.type === 'compute-clusters')?.path
-          const cluster = String(args.resource ?? (clusterSlot ? (pathGet(merged, clusterSlot) ?? '') : '') ?? '')
+          const cluster = String(args.resource ?? (clusterSlot ? pathGet(merged, clusterSlot) : undefined) ?? '')
           const filled: string[] = []
           const schedulerOn = findKey(merged, 'scheduler') !== false && findKey(merged, 'scheduler') !== 'false'
           if (cluster && schedulerOn) {
@@ -1938,13 +2155,8 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
         const A = await import('../agentSites.js')
         const key = A.agentKey(toolContext.getStore()?.userKey)
         const sites = await A.listSites(key)
-        const probe = String(args.probe ?? '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 5)
-        const checked = await Promise.all(probe.map(async site => {
-          try { const st = await A.probeSite(site, key); return `${site}: ${st.usable ? `pw code ${st.version} on ${st.hostname}, ${st.sessions} session${st.sessions === 1 ? '' : 's'}` : `not usable, ${st.why}`}` }
-          catch (e) { return `${site}: ${String((e as Error).message ?? e).slice(0, 200)}` }
-        }))
         const list = sites.map(x => `${x.name}${x.kind === 'local' ? ' (this Studio\'s host)' : x.type ? ` (${x.type})` : ''}`).join('\n') || 'No sites: the user has no active clusters.'
-        return { result: [list, ...checked].join('\n').slice(0, TOOL_OUTPUT_CAP), summary: `${sites.length} site${sites.length === 1 ? '' : 's'}` }
+        return { result: list.slice(0, TOOL_OUTPUT_CAP), summary: `${sites.length} site${sites.length === 1 ? '' : 's'}` }
       }
       case 'agent_sessions': {
         const A = await import('../agentSites.js')
@@ -2030,8 +2242,10 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
       }
       case 'list_libraries': {
         const { listLibraries } = await import('../libraries.js')
+        const { meaningSearched, wordsSearched } = await import('../libraryScope.js')
         const libs = listLibraries(undefined, toolContext.getStore()?.userId ?? null)
-        const result = libs.map(l => `${l.id}: ${l.label}${l.primary ? ' (the knowledge base, read and write)' : l.site ? ` (your library on ${l.site}, read only)` : ' (read only)'}; search: names${l.caps.fullText || l.primary ? ', full text' : ''}${l.caps.vectors || l.primary ? ', semantic' : ''}`).join('\n')
+        // What a search there reads, as searchScope decides it.
+        const result = libs.map(l => `${l.id}: ${l.label}${l.primary ? ' (the knowledge base, read and write)' : l.site ? ` (your library on ${l.site}, read only)` : ' (read only)'}; search: names${wordsSearched(l) ? ', full text' : ''}${meaningSearched(l) ? ', semantic' : ''}`).join('\n')
         return { result: result || 'No libraries.', summary: `${libs.length} librar${libs.length === 1 ? 'y' : 'ies'}` }
       }
       case 'query_corpus': {
@@ -2114,13 +2328,20 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
         }
       }
       case 'apply_labels': {
-        const { applyTagsCore } = await import('../tags.js')
+        const { applyLabelsIn } = await import('../tags.js')
         const paths = String(args.paths ?? '').split(',').map((x: string) => x.trim()).filter(Boolean)
         const add = String(args.add ?? '').split(',').map((x: string) => x.trim()).filter(Boolean)
         const remove = String(args.remove ?? '').split(',').map((x: string) => x.trim()).filter(Boolean)
-        const updated = await applyTagsCore(paths, add, remove)
+        // The paths' own library: a label on a path of another library
+        // applied to the main one would land on a different file, or none.
+        // With All libraries selected and none named, the main library, as before.
+        const named = String(args.library ?? '').trim()
+        const scoped = toolContext.getStore()?.library ?? null
+        const lib = namedLibrary(named || (String(scoped ?? '').toLowerCase() === 'all' ? 'kb' : scoped))
+        const { updated, stored } = await applyLabelsIn(lib, paths.map(p2 => p2.replace(/^\/+|\/+$/g, '')), add, remove)
         const result = Object.entries(updated).map(([p2, t]) => `${p2}: [${t.join(', ')}]`).join('\n')
-        return { result: `Labels updated and re-indexed:\n${result}`, summary: `${paths.length} paths labeled` }
+        const where = stored === 'files' ? 'on the files, and re-indexed' : `kept by the Studio for ${lib.label}`
+        return { result: `Labels updated (${where}):\n${result}`, summary: `${paths.length} paths labeled` }
       }
       case 'get_labels': {
         const { tagMaps } = await import('../tags.js')
@@ -2242,20 +2463,10 @@ async function executeToolImpl(name: string, argsJson: string, ctx?: { labelScop
       case 'hpc_status': {
         const { effectiveSettings } = await import('../settings.js')
         const eff2 = effectiveSettings()
-        if (args.launch === true) {
-          const wf = eff2.hpcStatusWorkflow
-          const cliArgs = ['workflows', 'run']
-          if (args.inputs) cliArgs.push('-i', JSON.stringify(JSON.parse(String(args.inputs))))
-          cliArgs.push(wf)
-          const out = await pwCli(cliArgs, 180_000)
-          return {
-            result: `Status Monitor launch submitted via workflow ${wf}.\n${out.trim().slice(0, 1500)}\nWatch it with workflow_runs; once it serves, set its URL as the Status Monitor URL in Settings so this tool can read it.`,
-            summary: 'monitor launch submitted',
-          }
-        }
+        if (args.launch) return { result: 'hpc_status only reads, so nothing was launched.', summary: 'not launched' }
         const base = eff2.hpcStatusUrl || await discoverStatusMonitor()
         if (!base) {
-          return { result: `No Status Monitor is configured on this deployment, and no running session on this account answers as one. Set the Status Monitor URL in Settings (or HPC_STATUS_URL), or deploy one with launch=true, which runs the ${eff2.hpcStatusWorkflow} workflow; only do that if the user asked for it.`, summary: 'not configured' }
+          return { result: `No Status Monitor is configured on this deployment, and no running session on this account answers as one. Set the Status Monitor URL in Settings (or HPC_STATUS_URL).`, summary: 'not configured' }
         }
         const view = String(args.view ?? 'summary')
         const cluster = String(args.cluster ?? '').replace(/[^\w.-]/g, '')

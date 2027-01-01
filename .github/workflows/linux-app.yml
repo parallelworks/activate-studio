@@ -1,0 +1,988 @@
+# Build the Linux x86_64 payload of ACTIVATE Studio, the equivalent of the
+# macOS app's contents without a package: a relocatable directory tree in
+# activate-studio-linux-x86_64.tar.gz, with a manifest and a SHA-256. See
+# docs/LINUX-APP.md. The payload is the Go version
+# (deploy/linux/build_app.sh's default, STUDIO_SERVER=go-only): the Go
+# server with the ONNX runtime and model, the built web app, the lean GUFI
+# (sqlite-vec, no llama.cpp), tesseract, the STEP preview's modules and the
+# window shells, with no Node and no Python. It is updated to from the
+# Node releases (v1.187, the first Linux release, and v1.188) through their
+# own updaters, on the Stable and the Preview channel (bridge-e2e), and
+# built into the Go container image (container-go). The earlier builds (node, and go with Node behind it) are
+# built on request (the legacy input) and do not fail the run.
+#
+# GUFI and tesseract are built from source in a Rocky Linux 8 container
+# (glibc 2.28, the oldest target), so one payload runs on RHEL 8 and later
+# and on Ubuntu 22.04 and later; build_app.sh then checks that no file in
+# the tree needs a newer glibc. The archive is unpacked in clean Ubuntu
+# 22.04, Ubuntu 24.04, Rocky Linux 8 and 9 and AlmaLinux 8 and 9 containers
+# and run there as a plain user: indexing, search, Query, search by meaning, OCR, document
+# conversion and the update check.
+#
+# The window shell (desktop/wails, Wails v2) is built for both WebKitGTK
+# APIs, the 4.1 one on Ubuntu 22.04 (which runs on Ubuntu 24.04 too) and the
+# 4.0 one on Rocky Linux 8, and goes into the tree with the launcher and the
+# install scripts (desktop/linux). From that tree come the per-user archive
+# and the .deb (4.1 shell) and .rpm (4.0 shell), built with nfpm. Each
+# install type is then installed in a clean container of each target
+# distribution, started under Xvfb, checked (the Studio draws, a search finds
+# a document), quit, and uninstalled (desktop/linux/test_install.sh).
+#
+# A pull request that changes the window shell's code, its build script or
+# this workflow runs the shell job alone (about 2.5 minutes on two runners
+# side by side): go vet, go test and the build of both variants in their own
+# images. No pull request builds the payload.
+#
+# Nothing publishes unless a run is started by hand with the release input,
+# as for mac-app: the archive is otherwise a workflow artifact for 30 days.
+# Asked to for a published release (the release input), the run builds that
+# tag, checks it in the same containers, signs the update manifest with the
+# release key, and attaches the archive, the manifest and its signature to
+# the release, so per-user installs can update to it; and it puts the same
+# files in the linux release, the fixed address the installer and the docs
+# use (a prerelease that is never latest, as macos is). Releases are
+# frequent and most do not get a Linux build; an install updates to the
+# newest release that has one. An install from a .deb or .rpm package does
+# not update itself (docs/LINUX-APP.md).
+name: linux-app
+
+on:
+  push:
+    branches: [linux-app, linux-desktop, main]
+    # On main only when what the cached GUFI, OCR and window shell builds are
+    # made from changes, so that main holds them for pull requests, which
+    # read main's cache as well as their own (a release reads no cache). Such
+    # a run builds those (native and shell) and nothing else.
+    paths:
+      - deploy/linux/build_gufi.sh
+      - deploy/linux/build_ocr.sh
+      - deploy/linux/ci_mirrors.sh
+      - deploy/linux/elf_check.py
+      - deploy/common/**
+      - desktop/linux/build_shell.sh
+      - desktop/wails/**
+      - .github/workflows/linux-app.yml
+  # The shell job alone; every other job is left out of a pull request.
+  pull_request:
+    paths:
+      - desktop/linux/build_shell.sh
+      - desktop/wails/**
+      - deploy/linux/ci_mirrors.sh
+      - .github/workflows/linux-app.yml
+  workflow_dispatch:
+    inputs:
+      release:
+        description: A published release (such as v1.150) to build the payload for and attach it to; blank to build and check only
+        default: ""
+      channel:
+        description: For a release, the channel its manifest is signed for (stable, or preview for a prerelease that only Preview installs take; a preview release leaves the fixed linux release alone)
+        default: stable
+      legacy:
+        description: Also build and check the earlier payloads (STUDIO_SERVER=node, and go with Node behind it); they do not fail the run
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: linux-app-${{ inputs.release || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Base images for the build and the tests. Tags, not digests: the point of
+  # the test jobs is to run on what a person has today.
+  BUILD_IMAGE: rockylinux:8
+  # GUFI and OCR from gufi-KEY-linux and ocr-KEY-linux releases
+  # (.github/workflows/native-archives.yml) and the SHA-256 of each one's
+  # archive. Each is taken only when KEY is the key of the checkout
+  # (deploy/common/native_key.sh); otherwise it is taken from an earlier
+  # run's build of the same key, or built.
+  GUFI_LINUX_RELEASE: gufi-91b522f3d6f8-linux
+  GUFI_LINUX_SHA256: 0a7fbc56cbaedcf5e2fe8d53bdd4b7799ef98ead497377cae389f78c08f3e53d
+  OCR_LINUX_RELEASE: ocr-fdc0be7fbcdc-linux
+  OCR_LINUX_SHA256: 239f0b5442f4dbd3f175430287909a5838e0b47685ac1ada3b7c11583c61518e
+
+jobs:
+  # The lean GUFI (sqlite-vec, no llama.cpp: GUFI_LEMBED=0) and tesseract:
+  # from the releases pinned above when they are this checkout's, else from
+  # an earlier run's build of the same key, else built in a Rocky 8
+  # container. They do not depend on each other, so they build side by side.
+  native:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [gufi, ocr]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: the release
+        if: inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          [[ "$RELEASE" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "release must look like v1.150, not '$RELEASE'"; exit 1; }
+          gh release view "$RELEASE" -R "$GITHUB_REPOSITORY" --json tagName >/dev/null
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release }}
+      # Built from pinned sources by the scripts in its key, in the image the
+      # key names.
+      - name: ${{ matrix.component }}'s key
+        id: key
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          set -euo pipefail
+          key="$(bash deploy/common/native_key.sh "$COMPONENT-linux")"
+          case "$COMPONENT" in
+            gufi) release="$GUFI_LINUX_RELEASE" sum="$GUFI_LINUX_SHA256" asset=gufi-vec-linux-x86_64.tar.gz ;;
+            ocr) release="$OCR_LINUX_RELEASE" sum="$OCR_LINUX_SHA256" asset=ocr-linux-x86_64.tar.gz ;;
+          esac
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          if [ -n "$sum" ] && [ "$release" = "$COMPONENT-$key-linux" ]; then
+            { echo "release=$release"; echo "sum=$sum"; echo "asset=$asset"; } >>"$GITHUB_OUTPUT"
+          else
+            echo "$COMPONENT's key is $key; the pinned release is ${release:-none}, so it comes from an earlier run or is built" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: ${{ matrix.component }} from its release
+        if: steps.key.outputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.key.outputs.release }}
+          SUM: ${{ steps.key.outputs.sum }}
+          ASSET: ${{ steps.key.outputs.asset }}
+        run: |
+          set -euo pipefail
+          # gh_download: tried again where GitHub fails for a moment; plain gh
+          # in a release from before it.
+          if [ -f deploy/common/download.sh ]; then . deploy/common/download.sh; else gh_download() { gh "$@"; }; fi
+          gh_download release download "$RELEASE" -R "$GITHUB_REPOSITORY" -p "$ASSET" -D "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          echo "$SUM  $ASSET" >"$ASSET.sha256"
+          sha256sum -c "$ASSET.sha256"
+          echo "$ASSET from the release $RELEASE" | tee -a "$GITHUB_STEP_SUMMARY"
+      # A run whose key matches an earlier run's takes that run's archive and
+      # skips the build. Not a release: what it ships is built on the run or
+      # taken from the pinned release, whose SHA-256 is in this file.
+      - name: ${{ matrix.component }} from an earlier run
+        id: cache
+        if: steps.key.outputs.release == '' && inputs.release == ''
+        # A cache that cannot be read means a build, not a failed run.
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out
+          key: ${{ matrix.component }}-linux-x86_64-${{ steps.key.outputs.key }}
+      - name: build ${{ matrix.component }} in Rocky Linux 8
+        if: steps.key.outputs.release == '' && steps.cache.outputs.cache-hit != 'true'
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
+          start=$(date +%s)
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
+            -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=0 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/deploy/linux/build_$COMPONENT.sh"
+          echo "build_$COMPONENT took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: keep it for later runs
+        if: steps.key.outputs.release == '' && inputs.release == '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out
+          key: ${{ matrix.component }}-linux-x86_64-${{ steps.key.outputs.key }}
+      - name: ${{ matrix.component }} from the cache
+        if: steps.cache.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          sha256sum -c ./*.tar.gz.sha256
+          echo "$COMPONENT from an earlier run's build of these scripts, pins and image" | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          COMPONENT: ${{ matrix.component }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.component }}
+          path: |
+            ${{ runner.temp }}/out/*.tar.gz
+            ${{ runner.temp }}/out/*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  # The window shell for each WebKitGTK API, built (and unit tested) in a
+  # container of the oldest distribution that has the API, so that its glibc
+  # requirement is the lowest it can be.
+  shell:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: wk41
+            image: ubuntu:22.04
+          - variant: wk40
+            image: rockylinux:8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
+      # The shell is the window's code (desktop/wails) built by build_shell.sh
+      # in the image the key names, so a run whose sources, script and image
+      # tag match an earlier run's takes that run's shell, its build and its
+      # tests skipped. Its --version then names the commit that built it.
+      - name: the cache key
+        id: key
+        env:
+          VARIANT: ${{ matrix.variant }}
+          IMAGE: ${{ matrix.image }}
+          SOURCES: ${{ hashFiles('desktop/wails/**', 'desktop/linux/build_shell.sh', 'deploy/linux/ci_mirrors.sh', '.github/workflows/linux-app.yml') }}
+        run: echo "key=shell-$VARIANT-$(printf '%s' "$IMAGE" | sha256sum | cut -c1-12)-$SOURCES" >>"$GITHUB_OUTPUT"
+      # Not a release: the shell it ships is built, and tested, on the run.
+      - name: the shell from an earlier run
+        id: cache
+        if: inputs.release == ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out/activate-studio-${{ matrix.variant }}
+          key: ${{ steps.key.outputs.key }}
+      - name: build ${{ matrix.variant }} in ${{ matrix.image }}
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          VARIANT: ${{ matrix.variant }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" -v "$GITHUB_WORKSPACE/.ci-pkg-try/deploy/linux:/opt/pkg-try:ro" \
+            -e SRC=/src -e OUT_DIR=/out -e CACHE_DIR=/cache -e VERSION="$GITHUB_SHA" "$IMAGE" \
+            bash /opt/pkg-try/pkg_try.sh --wrap bash /src/deploy/linux/ci_mirrors.sh "/src/desktop/linux/build_shell.sh" "$VARIANT"
+      - name: keep it for later runs
+        if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/out/activate-studio-${{ matrix.variant }}
+          key: ${{ steps.key.outputs.key }}
+      - name: the shell from the cache
+        if: steps.cache.outputs.cache-hit == 'true'
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: echo "shell $VARIANT from an earlier run's build of these sources and image" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shell-${{ matrix.variant }}
+          path: ${{ runner.temp }}/out/activate-studio-${{ matrix.variant }}
+          if-no-files-found: error
+          retention-days: 30
+
+  # The payload: the Go server and web app built here, the two archives
+  # above and the window shells, put together and checked.
+  app:
+    # A push to main only fills the cache (native, shell); a pull request
+    # only builds and tests the shell.
+    if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    needs: [native, shell]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # git describe names the build; a release builds at its own tag.
+          fetch-depth: 0
+          ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # No cache: this job's output is what a release would ship.
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          # No cache: this job's output is what a release would ship.
+          cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/native
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shell-*
+          path: ${{ runner.temp }}/shells
+          merge-multiple: true
+      # Main's Go modules (ci's go-modules job), checked against go.sum before
+      # anything is built from them, so a module cache can save the downloads
+      # without being trusted.
+      - name: the Go modules
+        id: gomod
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: gomod-${{ hashFiles('server-go/go.sum', 'desktop/wails/go.sum') }}
+      - name: check them against go.sum
+        if: steps.gomod.outputs.cache-hit == 'true'
+        run: |
+          (cd server-go && go mod verify)
+          (cd desktop/wails && go mod verify)
+      - name: install and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: build the payload
+        env:
+          OUT_DIR: ${{ runner.temp }}/out
+          CACHE_DIR: ${{ runner.temp }}/cache
+          SKIP_BUILD: "1"
+        run: |
+          set -euo pipefail
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get update -qq
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get install -y -qq --no-install-recommends patchelf libatomic1 imagemagick shellcheck
+          shellcheck -x -s bash -S warning desktop/linux/*.sh desktop/linux/activate-studio
+          export SHELL_DIR="$RUNNER_TEMP/shells"
+          ls -l "$SHELL_DIR"
+          (cd "$RUNNER_TEMP/native" && sha256sum -c gufi-vec-linux-x86_64.tar.gz.sha256 ocr-linux-x86_64.tar.gz.sha256)
+          start=$(date +%s)
+          GUFI_TARBALL="$RUNNER_TEMP/native/gufi-vec-linux-x86_64.tar.gz" OCR_TARBALL="$RUNNER_TEMP/native/ocr-linux-x86_64.tar.gz" \
+            deploy/linux/build_app.sh 2>&1 | tee "$RUNNER_TEMP/build_app.log"
+          {
+            echo "### Payload"
+            echo "build_app took $(( $(date +%s) - start )) s (the web and server build and the downloads included)"
+            echo '```'
+            ls -l "$OUT_DIR"/activate-studio-linux-x86_64.*
+            du -sh "$OUT_DIR/activate-studio"
+            echo '```'
+            sed -n '/^Size$/,/^$/p' "$RUNNER_TEMP/build_app.log" | head -n 14
+            echo '```'
+            cat "$OUT_DIR/activate-studio-linux-x86_64.manifest.json"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: activate-studio-linux-x86_64
+          path: |
+            ${{ runner.temp }}/out/activate-studio-linux-x86_64.tar.gz
+            ${{ runner.temp }}/out/activate-studio-linux-x86_64.tar.gz.sha256
+            ${{ runner.temp }}/out/activate-studio-linux-x86_64.manifest.json
+          if-no-files-found: error
+          retention-days: 30
+
+  # The payload unpacked in a clean container of each target distribution
+  # and run as a plain user, on the image's own packages plus only the ones
+  # in extra_packages (which the log records) and python3, which the checks
+  # are written in and the payload no longer carries.
+  test:
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:22.04
+            extra_packages: ""
+          - image: ubuntu:24.04
+            extra_packages: ""
+          # Docker's official rockylinux images are old point releases
+          # (8.9 and 9.3); the others are current releases of the two
+          # rebuilds the Linux app targets. The Rocky 8 images leave out
+          # findutils, which these checks use and the Studio does not.
+          - image: rockylinux:8
+            extra_packages: findutils
+          - image: rockylinux/rockylinux:8
+            extra_packages: findutils
+          - image: almalinux:8
+            extra_packages: ""
+          - image: rockylinux:9
+            extra_packages: ""
+          - image: rockylinux/rockylinux:9
+            extra_packages: ""
+          - image: almalinux:9
+            extra_packages: ""
+          # The rest of the Linux world the archive runs on. The minimal
+          # images leave out the tools these checks use.
+          - image: redhat/ubi8
+            extra_packages: findutils procps-ng util-linux shadow-utils
+          - image: redhat/ubi9
+            extra_packages: findutils procps-ng util-linux shadow-utils
+          - image: oraclelinux:8
+            extra_packages: findutils
+          - image: oraclelinux:9
+            extra_packages: findutils
+          - image: quay.io/centos/centos:stream9
+            extra_packages: findutils
+          - image: fedora:43
+            extra_packages: findutils procps-ng util-linux shadow-utils
+          - image: amazonlinux:2023
+            extra_packages: findutils procps-ng util-linux shadow-utils tar gzip
+          - image: ubuntu:20.04
+            extra_packages: ""
+          - image: debian:11
+            extra_packages: ""
+          - image: debian:12
+            extra_packages: ""
+          - image: debian:13
+            extra_packages: ""
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-linux-x86_64
+          path: ${{ runner.temp }}/in
+      - name: run it in ${{ matrix.image }}
+        env:
+          IMAGE: ${{ matrix.image }}
+          EXTRA_PACKAGES: ${{ matrix.extra_packages }} python3
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/in" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/in:/in:ro" -v "$GITHUB_WORKSPACE/.ci-pkg-try/deploy/linux:/opt/pkg-try:ro" -e EXTRA_PACKAGES \
+            "$IMAGE" bash /opt/pkg-try/pkg_try.sh --wrap bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/test_in_container.sh 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: summary
+        if: always()
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          {
+            echo "### $IMAGE"
+            echo '```'
+            sed -n '/^Image:/,/^Payload manifest/p' "$RUNNER_TEMP/test.log" | head -n 8
+            grep -E '^  (ok|FAIL|note) ' "$RUNNER_TEMP/test.log" | sed 's/^  //' | cut -c1-200
+            sed -n '/^Dependencies/,$p' "$RUNNER_TEMP/test.log"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-log-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/test.log
+          retention-days: 30
+
+  # The earlier payloads, on request (the legacy input): Node
+  # (STUDIO_SERVER=node, the build of v1.188 and earlier) and the Go server
+  # with Node behind it (go), both with the full GUFI (sqlite-lembed and
+  # llama.cpp) that Node's indexer embeds with. Kept buildable for a
+  # fallback; each is built, then run in a Rocky 8 container. They do not
+  # fail the run and publish nothing.
+  native-legacy:
+    if: inputs.release == '' && inputs.legacy
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build the full GUFI in Rocky Linux 8
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
+            -e OUT_DIR=/out -e CACHE_DIR=/cache -e GUFI_LEMBED=1 -e "JOBS=$(nproc)" "$BUILD_IMAGE" bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/build_gufi.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: legacy-gufi
+          path: |
+            ${{ runner.temp }}/out/*.tar.gz
+            ${{ runner.temp }}/out/*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  app-legacy:
+    if: inputs.release == '' && inputs.legacy
+    needs: [native, native-legacy, shell]
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [node, go]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{native-ocr,legacy-gufi}"
+          path: ${{ runner.temp }}/native
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: shell-*
+          path: ${{ runner.temp }}/shells
+          merge-multiple: true
+      - name: install and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: build the payload
+        env:
+          OUT_DIR: ${{ runner.temp }}/out
+          CACHE_DIR: ${{ runner.temp }}/cache
+          SKIP_BUILD: "1"
+          STUDIO_SERVER: ${{ matrix.server }}
+        run: |
+          set -euo pipefail
+          sudo bash deploy/linux/pkg_try.sh apt-get update -qq
+          sudo bash deploy/linux/pkg_try.sh apt-get install -y -qq --no-install-recommends imagemagick patchelf libatomic1
+          export SHELL_DIR="$RUNNER_TEMP/shells"
+          (cd "$RUNNER_TEMP/native" && sha256sum -c gufi-linux-x86_64.tar.gz.sha256 ocr-linux-x86_64.tar.gz.sha256)
+          GUFI_TARBALL="$RUNNER_TEMP/native/gufi-linux-x86_64.tar.gz" OCR_TARBALL="$RUNNER_TEMP/native/ocr-linux-x86_64.tar.gz" \
+            deploy/linux/build_app.sh 2>&1 | tee "$RUNNER_TEMP/build_app.log"
+          {
+            echo "### The earlier payload ($STUDIO_SERVER)"
+            echo '```'
+            ls -l "$OUT_DIR"/activate-studio-linux-x86_64.*
+            du -sh "$OUT_DIR/activate-studio"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: run it in Rocky Linux 8
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/in:ro" -v "$GITHUB_WORKSPACE/deploy/linux:/opt/pkg-try:ro" -e EXTRA_PACKAGES=findutils \
+            rockylinux:8 bash /opt/pkg-try/pkg_try.sh --wrap bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/test_in_container.sh
+
+  # A Node release installed in a scratch home with its own install.sh,
+  # given data, sent a copy of this payload whose server exits at once
+  # (which the run loop puts back), then updated to this payload through its
+  # own updater from a local feed signed with a throwaway key
+  # (deploy/linux/test_go_bridge_e2e.sh). The release key is never used. It
+  # does not run for a release. Each Node release with a Linux payload:
+  # v1.187, the first, and v1.188, the last.
+  bridge-e2e:
+    if: inputs.release == ''
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [v1.187, v1.188]
+        # stable: a Stable release, and a newer Preview one the install
+        # must not take; preview: a Preview release on an install set to
+        # take prereleases.
+        channel: [stable, preview]
+    name: bridge-e2e (${{ matrix.from }}, ${{ matrix.channel }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-linux-x86_64
+          path: ${{ runner.temp }}/new
+      - name: the old release's payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ matrix.from }}
+        run: |
+          set -euo pipefail
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$FROM" -R "$GITHUB_REPOSITORY" -p activate-studio-linux-x86_64.tar.gz \
+            -p activate-studio-linux-x86_64.tar.gz.sha256 -D "$RUNNER_TEMP/old"
+          (cd "$RUNNER_TEMP/old" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
+      - name: update to this payload
+        env:
+          CHANNEL: ${{ matrix.channel }}
+        run: |
+          set -euo pipefail
+          bash deploy/linux/test_go_bridge_e2e.sh "$RUNNER_TEMP/old/activate-studio-linux-x86_64.tar.gz" \
+            "$RUNNER_TEMP/new/activate-studio-linux-x86_64.tar.gz" 2>&1 | tee "$RUNNER_TEMP/bridge.log"
+      - name: summary
+        if: always()
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          FROM: ${{ matrix.from }}
+        run: |
+          { echo "### Update to the Go version from $FROM ($CHANNEL)"; echo '```'; grep -E '^(  (ok|FAIL) |[A-Z])' "$RUNNER_TEMP/bridge.log" | cut -c1-200; echo '```'; } >>"$GITHUB_STEP_SUMMARY" || true
+
+  # The container image of the Go version, from the payload above, started
+  # as container.yaml starts the Node one.
+  container-go:
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      SINGULARITY_VERSION: "4.5.1"
+      SINGULARITY_DEB_SHA256: "e9cdcec5e479e9f96f7fb95338d5bae2835099ee9f97222d204cb8a3f3f38070"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-linux-x86_64
+          path: ${{ runner.temp }}/in
+      - name: install SingularityCE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # gh_download: tried again where GitHub fails for a moment; plain gh
+          # in a release from before it.
+          if [ -f deploy/common/download.sh ]; then . deploy/common/download.sh; else gh_download() { gh "$@"; }; fi
+          deb="singularity-ce_${SINGULARITY_VERSION}-noble_amd64.deb"
+          gh_download release download "v${SINGULARITY_VERSION}" --repo sylabs/singularity --pattern "$deb" --dir "$RUNNER_TEMP"
+          echo "${SINGULARITY_DEB_SHA256}  $RUNNER_TEMP/$deb" | sha256sum -c -
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get update
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get install -y "$RUNNER_TEMP/$deb"
+      - name: build studio-go.sif
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/in" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
+          mkdir -p .container
+          tar -xzf "$RUNNER_TEMP/in/activate-studio-linux-x86_64.tar.gz" -C .container
+          sudo singularity build studio-go.sif deploy/app-go.def
+          { echo "### The Go container image"; echo '```'; ls -l studio-go.sif; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      - name: smoke test
+        run: |
+          set -euo pipefail
+          kb="$RUNNER_TEMP/kb"; data="$RUNNER_TEMP/data"; log="$RUNNER_TEMP/studio.log"
+          mkdir -p "$kb/docs" "$data"
+          echo "Smoke-test document about container builds and GUFI." > "$kb/docs/hello.md"
+          singularity run --cleanenv --env PORT=8080 --env KB_ROOT=/kb --env DATA_DIR=/data --env INDEX_ON_START=1 \
+            --bind "$kb:/kb" --bind "$data:/data" studio-go.sif > "$log" 2>&1 &
+          pid=$!
+          ok=0
+          for _ in $(seq 1 90); do
+            curl -fsS --max-time 5 http://127.0.0.1:8080/api/version && { ok=1; break; }
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 2
+          done
+          found=0
+          for _ in $(seq 1 90); do
+            [ "$ok" = 1 ] || break
+            curl -fsS --max-time 10 "http://127.0.0.1:8080/api/search?q=container" | grep -q hello.md && { found=1; break; }
+            sleep 2
+          done
+          echo; echo "----- container log -----"; tail -n 60 "$log"
+          kill "$pid" 2>/dev/null || true
+          [ "$ok" = 1 ] || { echo "::error::the Go server never answered"; exit 1; }
+          [ "$found" = 1 ] || { echo "::error::the index on start did not make the document searchable"; exit 1; }
+
+  # The .deb and the .rpm, from the archive above with nfpm (pinned, and
+  # checked against the published SHA-256).
+  packages:
+    needs: app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      NFPM_VERSION: "2.46.0"
+      NFPM_SHA256: 43b4cb72cde2d6e61c02e5b330e3276882252bf67c057e089957f9dbd2c8de42
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-linux-x86_64
+          path: ${{ runner.temp }}/in
+      - name: build the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/in" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
+          # Through the release API (gh), which works when GitHub's download
+          # host does not; the hash below is the check either way. Each try
+          # has five minutes.
+          # gh_download: tried again where GitHub fails for a moment; plain gh
+          # in a release from before it.
+          if [ -f deploy/common/download.sh ]; then . deploy/common/download.sh; else gh_download() { gh "$@"; }; fi
+          GH_TRY_SECONDS=300 gh_download release download "v${NFPM_VERSION}" --repo goreleaser/nfpm --pattern "nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz" --output "$RUNNER_TEMP/nfpm.tgz"
+          echo "$NFPM_SHA256  $RUNNER_TEMP/nfpm.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/nfpm.tgz" -C "$RUNNER_TEMP" nfpm
+          NFPM="$RUNNER_TEMP/nfpm" desktop/linux/build_packages.sh "$RUNNER_TEMP/in/activate-studio-linux-x86_64.tar.gz" "$RUNNER_TEMP/pkgs"
+          (cd "$RUNNER_TEMP/pkgs" && sha256sum ./* >SHA256SUMS && cat SHA256SUMS)
+          {
+            echo "### Packages"
+            echo '```'
+            ls -l "$RUNNER_TEMP/pkgs"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: package metadata
+        run: |
+          set -euo pipefail
+          dpkg-deb -I "$RUNNER_TEMP"/pkgs/*.deb
+          dpkg-deb -c "$RUNNER_TEMP"/pkgs/*.deb | grep -E ' \./(usr|opt/activate-studio/(bin|PACKAGE))' | head -n 30
+          rpm_info() { docker run --rm -v "$RUNNER_TEMP/pkgs:/p:ro" rockylinux:9 bash -c 'rpm -qpi /p/*.rpm; rpm -qpR /p/*.rpm; rpm -qp --provides /p/*.rpm; rpm -qpl /p/*.rpm | grep -E "^/(usr|opt/activate-studio/(bin|PACKAGE))"'; }
+          rpm_info
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: |
+            ${{ runner.temp }}/pkgs/*.deb
+            ${{ runner.temp }}/pkgs/*.rpm
+            ${{ runner.temp }}/pkgs/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  # Each install type in a clean container of each target distribution, run
+  # under Xvfb as a plain user (desktop/linux/test_install.sh). The tarball is
+  # installed without sudo, first without WebKitGTK (the browser fallback),
+  # then with the system's package for it; the packages with apt or dnf.
+  # WebKitGTK's sandbox needs unprivileged user namespaces, so the containers
+  # run without Docker's seccomp and AppArmor profiles.
+  install:
+    needs: [app, packages]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: "ubuntu:22.04", kind: tarball, webkit: libwebkit2gtk-4.1-0, shell: wk41}
+          - {image: "ubuntu:22.04", kind: tarball, webkit: libwebkit2gtk-4.0-37, shell: wk40}
+          - {image: "ubuntu:22.04", kind: deb, webkit: "", shell: wk41}
+          - {image: "ubuntu:24.04", kind: tarball, webkit: libwebkit2gtk-4.1-0, shell: wk41}
+          - {image: "ubuntu:24.04", kind: deb, webkit: "", shell: wk41}
+          - {image: "rockylinux/rockylinux:8", kind: tarball, webkit: webkit2gtk3, shell: wk40}
+          - {image: "rockylinux/rockylinux:8", kind: rpm, webkit: "", shell: wk40}
+          - {image: "almalinux:8", kind: tarball, webkit: webkit2gtk3, shell: wk40}
+          - {image: "almalinux:8", kind: rpm, webkit: "", shell: wk40}
+          - {image: "rockylinux/rockylinux:9", kind: tarball, webkit: webkit2gtk3, shell: wk40}
+          - {image: "rockylinux/rockylinux:9", kind: rpm, webkit: "", shell: wk40}
+          - {image: "almalinux:9", kind: tarball, webkit: webkit2gtk3, shell: wk40}
+          - {image: "almalinux:9", kind: rpm, webkit: "", shell: wk40}
+          - {image: "oraclelinux:8", kind: tarball, webkit: webkit2gtk3, shell: wk40}
+          - {image: "oraclelinux:8", kind: rpm, webkit: "", shell: wk40}
+          - {image: "debian:12", kind: tarball, webkit: libwebkit2gtk-4.1-0, shell: wk41}
+          - {image: "debian:12", kind: deb, webkit: "", shell: wk41}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{activate-studio-linux-x86_64,packages}"
+          path: ${{ runner.temp }}/in
+          merge-multiple: true
+      - name: ${{ matrix.kind }} on ${{ matrix.image }}
+        env:
+          IMAGE: ${{ matrix.image }}
+          KIND: ${{ matrix.kind }}
+          WEBKIT_PACKAGES: ${{ matrix.webkit }}
+          EXPECT_SHELL: ${{ matrix.shell }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/in" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
+          mkdir -p "$RUNNER_TEMP/out"
+          docker run --rm --init --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/in:/in:ro" -v "$RUNNER_TEMP/out:/out" -v "$GITHUB_WORKSPACE/.ci-pkg-try/deploy/linux:/opt/pkg-try:ro" \
+            -e WEBKIT_PACKAGES -e EXPECT_SHELL "$IMAGE" \
+            bash /opt/pkg-try/pkg_try.sh --wrap bash /src/deploy/linux/ci_mirrors.sh /src/desktop/linux/test_install.sh "$KIND" 2>&1 | tee "$RUNNER_TEMP/out/test.log"
+      - name: summary
+        if: always()
+        env:
+          TITLE: ${{ matrix.kind }} on ${{ matrix.image }}
+        run: |
+          {
+            echo "### $TITLE"
+            echo '```'
+            grep -E '^(Image:|  (ok|FAIL|note) |Result:)' "$RUNNER_TEMP/out/test.log" | cut -c1-220
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: install-${{ strategy.job-index }}-${{ matrix.kind }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30
+
+  # Sign the update manifest and attach to the release. The only job that
+  # can write, and the only one that sees the update signing key; it runs
+  # no build code, and only after every distribution passed.
+  release:
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release != ''
+      && needs.app.result == 'success' && needs.test.result == 'success'
+      && needs.packages.result == 'success' && needs.install.result == 'success'
+    needs: [app, test, packages, install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write      # starts container-go.yml for the release
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            uploads.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            *.blob.core.windows.net:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            deploy/linux/sign_release.sh
+            deploy/mac/update-signing.pub
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-linux-x86_64
+          path: ${{ runner.temp }}/out
+      - name: sign the update manifest
+        env:
+          STUDIO_UPDATE_SIGNING_KEY: ${{ secrets.STUDIO_UPDATE_SIGNING_KEY }}
+          TAG: ${{ inputs.release }}
+          # Stable is the manifest without the field, as before channels.
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "release must look like v1.150, not '$TAG'"; exit 1; }
+          case "$CHANNEL" in stable) ;; preview) export STUDIO_RELEASE_CHANNEL=preview ;; *) echo "channel is stable or preview, not '$CHANNEL'"; exit 1 ;; esac
+          (cd "$RUNNER_TEMP/out" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
+          deploy/linux/sign_release.sh "$RUNNER_TEMP/out/activate-studio-linux-x86_64.tar.gz" "$TAG"
+      - name: attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/out"
+          files=(activate-studio-linux-x86_64.tar.gz activate-studio-linux-x86_64.tar.gz.sha256
+            activate-studio-linux-x86_64.manifest.json activate-studio-linux-x86_64.manifest.json.sig)
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          # A Preview release reaches installs that chose Preview, through
+          # their updater; the fixed address new installs come from keeps
+          # the newest Stable payload.
+          if [ "$CHANNEL" = preview ]; then
+            echo "A Preview release: the linux release is left as it is."
+            exit 0
+          fi
+          # The linux release holds the newest payload at a fixed address: a
+          # prerelease that is never latest, which the app's update check
+          # skips (its tag is not a version). An older version than the one
+          # there leaves it alone.
+          if gh release view linux -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            have="$(gh release download linux -R "$GITHUB_REPOSITORY" -p activate-studio-linux-x86_64.manifest.json -O - 2>/dev/null |
+              python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])' 2>/dev/null || true)"
+            if [ -n "$have" ] && [ "$(printf '%s\n%s\n' "${have#v}" "${TAG#v}" | sort -V | tail -n 1)" != "${TAG#v}" ]; then
+              echo "The linux release has $have, newer than $TAG; left as it is."
+              exit 0
+            fi
+          else
+            gh release create linux -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "ACTIVATE Studio for Linux" --notes "The newest Linux app."
+          fi
+          gh release upload linux -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          gh release edit linux -R "$GITHUB_REPOSITORY" --notes "ACTIVATE Studio $TAG for Linux, x86_64, glibc 2.28 or later (RHEL 8, Ubuntu 22.04 and later).
+
+          A copy installed in a user's home folder updates itself from the release for its version. A copy installed from a .deb or .rpm package is updated through apt or dnf.
+
+          Changes: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG and the releases before it."
+      # The Go container image is built from the Linux app just attached, and
+      # published to ghcr.io, by container-go.yml.
+      - name: start the container image build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+        run: gh workflow run container-go.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f release="$TAG"

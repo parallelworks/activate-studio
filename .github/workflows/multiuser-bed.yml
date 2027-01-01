@@ -1,0 +1,247 @@
+# The multi-user bed (testdata/multiuser-bed): several people signed in to
+# a Studio at once, each with pw on their own machine and on the Studio's,
+# in different sign-in states and behind different TLS. On a pull request
+# that changes how the Studio reaches pw code, its tools or its libraries,
+# or who may open them, or the web code that shows those states, it runs
+# the fast scenarios and a Chromium walk; every night it runs all of them on
+# main, and the walk in WebKit too, with a server built from main for the
+# folder permissions' comparison (MAIN_SERVER) and the Studio's container
+# allowed to take its volume away (MOUNTS_HERE). It is not a required check:
+# a scenario main does not pass yet is marked in scenarios.py, and its fix
+# removes the mark. The summary names what did not run.
+name: multiuser-bed
+on:
+  pull_request:
+    paths:
+      - server-go/internal/pwcode/**
+      - server-go/internal/chat/**
+      - server-go/internal/auth/**
+      - server-go/internal/platform/**
+      - server-go/internal/remote/**
+      - server-go/internal/libraries/**
+      - server-go/internal/mainlib/**
+      - server-go/internal/kb/**
+      - server-go/internal/userlibs/**
+      - server-go/internal/updates/**
+      - server-go/internal/extdb/**
+      - server-go/internal/index/**
+      - server-go/internal/posixaccess/**
+      - server-go/internal/foldergate/**
+      - server-go/internal/libapi/**
+      - server-go/internal/remotepass/**
+      - server-go/cmd/studio-remote/**
+      - server-go/internal/pwstand/**
+      - server-go/cmd/pw-stand/**
+      - testdata/multiuser-bed/**
+      - web/src/components/StatusPanel.tsx
+      - web/src/components/chat/**
+      - web/src/pwcode/**
+      - web/src/views/ChatView.tsx
+      - .github/workflows/multiuser-bed.yml
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+    inputs:
+      set:
+        description: fast or all
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: multiuser-bed-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bed:
+    runs-on: ubuntu-24.04
+    # All of it took about 22 minutes on 27 December (16 of them the
+    # scenarios); the limit leaves it twice that.
+    timeout-minutes: 45
+    env:
+      SET: ${{ github.event_name == 'pull_request' && 'fast' || inputs.set || 'all' }}
+      ENGINES: ${{ github.event_name == 'pull_request' && 'chromium' || 'chromium,webkit' }}
+    steps:
+      # GitHub (the release's build, setup-go and setup-node), Go's and
+      # Node's download hosts, the module proxy, npm, Docker Hub (the bed's
+      # ubuntu:24.04 and rockylinux:8 images), the Ubuntu mirrors the image
+      # installs from, and Playwright's browser downloads.
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            api.github.com:443
+            github.com:443
+            raw.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            objects.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+            go.dev:443
+            dl.google.com:443
+            storage.googleapis.com:443
+            proxy.golang.org:443
+            sum.golang.org:443
+            nodejs.org:443
+            registry.npmjs.org:443
+            auth.docker.io:443
+            index.docker.io:443
+            registry-1.docker.io:443
+            production.cloudfront.docker.com:443
+            azure.archive.ubuntu.com:80
+            archive.ubuntu.com:80
+            archive.ubuntu.com:443
+            security.ubuntu.com:80
+            security.ubuntu.com:443
+            esm.ubuntu.com:443
+            motd.ubuntu.com:443
+            packages.microsoft.com:443
+            cdn.playwright.dev:443
+            playwright.download.prss.microsoft.com:443
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: the server and web app from this tree
+        run: |
+          (cd server-go && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/studio-server" ./cmd/studio-server)
+          (cd server-go && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/remote/linux-amd64/" ./cmd/studio-remote ./cmd/studio-write)
+          pnpm install --frozen-lockfile --filter @activate-studio/web...
+          pnpm --filter @activate-studio/web build
+      # The walk's Playwright, from its own lockfile, installed outside the
+      # workspace, which does not depend on it.
+      - name: playwright
+        id: pw
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          cp testdata/multiuser-bed/walk-deps/package.json testdata/multiuser-bed/walk-deps/pnpm-lock.yaml "$RUNNER_TEMP/pw/"
+          cd "$RUNNER_TEMP/pw"
+          pnpm install --frozen-lockfile
+          echo "version=$(node -p "require('playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      # Its browsers are kept in the Actions cache under its version: their
+      # download once took 14 of the bed's 20 minutes. The nightly run on
+      # main fills the entry every pull request reads (both engines); a run
+      # that finds none fills its own. Playwright downloads only the
+      # engines the entry lacks.
+      - name: its browsers from an earlier run
+        id: browsers
+        # A cache that cannot be read means a download, not a failed run.
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ubuntu-24.04-${{ steps.pw.outputs.version }}
+      - name: its browsers and their system libraries
+        working-directory: ${{ runner.temp }}/pw
+        run: pnpm exec playwright install --with-deps ${ENGINES//,/ }
+      - name: keep its browsers
+        if: steps.browsers.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-ubuntu-24.04-${{ steps.pw.outputs.version }}
+      # A server built from main, which the folder permissions' acceptance
+      # run (all the scenarios only) compares the Studio with, never turned
+      # on. On main's own nightly it is this tree's.
+      - name: main's server
+        if: env.SET == 'all'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: .main-tree
+          persist-credentials: false
+      - name: main's server, built
+        if: env.SET == 'all'
+        run: |
+          bash .github/scripts/go-mod-download.sh .main-tree/server-go
+          (cd .main-tree/server-go && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/main-server" ./cmd/studio-server)
+          echo "MAIN_SERVER=$RUNNER_TEMP/main-server" >> "$GITHUB_ENV"
+          echo "MOUNTS_HERE=1" >> "$GITHUB_ENV"
+          echo "main's server from $(git -C .main-tree rev-parse --short HEAD)"
+      - name: the latest release's Linux build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          echo "release $tag"
+          mkdir -p "$RUNNER_TEMP/dl" "$RUNNER_TEMP/payload"
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$tag" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/dl" -p 'activate-studio-linux-x86_64.tar.gz*'
+          (cd "$RUNNER_TEMP/dl" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
+          tar -xzf "$RUNNER_TEMP/dl/activate-studio-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/payload"
+      - name: the bed
+        id: bed
+        env:
+          WALK: '1'
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
+          WALK_OUT: ${{ runner.temp }}/shots
+          RESULTS: ${{ runner.temp }}/results.json
+          WALK_RESULTS: ${{ runner.temp }}/walk.json
+          # The scenarios end before the job's limit, and keep logs to see why.
+          BED_LIMIT: '1500'
+          BED_LOGS: ${{ runner.temp }}/bed-logs
+        run: SERVER="$RUNNER_TEMP/studio-server" WEB=web/dist REMOTE="$RUNNER_TEMP/remote" testdata/multiuser-bed/run.sh "$RUNNER_TEMP/payload/activate-studio"
+      # What ran, what failed, and what did not run: a scenario outside the
+      # set, the walk, or the bed itself where it did not finish.
+      - name: summary
+        if: always()
+        env:
+          RESULTS: ${{ runner.temp }}/results.json
+          WALK_RESULTS: ${{ runner.temp }}/walk.json
+          BED: ${{ steps.bed.outcome }}
+        run: |
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, os
+          def load(p):
+              try:
+                  return json.load(open(p))
+              except (OSError, ValueError):
+                  return None
+          d, w = load(os.environ["RESULTS"]), load(os.environ["WALK_RESULTS"])
+          if not d:
+              print(f"### Multi-user bed: the scenarios did not finish ({os.environ['BED'] or 'not started'}); none of their results are known\n")
+          else:
+              c = d["counts"]
+              print(f"### Multi-user bed: {c['PASS']} passed, {c['FAIL']} failed, {c['XFAIL']} pending, {c['XPASS']} pass now and need their mark removed, in {d['seconds']}s\n")
+          if w:
+              c = w["counts"]
+              print(f"Walk ({', '.join(w['engines'])}): {c['PASS']} passed, {c['FAIL']} failed, {c['XFAIL']} pending, {c['XPASS']} pass now and need their mark removed\n")
+          not_run = [f"{n['scenario']} ({n['why']})" for n in (d or {}).get("notRun", [])]
+          if not w:
+              not_run.append("the walk (it did not finish)" if d else "the walk")
+          if not_run:
+              print("Not run: " + ", ".join(not_run) + "\n")
+          if (d or {}).get("hung"):
+              print(f"{len(d['hung'])} docker exec(s) did not return and were asked once more: " + ", ".join(d["hung"]) + "\n")
+          rows = [r for r in (d or {}).get("results", []) if r["state"] != "PASS"]
+          rows += [{"scenario": "walk " + r["where"], "check": r["name"], "state": r["state"]} for r in (w or {}).get("results", []) if r["state"] != "PASS"]
+          if rows:
+              print("| Scenario | Check | Result |\n|---|---|---|")
+              for r in rows:
+                  print(f"| {r['scenario']} | {r['check']} | {r['state']} |")
+          PY
+      - name: results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: multiuser-bed
+          path: |
+            ${{ runner.temp }}/results.json
+            ${{ runner.temp }}/walk.json
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/bed-logs
+          if-no-files-found: ignore
+          retention-days: 14

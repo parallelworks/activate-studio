@@ -6,6 +6,12 @@ import {
 } from './config.js'
 import { PROVENANCE_PREFIX } from './preextract.js'
 
+/** The line an extract cache entry carries, naming the size, mtime, ctime
+ *  and SHA-256 its source had when it was read. It is metadata, not
+ *  content: a downmark entry carries it after the provenance line, so
+ *  skipping that line skips it; another entry has it as its first line. */
+const STAMP_PREFIX = '<!-- studio source '
+
 export interface KbEntry {
   name: string
   path: string // relative to KB_ROOT, '' for root
@@ -48,7 +54,15 @@ export function excluded(name: string, isDir: boolean): boolean {
   return EXCLUDE_FILE_SUFFIXES.some(s => name.toLowerCase().endsWith(s))
 }
 
-export async function listDir(rel: string, base: string = KB_ROOT): Promise<KbEntry[]> {
+/** Dot entries are left out of a listing unless asked for. The persona
+ *  library is the exception, material a user writes that only lives under a
+ *  dot to stay out of the way. Machinery (.git, .cache) stays out either
+ *  way, by excluded(). */
+export function hiddenName(name: string): boolean {
+  return name.startsWith('.') && name !== '.' && !VISIBLE_DOT_DIRS.has(name)
+}
+
+export async function listDir(rel: string, base: string = KB_ROOT, showHidden = false): Promise<KbEntry[]> {
   const abs = resolveKb(rel, base)
   let dirents
   try {
@@ -61,11 +75,7 @@ export async function listDir(rel: string, base: string = KB_ROOT): Promise<KbEn
   }
   const out: KbEntry[] = []
   for (const d of dirents) {
-    // Dot entries are hidden because they are machinery (.git, .cache).
-    // The persona library is the exception: it is material a user writes
-    // and should be browsable and readable like the rest of the corpus,
-    // and it only lives under a dot so it stays out of the way.
-    if (d.name.startsWith('.') && d.name !== '.' && !VISIBLE_DOT_DIRS.has(d.name)) continue
+    if (!showHidden && hiddenName(d.name)) continue
     if (excluded(d.name, d.isDirectory())) continue
     const p = path.join(abs, d.name)
     let st
@@ -113,6 +123,33 @@ export interface FileContent {
   format?: 'markdown' | 'text'
 }
 
+/** The text a library's extraction cache holds for a document or an image,
+ *  without its converter's provenance line, or null when there is none. It
+ *  reads the cache entry only, so it works when the original file is not
+ *  there. */
+export async function cachedText(rel: string, cacheRoot: string = EXTRACT_CACHE): Promise<{ content: string; truncated: boolean; format: 'markdown' | 'text' } | null> {
+  const file = resolveKb(rel + '.txt', cacheRoot) // refuses a path that leaves the cache
+  try {
+    const raw = await fs.readFile(file, 'utf8')
+    if (!raw.trim()) return null
+    // The provenance line is metadata, not content: it decides how the
+    // text is rendered and is then dropped from what the reader sees. A
+    // stamp line of the entry's own is metadata too.
+    const isMarkdown = raw.startsWith(PROVENANCE_PREFIX)
+    let text = raw
+    if (isMarkdown) {
+      text = raw.slice(raw.indexOf('\n') + 1).replace(/^\n/, '')
+    } else if (raw.startsWith(STAMP_PREFIX)) {
+      // An entry with nothing after the stamp line holds no text.
+      const nl = raw.indexOf('\n')
+      if (nl < 0) return null
+      text = raw.slice(nl + 1)
+      if (!text.trim()) return null
+    }
+    return { content: text.slice(0, MAX_PREVIEW_BYTES), truncated: text.length > MAX_PREVIEW_BYTES, format: isMarkdown ? 'markdown' : 'text' }
+  } catch { return null /* no cache entry */ }
+}
+
 /** `cacheRoot` is where the library keeps its extracted text, the main
  *  folder's cache unless a library the Studio built gives its own. */
 export async function readFileContent(rel: string, root: string = KB_ROOT, cacheRoot: string = EXTRACT_CACHE): Promise<FileContent> {
@@ -133,23 +170,8 @@ export async function readFileContent(rel: string, root: string = KB_ROOT, cache
   }
   if (kind === 'extracted' || kind === 'image') {
     // Extracted text for documents; OCR plus vision caption for images.
-    try {
-      const raw = await fs.readFile(path.join(cacheRoot, rel + '.txt'), 'utf8')
-      if (raw.trim()) {
-        // The provenance line is metadata, not content: it decides how the
-        // text is rendered and is then dropped from what the reader sees.
-        const isMarkdown = raw.startsWith(PROVENANCE_PREFIX)
-        const text = isMarkdown ? raw.slice(raw.indexOf('\n') + 1).replace(/^\n/, '') : raw
-        const truncated = text.length > MAX_PREVIEW_BYTES
-        return {
-          ...base,
-          truncated,
-          content: text.slice(0, MAX_PREVIEW_BYTES),
-          source: 'extracted',
-          format: isMarkdown ? 'markdown' : 'text',
-        }
-      }
-    } catch { /* no cache entry */ }
+    const cached = await cachedText(rel, cacheRoot)
+    if (cached) return { ...base, ...cached, source: 'extracted' }
     return { ...base, truncated: false, content: null, source: 'none' }
   }
   if (kind === 'binary') {

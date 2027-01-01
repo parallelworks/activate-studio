@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import { GATEWAY_BASE } from './config.js'
+import { GATEWAY_BASE, GATEWAY_FROM_ENV } from './config.js'
 import { gatewayKey } from './chat/gateway.js'
 import { resolveUserCred } from './credentials.js'
 import { KbError } from './kb.js'
@@ -29,6 +29,9 @@ export interface SessionRow {
   url: string | null
   /** Served from its own host under the sessions domain, which is what a frame needs. */
   ownHost: boolean
+  /** A platform desktop the Studio draws (type desktop, software vnc). The
+   *  desktop relay is the Go server's, which serves this route. */
+  desktop: boolean
   /** The session's page on the platform, which shows it embedded. */
   platformUrl: string | null
   /** The workflow run that opened it, when one did. */
@@ -40,6 +43,19 @@ export interface SessionRow {
 /** The platform's origin, from the gateway address the Studio already uses. */
 export function platformOrigin(): string | null {
   try { return new URL(GATEWAY_BASE).origin } catch { return null }
+}
+
+/**
+ * Whether the gateway is a platform's, so that its origin answers the
+ * platform API. It is when the Studio chose it (the pw CLI's sign-in, or
+ * the default), and when the environment names one by the path a platform
+ * gateway has. OPENAI_BASE_URL or PW_GATEWAY_URL naming any other
+ * OpenAI-compatible endpoint, such as a model server on this computer,
+ * leads to that server alone, and the key beside it is that server's.
+ */
+export function platformGateway(): boolean {
+  if (!platformOrigin()) return false
+  return !GATEWAY_FROM_ENV || /\/api\/openai\/v1$/.test(GATEWAY_BASE)
 }
 
 /** One platform session record as the Studio shows it, or null when it has no name. */
@@ -61,6 +77,7 @@ export function sessionRow(raw: any, platform: string): SessionRow | null {
     healthy: typeof raw.healthy === 'boolean' ? raw.healthy : null,
     url,
     ownHost,
+    desktop: raw.type === 'desktop' && raw.software?.type === 'vnc',
     platformUrl: typeof raw.internalHref === 'string' && /^\/sessions\/[^?#]+$/.test(raw.internalHref) ? platform + raw.internalHref : null,
     run: wr?.slug ? {
       slug: String(wr.slug),
@@ -111,7 +128,9 @@ export async function listSessions(key: string): Promise<SessionRow[]> {
 }
 
 /** The markdown that shows a session in a chat reply: a card with its
- *  state and buttons that open it in a window of its own or a new tab. */
+ *  state and buttons that open it beside the chat, full screen, in a window
+ *  of its own or a new tab; a relayed web session or a desktop also shows
+ *  under the card. */
 export function sessionEmbed(s: SessionRow): string {
   const q = new URLSearchParams({ embed: 'session', user: s.user, name: s.name })
   return `![${s.name}](/?${q})`

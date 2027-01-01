@@ -2,6 +2,8 @@
 # One-time GUFI toolchain build. Installs to /opt/gufi.
 set -euo pipefail
 
+# Resolved before any cd, so running this by a relative path works.
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="${GUFI_SRC:-$HOME/gufi-src}"
 PREFIX="${GUFI_PREFIX:-/opt/gufi}"
 # GUFI's AI dependencies (sqlite-vec and sqlite-lembed, which carries
@@ -10,6 +12,9 @@ PREFIX="${GUFI_PREFIX:-/opt/gufi}"
 # them; GUFI_AI=0 turns them off for a quick build that keeps full-text and
 # metadata search and loses only the semantic blend.
 AI="${GUFI_AI:-1}"
+# The GUFI release the Studio is tested with (tag 0.8.1): a commit, a tag or a
+# branch. A clone's checkout is moved to it, so an older build is replaced.
+GUFI_REF="${GUFI_REF:-f2292ea596405c245fec8d4306cc5b14e736d61f}"
 JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
 case "$(uname -s)" in
@@ -20,15 +25,38 @@ case "$(uname -s)" in
     # build only, which is why the caller's PATH is left alone.
     command -v brew >/dev/null 2>&1 || { echo "Homebrew is required: https://brew.sh"; exit 1; }
     brew install cmake pkgconf pcre2 sqlite autoconf automake libtool \
-      llvm libomp gettext coreutils findutils gnu-sed gpatch grep diffutils \
+      llvm libomp gettext coreutils findutils gnu-sed gpatch grep diffutils flock \
       tesseract poppler
     for tool in coreutils findutils gnu-sed grep; do
       PATH="$(brew --prefix "$tool")/libexec/gnubin:$PATH"
     done
-    PATH="$(brew --prefix diffutils)/bin:$PATH"
+    # GUFI 0.8.0's configure looks for flock, which Homebrew installs apart from util-linux.
+    PATH="$(brew --prefix diffutils)/bin:$(brew --prefix flock)/bin:$PATH"
     export PATH
     export CC="$(brew --prefix llvm)/bin/clang"
-    export CXX="$(brew --prefix llvm)/bin/clang++"
+    # The llama.cpp that GUFI's sqlite-lembed vendors uses errno, EXIT_FAILURE
+    # and std::fill without including their headers, which libc++ in recent
+    # LLVM no longer pulls in through others. Its own build sets its own flags,
+    # so CXXFLAGS does not reach it; the C++ compiler itself is a wrapper that
+    # includes the common standard headers in every compile (as
+    # deploy/mac/build_gufi.sh does). It stays beside the build, which
+    # remembers it.
+    LLVM_CXX="$(brew --prefix llvm)/bin/clang++"
+    CXX_WRAP="$SRC.cxx"
+    mkdir -p "$CXX_WRAP"
+    INCLUDES=""
+    for h in cerrno cstdlib cstring cstdint climits cmath new algorithm functional memory string vector; do
+      INCLUDES="$INCLUDES -include $h"
+    done
+    cat >"$CXX_WRAP/clang++" <<WRAP
+#!/bin/sh
+case " \$* " in
+  *" -c "*) exec "$LLVM_CXX" $INCLUDES "\$@" ;;
+esac
+exec "$LLVM_CXX" "\$@"
+WRAP
+    chmod 755 "$CXX_WRAP/clang++"
+    export CXX="$CXX_WRAP/clang++"
     OMP_PREFIX="$(brew --prefix libomp)"
     EXTRA_CMAKE=(
       -DCMAKE_OSX_SYSROOT=macosx
@@ -40,7 +68,14 @@ case "$(uname -s)" in
     )
     ;;
   *)
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+    # A root shell (a container) has no sudo and needs none.
+    SUDO=sudo
+    [ "$(id -u)" = 0 ] && SUDO=
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update
+    # build-essential, git, curl and python3 are used below. bsdextrautils
+    # provides column, which GUFI's cmake requires at configure time.
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      build-essential git curl ca-certificates python3 bsdextrautils \
       cmake libsqlite3-dev pkg-config zlib1g-dev libpcre2-dev libattr1-dev attr \
       autoconf automake libtool tesseract-ocr poppler-utils
     EXTRA_CMAKE=()
@@ -52,6 +87,16 @@ if [ ! -d "$SRC" ]; then
 fi
 cd "$SRC"
 git fetch --tags
+git checkout --quiet --force "$GUFI_REF"
+echo "GUFI $(git describe --tags --always) ($(git rev-parse HEAD))"
+# spread_tree.c opens a new file with O_CREAT and no mode argument. Ubuntu's
+# default _FORTIFY_SOURCE turns that into a compile error (Debian's does not).
+# Give the call the mode it needs; a source that already has one is left alone.
+SPREAD=src/gufi_query/spread_tree.c
+if grep -q 'open(extdb_path, O_CREAT | O_WRONLY)' "$SPREAD" 2>/dev/null; then
+  sed -i.orig 's/open(extdb_path, O_CREAT | O_WRONLY)/open(extdb_path, O_CREAT | O_WRONLY, S_IRUSR | S_IWUSR)/' "$SPREAD"
+  rm -f "$SPREAD.orig"
+fi
 mkdir -p build && cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DDEP_AI="$([ "$AI" = "1" ] && echo On || echo Off)" \
@@ -64,7 +109,6 @@ if [ -w "$(dirname "$PREFIX")" ]; then make install; else sudo make install; fi
 echo "GUFI installed at $PREFIX"
 
 # Embedding model for the vector layer (384-dim all-MiniLM, per the GUFI master doc).
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL_DIR="${INDEX_BASE:-$PROJECT_ROOT/index}/models"
 if [ "$AI" != "1" ]; then
   echo "Built without the AI dependencies: full-text and metadata search work, semantic search does not."

@@ -107,6 +107,8 @@ export interface PreExtractOptions {
   subdir?: string
   noRecurse?: boolean
   excludeDirs?: Set<string>
+  /** A skip file, one folder name a line, as gufi_dir2index reads it. */
+  skipFile?: string
   log?: (msg: string) => void
   /** Conversions side by side with the native binary (the wasm runs one). */
   jobs?: number
@@ -165,13 +167,22 @@ async function entryVersion(file: string): Promise<string> {
   }
 }
 
+/** The names a skip file lists; the browse list when it cannot be read. */
+function skipNamesOf(file: string): Set<string> {
+  try {
+    return new Set(fs.readFileSync(file, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean))
+  } catch {
+    return DEFAULT_EXCLUDE
+  }
+}
+
 /** Convert every Office document under the scope whose cache entry is
  *  missing or stale. Never throws for a single document; failures are
  *  counted and logged so enrich.py's readers take over for those files. */
 export async function preExtract(opts: PreExtractOptions): Promise<PreExtractSummary> {
   const t0 = Date.now()
   const log = opts.log ?? (() => {})
-  const exclude = opts.excludeDirs ?? DEFAULT_EXCLUDE
+  const exclude = opts.excludeDirs ?? (opts.skipFile ? skipNamesOf(opts.skipFile) : DEFAULT_EXCLUDE)
   const { convert } = await import('@giraffesyo/downmark')
   const ver = await converterVersion()
   const native = downmarkNative()
@@ -261,16 +272,25 @@ export async function preExtract(opts: PreExtractOptions): Promise<PreExtractSum
   // The native binary is a process per document, so several run at once;
   // the wasm blocks this thread for each, so one at a time.
   const lanes = native ? Math.max(1, Math.min(opts.jobs ?? defaultJobs(), found.length || 1)) : 1
+  const queue = lanes > 1 && found.length > lanes ? await largestFirst(found) : found
   let next = 0
   await Promise.all(Array.from({ length: lanes }, async () => {
-    while (next < found.length) {
-      const item = found[next++]
+    while (next < queue.length) {
+      const item = queue[next++]
       await one(item)
       opts.onProgress?.(++done, found.length)
     }
   }))
   summary.ms = Date.now() - t0
   return summary
+}
+
+/** The biggest first, so a big document met late does not leave the pass
+ *  waiting on one lane while the others sit idle (extract/pass.go's
+ *  handOutOrder). A file's size is a fair guess at its work. */
+async function largestFirst<T extends { abs: string }>(found: T[]): Promise<T[]> {
+  const sizes = await Promise.all(found.map(f => fsp.stat(f.abs).then(s => s.size, () => 0)))
+  return found.map((f, i) => ({ f, size: sizes[i] })).sort((a, b) => b.size - a.size).map(x => x.f)
 }
 
 function defaultJobs(): number {
@@ -294,6 +314,7 @@ export function runPreExtract(opts: Omit<PreExtractOptions, 'log' | 'excludeDirs
   if (opts.noRecurse) args.push('--no-recurse')
   if (opts.jobs) args.push('--jobs', String(opts.jobs))
   if (opts.ocr === false) args.push('--no-ocr')
+  if (opts.skipFile) args.push('--skip-file', opts.skipFile)
   return new Promise(resolve => {
     // fork inherits execArgv, so the tsx loader used in development carries
     // over; in production the script is plain JS under dist/.
@@ -326,9 +347,10 @@ function parseArgs(argv: string[]): PreExtractOptions & { progress?: boolean } {
     else if (a === '--jobs') opts.jobs = Math.max(1, Number(argv[++i]) || 1)
     else if (a === '--progress') opts.progress = true
     else if (a === '--no-ocr') opts.ocr = false
+    else if (a === '--skip-file') opts.skipFile = argv[++i] ?? ''
     else throw new Error(`unknown argument: ${a}`)
   }
-  if (!opts.kbRoot || !opts.cacheRoot) throw new Error('usage: preextract --kb-root DIR --extract-cache DIR [--subdir REL] [--no-recurse] [--jobs N] [--progress] [--no-ocr]')
+  if (!opts.kbRoot || !opts.cacheRoot) throw new Error('usage: preextract --kb-root DIR --extract-cache DIR [--subdir REL] [--no-recurse] [--jobs N] [--progress] [--no-ocr] [--skip-file FILE]')
   return opts
 }
 

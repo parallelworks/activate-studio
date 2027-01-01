@@ -8,7 +8,7 @@ import {
   ensureFreshAccess, listCliContexts, loginState, startCliLogin,
 } from './access.js'
 import { KbError } from './kb.js'
-import { networkFailure, unreachableMessage } from './net.js'
+import { connectionProblem, networkFailure, unreachableMessage } from './net.js'
 
 /**
  * Model access, as one picture: where model calls and platform calls get
@@ -84,15 +84,17 @@ async function platformCall(key: string, method: 'GET' | 'POST', path: string, b
       signal: AbortSignal.timeout(15_000),
     })
   } catch (e) {
-    const f = networkFailure(e)
-    throw new KbError(503, f ? unreachableMessage(new URL(origin).host, f) : String((e as Error).message ?? e).slice(0, 200))
+    const host = new URL(origin).host
+    const conn = connectionProblem(e, host)
+    const f = conn ? null : networkFailure(e)
+    throw new KbError(503, conn ?? (f ? unreachableMessage(host, f) : String((e as Error).message ?? e).slice(0, 200)))
   }
   const text = await res.text()
   let data: unknown = text
   try { data = JSON.parse(text) } catch { /* plain text, as whoami answers */ }
   if (!res.ok) {
     const said = (data && typeof data === 'object' ? String((data as { message?: string; error?: string; detail?: string }).message ?? (data as { error?: string }).error ?? (data as { detail?: string }).detail ?? '') : text).slice(0, 300)
-    if (res.status === 401 || res.status === 403) throw new KbError(res.status, `The platform refused this credential (${res.status})${said ? `: ${said}` : ''}. A platform token or platform API key is needed; an AI gateway key is not enough.`)
+    if (res.status === 401 || res.status === 403) throw new KbError(res.status, `The platform refused this credential (${res.status})${said ? `: ${said}` : ''}. It may have expired, been revoked, or come from another platform. Sign in again, or add a current key under Model access.`)
     throw new KbError(res.status === 404 ? 404 : 502, `The platform answered ${res.status}${said ? `: ${said}` : ''}`)
   }
   return data

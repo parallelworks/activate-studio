@@ -8,11 +8,14 @@ import { authEnabled } from './auth.js'
 import { gatewayKey } from './chat/gateway.js'
 import { resolveUserCred } from './credentials.js'
 import { classify, KbError, type FileContent, type KbEntry } from './kb.js'
-import { remoteRun, remoteThreads, siteName, SSH_DESTINATION, sshSite, type RemoteResult } from './remoteExec.js'
-import { noteGufi } from './gufiTrace.js'
+import { checkSshOptions, isDirect, jumpOf, noShell, parseSshOptions, reachedHost, reachedKnown, remoteRun, remoteRunOnce, remoteThreads, setDirect, siteName, SSH_DESTINATION, sshOptionsText, sshRoute, sshSite, warmSsh, type RemoteResult } from './remoteExec.js'
+import { remoteGufi } from './gufiTrace.js'
 import { getJob, startJob, type Job } from './jobs.js'
-import { depthParts, forgetIndexSettings, indexSettings, meaningArgs, saveIndexSettings, textArgs, type IndexDepth } from './indexSettings.js'
-import { BUILD_CHECK, BUILD_RUN, BUILD_START, BUILD_STATUS, indexerScript, keyValues, parseStatus, PHASE_LABEL } from './remoteBuild.js'
+import { depthParts, forgetIndexSettings, indexSettings, meaningArgs, NEW_REMOTE_LIBRARY_DEPTH, saveIndexSettings, textArgs, type IndexDepth } from './indexSettings.js'
+import { SUMMARY_COLUMNS_SQL, formatNote, formatOfColumns, type FormatRecord } from './indexFormat.js'
+import { BUILD_CHECK, BUILD_RUN, BUILD_START, BUILD_STATUS, buildGaps, EMBED_PROBE, indexerScript, keyValues, parseStatus, PHASE_LABEL, vectorsMade } from './remoteBuild.js'
+import { embedMegabytes, embedVersion, readersVersion, sendEmbed, sendReaders } from './remoteEmbed.js'
+import { publicReadThrough, type ReadThrough } from './originals.js'
 
 /**
  * Libraries a user adds from one of their clusters. The index workflow
@@ -57,6 +60,9 @@ export interface UserLibraryDef {
   /** Over ssh: user@host or an ~/.ssh/config alias, and a port other than ssh's default. */
   destination?: string | null
   port?: number | null
+  /** Over ssh: options the library's ssh runs with (parseSshOptions), as
+   *  argv, e.g. ['-J', 'me@jump']; none for most hosts. */
+  sshOptions?: string[] | null
   /** An index that was there already (over ssh always): connected after a
    *  connection test rather than built by the index workflow. */
   existing?: boolean
@@ -69,7 +75,12 @@ export interface UserLibraryDef {
   sourceDir: string
   sourceRoot: string | null
   indexRoot: string | null
+  /** GUFI's tools there; '' for gufi_query on the login's PATH, on a host
+   *  whose login runs nothing else (see `shell`). */
   gufiBin: string | null
+  /** False when the last connection test found the login runs only
+   *  gufi_query (no shell): each query then goes as its own ssh call. */
+  shell?: boolean
   state: 'building' | 'ready' | 'updating' | 'failed'
   run: { slug: string; mode: 'build' | 'update'; startedAt: string; checkedAt?: string } | null
   error: string | null
@@ -80,8 +91,18 @@ export interface UserLibraryDef {
   /** Whether the index carries the Studio's full-text and vector tables. */
   fullText?: boolean
   vectors?: boolean
+  /** Which GUFI wrote the index, from the last connection test (indexFormat.ts). */
+  indexFormat?: FormatRecord | null
   /** An index the Studio builds on the remote system over the session. */
   build?: RemoteBuild | null
+  /** The depth of the last build that finished with what that depth makes;
+   *  none for a library last built by an earlier version. */
+  builtDepth?: IndexDepth | null
+  /** What its last finished build could not read or embed, in words. */
+  gaps?: string[]
+  /** Another host over ssh that has this library's files, tried for an
+   *  original after the library's own host (originals.ts). */
+  readThrough?: ReadThrough | null
 }
 
 /** A build the Studio runs on a remote system (remoteBuild.ts). */
@@ -97,6 +118,9 @@ export interface RemoteBuild {
   python: string | null
   model: string | null
   startedAt: string
+  /** The depth it runs at, whatever the library's depth becomes meanwhile;
+   *  none for a build started by an earlier version. */
+  depth?: IndexDepth
   progress?: BuildProgress | null
 }
 export interface BuildProgress { phase: string; done: number; total: number; current: string | null }
@@ -152,11 +176,36 @@ function updateDef(owner: string, id: string, patch: Partial<UserLibraryDef>): U
 
 export const remoteRootOf = (owner: string, id: string) => `${REMOTE_PREFIX}${ownerHash(owner)}:${id}`
 
+/** Where the Studio keeps what it makes here of a library on another
+ *  system (its semantic map, and the vectors fetched for it): in its
+ *  owner's folder, so two people's libraries of the same name stay apart. */
+export function remoteMapHome(root: string): string {
+  const [hash, id] = root.slice(REMOTE_PREFIX.length).split(':')
+  if (!root.startsWith(REMOTE_PREFIX) || !/^[0-9a-f]{16}$/.test(hash ?? '') || !ID_RE.test(id ?? '')) throw new KbError(400, 'not a library on another system')
+  return path.join(INDEX_BASE, 'users', hash, 'maps', id)
+}
+
+/** Set by modules that keep something per library on another system
+ *  (semanticMap.ts): told, by its root, when one is removed, and when a
+ *  build there finished with a new index. */
+const removedHooks = new Set<(root: string) => void>()
+const builtHooks = new Set<(root: string) => void>()
+export function onUserLibraryRemoved(fn: (root: string) => void): void { removedHooks.add(fn) }
+export function onRemoteIndexBuilt(fn: (root: string) => void): void { builtHooks.add(fn) }
+const tell = (hooks: Set<(root: string) => void>, root: string) => {
+  for (const fn of hooks) { try { fn(root) } catch (e) { console.warn(`${root}: ${(e as Error).message}`) } }
+}
 const SSH_SINGLE_USER = 'Libraries over ssh use the ssh keys of the account the Studio runs as, so they are offered only on a Studio with sign-in off.'
 /** Whether a viewer may use libraries over ssh: only the one user of a
  *  Studio with sign-in off. */
 export function sshAllowed(viewerId: string | null | undefined): boolean {
   return !authEnabled() && ownerOf(viewerId) === 'single'
+}
+
+/** A GUFI tool as a remote host runs it: in its bin directory, or by name
+ *  from the login's PATH when there is none (`gufiBin` ''). */
+export function gufiTool(bin: string | null | undefined, tool = 'gufi_query'): string {
+  return bin ? `${bin}/${tool}` : tool
 }
 
 /** What a remote root resolves to, or null for a local path. `dyldLib` is
@@ -167,15 +216,20 @@ export function remoteTarget(root: string | undefined | null): { site: string; k
   let owner = ''
   try { owner = fs.readFileSync(path.join(INDEX_BASE, 'users', hash, 'owner'), 'utf8') } catch { throw new KbError(404, 'no such library') }
   const d = loadUserLibraries(owner).find(x => x.id === id)
-  if (!d || !d.indexRoot || !d.gufiBin) throw new KbError(409, 'this library is not built yet')
-  const dyldLib = d.os === 'Darwin' ? `${path.posix.dirname(d.gufiBin)}/lib` : null
+  if (!d || !d.indexRoot || d.gufiBin == null) throw new KbError(409, 'this library is not built yet')
+  const dyldLib = d.os === 'Darwin' && d.gufiBin ? `${path.posix.dirname(d.gufiBin)}/lib` : null
+  let site = d.site, key = ''
   if (d.transport === 'ssh') {
     if (owner !== 'single' || authEnabled()) throw new KbError(403, SSH_SINGLE_USER)
-    return { site: sshSite(String(d.destination ?? ''), d.port ?? null), key: '', gufiBin: d.gufiBin, indexRoot: d.indexRoot, sourceRoot: d.sourceRoot, builtAt: d.builtAt, dyldLib }
+    site = sshSite(String(d.destination ?? ''), d.port ?? null, d.sshOptions ?? [])
+  } else {
+    key = keyOf(owner) ?? ''
+    if (!key) throw new KbError(409, 'This library is read with your own platform key: add your ACTIVATE API key under Settings, Model access.')
   }
-  const key = keyOf(owner)
-  if (!key) throw new KbError(409, 'This library is read with your own platform key: add your ACTIVATE API key under Settings, Model access.')
-  return { site: d.site, key, gufiBin: d.gufiBin, indexRoot: d.indexRoot, sourceRoot: d.sourceRoot, builtAt: d.builtAt, dyldLib }
+  // A host found to run only gufi_query is asked directly from the start,
+  // after a restart too, rather than first trying the session loop.
+  if (d.shell === false) setDirect(site, key, true)
+  return { site, key, gufiBin: d.gufiBin, indexRoot: d.indexRoot, sourceRoot: d.sourceRoot, builtAt: d.builtAt, dyldLib }
 }
 
 /** Runs gufi_query on the library's cluster, as gufi.ts would locally,
@@ -186,12 +240,68 @@ export async function remoteQuery(root: string, args: string[], subdir?: string)
   const target = subdir ? path.posix.join(t.indexRoot, cleanRel(subdir)) : t.indexRoot
   const n = args.indexOf('-n')
   if (n >= 0 && n + 1 < args.length) args = [...args.slice(0, n + 1), String(await remoteThreads(t.site, t.key)), ...args.slice(n + 2)]
-  const t0 = Date.now()
-  const r = await remoteRun(t.site, t.key, [`${t.gufiBin}/gufi_query`, ...args, target])
-  noteGufi([`${t.gufiBin}/gufi_query`, ...args, target], { site: siteName(t.site), ms: Date.now() - t0 })
+  const q = gufiTool(t.gufiBin)
+  const r = await remoteGufi(t.site, t.key, [q, ...args, target])
   // Like the local runner: a nonzero exit with rows still means rows.
   if (r.code !== 0 && !r.stdout) throw new KbError(502, `gufi_query on ${siteName(t.site)} failed: ${r.stderr.trim().split('\n').pop() ?? r.code}`)
   return r.stdout
+}
+
+/** One gufi_query over several of a site's indexes in one remote command:
+ *  the index roots of libraries on the same host and account, stacked as
+ *  gufi_query's paths, so a search across them is one round trip. */
+export async function remoteQueryMany(roots: string[], args: string[]): Promise<string> {
+  const targets = roots.map(r => remoteTarget(r)!)
+  const t = targets[0]
+  if (targets.some(x => hostOf(x.site) !== hostOf(t.site) || x.key !== t.key || x.gufiBin !== t.gufiBin)) throw new KbError(400, 'indexes on different hosts cannot share a query')
+  const n = args.indexOf('-n')
+  if (n >= 0 && n + 1 < args.length) args = [...args.slice(0, n + 1), String(await remoteThreads(t.site, t.key)), ...args.slice(n + 2)]
+  // As remoteQuery: gufi_query alone, which a host whose login shell
+  // runs nothing else accepts.
+  const cmd = [gufiTool(t.gufiBin), ...args, ...targets.map(x => x.indexRoot)]
+  const r = await remoteGufi(t.site, t.key, cmd)
+  // An option an older GUFI does not know prints the usage on stdout; the
+  // caller asks again without it.
+  if (r.code !== 0 && (!r.stdout || /unrecognized option|invalid option|unknown option/i.test(r.stderr))) throw new KbError(502, `gufi_query on ${siteName(t.site)} failed: ${r.stderr.trim().split('\n').pop() ?? r.code}`)
+  return r.stdout
+}
+
+/** The host a site lands on as ssh resolves it (reachedHost: user, host
+ *  name, port and route, from the options and ~/.ssh/config, and the
+ *  options themselves), so a library that names the user and one that
+ *  takes it from the config are one host when their options match; the
+ *  site itself, which carries its options, where that is not known (yet),
+ *  or for a cluster. */
+function hostOf(site: string): string {
+  return reachedKnown(site)?.key ?? site
+}
+
+/** Where a library on another system is reached, and the account and GUFI
+ *  there: libraries that share it can share a query. Asks ssh where the
+ *  site lands first (cached), so the grouping is by the host reached. */
+export async function remoteHostKey(root: string): Promise<string | null> {
+  const t = remoteTarget(root)
+  if (!t) return null
+  if (t.site.startsWith('ssh://')) await reachedHost(t.site).catch(() => null)
+  return JSON.stringify([hostOf(t.site), t.key, t.gufiBin])
+}
+
+/** The ssh site of a library over plain ssh; null for a cluster. */
+function sshSiteOf(d: UserLibraryDef): string | null {
+  if (d.transport !== 'ssh' || !d.destination) return null
+  try { return sshSite(d.destination, d.port ?? null, d.sshOptions ?? []) } catch { return null }
+}
+
+/** user@host as ssh reaches a library over plain ssh, once known; null otherwise. */
+export function reachedLabel(d: UserLibraryDef): string | null {
+  const site = sshSiteOf(d)
+  return site ? reachedKnown(site)?.label ?? null : null
+}
+
+/** Finds where each of a viewer's ssh libraries lands, so the next listing
+ *  names the account and host reached. Never waited on. */
+export function learnReached(defs: UserLibraryDef[]): void {
+  for (const d of defs) { const site = sshSiteOf(d); if (site) void reachedHost(site).catch(() => null) }
 }
 
 /** The remote index's own root, to strip from the paths gufi prints. */
@@ -209,13 +319,16 @@ export async function remoteTree(root: string, rel: string): Promise<KbEntry[]> 
   const t = remoteTarget(root)!
   const sub = cleanRel(rel)
   const target = sub ? path.posix.join(t.indexRoot, sub) : t.indexRoot
-  // One round trip for both listings; the SQL is fixed text and the paths
-  // arrive as positional arguments, so nothing user-typed meets a shell.
-  // On macOS the library path is set inside the script: the system bash
-  // starts without any DYLD_* variable it was given.
-  const script = `[ -z "$4" ] || export DYLD_LIBRARY_PATH="$4"; "$1"/gufi_query -d "$3" -n 1 --min-level 0 --max-level 0 -E 'SELECT name, type, size, mtime FROM vrpentries;' "$2"; printf '\\n__DIRS__\\n'; "$1"/gufi_query -d "$3" -n 1 --min-level 1 --max-level 1 -S 'SELECT name, mtime FROM vrsummary;' "$2"`
-  const r = await remoteRun(t.site, t.key, ['bash', '-c', script, '_', t.gufiBin, target, '\x1e', t.dyldLib ?? ''])
-  const [filesPart, dirsPart = ''] = r.stdout.split('\n__DIRS__\n')
+  // The folder's files and its subfolders: two gufi_query calls, side by
+  // side, and nothing but gufi_query, so a host whose login runs only
+  // gufi_query lists too. The SQL is fixed text and the path an argument.
+  // (The session loop sets the library path for a macOS host's tools.)
+  const q = gufiTool(t.gufiBin)
+  const [filesRun, dirsRun] = await Promise.all([
+    remoteGufi(t.site, t.key, [q, '-d', '\x1e', '-n', '1', '--min-level', '0', '--max-level', '0', '-E', 'SELECT name, type, size, mtime FROM vrpentries;', target], { source: 'library' }),
+    remoteGufi(t.site, t.key, [q, '-d', '\x1e', '-n', '1', '--min-level', '1', '--max-level', '1', '-S', 'SELECT name, mtime FROM vrsummary;', target], { source: 'library' }),
+  ])
+  const filesPart = filesRun.stdout, dirsPart = dirsRun.stdout
   const rows = (s: string) => s.split('\n').filter(Boolean).map(l => l.split('\x1e'))
   const at = (name: string) => (sub ? `${sub}/${name}` : name)
   const dirs: KbEntry[] = rows(dirsPart).filter(x => x[0]).map(x => ({ name: x[0], path: at(x[0]), type: 'dir', size: 0, mtime: Number(x[1]) || 0, kind: 'dir' }))
@@ -230,17 +343,31 @@ const STAT = 'st() { if stat -c %s / >/dev/null 2>&1; then stat -c "$1" -- "$3";
 
 /** A file of a library on a cluster: text files are previewed, others say
  *  where they are. */
+/** Why a file cannot be opened from a host whose login runs only gufi_query. */
+const noFilesThere = (site: string) =>
+  `${siteName(site)} runs only gufi_query for this login, so its files cannot be opened from the Studio; open them on that host.`
+
 export async function remoteFile(root: string, rel: string): Promise<FileContent> {
   const t = remoteTarget(root)!
-  if (!t.sourceRoot) throw new KbError(409, 'the source directory of this library is not known')
+  return readRemoteFile(t.site, t.key, t.sourceRoot, rel)
+}
+
+/** One file under `sourceRoot` on a host, as remoteFile reads it: its size
+ *  and time from the file itself, and its text when it is a text file. The
+ *  path is a plain argument of a bash script on the host (every argument
+ *  of a remote command is sent encoded, so no file name is ever read by a
+ *  shell), joined to the root after the checks in cleanRel. */
+export async function readRemoteFile(site: string, key: string, sourceRoot: string | null, rel: string, timeoutMs = 120_000): Promise<FileContent> {
+  if (isDirect(site, key)) throw new KbError(409, noFilesThere(site))
+  if (!sourceRoot) throw new KbError(409, 'the source directory of this library is not known')
   const sub = cleanRel(rel)
-  const abs = path.posix.join(t.sourceRoot, sub)
+  const abs = path.posix.join(sourceRoot, sub)
   const kind = classify(path.posix.basename(sub), false)
   const text = TEXT_SUFFIXES.has(path.posix.extname(sub).toLowerCase())
   // Size and modified time from the file itself, then the text when it is
   // text, in one round trip.
-  const r = await remoteRun(t.site, t.key, ['bash', '-c', `${STAT} "%s %Y" "%z %m" "$1" || exit 3; [ "$2" = 1 ] && head -c "$3" -- "$1"; exit 0`, '_', abs, text ? '1' : '0', String(PREVIEW_BYTES + 1)])
-  if (r.code !== 0) throw new KbError(404, `${siteName(t.site)}: ${r.stderr.trim().split('\n').pop() ?? 'cannot read the file'}`)
+  const r = await remoteRun(site, key, ['bash', '-c', `${STAT} "%s %Y" "%z %m" "$1" || exit 3; [ "$2" = 1 ] && head -c "$3" -- "$1"; exit 0`, '_', abs, text ? '1' : '0', String(PREVIEW_BYTES + 1)], timeoutMs)
+  if (r.code !== 0) throw new KbError(404, `${siteName(site)}: ${r.stderr.trim().split('\n').pop() ?? 'cannot read the file'}`)
   const nl = r.stdout.indexOf('\n')
   const [size, mtime] = r.stdout.slice(0, nl < 0 ? undefined : nl).split(' ').map(Number)
   const base = { path: sub, kind, size: size || 0, mtime: mtime || 0 }
@@ -255,12 +382,17 @@ export const DOWNLOAD_MAX = 50 * 1024 * 1024
 /** A file of a library on a cluster, whole, for download. */
 export async function remoteDownload(root: string, rel: string): Promise<{ name: string; body: Buffer }> {
   const t = remoteTarget(root)!
-  if (!t.sourceRoot) throw new KbError(409, 'the source directory of this library is not known')
+  return downloadRemoteFile(t.site, t.key, t.sourceRoot, rel)
+}
+
+export async function downloadRemoteFile(site: string, key: string, sourceRoot: string | null, rel: string): Promise<{ name: string; body: Buffer }> {
+  if (isDirect(site, key)) throw new KbError(409, noFilesThere(site))
+  if (!sourceRoot) throw new KbError(409, 'the source directory of this library is not known')
   const sub = cleanRel(rel)
-  const abs = path.posix.join(t.sourceRoot, sub)
-  const r = await remoteRun(t.site, t.key, ['bash', '-c', `s=$(${STAT} %s %z "$1") || exit 3; [ "$s" -le "$2" ] || exit 4; cat -- "$1"`, '_', abs, String(DOWNLOAD_MAX)], 300_000)
-  if (r.code === 4) throw new KbError(413, `This file is over ${DOWNLOAD_MAX / 1024 / 1024} MB; copy it from ${siteName(t.site)} directly.`)
-  if (r.code !== 0) throw new KbError(404, `${siteName(t.site)}: ${r.stderr.trim().split('\n').pop() ?? 'cannot read the file'}`)
+  const abs = path.posix.join(sourceRoot, sub)
+  const r = await remoteRun(site, key, ['bash', '-c', `s=$(${STAT} %s %z "$1") || exit 3; [ "$s" -le "$2" ] || exit 4; cat -- "$1"`, '_', abs, String(DOWNLOAD_MAX)], 300_000)
+  if (r.code === 4) throw new KbError(413, `This file is over ${DOWNLOAD_MAX / 1024 / 1024} MB; copy it from ${siteName(site)} directly.`)
+  if (r.code !== 0) throw new KbError(404, `${siteName(site)}: ${r.stderr.trim().split('\n').pop() ?? 'cannot read the file'}`)
   return { name: path.posix.basename(sub), body: r.raw }
 }
 
@@ -364,7 +496,9 @@ export async function listUserLibraries(viewerId: string | null | undefined): Pr
   // A build on a remote system goes on without the Studio; one not being
   // followed (after a restart, say) is followed again.
   for (const d of loadUserLibraries(owner)) if (d.build && (d.state === 'building' || d.state === 'updating')) follow(owner, d.id)
-  return loadUserLibraries(owner)
+  const defs = loadUserLibraries(owner)
+  learnReached(defs)
+  return defs
 }
 
 export interface AddFromCluster { site: string; resource?: string; sourceDir?: string; label?: string; scheduler?: UserLibraryDef['scheduler'] }
@@ -422,8 +556,8 @@ export async function refreshUserLibrary(viewerId: string | null | undefined, id
 
 // ---- libraries over plain ssh ----
 
-export interface SshLibraryInput { label?: unknown; destination?: unknown; port?: unknown; indexRoot?: unknown; gufiBin?: unknown; sourceRoot?: unknown }
-export interface SshSpec { destination: string; port: number | null; indexRoot: string; gufiBin: string | null; sourceRoot: string | null }
+export interface SshLibraryInput { label?: unknown; destination?: unknown; port?: unknown; sshOptions?: unknown; indexRoot?: unknown; gufiBin?: unknown; sourceRoot?: unknown }
+export interface SshSpec { destination: string; port: number | null; sshOptions: string[]; indexRoot: string; gufiBin: string | null; sourceRoot: string | null }
 export interface SshStep {
   name: 'ssh' | 'gufi' | 'index' | 'source' | 'extract'
   ok: boolean
@@ -434,9 +568,19 @@ export interface SshStep {
 export interface SshProbe {
   ok: boolean
   steps: SshStep[]
+  /** GUFI's bin directory there; '' for gufi_query on the login's PATH. */
   gufiBin?: string
   gufiVersion?: string
   directories?: number
+  /** False when the login runs only gufi_query (no shell). */
+  shell?: boolean
+  /** The index carries full-text (words) tables, found by hasWords. */
+  fullText?: boolean
+  /** The index carries the Studio's vector tables (gvec) somewhere in its
+   *  tree, counted by countIndex; undefined where that could not be told. */
+  vectors?: boolean
+  /** Which GUFI wrote the index, found by remoteFormat. */
+  indexFormat?: FormatRecord
   /** For adding the library: the host's `uname -s`, the paths with ~
    *  resolved, the file count, and when the index root was last written. */
   os?: string
@@ -460,7 +604,7 @@ function remotePath(v: unknown, what: string): string | null {
 /** The host a request names: user@host or an alias, with a port given
  *  apart or written after it (user@host:2222). Nothing here reaches a
  *  shell, but ssh would take a destination starting with "-" as an option. */
-function sshDest(a: { destination?: unknown; port?: unknown }): { destination: string; port: number | null } {
+export function sshDest(a: { destination?: unknown; port?: unknown; sshOptions?: unknown }): { destination: string; port: number | null; sshOptions: string[] } {
   let destination = String(a.destination ?? '').trim()
   let given = a.port
   const m = /^(.+):(\d{1,5})$/.exec(destination)
@@ -470,21 +614,24 @@ function sshDest(a: { destination?: unknown; port?: unknown }): { destination: s
   }
   const port = given === '' || given == null ? null : Number(given)
   if (port != null && !(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new KbError(400, 'port: a number from 1 to 65535')
-  return { destination, port }
+  // Typed in the form, a line of options; saved with a library, its argv.
+  const sshOptions = Array.isArray(a.sshOptions) ? checkSshOptions(a.sshOptions.map(String)) : parseSshOptions(a.sshOptions)
+  sshSite(destination, port, sshOptions) // the port given twice is refused here
+  return { destination, port, sshOptions }
 }
 
 /** A request's fields, checked. */
 export function sshSpec(a: SshLibraryInput): SshSpec {
-  const { destination, port } = sshDest(a)
+  const { destination, port, sshOptions } = sshDest(a)
   const indexRoot = remotePath(a.indexRoot, 'index directory')
   if (!indexRoot) throw new KbError(400, 'index directory: the top of the GUFI index on that host, the directory with its db.db')
-  return { destination, port, indexRoot, gufiBin: remotePath(a.gufiBin, 'GUFI bin directory'), sourceRoot: remotePath(a.sourceRoot, 'source directory') }
+  return { destination, port, sshOptions, indexRoot, gufiBin: remotePath(a.gufiBin, 'GUFI bin directory'), sourceRoot: remotePath(a.sourceRoot, 'source directory') }
 }
 
 const lastLine = (s: string) => s.trim().split('\n').filter(Boolean).pop() ?? ''
 
 /** What a failed ssh session means, and what the user can do about it. */
-function sshAdvice(message: string, spec: SshSpec): string {
+export function sshAdvice(message: string, spec: { destination: string; port: number | null }): string {
   const dest = spec.destination
   const said = message.replace(`${siteName(sshSite(dest, spec.port))}: `, '')
   if (/ENOENT/.test(said)) return 'There is no ssh client on the machine the Studio runs on.'
@@ -493,7 +640,7 @@ function sshAdvice(message: string, spec: SshSpec): string {
   if (/Could not resolve hostname|not known|nodename nor servname/i.test(said)) return `The host name in ${dest} does not resolve. Check the spelling, or the Host entry in ~/.ssh/config.`
   if (/Connection refused/i.test(said)) return `Nothing accepted the connection on port ${spec.port ?? 22}. Check the port, and that the ssh server runs on ${dest}.`
   if (/timed out|No route to host|Network is unreachable|did not finish/i.test(said)) return `${dest} did not answer. Check the address, and that this machine can reach it (a VPN, for example).`
-  if (/bash: .*not found|bash: No such file/i.test(said)) return `bash is not installed on ${dest}; the Studio runs its commands there through bash.`
+  if (/bash: .*not found|bash: No such file/i.test(said)) return `bash is not installed on ${dest}, so the Studio can run only gufi_query there: connect an existing index read only.`
   return `The ssh connection failed: ${said}`
 }
 
@@ -510,7 +657,7 @@ const FIND_TOOLS = 'need=$1; shift; for d in "$@"; do ok=1; for t in $need; do {
 
 /** Where a connection test runs: the session's site and key, the host as
  *  messages name it, and what a failed session means there. */
-interface ProbeHost {
+export interface ProbeHost {
   site: string
   key: string
   name: string
@@ -519,16 +666,25 @@ interface ProbeHost {
   advice: (message: string) => string
 }
 
-type Run = (argv: string[], ms?: number) => Promise<RemoteResult>
-const runner = (h: ProbeHost): Run => (argv, ms = 60_000) =>
-  remoteRun(h.site, h.key, argv, ms).catch((e: Error) => ({ code: -1, stdout: '', stderr: e.message, raw: Buffer.alloc(0) }))
+export type Run = (argv: string[], ms?: number) => Promise<RemoteResult>
+// A connection test's GUFI commands are logged (gufiLog.ts), its other steps not.
+export const runner = (h: ProbeHost): Run => (argv, ms = 60_000) =>
+  (/(^|\/)gufi_\w+$/.test(argv[0]) ? remoteGufi(h.site, h.key, argv, { timeoutMs: ms, show: false, source: 'libraries' }) : remoteRun(h.site, h.key, argv, ms))
+    .catch((e: Error) => ({ code: -1, stdout: '', stderr: e.message, raw: Buffer.alloc(0) }))
 
-/** The first step: the session reaches the host. Its system, its home,
- *  and a function that resolves ~ there; null when it failed. */
-async function connectStep(h: ProbeHost, run: Run, steps: SshStep[]) {
+/** What the ssh step says on a host whose login runs only gufi_query. */
+export const ONLY_GUFI_QUERY = 'This host runs only gufi_query: connect existing indexes read only; building an index there is not available.'
+
+/** The first step of a build check: the session reaches the host. Its
+ *  system, its home, and a function that resolves ~ there; null when it
+ *  failed, or when the login runs only gufi_query, since a build needs a
+ *  shell there. */
+export async function connectStep(h: ProbeHost, run: Run, steps: SshStep[]) {
+  // A test finds out afresh whether the login runs a shell.
+  setDirect(h.site, h.key, false)
   const hello = await run(['sh', '-c', 'uname -s; printf "%s\\n" "$HOME"'], 45_000)
   if (hello.code !== 0) {
-    steps.push({ name: 'ssh', ok: false, detail: h.advice(hello.stderr || `exit ${hello.code}`) })
+    steps.push({ name: 'ssh', ok: false, detail: isDirect(h.site, h.key) ? ONLY_GUFI_QUERY : h.advice(hello.stderr || `exit ${hello.code}`) })
     return null
   }
   const [os = '', home = ''] = hello.stdout.trim().split('\n')
@@ -549,7 +705,11 @@ async function gufiStep(h: ProbeHost, run: Run, steps: SshStep[], at: { given: s
   const need = build ? 'gufi_query gufi_dir2index' : 'gufi_query'
   const search = at.given ? FIND_TOOLS : `need=$1; shift; c=$(command -v gufi_query 2>/dev/null); s=$(ls -dt "$HOME"/.activate-studio/gufi/*/bin 2>/dev/null); set -- $s "$@"; case "$c" in /*) set -- "\${c%/*}" "$@" ;; esac; set -- "$need" "$@"; ${FIND_TOOLS}`
   const found = await run(['sh', '-c', search, '_', need, ...(at.given ? [at.given] : ['/usr/local/bin', `${at.home}/usr/local/bin`, '/opt/gufi/bin'])])
-  const bin = found.code === 0 ? lastLine(found.stdout) : ''
+  // A PATH entry such as /opt/gufi/bin/../bin is reported as written; the
+  // folder is kept without its ".." steps, which a library's GUFI bin
+  // directory may not hold.
+  const reported = found.code === 0 ? lastLine(found.stdout) : ''
+  const bin = reported.startsWith('/') ? path.posix.normalize(reported).replace(/(.)\/+$/, '$1') : reported
   let version = ''
   if (!bin.startsWith('/')) {
     const tools = build ? 'gufi_dir2index and gufi_query' : 'gufi_query'
@@ -591,38 +751,176 @@ async function probeIndex(h: ProbeHost, spec: { indexRoot: string; gufiBin: stri
   return probe
 }
 
+/** The index's directories and files in one aggregate gufi_query, and
+ *  why not when it could not read them. gufi_query exits 0 either way: a
+ *  directory that is missing, a file, or a folder without a db.db leaves
+ *  the sums empty and says why on stderr. The same walk counts the
+ *  directories with the Studio's vector table (gvec; gufi_query attaches
+ *  each directory's database as `tree`), so search by meaning knows the
+ *  index has vectors wherever they are in the tree; a GUFI that cannot
+ *  answer that is asked for the counts alone, and vectors stay unknown. */
+async function countIndex(h: ProbeHost, run: Run, bin: string, indexRoot: string) {
+  const threads = String(await remoteThreads(h.site, h.key))
+  const walk = (vectors: boolean) => run([gufiTool(bin), '-n', threads, '-d', '|', '-a', '1',
+    '-I', `CREATE TABLE t (d INT64, f INT64${vectors ? ', v INT64' : ''});`, '-K', `CREATE TABLE agg (d INT64, f INT64${vectors ? ', v INT64' : ''});`,
+    '-E', `INSERT INTO t SELECT count(*), sum(totfiles)${vectors ? ", (SELECT count(*) FROM tree.sqlite_master WHERE name = 'gvec')" : ''} FROM vrsummary;`,
+    '-J', 'INSERT INTO agg SELECT * FROM t;',
+    '-G', `SELECT sum(d), sum(f)${vectors ? ', sum(v)' : ''} FROM agg;`, indexRoot], 60_000)
+  const parse = (out: string) => lastLine(out).split('|').map(s => (s.trim() ? Number(s) : NaN))
+  let c = await walk(true)
+  let [d, f, v] = parse(c.stdout)
+  if (!Number.isFinite(d) && !/did not finish/.test(c.stderr)) {
+    c = await walk(false);
+    [d, f] = parse(c.stdout)
+    v = NaN
+  }
+  if (Number.isFinite(d)) return { directories: d, files: Number.isFinite(f) ? f : undefined, vectors: Number.isFinite(v) ? v > 0 : undefined, slow: false, error: '' }
+  return { directories: undefined, files: undefined, vectors: undefined, slow: /did not finish/.test(c.stderr), error: lastLine(c.stderr) || `exit ${c.code}` }
+}
+
+/** What the connection test says of an index: its counts, and what search
+ *  covers there. An index without vectors is said to be searched by name
+ *  and words only, so a search by meaning that finds nothing there is not
+ *  a surprise. */
+function indexDetail(directories: number, files: number | undefined, fullText: boolean | undefined, vectors: boolean | undefined): string {
+  const counts = `A GUFI index of ${directories.toLocaleString('en-US')} directories${files != null ? ` and ${files.toLocaleString('en-US')} files` : ''}`
+  const words = fullText ? ', with full-text tables, so search covers the words in its files' : ''
+  const meaning = vectors === true ? (fullText ? ', and vectors, so search by meaning covers it too' : ', with vectors, so search by meaning covers it')
+    : vectors === false ? '. It has no vectors, so search by meaning does not cover it' : ''
+  return `${counts}${words}${meaning}.`
+}
+
+/** Whether an index carries the Studio's full-text tables (words): one
+ *  gufi_query over its top levels, where a directory without the table
+ *  only writes an error and one with it answers a row. */
+async function hasWords(h: ProbeHost, run: Run, bin: string, indexRoot: string): Promise<boolean> {
+  const r = await run([gufiTool(bin), '-n', String(await remoteThreads(h.site, h.key)), '-d', '|', '--max-level', '2',
+    '-E', 'SELECT 1 FROM words LIMIT 1;', indexRoot], 30_000)
+  return r.stdout.trim().length > 0
+}
+
+/** Which GUFI wrote an index there (indexFormat.ts): the columns of the top
+ *  summary table, and for one from before 0.8.0 whether any folder was rolled
+ *  up. Undefined where gufi_query could not say. */
+async function remoteFormat(h: ProbeHost, run: Run, bin: string, indexRoot: string): Promise<FormatRecord | undefined> {
+  const r = await run([gufiTool(bin), '-n', '1', '-d', '|', '--min-level', '0', '--max-level', '0', '-E', SUMMARY_COLUMNS_SQL, indexRoot], 30_000)
+  const format = formatOfColumns(lastLine(r.stdout))
+  if (!format) return undefined
+  if (format !== 'older') return { format }
+  const c = await run([gufiTool(bin), '-n', String(await remoteThreads(h.site, h.key)), '-d', '|', '-a', '1',
+    '-I', 'CREATE TABLE t (n INT64);', '-K', 'CREATE TABLE agg (n INT64);',
+    '-E', 'INSERT INTO t SELECT count(*) FROM summary WHERE rollupscore > 0;', '-J', 'INSERT INTO agg SELECT sum(n) FROM t;',
+    '-G', 'SELECT sum(n) FROM agg;', indexRoot], 60_000)
+  const n = Number(lastLine(c.stdout).trim())
+  return Number.isFinite(n) && lastLine(c.stdout).trim() !== '' ? { format, rolledUp: n > 0 } : { format }
+}
+
+/**
+ * The connection test where the login runs only gufi_query: no shell, so
+ * no ~ to resolve, no search for GUFI, and no files to read; gufi_query
+ * alone reaches the index and counts it.
+ */
+async function probeQueryOnly(h: ProbeHost, spec: { indexRoot: string; gufiBin: string | null; sourceRoot: string | null }, steps: SshStep[],
+  first: RemoteResult, done: (extra?: Partial<SshProbe>) => SshProbe): Promise<SshProbe> {
+  const dest = h.name
+  const run = runner(h)
+  steps.push({ name: 'ssh', ok: true, warn: true, detail: `Connected to ${h.reached}. ${ONLY_GUFI_QUERY}` })
+  const tilde = (p: string | null) => !!p && /^~(?=\/|$)/.test(p)
+  if (tilde(spec.gufiBin)) {
+    steps.push({ name: 'gufi', ok: false, detail: `The login on ${dest} runs no shell, so ~ cannot be resolved there: give the GUFI bin directory as an absolute path, or leave it empty for gufi_query on the login's PATH.` })
+    return done({ shell: false })
+  }
+  const bin = spec.gufiBin ?? ''
+  if (first.code !== 0) {
+    steps.push({ name: 'gufi', ok: false, detail: bin
+      ? `gufi_query in ${bin} did not run on ${dest}: ${lastLine(first.stderr) || `exit ${first.code}`}. A restricted login may refuse a path; leave the GUFI bin directory empty to run gufi_query from the login's PATH.`
+      : `gufi_query did not run on ${dest}: ${lastLine(first.stderr) || `exit ${first.code}`}. The login runs nothing else, so the Studio cannot look for GUFI elsewhere; give the directory that holds gufi_query as the GUFI bin directory.` })
+    return done({ shell: false })
+  }
+  const version = lastLine(first.stdout).slice(0, 80)
+  steps.push({ name: 'gufi', ok: true, detail: `gufi_query ${version || '(no version)'} ${bin ? `in ${bin}` : "on the login's PATH"}.` })
+
+  if (tilde(spec.indexRoot)) {
+    steps.push({ name: 'index', ok: false, detail: `The login on ${dest} runs no shell, so ~ cannot be resolved there: give the index directory as an absolute path.` })
+    return done({ shell: false, gufiBin: bin, gufiVersion: version || undefined })
+  }
+  const indexRoot = spec.indexRoot
+  const n = await countIndex(h, run, bin, indexRoot)
+  let fullText: boolean | undefined
+  let indexFormat: FormatRecord | undefined
+  if (n.directories != null) {
+    fullText = await hasWords(h, run, bin, indexRoot)
+    indexFormat = await remoteFormat(h, run, bin, indexRoot)
+    steps.push({ name: 'index', ok: true, detail: indexDetail(n.directories, n.files, fullText, n.vectors) })
+  } else if (n.slow) {
+    steps.push({ name: 'index', ok: true, detail: `gufi_query reads ${indexRoot}; counting its directories took over a minute, so the count is left out.` })
+  } else {
+    steps.push({ name: 'index', ok: false, detail:
+      /Could not stat directory|No such file|is not a directory/i.test(n.error) ? `${indexRoot} is not a directory on ${dest}.`
+      : /Permission denied/i.test(n.error) ? `The login on ${dest} cannot read ${indexRoot}.`
+      : /Cannot attach database|unable to open database/i.test(n.error) ? `${indexRoot} has no db.db the login can read, so it is not the top of a GUFI index. Give the directory gufi_dir2index created, the one holding db.db.`
+      : `gufi_query could not read the index in ${indexRoot}: ${n.error}.` })
+  }
+  if (spec.sourceRoot) {
+    steps.push({ name: 'source', ok: true, warn: true, detail: `The login on ${dest} runs only gufi_query, so files cannot be opened from the Studio; browsing and search work from the index.` })
+  }
+  return done({ shell: false, gufiBin: bin, gufiVersion: version || undefined, directories: n.directories, files: n.files, fullText, vectors: n.vectors, indexFormat, indexRoot, sourceRoot: null, builtAt: null })
+}
+
 async function probeIndexNow(h: ProbeHost, spec: { indexRoot: string; gufiBin: string | null; sourceRoot: string | null }): Promise<SshProbe> {
   const dest = h.name
   const steps: SshStep[] = []
   const done = (extra: Partial<SshProbe> = {}): SshProbe => ({ ok: steps.every(s => s.ok), steps, ...extra })
   const run = runner(h)
 
-  const c = await connectStep(h, run, steps)
-  if (!c) return done()
-  const { os, home, mac, expand } = c
+  // The session first, which needs a shell there. A login that refuses it
+  // (no bash, a restricted shell, a forced command) is marked to run only
+  // gufi_query (remoteExec.ts), not failed: a connected index needs nothing
+  // else, so the test goes on with gufi_query --version as its own call,
+  // in the directory given, else from the login's PATH.
+  setDirect(h.site, h.key, false)
+  const hello = await run(['sh', '-c', 'uname -s; printf "%s\\n" "$HOME"'], 45_000)
+  if (hello.code !== 0 && isDirect(h.site, h.key)) {
+    const given = spec.gufiBin && spec.gufiBin.startsWith('/') ? spec.gufiBin : null
+    let first: RemoteResult
+    try {
+      first = await remoteRunOnce(h.site, h.key, [gufiTool(given), '--version'], 45_000)
+    } catch (e) {
+      steps.push({ name: 'ssh', ok: false, detail: h.advice((e as Error).message) })
+      return done()
+    }
+    return probeQueryOnly(h, spec, steps, first, done)
+  }
+  if (hello.code !== 0) {
+    steps.push({ name: 'ssh', ok: false, detail: h.advice(hello.stderr || `exit ${hello.code}`) })
+    return done()
+  }
+  const [os = '', home = ''] = hello.stdout.trim().split('\n')
+  const mac = os === 'Darwin'
+  steps.push({ name: 'ssh', ok: true, detail: `Connected to ${h.reached}, a ${mac ? 'macOS' : os || 'Unix'} host.` })
+  const expand = (p: string | null) => (p && /^~(?=\/|$)/.test(p) && home.startsWith('/') ? home.replace(/\/+$/, '') + p.slice(1) : p)
   const g = await gufiStep(h, run, steps, { given: expand(spec.gufiBin), home, mac })
   const bin = g.bin, version = g.version
 
   const indexRoot = expand(spec.indexRoot)!
   const at = await run(['sh', '-c', INDEX_CHECK, '_', indexRoot])
-  let directories: number | undefined, files: number | undefined, builtAt: string | null = null
+  let directories: number | undefined, files: number | undefined, builtAt: string | null = null, fullText: boolean | undefined, vectors: boolean | undefined, indexFormat: FormatRecord | undefined
   if (at.code === 0) {
     const mtime = Number(lastLine(at.stdout))
     builtAt = mtime > 0 ? new Date(mtime * 1000).toISOString() : null
     if (!version) steps.push({ name: 'index', ok: true, detail: `${indexRoot} has a db.db; its directories are counted once gufi_query runs.` })
     else {
-      const c = await run([`${bin}/gufi_query`, '-n', String(await remoteThreads(h.site, h.key)), '-d', '|', '-a', '1',
-        '-I', 'CREATE TABLE t (d INT64, f INT64);', '-K', 'CREATE TABLE agg (d INT64, f INT64);',
-        '-E', 'INSERT INTO t SELECT count(*), sum(totfiles) FROM vrsummary;', '-J', 'INSERT INTO agg SELECT * FROM t;',
-        '-G', 'SELECT sum(d), sum(f) FROM agg;', indexRoot], 60_000)
-      const [d, f] = lastLine(c.stdout).split('|').map(Number)
-      if (c.stdout.trim() && Number.isFinite(d)) {
-        directories = d; files = Number.isFinite(f) ? f : undefined
-        steps.push({ name: 'index', ok: true, detail: `A GUFI index of ${d.toLocaleString('en-US')} directories${files != null ? ` and ${files.toLocaleString('en-US')} files` : ''}.` })
-      } else if (/did not finish/.test(c.stderr)) {
+      const n = await countIndex(h, run, bin, indexRoot)
+      if (n.directories != null) {
+        directories = n.directories; files = n.files
+        fullText = await hasWords(h, run, bin, indexRoot)
+        indexFormat = await remoteFormat(h, run, bin, indexRoot)
+        vectors = n.vectors
+        steps.push({ name: 'index', ok: true, detail: indexDetail(n.directories, files, fullText, vectors) })
+      } else if (n.slow) {
         steps.push({ name: 'index', ok: true, detail: `${indexRoot} has a db.db; counting its directories took over a minute, so the count is left out.` })
       } else {
-        steps.push({ name: 'index', ok: false, detail: `gufi_query could not read the index in ${indexRoot}: ${lastLine(c.stderr) || `exit ${c.code}`}.` })
+        steps.push({ name: 'index', ok: false, detail: `gufi_query could not read the index in ${indexRoot}: ${n.error}.` })
       }
     }
   } else {
@@ -642,7 +940,7 @@ async function probeIndexNow(h: ProbeHost, spec: { indexRoot: string; gufiBin: s
       : { name: 'source', ok: false, detail: s.code === 3 ? `${sourceRoot} is not a directory on ${dest}. Leave the source directory empty to browse and search names only.`
         : s.code === 4 ? `${sourceRoot} is there, but the ssh login cannot read it.` : `The source directory could not be checked: ${lastLine(s.stderr) || `exit ${s.code}`}.` })
   }
-  return done({ gufiBin: bin.startsWith('/') ? bin : undefined, gufiVersion: version || undefined, directories, files, os, indexRoot, sourceRoot, builtAt })
+  return done({ shell: true, gufiBin: bin.startsWith('/') ? bin : undefined, gufiVersion: version || undefined, directories, files, fullText, vectors, indexFormat, os, indexRoot, sourceRoot, builtAt })
 }
 
 // ---- building an index on the remote system ----
@@ -656,6 +954,8 @@ export interface BuildProbe extends SshProbe {
   create?: string[]
   python?: string | null
   model?: string | null
+  /** The Python's platform as fetch_embed.py names it (linux-x86_64-cp312). */
+  platform?: string | null
 }
 
 const inside = (child: string, parent: string) => child === parent || child.startsWith(parent.replace(/\/+$/, '') + '/')
@@ -728,20 +1028,40 @@ async function probeBuild(h: ProbeHost, spec: BuildSpec): Promise<BuildProbe> {
 
   const python = kv.python && kv.python.startsWith('/') ? kv.python : null
   const model = python && kv.model && kv.model.startsWith('/') ? kv.model : null
+  const platform = python && kv.platform ? kv.platform : null
   steps.push(python
-    ? { name: 'extract', ok: true, detail: `Text is extracted there with Python ${kv.python_version || '3'}, so search covers what the files say${model ? ', and embeddings are made with the model in ~/.activate-studio/models' : ''}.` }
+    ? { name: 'extract', ok: true, detail: `Text is extracted there with Python ${kv.python_version || '3'}, so search covers what the files say. ${meaningThere(platform, kv.embeds ?? '', model)}` }
     : { name: 'extract', ok: true, warn: true, detail: `No Python 3.10 or later with SQLite's full-text module on ${dest}, so the index has names and metadata only.` })
-  return done({ os: c.os, gufiBin: g.bin, gufiVersion: g.version || undefined, sourceRoot: source, indexDir, create, python, model })
+  return done({ os: c.os, gufiBin: g.bin, gufiVersion: g.version || undefined, sourceRoot: source, indexDir, create, python, model, platform })
+}
+
+/** How search by meaning is made there, for the check: with the Studio's
+ *  ONNX model, kept there or sent with the first build; else with the GGUF
+ *  model, which search does not read; else not at all. */
+function meaningThere(platform: string | null, embeds: string, gguf: string | null): string {
+  const v = platform ? embedVersion(platform) : null
+  if (v && embeds.split(/\s+/).includes(v)) return 'At a Meaning depth, embeddings are made with the Studio\'s model, which is there in ~/.activate-studio/embed.'
+  if (v) return `At a Meaning depth, embeddings are made with the Studio's model: the first build sends it with its packages for this Python (about ${embedMegabytes(platform!)} MB, once) to ~/.activate-studio/embed.`
+  const why = `There are no packages of the Studio's embedding model for ${platform ?? 'this Python'} (Python 3.11 to 3.13 on Linux x86_64 or aarch64, or macOS arm64)`
+  return gguf ? `${why}, so at a Meaning depth embeddings are made with the GGUF model in ~/.activate-studio/models, which search does not read.` : `${why}, so no embeddings are made there.`
 }
 
 /** The connection test over plain ssh; `reuse` takes a test that passed
  *  in the last two minutes. */
-export function probeSsh(spec: SshSpec, reuse = false): Promise<SshProbe> {
-  return probeIndex({
-    site: sshSite(spec.destination, spec.port), key: '', name: spec.destination,
-    reached: `${spec.destination}${spec.port ? ` on port ${spec.port}` : ''}`,
-    advice: m => sshAdvice(m, spec),
-  }, spec, reuse)
+export async function probeSsh(spec: SshSpec, reuse = false): Promise<SshProbe> {
+  const site = sshSite(spec.destination, spec.port, spec.sshOptions)
+  return probeIndex({ site, key: '', name: spec.destination, reached: await reachedOver(site, spec.destination, spec.port), advice: m => sshAdvice(m, spec) }, spec, reuse)
+}
+
+/** How the ssh step names the host once connected: with its port, and the
+ *  jump hosts ssh goes through, from the library's options or the user's
+ *  ~/.ssh/config (sshRoute). */
+export async function reachedOver(site: string, destination: string, port: number | null): Promise<string> {
+  // Where it lands as ssh resolves it, kept for grouping and for naming it in the lists.
+  await reachedHost(site).catch(() => null)
+  const route = await sshRoute(site).catch(() => ({ jump: null, proxyCommand: false }))
+  const via = route.jump ? ` through ${route.jump}` : route.proxyCommand ? ' through the ProxyCommand in your ~/.ssh/config' : ''
+  return `${destination}${port ? ` on port ${port}` : ''}${via}`
 }
 
 // ---- existing indexes on a cluster, over pw ssh ----
@@ -767,7 +1087,7 @@ function pwAdvice(message: string, cluster: string): string {
   if (/authenticat|unauthori[sz]ed|\b401\b|expired|not logged in|sign in/i.test(said)) return 'The pw CLI was refused: its sign-in is missing or has expired. Run pw auth on the machine the Studio runs on, then test again.'
   if (/not found|no such|does not exist|not running|not active|unknown (?:resource|cluster)|could not find/i.test(said)) return `${cluster} is not one of your running clusters. Start it on ACTIVATE, or choose another.`
   if (/timed out|did not finish|No route to host|Network is unreachable/i.test(said)) return `${cluster} did not answer. Check that it is running.`
-  if (/bash: .*not found|bash: No such file/i.test(said)) return `bash is not installed on ${cluster}; the Studio runs its commands there through bash.`
+  if (/bash: .*not found|bash: No such file/i.test(said)) return `bash is not installed on ${cluster}, so the Studio can run only gufi_query there: connect an existing index read only.`
   return `pw ssh to ${cluster} failed: ${said}`
 }
 
@@ -870,7 +1190,7 @@ export async function addFromPw(viewerId: string | null | undefined, a: PwLibrar
   for (let i = 2; defs.some(d => d.id === id); i++) id = `${base}-${i}`
   const def: UserLibraryDef = {
     id, label, transport: 'pw', existing: true, site: spec.cluster, destination: null, port: null, os: p.os || null, gufiVersion: p.gufiVersion ?? null,
-    resource: spec.cluster, sourceDir: p.sourceRoot ?? '', sourceRoot: p.sourceRoot ?? null, indexRoot, gufiBin: p.gufiBin!,
+    resource: spec.cluster, sourceDir: p.sourceRoot ?? '', sourceRoot: p.sourceRoot ?? null, indexRoot, gufiBin: p.gufiBin ?? '', ...(p.shell === false ? { shell: false } : {}), ...(p.fullText ? { fullText: true } : {}), ...(p.vectors !== undefined ? { vectors: p.vectors } : {}), ...(p.indexFormat ? { indexFormat: p.indexFormat } : {}),
     state: 'ready', run: null, error: null, builtAt: p.builtAt ?? new Date().toISOString(), directories: p.directories ?? null, files: p.files ?? null, scheduler: null,
   }
   saveUserLibraries(owner, [...defs, def])
@@ -896,8 +1216,8 @@ export async function addFromSsh(viewerId: string | null | undefined, a: SshLibr
   let id = base
   for (let i = 2; defs.some(d => d.id === id); i++) id = `${base}-${i}`
   const def: UserLibraryDef = {
-    id, label, transport: 'ssh', site: spec.destination, destination: spec.destination, port: spec.port, os: p.os || null, gufiVersion: p.gufiVersion ?? null,
-    resource: sshSite(spec.destination, spec.port), sourceDir: p.sourceRoot ?? '', sourceRoot: p.sourceRoot ?? null, indexRoot, gufiBin: p.gufiBin!,
+    id, label, transport: 'ssh', site: spec.destination, destination: spec.destination, port: spec.port, ...(spec.sshOptions.length ? { sshOptions: spec.sshOptions } : {}),
+    os: p.os || null, gufiVersion: p.gufiVersion ?? null, resource: sshSite(spec.destination, spec.port, spec.sshOptions), sourceDir: p.sourceRoot ?? '', sourceRoot: p.sourceRoot ?? null, indexRoot, gufiBin: p.gufiBin ?? '', ...(p.shell === false ? { shell: false } : {}), ...(p.fullText ? { fullText: true } : {}), ...(p.vectors !== undefined ? { vectors: p.vectors } : {}), ...(p.indexFormat ? { indexFormat: p.indexFormat } : {}),
     state: 'ready', run: null, error: null, builtAt: p.builtAt ?? new Date().toISOString(), directories: p.directories ?? null, files: p.files ?? null, scheduler: null,
   }
   saveUserLibraries(owner, [...defs, def])
@@ -911,39 +1231,45 @@ async function recheckExisting(viewerId: string | null | undefined, owner: strin
   let p: SshProbe
   if (d.transport === 'ssh') {
     if (!sshAllowed(viewerId)) throw new KbError(403, SSH_SINGLE_USER)
-    p = await probeSsh(sshSpec({ destination: d.destination, port: d.port, indexRoot: d.indexRoot, gufiBin: d.gufiBin, sourceRoot: d.sourceRoot }))
+    p = await probeSsh(sshSpec({ destination: d.destination, port: d.port, sshOptions: d.sshOptions ?? [], indexRoot: d.indexRoot, gufiBin: d.gufiBin, sourceRoot: d.sourceRoot }))
   } else {
     p = await probePw(pwSpec({ cluster: d.site, indexRoot: d.indexRoot, gufiBin: d.gufiBin, sourceRoot: d.sourceRoot }), pwKey(viewerId).key)
   }
   const failed = p.steps.find(s => !s.ok)
-  return updateDef(owner, d.id, failed ? { error: failed.detail } : {
+  const next = updateDef(owner, d.id, failed ? { error: failed.detail } : {
     error: null, os: p.os || d.os || null, gufiVersion: p.gufiVersion ?? d.gufiVersion ?? null,
     directories: p.directories ?? d.directories, files: p.files ?? d.files, builtAt: p.builtAt ?? d.builtAt,
+    // Whether the login runs a shell can change either way between tests.
+    shell: p.shell === false ? false : undefined, fullText: p.fullText ?? d.fullText, vectors: p.vectors ?? d.vectors, indexFormat: p.indexFormat ?? d.indexFormat,
   })!
+  // The index there was made again since the last test.
+  if (!failed && p.builtAt && p.builtAt !== d.builtAt) tell(builtHooks, remoteRootOf(owner, d.id))
+  return next
 }
 
 // ---- building on the remote system, over ssh or pw ssh ----
 
-export interface BuildInput { label?: unknown; destination?: unknown; port?: unknown; cluster?: unknown; sourceRoot?: unknown; indexRoot?: unknown; gufiBin?: unknown; create?: unknown; meaning?: unknown; depth?: unknown }
+export interface BuildInput { label?: unknown; destination?: unknown; port?: unknown; sshOptions?: unknown; cluster?: unknown; sourceRoot?: unknown; indexRoot?: unknown; gufiBin?: unknown; create?: unknown; meaning?: unknown; depth?: unknown }
 type Transport = 'ssh' | 'pw'
 
 /** The host a build request names, as the probe reaches it, and its folders. */
 function buildRequest(viewerId: string | null | undefined, transport: Transport, a: BuildInput) {
-  let owner: string, host: ProbeHost, conn: { destination: string | null; port: number | null; site: string }
+  let owner: string, host: ProbeHost, conn: { destination: string | null; port: number | null; sshOptions: string[]; site: string }
   if (transport === 'ssh') {
     if (!sshAllowed(viewerId)) throw new KbError(403, SSH_SINGLE_USER)
     owner = ownerOf(viewerId)!
-    const { destination, port } = sshDest(a)
-    const spec = { destination, port, indexRoot: '', gufiBin: null, sourceRoot: null }
-    host = { site: sshSite(destination, port), key: '', name: destination, reached: `${destination}${port ? ` on port ${port}` : ''}`, advice: m => sshAdvice(m, spec) }
-    conn = { destination, port, site: destination }
+    const { destination, port, sshOptions } = sshDest(a)
+    const spec = { destination, port, sshOptions, indexRoot: '', gufiBin: null, sourceRoot: null }
+    const site = sshSite(destination, port, sshOptions)
+    host = { site, key: '', name: destination, reached: `${destination}${port ? ` on port ${port}` : ''}${jumpOf(sshOptions) ? ` through ${jumpOf(sshOptions)}` : ''}`, advice: m => sshAdvice(m, spec) }
+    conn = { destination, port, sshOptions, site: destination }
   } else {
     const k = pwKey(viewerId)
     owner = k.owner
     const cluster = String(a.cluster ?? '').trim()
     if (!CLUSTER.test(cluster)) throw new KbError(400, 'system: the name of one of your running clusters')
     host = { site: cluster, key: k.key, name: cluster, reached: cluster, advice: m => pwAdvice(m, cluster) }
-    conn = { destination: null, port: null, site: cluster }
+    conn = { destination: null, port: null, sshOptions: [], site: cluster }
   }
   const sourceRoot = remotePath(a.sourceRoot, 'source folder')
   if (!sourceRoot) throw new KbError(400, 'source folder: the folder to index on that system, absolute or under ~')
@@ -966,24 +1292,42 @@ const ABS_ANY = /^\/[^\0-\x1f\x7f]*$/
 
 /** Writes the build to the remote system and starts it there, at the
  *  library's depth: names only reads no text there, text runs no OCR, and
- *  search by meaning is made only at the meaning stops. */
-async function startRemote(site: string, key: string, b: RemoteBuild, create: boolean, depth: IndexDepth): Promise<void> {
+ *  search by meaning is made only at the meaning stops, with the Studio's
+ *  ONNX model where there are packages of it for the Python there: those
+ *  it does not have yet are sent while the build runs (remoteEmbed.ts). */
+async function startRemote(site: string, key: string, b: RemoteBuild & { depth: IndexDepth }, create: boolean): Promise<void> {
+  const { depth } = b
   const parts = depthParts(depth)
   const level = meaningArgs(parts.meaning, indexSettings('kb').meaningSpeed)
   const text = textArgs(depth)
   const enrich = b.python && text ? indexerScript('enrich.py') : ''
-  const embed = enrich && b.model && level ? indexerScript('embed.py') : ''
+  // The Python's platform is read again at each build: the check of a
+  // library built by an earlier version did not record it.
+  let platform = '', version = '', send = false, sendText = false
+  const readers = enrich ? readersVersion() : ''
+  if (enrich) {
+    const kv = keyValues((await remoteRun(site, key, ['sh', '-c', EMBED_PROBE, '_', b.python!], 60_000).catch(() => null))?.stdout ?? '')
+    sendText = !(kv.readers ?? '').split(/\s+/).includes(readers)
+    const v = level && kv.platform ? embedVersion(kv.platform) : null
+    if (v) { platform = kv.platform; version = v; send = !(kv.embeds ?? '').split(/\s+/).includes(v) }
+  }
+  const embed = enrich && level && (b.model || version) ? indexerScript('embed.py') : ''
+  const onnx = embed && version
   const r = await remoteRun(site, key, ['bash', '-c', BUILD_START, '_', b.id, BUILD_RUN, enrich, embed,
+    onnx ? indexerScript('embed_onnx.py') : '', enrich ? indexerScript('fetch_embed.py') : '', enrich ? indexerScript('embed_deps.json') : '', onnx && send ? version : '', sendText ? readers : '',
     b.gufiBin, b.sourceRoot, b.indexDir, String(await remoteThreads(site, key)), b.python ?? '', b.model ?? '', create ? '1' : '0', (level ?? []).join(' '),
-    (text ?? []).join(' ')], 60_000)
+    (text ?? []).join(' '), onnx ? version : '', onnx ? platform : '', readers, depth], 60_000)
   if (r.code !== 0 || !/started/.test(r.stdout)) throw new KbError(502, `The build could not be started on ${siteName(site)}: ${lastLine(r.stderr) || `exit ${r.code}`}`)
+  // The readers first: the text pass waits for them.
+  if (sendText) void sendReaders(site, key, readers).then(() => (onnx && send ? sendEmbed(site, key, platform, version) : undefined))
+  else if (onnx && send) void sendEmbed(site, key, platform, version)
 }
 
 /** The session a library's commands go over, and the key they act with. */
 function sessionOf(owner: string, d: UserLibraryDef): { site: string; key: string } {
   if (d.transport === 'ssh') {
     if (owner !== 'single' || authEnabled()) throw new KbError(403, SSH_SINGLE_USER)
-    return { site: sshSite(String(d.destination ?? ''), d.port ?? null), key: '' }
+    return { site: sshSite(String(d.destination ?? ''), d.port ?? null, d.sshOptions ?? []), key: '' }
   }
   const key = keyOf(owner)
   if (!key) throw new KbError(409, 'This library is reached with your own platform key: add your ACTIVATE API key under Settings, Model access.')
@@ -1006,14 +1350,17 @@ export async function addBuild(viewerId: string | null | undefined, transport: T
   const base = `u-${`${r.conn.site.replace(/^.*@/, '')}-${name}`.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'library'}`
   let id = base
   for (let i = 2; defs.some(d => d.id === id); i++) id = `${base}-${i}`
-  const build: RemoteBuild = {
+  // The depth is stored with the library, the default included
+  // (NEW_REMOTE_LIBRARY_DEPTH), so a later default leaves it as built.
+  await saveIndexSettings(id, a.depth !== undefined ? { depth: a.depth } : a.meaning !== undefined ? { meaning: a.meaning } : { depth: NEW_REMOTE_LIBRARY_DEPTH })
+  const build = {
     id: newBuildId(id), indexDir: p.indexDir!, sourceRoot: p.sourceRoot!, gufiBin: p.gufiBin!, python: p.python ?? null, model: p.model ?? null,
-    startedAt: new Date().toISOString(), progress: { phase: PHASE_LABEL.prepare, done: 0, total: 0, current: null },
+    startedAt: new Date().toISOString(), depth: indexSettings(id).depth, progress: { phase: PHASE_LABEL.prepare, done: 0, total: 0, current: null },
   }
-  if (a.depth !== undefined || a.meaning !== undefined) await saveIndexSettings(id, a.depth !== undefined ? { depth: a.depth } : { meaning: a.meaning })
-  await startRemote(r.host.site, r.host.key, build, !!p.create?.includes(build.sourceRoot), indexSettings(id).depth)
+  await startRemote(r.host.site, r.host.key, build, !!p.create?.includes(build.sourceRoot))
   const def: UserLibraryDef = {
-    id, label, transport, existing: false, site: r.conn.site, destination: r.conn.destination, port: r.conn.port, os: p.os || null, gufiVersion: p.gufiVersion ?? null,
+    id, label, transport, existing: false, site: r.conn.site, destination: r.conn.destination, port: r.conn.port, ...(r.conn.sshOptions.length ? { sshOptions: r.conn.sshOptions } : {}),
+    os: p.os || null, gufiVersion: p.gufiVersion ?? null,
     resource: transport === 'ssh' ? r.host.site : r.conn.site, sourceDir: build.sourceRoot, sourceRoot: null, indexRoot: null, gufiBin: null,
     state: 'building', run: null, error: null, builtAt: null, directories: null, files: null, scheduler: null, build,
   }
@@ -1027,15 +1374,28 @@ async function rebuildRemote(viewerId: string | null | undefined, owner: string,
   if (d.state === 'building' || d.state === 'updating') return d
   if (d.transport === 'ssh' && !sshAllowed(viewerId)) throw new KbError(403, SSH_SINGLE_USER)
   const { site, key } = sessionOf(owner, d)
-  const build: RemoteBuild = { ...d.build!, id: newBuildId(d.id), startedAt: new Date().toISOString(), progress: { phase: PHASE_LABEL.prepare, done: 0, total: 0, current: null } }
-  await startRemote(site, key, build, false, indexSettings(d.id).depth)
+  // What the system can run is read again: a Python installed since the
+  // library was added is what a rebuild is often for.
+  const check = await remoteRun(site, key, ['sh', '-c', BUILD_CHECK, '_', d.build!.sourceRoot, d.build!.indexDir], 60_000).catch(() => null)
+  const kv = check?.code === 0 ? keyValues(check.stdout) : null
+  const found = kv ? { python: kv.python?.startsWith('/') ? kv.python : null, model: kv.python?.startsWith('/') && kv.model?.startsWith('/') ? kv.model : null } : {}
+  const build = { ...d.build!, ...found, id: newBuildId(d.id), startedAt: new Date().toISOString(), depth: indexSettings(d.id).depth, progress: { phase: PHASE_LABEL.prepare, done: 0, total: 0, current: null } }
+  await startRemote(site, key, build, false)
   const next = updateDef(owner, d.id, { state: d.indexRoot ? 'updating' : 'building', error: null, build })!
   follow(owner, d.id)
   return next
 }
 
+/** Whether a finished build has what its depth makes: a build goes on
+ *  without text or vectors where the system there cannot make them. */
+function madeDepth(depth: IndexDepth, m: Record<string, unknown>): boolean {
+  const parts = depthParts(depth)
+  return (!parts.documents || m.fullText === true) && (parts.meaning === 'off' || vectorsMade(m))
+}
+
 /** What a finished build left: the library is ready on its new index, or
- *  says why not (keeping an index it already had). */
+ *  says why not (keeping an index it already had). The depth is recorded
+ *  only here, so a build that failed leaves the record as it was. */
 function finishBuild(owner: string, d: UserLibraryDef, st: ReturnType<typeof parseStatus>): boolean {
   const b = d.build!
   const m = st.manifest
@@ -1050,9 +1410,10 @@ function finishBuild(owner: string, d: UserLibraryDef, st: ReturnType<typeof par
   updateDef(owner, d.id, {
     state: 'ready', error: null, indexRoot: m.index, sourceRoot: source, sourceDir: source, gufiBin,
     builtAt: typeof m.builtAt === 'string' ? m.builtAt : new Date().toISOString(),
-    directories: Number(m.directories) || 0, files: Number(m.files) || 0, fullText: m.fullText === true, vectors: m.vectors === true,
-    build: { ...b, progress: null },
+    directories: Number(m.directories) || 0, files: Number(m.files) || 0, fullText: m.fullText === true, vectors: vectorsMade(m), gaps: buildGaps(m),
+    build: { ...b, progress: null }, ...(b.depth && madeDepth(b.depth, m) ? { builtDepth: b.depth } : {}),
   })
+  tell(builtHooks, remoteRootOf(owner, d.id))
   return true
 }
 
@@ -1118,15 +1479,62 @@ export function removeUserLibrary(viewerId: string | null | undefined, id: strin
   if (!defs.some(d => d.id === id)) throw new KbError(404, 'no such library')
   saveUserLibraries(owner, defs.filter(d => d.id !== id))
   void forgetIndexSettings(id)
+  const root = remoteRootOf(owner, id)
+  fs.rmSync(remoteMapHome(root), { recursive: true, force: true })
+  tell(removedHooks, root)
+}
+
+/** Changes the ssh options of a library over ssh, after a connection test
+ *  with the new ones passes; the next command opens a new session with
+ *  them (the site, and so the shared connection, changes with them). */
+export async function setSshOptions(viewerId: string | null | undefined, id: string, text: unknown): Promise<UserLibraryDef> {
+  if (!sshAllowed(viewerId)) throw new KbError(403, SSH_SINGLE_USER)
+  const owner = ownerOf(viewerId)!
+  const d = loadUserLibraries(owner).find(x => x.id === id)
+  if (!d) throw new KbError(404, 'no such library')
+  if (d.transport !== 'ssh') throw new KbError(400, 'ssh options apply to a library over ssh')
+  if (d.build) throw new KbError(400, 'a library built over ssh keeps the options it was built with; remove it and build it again to change them')
+  const spec = sshSpec({ destination: d.destination, port: d.port, sshOptions: text, indexRoot: d.indexRoot, gufiBin: d.gufiBin, sourceRoot: d.sourceRoot })
+  const p = await probeSsh(spec)
+  if (!p.ok) throw new KbError(400, `The connection test with these options did not pass. ${p.steps.find(x => !x.ok)?.detail ?? ''}`.trim())
+  return updateDef(owner, id, { sshOptions: spec.sshOptions.length ? spec.sshOptions : null, resource: sshSite(spec.destination, spec.port, spec.sshOptions), shell: p.shell === false ? false : undefined, error: null })!
+}
+
+/** Sets, or with null clears, the host a library's originals are also read
+ *  through (originals.ts has already checked it). False when the viewer has
+ *  no such library. */
+export function setUserReadThrough(viewerId: string | null | undefined, id: string, readThrough: ReadThrough | null): boolean {
+  const owner = ownerOf(viewerId)
+  if (!owner || !loadUserLibraries(owner).some(x => x.id === id)) return false
+  updateDef(owner, id, { readThrough })
+  return true
+}
+
+/** Opens the shared ssh connection to each host the viewer's libraries are
+ *  on, ahead of a search or query (warmSsh), without waiting for it. */
+export function warmUserLibraries(viewerId: string | null | undefined): number {
+  if (!sshAllowed(viewerId)) return 0
+  const owner = ownerOf(viewerId)
+  if (!owner) return 0
+  const sites = new Set<string>()
+  for (const d of loadUserLibraries(owner)) {
+    if (d.transport !== 'ssh' || !d.destination) continue
+    try { sites.add(sshSite(d.destination, d.port ?? null, d.sshOptions ?? [])) } catch { /* a broken entry is reported where it is used */ }
+  }
+  for (const site of sites) void warmSsh(site).catch(() => 'failed')
+  return sites.size
 }
 
 /** The shape Settings shows: no keys, and the remote paths, which are the user's own. */
 export function publicUserLibrary(d: UserLibraryDef & { job?: number }) {
-  return { id: d.id, label: d.label, transport: d.transport ?? 'pw', existing: !d.build && (d.transport === 'ssh' || !!d.existing), meaning: d.build ? indexSettings(d.id).meaning : null, depth: d.build ? indexSettings(d.id).depth : null, site: d.site, destination: d.destination ?? null, port: d.port ?? null, gufiVersion: d.gufiVersion ?? null, sourceDir: d.sourceDir, sourceRoot: d.sourceRoot, indexRoot: d.indexRoot, state: d.state,
+  return { id: d.id, label: d.label, transport: d.transport ?? 'pw', existing: !d.build && (d.transport === 'ssh' || !!d.existing), meaning: d.build ? indexSettings(d.id).meaning : null, depth: d.build ? indexSettings(d.id).depth : null, site: d.site, machine: reachedLabel(d) ?? d.site, destination: d.destination ?? null, reached: reachedLabel(d), port: d.port ?? null, sshOptions: d.sshOptions?.length ? sshOptionsText(d.sshOptions) : null, jump: d.sshOptions?.length ? jumpOf(d.sshOptions) : null, gufiVersion: d.gufiVersion ?? null, sourceDir: d.sourceDir, sourceRoot: d.sourceRoot, indexRoot: d.indexRoot, state: d.state,
     run: d.run ? { slug: d.run.slug, mode: d.run.mode, startedAt: d.run.startedAt } : null, error: d.error, builtAt: d.builtAt,
-    directories: d.directories, files: d.files, scheduler: d.scheduler, fullText: !!d.fullText, vectors: !!d.vectors,
-    // Built here over the session: where the index is written, and how far a build has got.
-    built: !!d.build, indexDir: d.build?.indexDir ?? null, progress: d.build?.progress ?? null, ...(d.job != null ? { job: d.job } : {}) }
+    directories: d.directories, files: d.files, scheduler: d.scheduler, fullText: !!d.fullText, vectors: !!d.vectors, formatNote: formatNote(d.indexFormat), readThrough: publicReadThrough(d.readThrough),
+    // Built here over the session: where the index is written, how far a
+    // build has got, the depth the index was last built at, and the depth of
+    // the build running now.
+    built: !!d.build, indexDir: d.build?.indexDir ?? null, progress: d.build?.progress ?? null, builtDepth: d.builtDepth ?? null, gaps: d.gaps ?? [],
+    buildingDepth: (d.state === 'building' || d.state === 'updating') ? d.build?.depth ?? null : null, ...(d.job != null ? { job: d.job } : {}) }
 }
 
 /** The check before a build, as the form shows it. */
@@ -1160,14 +1568,14 @@ export async function userLibraryRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/user-libraries/ssh/test', async req => {
     if (!sshAllowed(viewer(req))) throw new KbError(403, SSH_SINGLE_USER)
     const p = await probeSsh(sshSpec((req.body ?? {}) as SshLibraryInput))
-    return { ok: p.ok, steps: p.steps, gufiBin: p.gufiBin, gufiVersion: p.gufiVersion, directories: p.directories }
+    return { ok: p.ok, steps: p.steps, gufiBin: p.gufiBin, gufiVersion: p.gufiVersion, directories: p.directories, shell: p.shell, vectors: p.vectors }
   })
   app.post('/api/user-libraries/ssh', async req => publicUserLibrary(await addFromSsh(viewer(req), (req.body ?? {}) as SshLibraryInput)))
   // The same test and library for an existing index on a cluster, over pw ssh.
   app.post('/api/user-libraries/pw/test', async req => {
     const { key } = pwKey(viewer(req))
     const p = await probePw(pwSpec((req.body ?? {}) as PwLibraryInput), key)
-    return { ok: p.ok, steps: p.steps, gufiBin: p.gufiBin, gufiVersion: p.gufiVersion, directories: p.directories }
+    return { ok: p.ok, steps: p.steps, gufiBin: p.gufiBin, gufiVersion: p.gufiVersion, directories: p.directories, shell: p.shell, vectors: p.vectors }
   })
   app.post('/api/user-libraries/pw', async req => publicUserLibrary(await addFromPw(viewer(req), (req.body ?? {}) as PwLibraryInput)))
   // Building an index on the remote system, over either session: the check, then the build.
@@ -1176,5 +1584,10 @@ export async function userLibraryRoutes(app: FastifyInstance): Promise<void> {
     app.post(`/api/user-libraries/${t}/build`, async req => publicUserLibrary(await addBuild(viewer(req), t, (req.body ?? {}) as BuildInput)))
   }
   app.post('/api/user-libraries/:id/refresh', async req => publicUserLibrary(await refreshUserLibrary(viewer(req), (req.params as { id: string }).id)))
+  app.put('/api/user-libraries/:id/ssh-options', async req =>
+    publicUserLibrary(await setSshOptions(viewer(req), (req.params as { id: string }).id, ((req.body ?? {}) as { sshOptions?: unknown }).sshOptions)))
+  // Search and Query call this as they open, so the first query after a
+  // long gap does not wait for the ssh login.
+  app.post('/api/user-libraries/warm', async req => ({ hosts: warmUserLibraries(viewer(req)) }))
   app.delete('/api/user-libraries/:id', async req => { removeUserLibrary(viewer(req), (req.params as { id: string }).id); return { ok: true } })
 }

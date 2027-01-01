@@ -1,7 +1,12 @@
-# Build the macOS app on a Mac, where its own window (deploy/mac/shell) is
-# compiled and the .dmg is made, and run the checks only a Mac can: the
-# bundled Node, Python, GUFI and tesseract, the server from the app's run
-# loop, and the launcher with its LaunchAgent. A copy of the app is also
+# Build the macOS app on a Mac, where its window is compiled and the .dmg is
+# made, and run the checks only a Mac can: the bundled server, GUFI and
+# tesseract, the server from the app's run loop, and the launcher with its
+# LaunchAgent. The app is the Go version (deploy/mac/build_app.sh's default,
+# STUDIO_SERVER=go-only): the Wails window (desktop/wails) and the Go
+# server, with no Node and no Python. It is the build releases ship, and it
+# is updated to from earlier releases (Node) through their own updaters
+# (the bridge job: v1.169 and v1.188 on every check run, more with the
+# bridge input). A copy of the app is also
 # signed the way a release signs it, with a throwaway identity, and run (the
 # hardened job). Asked to for a published release (the release input), it
 # builds that tag; signs, notarizes and staples the app with the Developer ID
@@ -19,8 +24,22 @@
 # gufi-macos.yml; see docs/GUFI-MACOS.md), else GUFI's own package, which
 # needs macOS 27; with that one the run checks are skipped on older runners.
 #
-# OCR (tesseract and leptonica, with the English model) is built from
-# source for macOS 14 on each run, by deploy/mac/build_ocr.sh.
+# OCR (tesseract and leptonica, with the English model) comes from, in
+# order: OCR_RUN below (an ocr-macos run whose archive to use, to try a new
+# OCR build), the OCR_RELEASE tag below with its OCR_SHA256_* (the published
+# archives, built for macOS 14 by ocr-macos.yml), used only when the tag
+# carries the key of this checkout's build_ocr.sh and pins
+# (deploy/mac/ocr_key.sh), else a build from source by
+# deploy/mac/build_ocr.sh on this run, as before.
+#
+# The app is built for Apple silicon (arm64) and for Intel (x86_64), both on
+# macos-15: the Intel runner takes twice as long to build the same app. The
+# Intel app is run on an Intel Mac by the window tests, the hardened job and
+# the sign job (macos-15-intel). The Intel build takes GUFI from the same
+# places when they have a gufi-macos-x86_64 archive, and otherwise builds
+# the lean GUFI (build_gufi.sh, GUFI_LEMBED=0) in the job. The bridge
+# job updates from earlier releases, which were Apple silicon only, and the
+# window shots are of the Apple silicon app.
 name: mac-app
 
 on:
@@ -29,33 +48,79 @@ on:
       release:
         description: A published release (such as v1.150) to build the app for and attach it to; blank to build and check only
         default: ""
+      channel:
+        description: For a release, the channel its manifest is signed for (stable, or preview for a prerelease that only Preview installs take; a preview release leaves the fixed macos release alone)
+        default: stable
       gufi_run:
         description: A gufi-macos run id whose GUFI archive to use
         default: ""
-  # A change to the app or its build is built and checked on a Mac.
+      gufi_vec_run:
+        description: A gufi-macos run id made with lembed off (the lean GUFI) for the Go version; blank for the GUFI above
+        default: ""
+      legacy:
+        description: Also build and check the earlier builds (STUDIO_SERVER=node, and go with Node behind it); they do not fail the run
+        type: boolean
+        default: false
+      bridge:
+        description: The releases the bridge job updates from (check, v1.169 with its LaunchAgent and v1.188 detached; all, v1.141 to v1.188 and each way of starting in the bridge job's list)
+        type: choice
+        options: [check, all]
+        default: check
+  # A change to the app or its build is built and checked on a Mac, and so
+  # is a change to the Go server or the window, which check_app.sh runs from
+  # the app (indexing, search, Query, libraries over ssh). The web client is
+  # only bundled, not exercised there, so it is left to CI.
   pull_request:
     paths:
       - deploy/mac/**
+      - deploy/common/**
+      - server-go/**
+      - desktop/wails/**
       - .github/workflows/mac-app.yml
 
 permissions: {}
 
 env:
-  # A gufi-macos run whose archive the app uses, ahead of the release.
+  # A gufi-macos run whose archive the app uses, ahead of the release, to try
+  # a new GUFI build (a run's archive expires after 30 days). Empty for a
+  # release.
   GUFI_RUN: ""
-  # The gufi-* release whose gufi-macos-arm64.tar.gz the app uses.
-  GUFI_RELEASE: gufi-1713537-macos14
+  # The gufi-* release whose gufi-macos-<arch>.tar.gz the app uses.
+  GUFI_RELEASE: gufi-f2292ea-macos14
+  # An ocr-macos run whose archive the app uses, to try a new OCR build.
+  OCR_RUN: ""
+  # The ocr-* release whose ocr-macos-<arch>.tar.gz the app uses, and each
+  # archive's SHA-256; blank, or a tag for another build_ocr.sh, builds OCR
+  # on the run.
+  OCR_RELEASE: ocr-1fbcd2827092-macos14
+  OCR_SHA256_ARM64: 87dff212d61d54143f69eaec4a6d6ff1bae81682f0927d84064afe0089fe7477
+  OCR_SHA256_X86_64: ""
 
+# A newer push to a pull request supersedes the running check, as in the
+# other workflows; without it the newer run waits for the older one to end.
 concurrency:
   group: mac-app-${{ inputs.release || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+          - arch: x86_64
+    name: build (${{ matrix.arch }})
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: read
+    env:
+      ARCH: ${{ matrix.arch }}
+      # build_app.sh and build_ocr.sh build for it on this Apple silicon Mac.
+      MACOS_ARCH: ${{ matrix.arch }}
+      ASSET: activate-studio-macos-${{ matrix.arch }}
     steps:
       - name: the release
         if: inputs.release != ''
@@ -71,12 +136,22 @@ jobs:
           # git describe names the build; a release builds at its own tag.
           fetch-depth: 0
           ref: ${{ inputs.release }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           # No cache: this job's output is what releases ship.
           package-manager-cache: false
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          # No cache: this job's output is what releases ship.
+          cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
 
       - name: install and build
         run: |
@@ -86,51 +161,301 @@ jobs:
       - name: GUFI
         env:
           GH_TOKEN: ${{ github.token }}
-          GUFI_RUN_INPUT: ${{ inputs.gufi_run }}
+          GUFI_RUN_INPUT: ${{ inputs.gufi_vec_run || inputs.gufi_run }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/gufi"
           run="${GUFI_RUN_INPUT:-$GUFI_RUN}"
+          gufi="gufi-macos-$ARCH.tar.gz"
           if [ -n "$run" ]; then
-            gh run download "$run" -R "$GITHUB_REPOSITORY" -n gufi-macos-arm64 -D "$RUNNER_TEMP/gufi"
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "gufi-macos-$ARCH" -D "$RUNNER_TEMP/gufi" || [ "$ARCH" != arm64 ]
           elif [ -n "$GUFI_RELEASE" ]; then
-            gh release download "$GUFI_RELEASE" -R "$GITHUB_REPOSITORY" -p 'gufi-macos-arm64.tar.gz*' -D "$RUNNER_TEMP/gufi"
+            gh release download "$GUFI_RELEASE" -R "$GITHUB_REPOSITORY" -p "$gufi*" -D "$RUNNER_TEMP/gufi" || [ "$ARCH" != arm64 ]
           fi
-          if [ -f "$RUNNER_TEMP/gufi/gufi-macos-arm64.tar.gz" ]; then
-            (cd "$RUNNER_TEMP/gufi" && shasum -a 256 -c gufi-macos-arm64.tar.gz.sha256)
-            echo "GUFI_TARBALL=$RUNNER_TEMP/gufi/gufi-macos-arm64.tar.gz" >> "$GITHUB_ENV"
+          # build_gufi.sh builds for the Mac it runs on, and GUFI's own
+          # package is for Apple silicon: the Intel app needs the archive.
+          if [ ! -f "$RUNNER_TEMP/gufi/$gufi" ] && [ "$ARCH" != arm64 ]; then
+            echo "::error::No $gufi in ${run:-$GUFI_RELEASE}: gufi-macos.yml makes it on an Intel Mac."
+            exit 1
+          fi
+          if [ -f "$RUNNER_TEMP/gufi/$gufi" ]; then
+            (cd "$RUNNER_TEMP/gufi" && shasum -a 256 -c "$gufi.sha256")
+            echo "GUFI_TARBALL=$RUNNER_TEMP/gufi/$gufi" >> "$GITHUB_ENV"
           else
             echo "No GUFI archive: the app uses GUFI's own macOS package."
           fi
 
       - name: OCR
+        env:
+          # The sources' fallback through the release API (deploy/common/lib.sh),
+          # which refuses a runner without a token once its rate limit is spent.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
-          echo "OCR_TARBALL=$RUNNER_TEMP/ocr/ocr-macos-arm64.tar.gz" >> "$GITHUB_ENV"
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          mkdir -p "$RUNNER_TEMP/ocr"
+          want="ocr-$(deploy/mac/ocr_key.sh)-macos14"
+          ocr="ocr-macos-$ARCH.tar.gz"
+          if [ "$ARCH" = arm64 ]; then sum="$OCR_SHA256_ARM64"; else sum="$OCR_SHA256_X86_64"; fi
+          if [ -n "$OCR_RUN" ]; then
+            gh_download run download "$OCR_RUN" -R "$GITHUB_REPOSITORY" -n "ocr-macos-$ARCH" -D "$RUNNER_TEMP/ocr"
+            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c "$ocr.sha256")
+            echo "OCR from the ocr-macos run $OCR_RUN"
+          elif [ -n "$sum" ] && [ "$OCR_RELEASE" = "$want" ]; then
+            gh_download release download "$OCR_RELEASE" -R "$GITHUB_REPOSITORY" -p "$ocr*" -D "$RUNNER_TEMP/ocr"
+            echo "$sum  $ocr" >"$RUNNER_TEMP/ocr/pinned.sha256"
+            (cd "$RUNNER_TEMP/ocr" && shasum -a 256 -c pinned.sha256 && shasum -a 256 -c "$ocr.sha256")
+            echo "OCR from the release $OCR_RELEASE"
+          else
+            if [ -n "$OCR_RELEASE" ] && [ "$OCR_RELEASE" != "$want" ]; then
+              echo "::notice title=OCR built on this run::OCR_RELEASE is $OCR_RELEASE; this build_ocr.sh and its pins need $want (ocr-macos.yml makes it from that tag)."
+            fi
+            OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
+          fi
+          echo "OCR_TARBALL=$RUNNER_TEMP/ocr/ocr-macos-$ARCH.tar.gz" >> "$GITHUB_ENV"
 
       - name: build the app
         env:
           SKIP_BUILD: "1"
           OUT_DIR: ${{ runner.temp }}/out
-        run: deploy/mac/build_app.sh
+        run: |
+          set -euo pipefail
+          deploy/mac/build_app.sh 2>&1 | tee "$RUNNER_TEMP/build_app.log"
+          {
+            echo "### The app"
+            echo '```'
+            ls -l "$OUT_DIR/$ASSET".*
+            du -sh "$OUT_DIR/ACTIVATE Studio.app"
+            echo '```'
+            sed -n '/^Size$/,/^$/p' "$RUNNER_TEMP/build_app.log" | head -n 14
+          } >>"$GITHUB_STEP_SUMMARY"
 
-      # On a runner older than the app's minimum macOS, static checks only.
+      # The Intel build's run on an Intel Mac (window-tests-intel).
+      - name: the Wails window's tests
+        if: matrix.arch == 'arm64'
+        working-directory: desktop/wails
+        run: go test -p 4 ./...
+
+      # `ACTIVATE Studio piko` through the built app's own executable: the
+      # refusal on an account never opened (one line, exit 1, no window, no
+      # file), and a stand-in pw run with the chat's id.
+      - name: piko from the app's command
+        if: matrix.arch == 'arm64'
+        env:
+          OUT_DIR: ${{ runner.temp }}/out
+        run: deploy/mac/check_piko_command.sh "$OUT_DIR/ACTIVATE Studio.app"
+
+      # The Intel app gets the static checks here (check_app.sh runs only
+      # what is built for this Mac); hardened and sign run it on an Intel Mac.
       - name: check it on this Mac
         env:
           OUT_DIR: ${{ runner.temp }}/out
-        run: deploy/mac/check_app.sh "$OUT_DIR/ACTIVATE Studio.app" --run --launch --dmg "$OUT_DIR/activate-studio-macos-arm64.dmg"
+        run: deploy/mac/check_app.sh "$OUT_DIR/ACTIVATE Studio.app" --run --launch --dmg "$OUT_DIR/$ASSET.dmg"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: activate-studio-macos-arm64
+          name: ${{ env.ASSET }}
           path: |
-            ${{ runner.temp }}/out/activate-studio-macos-arm64.tar.gz
-            ${{ runner.temp }}/out/activate-studio-macos-arm64.tar.gz.sha256
-            ${{ runner.temp }}/out/activate-studio-macos-arm64.dmg
+            ${{ runner.temp }}/out/${{ env.ASSET }}.tar.gz
+            ${{ runner.temp }}/out/${{ env.ASSET }}.tar.gz.sha256
+            ${{ runner.temp }}/out/${{ env.ASSET }}.dmg
             ${{ runner.temp }}/out/install.sh
           if-no-files-found: error
           retention-days: 30
+
+  # The Wails window's tests on an Intel Mac, beside the builds: the Intel
+  # app is built on Apple silicon.
+  window-tests-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh desktop/wails
+      - name: the Wails window's tests
+        working-directory: desktop/wails
+        run: go test -p 4 ./...
+
+  # The earlier builds, on request (the legacy input): Node with the Swift
+  # window (STUDIO_SERVER=node, the build of v1.188 and earlier), and the Go
+  # server with Node behind it (go). Kept buildable for a fallback; they do
+  # not fail the run and publish nothing.
+  build-legacy:
+    if: inputs.release == '' && inputs.legacy
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        server: [node, go]
+    runs-on: macos-15
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      # Go's modules before the first build or test, tried again when the
+      # proxy's host fails for a moment (.github/scripts/go-mod-download.sh).
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go desktop/wails
+      - name: install and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: GUFI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUFI_RUN_INPUT: ${{ inputs.gufi_run }}
+        run: |
+          set -euo pipefail
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          mkdir -p "$RUNNER_TEMP/gufi"
+          run="${GUFI_RUN_INPUT:-$GUFI_RUN}"
+          if [ -n "$run" ]; then
+            gh_download run download "$run" -R "$GITHUB_REPOSITORY" -n gufi-macos-arm64 -D "$RUNNER_TEMP/gufi"
+          else
+            gh_download release download "$GUFI_RELEASE" -R "$GITHUB_REPOSITORY" -p 'gufi-macos-arm64.tar.gz*' -D "$RUNNER_TEMP/gufi"
+          fi
+          (cd "$RUNNER_TEMP/gufi" && shasum -a 256 -c gufi-macos-arm64.tar.gz.sha256)
+          echo "GUFI_TARBALL=$RUNNER_TEMP/gufi/gufi-macos-arm64.tar.gz" >> "$GITHUB_ENV"
+      - name: OCR
+        env:
+          # The sources' fallback through the release API (deploy/common/lib.sh),
+          # which refuses a runner without a token once its rate limit is spent.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/ocr" deploy/mac/build_ocr.sh
+          echo "OCR_TARBALL=$RUNNER_TEMP/ocr/ocr-macos-arm64.tar.gz" >> "$GITHUB_ENV"
+      - name: build it
+        env:
+          SKIP_BUILD: "1"
+          OUT_DIR: ${{ runner.temp }}/out
+          STUDIO_SERVER: ${{ matrix.server }}
+        run: |
+          set -euo pipefail
+          deploy/mac/build_app.sh 2>&1 | tee "$RUNNER_TEMP/build_app.log"
+          {
+            echo "### The earlier build for macOS ($STUDIO_SERVER)"
+            echo '```'
+            ls -l "$OUT_DIR"/activate-studio-macos-arm64.*
+            du -sh "$OUT_DIR/ACTIVATE Studio.app"
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: check it on this Mac
+        env:
+          OUT_DIR: ${{ runner.temp }}/out
+        run: deploy/mac/check_app.sh "$OUT_DIR/ACTIVATE Studio.app" --run
+
+  # A released app (Node and the Swift window) installed, updated to this
+  # build through that release's own updater (deploy/mac/test_go_bridge_e2e.sh,
+  # with a throwaway key on 127.0.0.1): first a copy whose server exits at
+  # once, which the run loop puts back, then this build. It publishes
+  # nothing, and does not run for a release. Each entry is a release (from,
+  # downloaded from its own release assets) and how its server is started
+  # (start): launcher runs that release's own launcher.sh, which loads its
+  # LaunchAgent (an update then restarts it with launchctl kickstart);
+  # detached is the run loop launcher.sh starts where no LaunchAgent can be
+  # loaded (v1.170 and later, exit 76); loop is the run loop of a release
+  # before v1.170 when kickstart fails (exit 75, through the new copy's
+  # stand-in node/bin/node). v1.141 is the first release with a macOS app
+  # (and its updater), v1.169 the newest before v1.170. The check set runs
+  # on every check run; all on request.
+  bridge:
+    if: inputs.release == ''
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.bridge == 'all' && '[{"from":"v1.141","start":"launcher"},{"from":"v1.169","start":"launcher"},{"from":"v1.169","start":"loop"},{"from":"v1.170","start":"launcher"},{"from":"v1.170","start":"detached"},{"from":"v1.180","start":"launcher"},{"from":"v1.180","start":"detached"},{"from":"v1.188","start":"launcher"},{"from":"v1.188","start":"detached"}]' || '[{"from":"v1.169","start":"launcher"},{"from":"v1.188","start":"detached"}]') }}
+    name: bridge (${{ matrix.from }}, ${{ matrix.start }})
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-macos-arm64
+          path: ${{ runner.temp }}/new
+      - name: the old release's app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ matrix.from }}
+        run: |
+          set -euo pipefail
+          . deploy/common/download.sh   # gh_download: tried again where GitHub fails for a moment
+          gh_download release download "$FROM" -R "$GITHUB_REPOSITORY" -p activate-studio-macos-arm64.tar.gz \
+            -p activate-studio-macos-arm64.tar.gz.sha256 -D "$RUNNER_TEMP/old"
+          (cd "$RUNNER_TEMP/old" && shasum -a 256 -c activate-studio-macos-arm64.tar.gz.sha256)
+      - name: what launchd allows here
+        if: matrix.start == 'launcher'
+        run: |
+          set -uo pipefail
+          # A throwaway agent in the gui domain, loaded and removed, to say
+          # whether this runner can run a LaunchAgent at all.
+          uid="$(id -u)"
+          plist="$RUNNER_TEMP/probe.plist"
+          printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+            '<plist version="1.0"><dict><key>Label</key><string>com.example.bridge-probe</string>' \
+            '<key>ProgramArguments</key><array><string>/bin/sleep</string><string>600</string></array>' \
+            '<key>RunAtLoad</key><true/></dict></plist>' >"$plist"
+          {
+            echo "### launchd on this runner"
+            echo '```'
+            echo "user $(id -un) uid $uid; console user $(stat -f %Su /dev/console)"
+            launchctl print "gui/$uid" >/dev/null 2>&1 && echo "gui/$uid exists" || echo "gui/$uid: launchctl print fails"
+            out="$(launchctl bootstrap "gui/$uid" "$plist" 2>&1)"; echo "bootstrap gui/$uid: status $? ${out}"
+            sleep 1
+            launchctl print "gui/$uid/com.example.bridge-probe" 2>&1 | grep -E '^\s*(state|pid|domain) =' || echo "the probe is not loaded"
+            out="$(launchctl kickstart -k "gui/$uid/com.example.bridge-probe" 2>&1)"; echo "kickstart -k: status $? ${out}"
+            launchctl bootout "gui/$uid/com.example.bridge-probe" 2>&1; echo "bootout: status $?"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: update to this build
+        env:
+          START: ${{ matrix.start }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/new" && shasum -a 256 -c activate-studio-macos-arm64.tar.gz.sha256)
+          bash deploy/mac/test_go_bridge_e2e.sh "$RUNNER_TEMP/old/activate-studio-macos-arm64.tar.gz" \
+            "$RUNNER_TEMP/new/activate-studio-macos-arm64.tar.gz" 2>&1 | tee "$RUNNER_TEMP/bridge.log"
+      - name: summary
+        if: always()
+        env:
+          FROM: ${{ matrix.from }}
+          START: ${{ matrix.start }}
+        run: |
+          { echo "### Update to the Go version on macOS from $FROM ($START)"; echo '```'; grep -E '^(  (ok|FAIL|note) |[A-Z])' "$RUNNER_TEMP/bridge.log" | cut -c1-200; echo '```'; } >>"$GITHUB_STEP_SUMMARY" || true
 
   # The release signing, on every build but a release's: a copy of the app
   # is signed with the sign job's scripts and keychain steps, but with a
@@ -140,23 +465,36 @@ jobs:
   # that fails to run or that running changes. It cannot show a missing
   # entitlement: macOS treats a signature without Apple's certificate chain
   # as ad hoc, and for ad hoc code it enforces neither the hardened runtime
-  # (Node compiles code without allow-jit, DYLD_* variables work) nor
-  # library validation. The sign job's run of the signed app shows that,
-  # for a release.
+  # (code compiled in memory runs without its entitlement, DYLD_* variables
+  # work) nor library validation. The sign job's run of the signed app shows that,
+  # for a release. It runs for a release too, so the Intel app, built on
+  # Apple silicon, is run on an Intel Mac even when the sign job is not.
   hardened:
-    if: inputs.release == ''
     needs: build
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    name: hardened (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read
+    env:
+      ASSET: activate-studio-macos-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.release }}
           sparse-checkout: |
             deploy/mac/keychain.sh
             deploy/mac/sign_app.sh
+            deploy/mac/codesign_retry.sh
             deploy/mac/make_dmg.sh
             deploy/mac/check_app.sh
             deploy/mac/macho_check.py
@@ -166,14 +504,14 @@ jobs:
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: activate-studio-macos-arm64
+          name: ${{ env.ASSET }}
           path: ${{ runner.temp }}/in
       - name: unpack the app
         run: |
           set -euo pipefail
-          (cd "$RUNNER_TEMP/in" && shasum -a 256 -c activate-studio-macos-arm64.tar.gz.sha256)
+          (cd "$RUNNER_TEMP/in" && shasum -a 256 -c "$ASSET.tar.gz.sha256")
           mkdir -p "$RUNNER_TEMP/app"
-          tar -xzf "$RUNNER_TEMP/in/activate-studio-macos-arm64.tar.gz" -C "$RUNNER_TEMP/app"
+          tar -xzf "$RUNNER_TEMP/in/$ASSET.tar.gz" -C "$RUNNER_TEMP/app"
       - name: sign it with a throwaway identity
         run: |
           set -euo pipefail
@@ -188,6 +526,45 @@ jobs:
           security delete-keychain "$RUNNER_TEMP/test.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/test.keychain-db"
 
+  # The window as a person sees it: the window controls over the page's top
+  # row, in Chat, Library and Settings, light and dark, the navigation
+  # expanded and collapsed, with a banner and with setup open. The build's
+  # app, on a runner of its own beside the hardened and bridge jobs.
+  window-shots:
+    if: inputs.release == ''
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            deploy/mac/window_shots.sh
+            deploy/mac/testdata/
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: activate-studio-macos-arm64
+          path: ${{ runner.temp }}/in
+      - name: unpack the app
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/in" && shasum -a 256 -c activate-studio-macos-arm64.tar.gz.sha256)
+          mkdir -p "$RUNNER_TEMP/app"
+          tar -xzf "$RUNNER_TEMP/in/activate-studio-macos-arm64.tar.gz" -C "$RUNNER_TEMP/app"
+      - name: screenshots of the window
+        run: deploy/mac/window_shots.sh "$RUNNER_TEMP/app/ACTIVATE Studio.app" "$RUNNER_TEMP/window-shots"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: window-shots
+          path: ${{ runner.temp }}/window-shots
+          if-no-files-found: warn
+          retention-days: 14
+
   # For a release: sign the app with the Developer ID certificate, notarize
   # and staple it. The only job that sees the signing and notary secrets; it
   # cannot write to the repository and runs only the deploy/mac scripts
@@ -197,10 +574,23 @@ jobs:
   sign:
     if: github.event_name == 'workflow_dispatch' && inputs.release != '' && vars.APPLE_TEAM_ID != ''
     needs: build
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel
+    name: sign (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     permissions:
       contents: read
+    env:
+      ASSET: activate-studio-macos-${{ matrix.arch }}
+    # Each architecture's job writes the same value: signing needs the same
+    # secrets and scripts for both.
     outputs:
       signed: ${{ steps.signed.outputs.signed }}
     steps:
@@ -211,6 +601,7 @@ jobs:
           sparse-checkout: |
             deploy/mac/keychain.sh
             deploy/mac/sign_app.sh
+            deploy/mac/codesign_retry.sh
             deploy/mac/make_dmg.sh
             deploy/mac/notarize.sh
             deploy/mac/check_app.sh
@@ -244,15 +635,15 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: steps.ready.outputs.ready == 'true'
         with:
-          name: activate-studio-macos-arm64
+          name: ${{ env.ASSET }}
           path: ${{ runner.temp }}/in
       - name: unpack the app
         if: steps.ready.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          (cd "$RUNNER_TEMP/in" && shasum -a 256 -c activate-studio-macos-arm64.tar.gz.sha256)
+          (cd "$RUNNER_TEMP/in" && shasum -a 256 -c "$ASSET.tar.gz.sha256")
           mkdir -p "$RUNNER_TEMP/sign" "$RUNNER_TEMP/out"
-          tar -xzf "$RUNNER_TEMP/in/activate-studio-macos-arm64.tar.gz" -C "$RUNNER_TEMP/sign"
+          tar -xzf "$RUNNER_TEMP/in/$ASSET.tar.gz" -C "$RUNNER_TEMP/sign"
       # A keychain of its own, with the certificate; the identity is the
       # team's Developer ID Application certificate in it.
       - name: the signing keychain
@@ -273,14 +664,14 @@ jobs:
         run: deploy/mac/sign_app.sh "$RUNNER_TEMP/sign/ACTIVATE Studio.app" "$SIGN_IDENTITY" "$SIGN_KEYCHAIN"
       - name: disk image
         if: steps.ready.outputs.ready == 'true'
-        run: deploy/mac/make_dmg.sh "$RUNNER_TEMP/sign/ACTIVATE Studio.app" "$RUNNER_TEMP/out/activate-studio-macos-arm64.dmg"
+        run: deploy/mac/make_dmg.sh "$RUNNER_TEMP/sign/ACTIVATE Studio.app" "$RUNNER_TEMP/out/$ASSET.dmg"
       - name: notarize and staple
         if: steps.ready.outputs.ready == 'true'
         env:
           NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
-        run: deploy/mac/notarize.sh "$RUNNER_TEMP/sign/ACTIVATE Studio.app" "$RUNNER_TEMP/out/activate-studio-macos-arm64.dmg"
+        run: deploy/mac/notarize.sh "$RUNNER_TEMP/sign/ACTIVATE Studio.app" "$RUNNER_TEMP/out/$ASSET.dmg"
       - name: remove the signing keychain
         if: always()
         run: |
@@ -292,9 +683,9 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/sign"
-          COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$RUNNER_TEMP/out/activate-studio-macos-arm64.tar.gz" "ACTIVATE Studio.app"
+          COPYFILE_DISABLE=1 tar --no-mac-metadata -czf "$RUNNER_TEMP/out/$ASSET.tar.gz" "ACTIVATE Studio.app"
           cd "$RUNNER_TEMP/out"
-          shasum -a 256 activate-studio-macos-arm64.tar.gz >activate-studio-macos-arm64.tar.gz.sha256
+          shasum -a 256 "$ASSET.tar.gz" >"$ASSET.tar.gz.sha256"
           cp "$RUNNER_TEMP/in/install.sh" install.sh
       # After packing: running it writes into the bundle (Python's caches).
       # With the notarized, stapled disk image where the tag's check_app.sh
@@ -304,16 +695,16 @@ jobs:
         run: |
           set -euo pipefail
           dmg=()
-          if grep -q -- '--dmg FILE' deploy/mac/check_app.sh; then dmg=(--dmg "$RUNNER_TEMP/out/activate-studio-macos-arm64.dmg"); fi
+          if grep -q -- '--dmg FILE' deploy/mac/check_app.sh; then dmg=(--dmg "$RUNNER_TEMP/out/$ASSET.dmg"); fi
           deploy/mac/check_app.sh "$RUNNER_TEMP/sign/ACTIVATE Studio.app" --run --launch ${dmg[@]+"${dmg[@]}"}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.ready.outputs.ready == 'true'
         with:
-          name: activate-studio-macos-arm64-signed
+          name: ${{ env.ASSET }}-signed
           path: |
-            ${{ runner.temp }}/out/activate-studio-macos-arm64.tar.gz
-            ${{ runner.temp }}/out/activate-studio-macos-arm64.tar.gz.sha256
-            ${{ runner.temp }}/out/activate-studio-macos-arm64.dmg
+            ${{ runner.temp }}/out/${{ env.ASSET }}.tar.gz
+            ${{ runner.temp }}/out/${{ env.ASSET }}.tar.gz.sha256
+            ${{ runner.temp }}/out/${{ env.ASSET }}.dmg
             ${{ runner.temp }}/out/install.sh
           if-no-files-found: error
           retention-days: 30
@@ -322,21 +713,23 @@ jobs:
         if: steps.ready.outputs.ready == 'true'
         run: echo "signed=true" >>"$GITHUB_OUTPUT"
 
-  # Sign the update manifest and attach to the release: the notarized app
-  # when the sign job made one, otherwise the build's ad hoc one. The only
+  # Sign the update manifests and attach to the release, for each
+  # architecture: the notarized app when the sign job made one, otherwise
+  # the build's ad hoc one. The only
   # job that can write, and the only one that sees the update signing key;
   # it runs no build code.
   release:
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release != ''
       && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
-    needs: [build, sign]
+      && needs.hardened.result == 'success' && needs.window-tests-intel.result == 'success'
+    needs: [build, sign, hardened, window-tests-intel]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: step-security/harden-runner@ccd8616d44fd3846e67624a50d5aad6d37bf2d25 # v2.22.1
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -357,29 +750,48 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.sign.outputs.signed == 'true'
         with:
-          name: activate-studio-macos-arm64-signed
+          pattern: activate-studio-macos-*-signed
+          merge-multiple: true
           path: ${{ runner.temp }}/out
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.sign.outputs.signed != 'true'
         with:
-          name: activate-studio-macos-arm64
+          pattern: activate-studio-macos-*
+          merge-multiple: true
           path: ${{ runner.temp }}/out
       - name: sign the update manifest
         env:
           STUDIO_UPDATE_SIGNING_KEY: ${{ secrets.STUDIO_UPDATE_SIGNING_KEY }}
           TAG: ${{ inputs.release }}
-        run: deploy/mac/sign_release.sh "$RUNNER_TEMP/out/activate-studio-macos-arm64.tar.gz" "$TAG"
+          # Stable is the manifest without the field, as before channels.
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in stable) ;; preview) export STUDIO_RELEASE_CHANNEL=preview ;; *) echo "channel is stable or preview, not '$CHANNEL'"; exit 1 ;; esac
+          for arch in arm64 x86_64; do
+            deploy/mac/sign_release.sh "$RUNNER_TEMP/out/activate-studio-macos-$arch.tar.gz" "$TAG"
+          done
       - name: attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/out"
-          files=(activate-studio-macos-arm64.tar.gz activate-studio-macos-arm64.tar.gz.sha256
-            activate-studio-macos-arm64.manifest.json activate-studio-macos-arm64.manifest.json.sig
-            activate-studio-macos-arm64.dmg install.sh)
+          files=(install.sh)
+          for arch in arm64 x86_64; do
+            a="activate-studio-macos-$arch"
+            files+=("$a.tar.gz" "$a.tar.gz.sha256" "$a.manifest.json" "$a.manifest.json.sig" "$a.dmg")
+          done
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+          # A Preview release reaches installs that chose Preview, through
+          # their updater; the fixed address new installs come from keeps
+          # the newest Stable app.
+          if [ "$CHANNEL" = preview ]; then
+            echo "A Preview release: the macos release is left as it is."
+            exit 0
+          fi
           # The macos release holds the newest app at a fixed address: a
           # prerelease that is never latest, which the app's update check
           # skips (its tag is not a version). An older version than the one
@@ -396,7 +808,7 @@ jobs:
               --title "ACTIVATE Studio for macOS" --notes "The newest macOS app."
           fi
           gh release upload macos -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
-          gh release edit macos -R "$GITHUB_REPOSITORY" --notes "ACTIVATE Studio $TAG for macOS, Apple silicon, macOS 14 or later.
+          gh release edit macos -R "$GITHUB_REPOSITORY" --notes "ACTIVATE Studio $TAG for macOS, Apple silicon or Intel, macOS 14 or later.
 
           Install: \`curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/macos/install.sh | bash\`, or open the disk image and drag the app to Applications.
 

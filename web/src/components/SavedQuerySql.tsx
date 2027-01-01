@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Callout, CopyCodeBlock, IconButton, Loader, Popover } from '@parallelworks/ui'
+import { Button, Callout, CopyCodeBlock, IconButton, Loader, Popover } from '@parallelworks/ui'
 import { CodeIcon } from '@parallelworks/ui/icons'
-import { currentLibrary } from '../api'
+import { readScope, scopeBody } from '../scope'
+import { useAppConfig } from '../config'
 import { where, type GufiCommand } from './GufiCommands'
 
 /** What a query runs, from POST /api/query/sql (server/src/query.ts). */
@@ -25,17 +26,29 @@ const STAGE: Record<QuerySql['stages'][number]['flag'], string> = {
  * server when opened, for the library the page is on, so it is the SQL a
  * run would use, labels and scope included.
  */
-export function SavedQuerySql({ name, payload }: { name: string; payload: Record<string, unknown> }) {
+export function SavedQuerySql({ name, payload, button, why = '' }: {
+  name: string
+  payload: Record<string, unknown>
+  /** A text button that opens it, in place of the code icon. */
+  button?: string
+  /** Why the payload can't be read as the form shows it: said in place of
+   *  the SQL, and nothing is asked of the server. */
+  why?: string
+}) {
+  const cfg = useAppConfig()
   const [sql, setSql] = useState<QuerySql | null>(null)
   const [error, setError] = useState('')
   const load = async () => {
     setError('')
+    if (why) { setSql(null); setError(why); return }
     try {
-      const lib = currentLibrary()
+      // The libraries the Query page has ticked, as a run would use.
+      const lib = readScope('query')
+      const count = cfg.libraries?.length ?? 0
       const res = await fetch('/api/query/sql', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, ...(lib !== 'kb' ? { library: lib } : {}) }),
+        body: JSON.stringify({ ...payload, ...scopeBody(lib, count) }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.message ?? data.error ?? `${res.status}`)
@@ -46,7 +59,9 @@ export function SavedQuerySql({ name, payload }: { name: string; payload: Record
   }
   return (
     <Popover
-      trigger={<IconButton size="xs" icon={<CodeIcon />} label={`SQL for ${name}`} />}
+      trigger={button
+        ? <Button size="md" aria-label={`SQL for ${name}`}><CodeIcon aria-hidden="true" /> {button}</Button>
+        : <IconButton size="xs" icon={<CodeIcon />} label={`SQL for ${name}`} />}
       title={`SQL for ${name}`}
       className="saved-sql"
       onOpenChange={open => { if (open) void load() }}

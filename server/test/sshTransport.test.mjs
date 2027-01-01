@@ -6,6 +6,7 @@
 // macOS: uname says Darwin and base64 decodes with -D only.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -27,7 +28,7 @@ const macBin = path.join(dir, 'mac-bin')
 exe(path.join(dir, 'bin', 'ssh'), `#!/bin/sh
 printf '%s\\n' "$@" > ${sshLog}
 for last; do :; done
-for dest; do case "$dest" in -*|BatchMode=*|ConnectTimeout=*|ServerAliveInterval=*|Control*=*|[0-9]*) ;; *) break ;; esac; done
+for dest; do case "$dest" in -*|BatchMode=*|ConnectTimeout=*|ServerAliveInterval=*|Compression=*|Control*=*|[0-9]*) ;; *) break ;; esac; done
 case "$dest" in *mac*) PATH=${macBin}:$PATH; export PATH ;; esac
 exec /bin/sh -c "$last"
 `)
@@ -41,7 +42,7 @@ esac
 `)
 exe(path.join(macBin, 'env'), `#!/bin/sh\nprintf '%s\\n' "$*" >> ${envLog}\nexec ${realEnv} "$@"\n`)
 // A GUFI tool under a prefix, which prints the library path it was given.
-exe(path.join(dir, 'gufi', 'bin', 'gufi_query'), '#!/bin/sh\nprintf "%s" "$DYLD_LIBRARY_PATH"\n')
+exe(path.join(dir, 'gufi', 'bin', 'gufi_query'), '#!/bin/sh\nprintf "%s" "$DYLD_FALLBACK_LIBRARY_PATH"\n')
 process.env.PATH = `${path.join(dir, 'bin')}:${process.env.PATH}`
 
 const R = await import('../dist/remoteExec.js')
@@ -52,17 +53,25 @@ const share = (destination, port = null) => R.controlArgs({ destination, port })
 
 test('ssh gets no prompts, a bounded connect, keepalives, the port, then the destination and command', () => {
   assert.deepEqual(R.sshArgv(R.sshSite('me@box.example', 2222), 'CMD'),
-    ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', ...share('me@box.example', 2222), '-p', '2222', 'me@box.example', 'CMD'])
+    ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', '-o', 'Compression=yes', ...share('me@box.example', 2222), '-p', '2222', 'me@box.example', 'CMD'])
   assert.deepEqual(R.sshArgv(R.sshSite('lab-index'), 'CMD'),
-    ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', ...share('lab-index'), 'lab-index', 'CMD'])
-  assert.notDeepEqual(share('me@box.example', 2222), share('me@box.example'), 'a socket per host and port')
+    ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', '-o', 'Compression=yes', ...share('lab-index'), 'lab-index', 'CMD'])
+  // The socket is named by ssh's %C where the folder leaves room, which ssh
+  // works out from the host, port and user it connects to: the same
+  // arguments, and a socket per host and port once ssh expands them.
+  const realSsh = ['/usr/bin/ssh', '/bin/ssh'].find(f => fs.existsSync(f))
+  if (share('me@box.example')[3].endsWith('/%C"') && realSsh) {
+    const sock = port => execFileSync(realSsh, ['-G', ...share('me@box.example', port), ...(port ? ['-p', String(port)] : []), 'me@box.example'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 })
+      .toString().split('\n').find(l => l.startsWith('controlpath '))
+    assert.notEqual(sock(2222), sock(null), 'a socket per host and port')
+  } else assert.notDeepEqual(share('me@box.example', 2222), share('me@box.example'), 'a socket per host and port')
   assert.throws(() => R.sshArgv('cluster-a', 'CMD'), /not an ssh site/)
 })
 
 test('a site names its transport and destination, and reads as the destination', () => {
   assert.equal(R.sshSite('me@box', 2222), 'ssh://me@box:2222')
-  assert.deepEqual(R.parseSshSite('ssh://me@box:2222'), { destination: 'me@box', port: 2222 })
-  assert.deepEqual(R.parseSshSite('ssh://lab-index'), { destination: 'lab-index', port: null })
+  assert.deepEqual(R.parseSshSite('ssh://me@box:2222'), { destination: 'me@box', port: 2222, options: [] })
+  assert.deepEqual(R.parseSshSite('ssh://lab-index'), { destination: 'lab-index', port: null, options: [] })
   assert.equal(R.parseSshSite('cluster-a'), null)
   assert.equal(R.siteName('ssh://me@box:2222'), 'me@box:2222')
   assert.equal(R.siteName('cluster-a'), 'cluster-a')
@@ -81,8 +90,8 @@ test('a destination is user@host or an alias, never an option or shell text', ()
 test('the library fields are checked: destination, port, and paths on the host', () => {
   const base = { destination: 'me@box', indexRoot: '/data/index/proj' }
   assert.deepEqual(U.sshSpec({ ...base, port: '2222', sourceRoot: '/data/proj/', gufiBin: '~/usr/local/bin' }),
-    { destination: 'me@box', port: 2222, indexRoot: '/data/index/proj', sourceRoot: '/data/proj', gufiBin: '~/usr/local/bin' })
-  assert.deepEqual(U.sshSpec({ ...base, port: '' }), { destination: 'me@box', port: null, indexRoot: '/data/index/proj', sourceRoot: null, gufiBin: null })
+    { destination: 'me@box', port: 2222, sshOptions: [], indexRoot: '/data/index/proj', sourceRoot: '/data/proj', gufiBin: '~/usr/local/bin' })
+  assert.deepEqual(U.sshSpec({ ...base, port: '' }), { destination: 'me@box', port: null, sshOptions: [], indexRoot: '/data/index/proj', sourceRoot: null, gufiBin: null })
   assert.equal(U.sshSpec({ ...base, indexRoot: '/Users/me/Library/Application Support/index' }).indexRoot, '/Users/me/Library/Application Support/index')
   assert.throws(() => U.sshSpec({ ...base, destination: '-oProxyCommand=x' }), /destination/)
   assert.throws(() => U.sshSpec({ ...base, port: '22x' }), /port/)
@@ -101,9 +110,9 @@ test('the loop starts through the login shell and runs argv as given', async () 
   assert.equal(r.stdout, "it's $HOME|")
   const argv = fs.readFileSync(sshLog, 'utf8').trimEnd().split('\n')
   const n = share('me@linux-box', 2222).length
-  assert.deepEqual(argv.slice(0, 9 + n), ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', ...share('me@linux-box', 2222), '-p', '2222'])
-  assert.equal(argv[9 + n], 'me@linux-box')
-  assert.match(argv[10 + n], /^bash -c "\$\(echo [A-Za-z0-9+/=]+ \| base64 -D 2>\/dev\/null \|\| echo [A-Za-z0-9+/=]+ \| base64 -d\)"$/)
+  assert.deepEqual(argv.slice(0, 11 + n), ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=30', '-o', 'Compression=yes', ...share('me@linux-box', 2222), '-p', '2222'])
+  assert.equal(argv[11 + n], 'me@linux-box')
+  assert.match(argv[12 + n], /^bash -c 'eval "\$\(echo [A-Za-z0-9+/=]+ \| base64 -D 2>\/dev\/null \|\| echo [A-Za-z0-9+/=]+ \| base64 -d\)"'$/)
   // A large output comes back whole: base64 wraps lines on Linux.
   const big = await R.remoteRun(site, '', ['head', '-c', '100000', '/dev/zero'])
   assert.equal(big.raw.length, 100000)
@@ -112,7 +121,7 @@ test('the loop starts through the login shell and runs argv as given', async () 
 })
 
 test('a cluster keeps its pw ssh bootstrap', () => {
-  assert.match(R.bootstrapCommand('cluster-a'), /^bash -c "\$\(echo [A-Za-z0-9+/=]+ \| base64 -d\)"$/)
+  assert.match(R.bootstrapCommand('cluster-a'), /^bash -c 'eval "\$\(echo [A-Za-z0-9+/=]+ \| base64 -d\)"'$/)
 })
 
 test('on a macOS host the loop decodes with -D and starts GUFI tools with their library path', async () => {
@@ -120,8 +129,8 @@ test('on a macOS host the loop decodes with -D and starts GUFI tools with their 
   const tool = path.join(dir, 'gufi', 'bin', 'gufi_query')
   const r = await R.remoteRun(site, '', [tool, '-E', 'SELECT 1;'])
   assert.equal(r.code, 0, r.stderr)
-  assert.equal(r.stdout, path.join(dir, 'gufi', 'lib'))
-  assert.equal(fs.readFileSync(envLog, 'utf8').trim(), `DYLD_LIBRARY_PATH=${path.join(dir, 'gufi', 'lib')} ${tool} -E SELECT 1;`)
+  assert.equal(r.stdout, `${path.join(dir, 'gufi', 'lib')}:/usr/local/lib:/usr/lib`)
+  assert.equal(fs.readFileSync(envLog, 'utf8').trim(), `DYLD_FALLBACK_LIBRARY_PATH=${path.join(dir, 'gufi', 'lib')}:/usr/local/lib:/usr/lib ${tool} -E SELECT 1;`)
   // Other commands run as they are.
   const plain = await R.remoteRun(site, '', ['printf', 'x'])
   assert.equal(plain.stdout, 'x')

@@ -1,0 +1,53 @@
+#!/bin/bash
+# The bed's PID 1: each account's files and index, the platform stand-in
+# (root, so it can log each key's account in as its own user), the sign-in
+# keys and their JWKS, then the Studio as olivia, the cluster's owner.
+set -e
+G=/opt/studio/gufi/bin
+for u in olivia bob cy dot fay gil hal eve ivy quinn; do
+  m=$(echo "$u" | tr a-z A-Z)-ONLY-$(id -u "$u")
+  setpriv --reuid=$u --regid=$u --init-groups env -i HOME=/home/$u PATH=/usr/bin:/bin bash -c "
+    umask 077; mkdir -p ~/work/runs/case-1 ~/work/team ~/idx
+    echo '$m notes' > ~/work/$(echo "$m" | tr A-Z a-z).txt
+    echo 'mach: 0.8' > ~/work/runs/case-1/input.yaml
+    echo '$m team notes' > ~/work/team/$(echo "$m" | tr A-Z a-z)-team.txt
+    $G/gufi_dir2index -x ~/work ~/idx >/dev/null 2>&1 || true"
+done
+echo 'TEAM-HANDBOOK-1234 for everyone here' > /srv/studio/kb/team-handbook.txt; chown olivia:olivia /srv/studio/kb/team-handbook.txt
+
+mkdir -p /run/stand /srv/stand && chmod 755 /run/stand
+touch /srv/stand/pw.log && chmod 644 /srv/stand/pw.log
+/opt/stand/pw-stand serve /run/stand/broker.sock /opt/stand/platform.json "$(id -g olivia)" &
+/opt/stand/pw-stand keygen /srv/stand/jwt.key /srv/stand/jwt.pub
+/opt/stand/pw-stand jwks 127.0.0.1:7701 /srv/stand/jwt.pub &
+printf '#!/bin/sh\nPWSTAND_BROKER=/run/stand/broker.sock exec /opt/stand/pw-stand "$@"\n' > /usr/local/bin/pw
+chmod 755 /usr/local/bin/pw
+sleep 0.5
+
+cat > /srv/studio/env <<EOV
+HOME=/home/olivia
+USER=olivia
+PATH=/usr/local/bin:/usr/bin:/bin
+HOST=0.0.0.0
+PORT=7700
+KB_ROOT=/srv/studio/kb
+INDEX_BASE=/srv/studio/index
+STUDIO_DATA_DIR=/srv/studio/data
+STUDIO_NODE=off
+STUDIO_PROJECT_ROOT=/opt/studio/app
+GUFI_BIN=/opt/studio/gufi/bin
+STUDIO_SEMANTIC_MAP_BIN=/opt/studio/app/bin/semantic-map
+AUTH_JWKS_URL=http://127.0.0.1:7701/jwks
+AUTH_ISSUER=stand-issuer
+AUTH_AUDIENCE=stand-studio
+AUTH_REQUIRED=${AUTH_REQUIRED:-0}
+REQUIRE_PERSONAL_KEY=${REQUIRE_PERSONAL_KEY:-0}
+PW_CLI=/usr/local/bin/pw
+PW_API_KEY=key-olivia-2001
+PW_GATEWAY_URL=http://127.0.0.1:7760/api/openai/v1
+STUDIO_HOME_CLUSTER=pw://olivia/teamcluster
+PW_USER=olivia
+STUDIO_ADMINS=olivia
+EOV
+cd /srv/studio
+exec setpriv --reuid=olivia --regid=olivia --init-groups env -i $(cat /srv/studio/env) /opt/studio/app/bin/studio-server >> /srv/studio/server.log 2>&1

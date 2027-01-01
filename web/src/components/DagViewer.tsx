@@ -3,6 +3,8 @@ import { Button, Callout, IconButton, Loader, Table, Tabs, type TabItem } from '
 import { Editor } from '@parallelworks/ui/editor'
 import { DependencyGraphPreview } from '@parallelworks/ui/graph'
 import { ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
+import { PartBoundary } from './PartBoundary'
+import { AUTO_REQUEST } from '../ownRequest'
 
 interface DagData {
   name: string
@@ -83,7 +85,9 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
     const url = path
       ? `/api/kb/dag?path=${encodeURIComponent(path)}`
       : `/api/workflows/${encodeURIComponent(workflow ?? '')}`
-    fetch(url)
+    // Drawn after the file's own read (the person's try), and in a chat
+    // reply's embed each time the chat is shown: the page's own read.
+    fetch(url, { headers: AUTO_REQUEST })
       .then(r => (r.ok ? r.json() : r.json().then((b: { error?: string }) => Promise.reject(new Error(b?.error ?? `${r.status}`)), () => Promise.reject(new Error(`${r.status}`)))))
       .then(setDag)
       .catch(e => setError(String(e?.message ?? e)))
@@ -156,8 +160,10 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
       {dag.yamlText && <Tabs label="Workflow views" items={tabs} value={tab} onValueChange={setTab} sticky className="dag-tabs" />}
       {tab === 'yaml' && dag.yamlText ? (
         <div className="viewer-body">
-          <Editor value={dag.yamlText} language="yaml" readOnly height={yamlHeight(dag.yamlText)}
-            fontSize={13} lineHeight={YAML_LINE} minimap={{ enabled: false }} />
+          <PartBoundary>
+            <Editor value={dag.yamlText} language="yaml" readOnly height={yamlHeight(dag.yamlText)}
+              fontSize={13} lineHeight={YAML_LINE} minimap={{ enabled: false }} />
+          </PartBoundary>
         </div>
       ) : tab === 'inputs' && dag.form ? (
         // What a run of this workflow asks for, as the platform's parser
@@ -185,7 +191,7 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
           {/* The platform's own graph. Its run view (per-step status icons)
               needs an actual run; a definition renders as job cards, which
               is what ACTIVATE shows for a workflow too. */}
-          <Suspense fallback={null}><DependencyGraphPreview yml={dag.yaml} removeBorder /></Suspense>
+          <PartBoundary><Suspense fallback={null}><DependencyGraphPreview yml={dag.yaml} removeBorder /></Suspense></PartBoundary>
         </div>
       ) : (
       <div className="dag-canvas own-dag">
@@ -233,7 +239,7 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
                 <rect width={NODE_W} height={NODE_H} rx="8"
                   fill={active ? 'var(--pw-active-pill)' : 'var(--pw-panel)'} stroke={active ? 'var(--pw-navy)' : 'var(--pw-border-strong)'} strokeWidth={active ? 1.8 : 1.2} />
                 <text x="12" y="22" fontSize="12.5" fontWeight="600" fill="var(--pw-navy)">{n.id.slice(0, 24)}</text>
-                <text x="12" y="40" fontSize="10.5" fill="var(--pw-muted)">{n.steps.length} step{n.steps.length === 1 ? '' : 's'}</text>
+                <text x="12" y="40" fontSize="12" fill="var(--pw-muted)">{n.steps.length} step{n.steps.length === 1 ? '' : 's'}</text>
               </g>
             )
           })}

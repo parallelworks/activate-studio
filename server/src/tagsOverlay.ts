@@ -86,14 +86,29 @@ function migrate(raw: unknown): OverlayFile {
   return out
 }
 
+/** Size, modification time and inode of the file: the Go server writes it
+ *  too, so a change there is read again (as settings.json is). */
+let stamp = ''
+function stampOf(): string {
+  try { const st = fs.statSync(FILE); return `${st.size}:${st.mtimeMs}:${st.ino}` } catch { return 'none' }
+}
+
 function load(): OverlayFile {
-  if (cache) return cache
-  try { cache = migrate(JSON.parse(fs.readFileSync(FILE, 'utf8'))) } catch { cache = { version: 2, entries: {} } }
+  const now = stampOf()
+  if (cache && now === stamp) return cache
+  stamp = now
+  try { cache = migrate(JSON.parse(fs.readFileSync(FILE, 'utf8'))) } catch { cache = cache ?? { version: 2, entries: {} } }
   return cache!
 }
 
+/** Written to a temporary file renamed over the old one, so a reader (this
+ *  process or the Go server) never sees half of it. */
 function persist(): void {
-  fs.writeFileSync(FILE, JSON.stringify(load(), null, 1))
+  const data = JSON.stringify(cache ?? load(), null, 1)
+  const tmp = `${FILE}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, data)
+  fs.renameSync(tmp, FILE)
+  stamp = stampOf()
 }
 
 export function overlayGet(rel: string): string[] | null {
@@ -141,6 +156,24 @@ export function overlayFlush(): void {
 
 export function overlayEntries(): Record<string, OverlayEntry> {
   return load().entries
+}
+
+/** The entries whose file is at its recorded path. The path is a hint, and
+ *  the store outlives a change of folder, so an entry can name a path that
+ *  now holds a different file: a same-named folder in the new library must
+ *  not take the old one's labels. Compared on inode, since a rebuilt host
+ *  gives the same file a new fsid (see overlayPrune). Stats in small batches
+ *  so a large store on a network share does not hold the event loop. */
+export async function overlayAtPath(): Promise<OverlayEntry[]> {
+  const list = Object.entries(load().entries)
+  const out: OverlayEntry[] = []
+  for (let i = 0; i < list.length; i += 64) {
+    await Promise.all(list.slice(i, i + 64).map(async ([key, e]) => {
+      const st = await fs.promises.stat(path.join(KB_ROOT, e.path), { bigint: true }).catch(() => null)
+      if (st && String(st.ino) === inodeOf(key) && sameObject(e, { btime: String(st.birthtimeNs ?? 0n) })) out.push(e)
+    }))
+  }
+  return out
 }
 
 /** Inode (without the fsid) to the keys carrying it; the index reports

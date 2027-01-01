@@ -45,7 +45,7 @@ Stage: build
     # build stand on lines of their own.
     set -e
     export DEBIAN_FRONTEND=noninteractive
-    GUFI_COMMIT=468e5724134945dc1f282450192297e1fa39c4f3
+    GUFI_COMMIT=f2292ea596405c245fec8d4306cc5b14e736d61f    # tag 0.8.1
     MODEL_COMMIT=7a7bac37782986fe1d4f213de771a8a3d9170b35
     MODEL_SHA256=71f1d177171468fb5f186c07019e303015aea17af275a67767760bba7be8d2e6
     # GUFI's cmake requires these executables at configure time (column
@@ -80,7 +80,8 @@ Stage: build
     mkdir -p /opt/app/deploy && cp deploy/gufi-index.yaml /opt/app/deploy/
     cp -r extensions-starter /opt/app/extensions-starter
     mkdir -p /opt/app/index/models
-    curl -fsSL -o /opt/app/index/models/minilm384.gguf \
+    # Tried again where the host fails for a moment (deploy/common/download.sh).
+    bash -c '. deploy/common/download.sh && download "$1" /opt/app/index/models/minilm384.gguf' _ \
         "https://huggingface.co/asg017/sqlite-lembed-model-examples/resolve/${MODEL_COMMIT}/all-MiniLM-L6-v2/all-MiniLM-L6-v2.e4ce9877.q8_0.gguf"
     echo "${MODEL_SHA256}  /opt/app/index/models/minilm384.gguf" | sha256sum -c -
     # The ONNX embedding backend (indexer/embed_onnx.py): onnxruntime,
@@ -97,6 +98,21 @@ Stage: build
     esac
     python3 /opt/src/indexer/fetch_embed.py --platform "linux-${EMBED_ARCH}-cp311" \
         --deps /opt/app/indexer/.deps --model /opt/app/index/models/minilm-l6
+    # Everything from here to the end of this stage builds GUFI into
+    # /opt/gufi. CI (container.yaml) can hand in the /opt/gufi an earlier
+    # build of this same file made, as .gufi-prebuilt/ beside the source:
+    # its cache key is this file's hash, which covers the base image digest,
+    # GUFI_COMMIT and every step below, so compiling again would give the
+    # same files. The final stage checks the binaries and their libraries
+    # either way. A build without .gufi-prebuilt (by hand, or an image CI
+    # publishes) compiles GUFI as before.
+    if [ -f /opt/src/.gufi-prebuilt/gufi.tar.gz ] &&
+       [ "$(cat /opt/src/.gufi-prebuilt/commit 2>/dev/null)" = "${GUFI_COMMIT}" ]; then
+        echo "GUFI ${GUFI_COMMIT}: the earlier build in .gufi-prebuilt"
+        tar -xzf /opt/src/.gufi-prebuilt/gufi.tar.gz -C /opt
+        test -x /opt/gufi/bin/gufi_dir2index
+        exit 0
+    fi
     # A shallow clone cannot check out an arbitrary commit, so fetch just
     # that one.
     git init -q /opt/gufi-src

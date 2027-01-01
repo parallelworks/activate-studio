@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatBytes } from '@parallelworks/ui'
 import { setLibrary } from '../src/api'
-import type { AppConfig } from '../src/config'
+import { forgetAppConfigForTests, type AppConfig } from '../src/config'
 import { reloadPanelState } from '../src/panelState'
 import { selectLibraryEntry } from '../src/components/LibraryDetails'
 import { StatusPanel, resetStatusPanelForTests } from '../src/components/StatusPanel'
@@ -51,6 +51,18 @@ const card = () => screen.getByRole('button', { name: /^Details/ }).closest('sec
 const detailsAsked = () => asked.filter(u => u.startsWith('/api/kb/details'))
 
 describe('the Details card', () => {
+  it('reads what is selected again when the library changes, as after a transfer', async () => {
+    const { unmount } = render(<StatusPanel view="library" cfg={cfg} />)
+    expect(await within(card()).findByText('120')).toBeInTheDocument()
+    DETAILS[''] = { ...(DETAILS[''] as object), files: 119 }
+    act(() => { window.dispatchEvent(new Event('ade-kb-changed')) })
+    expect(await within(card()).findByText('119')).toBeInTheDocument()
+    expect(detailsAsked()).toEqual(['/api/kb/details?path=', '/api/kb/details?path='])
+    DETAILS[''] = { ...(DETAILS[''] as object), files: 120 }
+    unmount()
+    window.dispatchEvent(new Event('ade-kb-changed'))
+  })
+
   it('describes the library with nothing selected, then the folder chosen', async () => {
     render(<StatusPanel view="library" cfg={cfg} />)
     expect(await within(card()).findByText(`Notes · ${formatBytes(5_300_000)}`)).toBeInTheDocument()
@@ -59,13 +71,27 @@ describe('the Details card', () => {
     expect(within(c).getByText('Largest types')).toBeInTheDocument()
     expect(within(c).getByText('.pdf')).toBeInTheDocument()
     expect(within(c).getByText('project 12')).toBeInTheDocument()
-    expect(within(c).getByText('/home/alex/.studio/gufi/Notes')).toBeInTheDocument()
+    expect(within(c).getByTitle('/home/alex/.studio/gufi/Notes')).toHaveTextContent(/^\/home\/alex\/\.studio\/gufi\/Notes$/)
 
     act(() => selectLibraryEntry({ path: 'papers', isDir: true }))
     expect(await within(card()).findByText(`papers · ${formatBytes(4_100_000)}`)).toBeInTheDocument()
     expect(within(card()).getByText('research')).toBeInTheDocument()
     expect(within(card()).getByText('draft 3')).toBeInTheDocument()
     expect(detailsAsked()).toEqual(['/api/kb/details?path=', '/api/kb/details?path=papers'])
+  })
+
+  it('gives the main folder by its own folder, as Settings does, not its index', async () => {
+    const was = DETAILS['']
+    DETAILS[''] = { ...(was as object), folder: '/home/alex/Notes' }
+    try {
+      render(<StatusPanel view="library" cfg={cfg} />)
+      // Read afresh: the card keeps what it read for a while.
+      act(() => { window.dispatchEvent(new Event('ade-kb-changed')) })
+      const path = await within(card()).findByTitle('/home/alex/Notes')
+      expect(path).toHaveTextContent(/^\/home\/alex\/Notes$/)
+      expect(within(card()).queryByTitle('/home/alex/.studio/gufi/Notes')).toBeNull()
+      expect(within(card()).getByRole('button', { name: /folder path/i })).toBeInTheDocument()
+    } finally { DETAILS[''] = was }
   })
 
   it('describes a file: its size, when it changed, and its own and inherited labels', async () => {
@@ -114,11 +140,41 @@ describe('a remote library\'s whole index', () => {
     setLibrary('u-box')
     render(<StatusPanel view="library" cfg={{ ...cfg, libraries: [lib, remote] }} />)
     expect(await within(card()).findByText('Box · 1,500,000 files')).toBeInTheDocument()
-    expect(within(card()).getByText(/As of its connection test\. Size and types need a pass over the whole index on me@box/)).toBeInTheDocument()
+    expect(card()).toHaveTextContent(/As of its connection test\. Size and types need a pass over the whole index on me@box/)
     expect(detailsAsked()).toEqual(['/api/kb/details?path=&library=u-box'])
     act(() => { within(card()).getByRole('button', { name: 'Count size and types' }).click() })
     expect(await within(card()).findByText(`Box · ${formatBytes(9_000_000)}`)).toBeInTheDocument()
     expect(within(card()).getByText('Largest types')).toBeInTheDocument()
     expect(detailsAsked()).toEqual(['/api/kb/details?path=&library=u-box', '/api/kb/details?path=&count=1&library=u-box'])
+  })
+
+  it('names the host as it was added everywhere, not by the address ssh reaches', async () => {
+    const remote = { ...lib, id: 'u-lab', label: 'Lab', primary: false, writable: false, pinned: false, site: 'me@127.0.0.1',
+      access: { where: 'system', system: 'me@labhost', via: 'ssh', copied: false, liveOriginals: false } } as unknown as NonNullable<AppConfig['libraries']>[number]
+    const own = { ...cfg, libraries: [lib, remote] }
+    const site = { library: { id: 'u-lab', label: 'Lab', kind: 'Built on me@labhost over ssh', site: 'me@127.0.0.1', writable: false }, index: 'me@labhost:/idx/lab', fullText: true, ms: 3 }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/config' ? own : { ...site, path: '', name: 'Lab', type: 'dir', size: 0, files: 15, dirs: 2, mtime: 0, types: [], labels: { own: [], inherited: [], within: [] }, counted: false }), { status: 200 })))
+    setLibrary('u-lab')
+    forgetAppConfigForTests()
+    render(<StatusPanel view="library" cfg={own} />)
+    await waitFor(() => expect(card()).toHaveTextContent('need a pass over the whole index on me@labhost, which'))
+    expect(card()).not.toHaveTextContent('127.0.0.1')
+    // Both lines draw the machine as a machine, with its icon.
+    expect(within(card()).getAllByTestId('machine-label').map(e => e.textContent)).toEqual(['me@labhost', 'me@labhost'])
+    forgetAppConfigForTests()
+  })
+
+  it('with no count from anywhere, as the shared library read as you, says it is not counted, never 0 files', async () => {
+    const remote = { ...lib, id: 'u-home', label: 'Box', primary: false, writable: false, pinned: false }
+    const site = { library: { id: 'u-home', label: 'Box', kind: 'Read as you on home', site: 'home', writable: false }, index: null, fullText: true, ms: 3 }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      asked.push(url)
+      return new Response(JSON.stringify({ ...site, path: '', name: 'Box', type: 'dir', size: 0, files: 0, dirs: 0, mtime: 0, types: [], labels: { own: [], inherited: [], within: [] }, counted: false, unknown: true }), { status: 200 })
+    }))
+    setLibrary('u-home')
+    render(<StatusPanel view="library" cfg={{ ...cfg, libraries: [lib, remote] }} />)
+    expect(await within(card()).findByText(/^Not counted yet\. Its files, folders, size and types need a pass/)).toBeInTheDocument()
+    expect(card()).not.toHaveTextContent(/0 files|Folders0|Files0/)
+    expect(within(card()).getByRole('button', { name: 'Count size and types' })).toBeInTheDocument()
   })
 })

@@ -7,6 +7,7 @@ import { authEnabled } from './auth.js'
 import { KbError } from './kb.js'
 import * as pwcode from './pwcode.js'
 import { remoteDaemon } from './pwcodeBridge.js'
+import { shCommand } from './remoteExec.js'
 import { gatewayKey } from './chat/gateway.js'
 import { resolveUserCred } from './credentials.js'
 
@@ -123,7 +124,7 @@ async function makeWorkspace(site: string, key: string | null, ws: string): Prom
     return abs
   }
   const host = platformHost()
-  const out = await pwWithKey(['ssh', ...(host ? ['--platform-host', host] : []), site, `mkdir -p -- ${ws} && cd -- ${ws} && pwd`], key!)
+  const out = await pwWithKey(['ssh', ...(host ? ['--platform-host', host] : []), site, shCommand(`mkdir -p -- ${ws} && cd -- ${ws} && pwd`)], key!)
   const abs = out.trim().split('\n').pop() ?? ''
   if (!abs.startsWith('/')) throw new KbError(502, `could not make the workspace on ${site}`)
   return abs

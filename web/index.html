@@ -8,21 +8,184 @@
          and behind the platform's session proxy that is a sign-in redirect. -->
     <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#f3f4f6" />
+    <!-- The ground before the page's own styles and script: the device's
+         theme, which the script below replaces with the person's. -->
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f8f8f6" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1f1f1e" />
     <title>Studio</title>
-    <script>
-      // Paint in the right theme immediately. Everything below is a cache of
-      // what the app applied last time; the app still fetches the real
-      // configuration and overwrites these, but without this the first paint
-      // uses stock light-mode defaults and visibly flips once config lands.
-      try {
-        var d = document.documentElement
-        var t = localStorage.getItem('ade-theme') || localStorage.getItem('ade-theme-default')
-        if (t === 'dark' || t === 'light') {
-          d.dataset.theme = t
-          d.classList.toggle('dark', t === 'dark')
-          d.style.colorScheme = t
+    <script id="intl-guard">
+      // Some WebKitGTK builds ship a JavaScriptCore that cannot construct
+      // parts of Intl. The WebKitGTK 4.0 packages in RHEL 9 and its rebuilds
+      // run on ICU 67, which rejects number-format settings the engine asks
+      // for: every new Intl.NumberFormat and Intl.PluralRules throws "failed
+      // to initialize", toLocaleString on a number crashed the engine in
+      // testing, and Intl.ListFormat does not exist. The libraries the app
+      // uses build these while the bundle loads, so without this the page
+      // never gets past the loading screen. Each one that cannot be built is
+      // replaced by plain English formatting; each one that can is left alone.
+      (function () {
+        function works(name, locale, options) {
+          try { if (typeof Intl[name] !== 'function') return false; new Intl[name](locale, options); return true } catch (e) { return false }
         }
+        function put(target, name, value) {
+          try { Object.defineProperty(target, name, { value: value, configurable: true, writable: true }) } catch (e) { target[name] = value }
+        }
+        var needNumber = !works('NumberFormat', undefined, { maximumFractionDigits: 2 })
+        var needPlural = !works('PluralRules', 'en')
+        var needList = !works('ListFormat', 'en')
+        if (!needNumber && !needPlural && !needList) return
+
+        if (needNumber) {
+          var group = function (digits) { return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',') }
+          var fixed = function (x, min, max) {
+            var s = x.toFixed(max)
+            var dot = s.indexOf('.')
+            if (dot < 0) return s
+            var end = s.length
+            while (end - dot - 1 > min && s.charAt(end - 1) === '0') end--
+            if (end === dot + 1) end = dot
+            return s.slice(0, end)
+          }
+          var num = function (v, o) {
+            if (typeof v === 'bigint') v = Number(v)
+            v = Number(v)
+            if (v !== v) return 'NaN'
+            var neg = v < 0 || (v === 0 && 1 / v < 0)
+            var x = Math.abs(v)
+            if (x === Infinity) return (neg ? '-' : '') + '∞'
+            var style = o.style || 'decimal'
+            var suffix = ''
+            var min = o.minimumFractionDigits
+            var max = o.maximumFractionDigits
+            if (style === 'currency') {
+              if (min === undefined) min = max === undefined ? 2 : Math.min(2, max)
+              if (max === undefined) max = Math.max(2, min)
+            } else if (style === 'percent') {
+              x *= 100
+              if (min === undefined) min = 0
+              if (max === undefined) max = Math.max(0, min)
+            } else {
+              if (min === undefined) min = 0
+              if (max === undefined) max = Math.max(3, min)
+            }
+            if (o.notation === 'compact') {
+              var steps = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']]
+              for (var i = 0; i < steps.length; i++) if (x >= steps[i][0]) { x /= steps[i][0]; suffix = steps[i][1]; break }
+              if (o.maximumFractionDigits === undefined) { min = 0; max = x < 10 ? 1 : 0 }
+            }
+            var s = fixed(x, Math.min(min, max), max)
+            var parts = s.split('.')
+            if (o.minimumIntegerDigits) while (parts[0].length < o.minimumIntegerDigits) parts[0] = '0' + parts[0]
+            if (o.useGrouping !== false) parts[0] = group(parts[0])
+            s = (parts.length > 1 ? parts[0] + '.' + parts[1] : parts[0]) + suffix
+            if (style === 'percent') s += '%'
+            if (style === 'currency') s = (o.currency === 'USD' || o.currency === undefined ? '$' : String(o.currency).toUpperCase() + ' ') + s
+            if (style === 'unit' && o.unit) s += ' ' + o.unit
+            return (neg && /[1-9]/.test(s) ? '-' : '') + s
+          }
+          var NumberFallback = function (locales, options) {
+            if (!(this instanceof NumberFallback)) return new NumberFallback(locales, options)
+            var o = options || {}
+            this.o = o
+            this.format = function (v) { return num(v, o) }
+          }
+          NumberFallback.prototype.formatToParts = function (v) { return [{ type: 'literal', value: this.format(v) }] }
+          NumberFallback.prototype.resolvedOptions = function () {
+            var o = this.o
+            return { locale: 'en-US', numberingSystem: 'latn', style: o.style || 'decimal', minimumIntegerDigits: o.minimumIntegerDigits || 1,
+              minimumFractionDigits: o.minimumFractionDigits || 0, maximumFractionDigits: o.maximumFractionDigits === undefined ? 3 : o.maximumFractionDigits,
+              useGrouping: o.useGrouping === false ? false : 'auto' }
+          }
+          NumberFallback.supportedLocalesOf = function () { return [] }
+          put(Intl, 'NumberFormat', NumberFallback)
+          var toLocale = function (locales, options) { return num(this, options || {}) }
+          put(Number.prototype, 'toLocaleString', toLocale)
+          if (typeof BigInt !== 'undefined') put(BigInt.prototype, 'toLocaleString', toLocale)
+        }
+
+        if (needPlural) {
+          var PluralFallback = function (locales, options) {
+            if (!(this instanceof PluralFallback)) return new PluralFallback(locales, options)
+            this.type = (options && options.type) || 'cardinal'
+          }
+          PluralFallback.prototype.select = function (v) {
+            v = Math.abs(Number(v))
+            if (this.type === 'ordinal') {
+              var m10 = v % 10
+              var m100 = v % 100
+              if (m10 === 1 && m100 !== 11) return 'one'
+              if (m10 === 2 && m100 !== 12) return 'two'
+              if (m10 === 3 && m100 !== 13) return 'few'
+              return 'other'
+            }
+            return v === 1 ? 'one' : 'other'
+          }
+          PluralFallback.prototype.resolvedOptions = function () {
+            return { locale: 'en-US', type: this.type, minimumIntegerDigits: 1, minimumFractionDigits: 0, maximumFractionDigits: 3,
+              pluralCategories: this.type === 'ordinal' ? ['few', 'one', 'two', 'other'] : ['one', 'other'] }
+          }
+          PluralFallback.supportedLocalesOf = function () { return [] }
+          put(Intl, 'PluralRules', PluralFallback)
+        }
+
+        if (needList) {
+          var ListFallback = function (locales, options) {
+            if (!(this instanceof ListFallback)) return new ListFallback(locales, options)
+            this.o = options || {}
+          }
+          ListFallback.prototype.format = function (list) {
+            var a = Array.prototype.slice.call(list === undefined ? [] : Array.from(list), 0).map(String)
+            var type = this.o.type || 'conjunction'
+            var style = this.o.style || 'long'
+            if (a.length < 2) return a.join('')
+            if (type === 'unit') return a.join(style === 'narrow' ? ' ' : ', ')
+            var word = type === 'disjunction' ? 'or' : (style === 'long' ? 'and' : style === 'short' ? '&' : '')
+            if (a.length === 2) return word ? a[0] + ' ' + word + ' ' + a[1] : a.join(', ')
+            return a.slice(0, -1).join(', ') + (word ? ', ' + word + ' ' : ', ') + a[a.length - 1]
+          }
+          ListFallback.prototype.formatToParts = function (list) { return [{ type: 'literal', value: this.format(list) }] }
+          ListFallback.prototype.resolvedOptions = function () { return { locale: 'en-US', type: this.o.type || 'conjunction', style: this.o.style || 'long' } }
+          ListFallback.supportedLocalesOf = function () { return [] }
+          put(Intl, 'ListFormat', ListFallback)
+        }
+        window.__intlGuard = true
+      })()
+    </script>
+    <script id="theme-boot">
+      // Paint in the right theme immediately, deciding it as the app does
+      // (App.tsx): the theme the page hosting an embed names, else the
+      // person's own choice, else dark on a device set to dark, else the
+      // deployment's default as the last visit saw it. The rest is a cache
+      // of what the app applied last time; the app still fetches the real
+      // configuration and overwrites it. Without this the first frame is
+      // light and flips once the app mounts (web/test/themeBoot.test.ts).
+      (function () {
+        var get = function (k) { try { return localStorage.getItem(k) } catch (e) { return null } }
+        var d = document.documentElement
+        var told = null
+        try { told = new URLSearchParams(location.search).get('theme') } catch (e) { /* no URL API */ }
+        var stored = get('ade-theme')
+        var sysDark = false
+        try { sysDark = matchMedia('(prefers-color-scheme: dark)').matches } catch (e) { /* no matchMedia */ }
+        var t = told === 'dark' || told === 'light' ? told
+          : stored === 'dark' || stored === 'light' ? stored
+          : sysDark ? 'dark'
+          : get('ade-theme-default') === 'dark' ? 'dark' : 'light'
+        d.dataset.theme = t
+        d.classList.toggle('dark', t === 'dark')
+        d.style.colorScheme = t
+        // The text size this browser chose, and whether it is a touch device:
+        // the sizes in styles.css hang on both (src/textSize.ts has the
+        // reasons, and the test runs the two against each other).
+        var size = get('ade-text-size')
+        d.dataset.textSize = size === 'small' || size === 'large' || size === 'larger' ? size : 'standard'
+        var touch = false
+        try { touch = matchMedia('(pointer: coarse)').matches } catch (e) { /* no matchMedia */ }
+        touch = touch || /^(iPad|iPhone|iPod)/.test(navigator.platform)
+          || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+          || /Android/.test(navigator.userAgent)
+        d.toggleAttribute('data-touch', touch)
         var put = function (id, css) {
           if (!css) return
           var el = document.createElement('style')
@@ -30,12 +193,20 @@
           el.textContent = css
           document.head.appendChild(el)
         }
-        put('accent-style', localStorage.getItem('ade-accent-css'))
-        var tc = localStorage.getItem('ade-theme-color')
-        var tm = document.querySelector('meta[name="theme-color"]')
-        if (tc && tm) tm.setAttribute('content', tc)
-        put('surface-style', localStorage.getItem('ade-surface-css'))
-      } catch (e) { /* first visit, or storage unavailable */ }
+        put('accent-style', get('ade-accent-css'))
+        put('surface-style', get('ade-surface-css'))
+        // One theme-color tag from here on, in this theme's color: the one
+        // the app drew last for it, else this theme's default ground. The
+        // app and the desktop window's title bar (shim.js) follow that tag.
+        var tc = get('ade-theme-color')
+        var color = tc && get('ade-theme-color-for') === t ? tc : t === 'dark' ? '#1f1f1e' : '#f8f8f6'
+        var tags = document.querySelectorAll('meta[name="theme-color"]')
+        for (var i = 1; i < tags.length; i++) tags[i].parentNode.removeChild(tags[i])
+        if (tags[0]) {
+          tags[0].removeAttribute('media')
+          tags[0].setAttribute('content', color)
+        }
+      })()
     </script>
   </head>
   <body>
@@ -45,7 +216,7 @@
       <div id="boot" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;color:#64748b">
         <div style="text-align:center">
           <div style="width:26px;height:26px;margin:0 auto 12px;border:2px solid #cbd5e1;border-top-color:#2563eb;border-radius:50%;animation:boot-spin 0.9s linear infinite"></div>
-          <div style="font-size:13px">Starting the studio…</div>
+          <div style="font-size:var(--t-meta,13px)">Starting the studio…</div>
         </div>
       </div>
       <style>@keyframes boot-spin{to{transform:rotate(360deg)}}</style>
@@ -55,8 +226,9 @@
            shows the page's ground until the app mounts. -->
       <div id="boot-bar" role="note" hidden></div>
       <style>
-        #boot-bar{position:fixed;top:0;left:0;right:0;z-index:1;text-align:center;font:400 0.8rem system-ui,sans-serif;padding:3px 0;-webkit-font-smoothing:antialiased}
+        #boot-bar{position:fixed;top:0;left:0;right:0;z-index:1;text-align:center;font:400 var(--t-meta,0.8125rem) system-ui,sans-serif;padding:3px 0;-webkit-font-smoothing:antialiased}
         #boot-bar[hidden]{display:none!important}
+        html.shell-inset #boot-bar{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:var(--shell-top);padding:2px calc(var(--shell-controls) + 6px);line-height:1.15}
         @media (display-mode: window-controls-overlay){#boot-bar{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:env(titlebar-area-height,33px);padding:0 max(env(titlebar-area-x,0px),calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw)));overflow:hidden;line-height:1.15;app-region:drag;-webkit-app-region:drag;user-select:none}}
       </style>
       <script>

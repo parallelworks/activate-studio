@@ -1,6 +1,6 @@
 import { effectiveSettings } from './settings.js'
 import type { ToolSpec } from './chat/tools.js'
-import { networkFailure, unreachableMessage } from './net.js'
+import { connectionProblem, networkFailure, unreachableMessage } from './net.js'
 
 /**
  * The other half of MCP: this Studio as a client of remote MCP servers.
@@ -42,8 +42,16 @@ const cache = new Map<string, Entry>()
  *  because MCP tool names commonly contain single ones. */
 const SEP = '__'
 
+// The server list the cache was filled for. A settings write by another
+// process (the Go server's PUT /api/settings) changes it without a call to
+// invalidateRemote, so a different list drops the cache here.
+let cachedFor = ''
+
 export function remoteServers(): RemoteMcpServer[] {
-  return (effectiveSettings().mcpServers ?? []).filter(s => s?.name && s?.url)
+  const servers = (effectiveSettings().mcpServers ?? []).filter(s => s?.name && s?.url)
+  const key = JSON.stringify(servers)
+  if (key !== cachedFor) { cache.clear(); cachedFor = key }
+  return servers
 }
 
 function headersFor(s: RemoteMcpServer, session: string | null): Record<string, string> {
@@ -104,10 +112,11 @@ async function listFor(s: RemoteMcpServer): Promise<Entry> {
   } catch (e) {
     // An unreachable or misconfigured server contributes no tools and
     // never breaks the assistant's own.
-    const f = networkFailure(e)
     let host = s.url
     try { host = new URL(s.url).host } catch { /* shown as written */ }
-    entry.error = f ? unreachableMessage(host, f).split('. ')[0] + '.' : String((e as Error).message ?? e).slice(0, 200)
+    const conn = connectionProblem(e, host)
+    const f = conn ? null : networkFailure(e)
+    entry.error = conn ?? (f ? unreachableMessage(host, f).split('. ')[0] + '.' : String((e as Error).message ?? e).slice(0, 200))
   }
   cache.set(s.name, entry)
   return entry

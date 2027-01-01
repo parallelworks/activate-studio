@@ -31,6 +31,8 @@ test('a short filename term must start a word; a longer one may sit inside one',
   assert.match(short, /name LIKE 'TIN%'/)
   assert.match(short, /name LIKE '% TIN%'/)
   assert.doesNotMatch(short, /LIKE '%TIN%'/)
+  assert.ok(short.includes("name LIKE '%\\_TIN%' ESCAPE '\\'"), 'an underscore before the term is escaped, not LIKE\'s any-character')
+  assert.doesNotMatch(short, /LIKE '%_TIN%'/)
   assert.equal(nameClause('routine'), "name LIKE '%routine%'")
   assert.equal(nameWhere(parseSearchQuery('-only')), '0', 'nothing positive means no name search')
 })
@@ -54,3 +56,9 @@ test('a file found several ways keeps its place and says the most exact way: wor
   ])
 })
 
+
+test('a name with an underscore matches itself, the underscore taken literally', () => {
+  assert.equal(nameClause('NIST_SP811'), "name LIKE '%NIST\\_SP811%' ESCAPE '\\'")
+  assert.equal(nameClause('___'), '0')
+  assert.equal(nameClause('%'), '0')
+})

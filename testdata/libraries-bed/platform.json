@@ -1,0 +1,21 @@
+{
+  "accounts": [
+    {"name": "olivia", "key": "key-olivia-2001", "shell": "/bin/bash"},
+    {"name": "bob", "key": "key-bob-2002", "shell": "/usr/bin/tcsh"},
+    {"name": "cy", "key": "key-cy-2003", "shell": "/usr/bin/csh"},
+    {"name": "dot", "key": "key-dot-2004", "shell": "/usr/bin/zsh"},
+    {"name": "fay", "key": "key-fay-2005", "shell": "/bin/sh"},
+    {"name": "gil", "key": "key-gil-2006", "shell": "/bin/bash"},
+    {"name": "hal", "key": "key-hal-2007", "shell": "/usr/bin/tcsh"},
+    {"name": "eve", "key": "key-eve-2008", "shell": "/bin/bash"},
+    {"name": "ivy", "key": "key-ivy-2009", "shell": "/bin/bash", "refused": true},
+    {"name": "quinn", "key": "key-quinn-2010", "shell": "/bin/bash",
+     "force": "case \"$SSH_ORIGINAL_COMMAND\" in gufi_query|\"gufi_query \"*) PATH=/opt/studio/gufi/bin:$PATH; eval \"$SSH_ORIGINAL_COMMAND\" ;; *) echo \"This account runs only gufi_query.\" >&2; exit 1 ;; esac"}
+  ],
+  "clusters": [
+    {"owner": "olivia", "name": "teamcluster", "shared": ["bob", "cy", "dot", "fay", "gil", "hal", "ivy", "quinn"]},
+    {"owner": "olivia", "name": "gpu-b", "shared": ["bob"]},
+    {"owner": "eve", "name": "eve-box"}
+  ],
+  "log": "/srv/stand/pw.log"
+}

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build GUFI from source for macOS on Apple silicon, as a relocatable tree
+# Build GUFI from source for macOS, as a relocatable tree for the Mac it runs
+# on (Apple silicon or Intel)
 # for the app (deploy/mac/build_app.sh with GUFI_TARBALL set).
 #
 # GUFI's own macOS package is built without a deployment target, so every
@@ -13,14 +14,15 @@
 # target (check_gufi.sh --static). check_gufi.sh without --static also runs
 # what was built.
 #
-# Runs on a Mac with Apple silicon, Homebrew and the Command Line Tools,
-# such as GitHub's macos-15 runner (.github/workflows/gufi-macos.yml). The
-# build tools come from Homebrew, as GUFI's macOS guide asks (its LLVM and
-# the GNU utilities); nothing the tree loads does.
+# Runs on a Mac with Homebrew and the Command Line Tools, such as GitHub's
+# macos-15 runner (.github/workflows/gufi-macos.yml) or, for Intel, its
+# macos-15-intel runner. The build tools come from Homebrew, as GUFI's macOS
+# guide asks (its LLVM, or on Intel the Command Line Tools' clang, and the
+# GNU utilities); nothing the tree loads does.
 #
 # Usage: deploy/mac/build_gufi.sh
 #   GUFI_REF     GUFI branch, tag or commit (default: the commit of GUFI's
-#                macos-pkg-test release, whose package build_app.sh uses)
+#                0.8.1 tag)
 #   GUFI_SRC     an existing GUFI checkout to build as it is, instead of
 #                cloning GUFI_REF
 #   MACOSX_DEPLOYMENT_TARGET  the oldest macOS the tree runs on (default 14.0)
@@ -28,52 +30,44 @@
 #   CACHE_DIR    downloads, kept between builds (default deploy/mac/.cache)
 #   JOBS         parallel build jobs (default: the number of CPUs)
 #   SKIP_BREW    1 to skip installing the Homebrew build tools
+#   GUFI_LEMBED  0 for the lean build of the Go version: sqlite-vec without
+#                sqlite-lembed and llama.cpp (deploy/common/gufi-no-lembed.patch);
+#                its archive is gufi-vec-macos-<arch>.tar.gz
 #
-# Outputs in OUT_DIR: gufi-macos-arm64.tar.gz (gufi/ with bin, lib,
-# licenses, README.txt and manifest.json), its .sha256, and
-# gufi-macos-arm64.manifest.json (the manifest with the archive's name,
+# Outputs in OUT_DIR: gufi-macos-<arch>.tar.gz, <arch> arm64 or x86_64 (gufi/
+# with bin, lib, licenses, README.txt and manifest.json), its .sha256, and
+# gufi-macos-<arch>.manifest.json (the manifest with the archive's name,
 # size and SHA-256).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${OUT_DIR:-$HERE/out}"
 CACHE_DIR="${CACHE_DIR:-$HERE/.cache}"
-ASSET=gufi-macos-arm64
+LEMBED="${GUFI_LEMBED:-1}"
+case "$LEMBED" in 1) ;; 0) ;; *) echo "build_gufi: GUFI_LEMBED is 1 or 0" >&2; exit 1 ;; esac
 TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
-GUFI_REPO=https://github.com/mar-file-system/GUFI
-GUFI_REF="${GUFI_REF:-1713537a4b8fbc188fa75f8e9845edcaf8bf69ba}"
+NAME=build_gufi
+. "$HERE/../common/lib.sh"
+. "$HERE/../common/pins.sh"
+GUFI_REF="${GUFI_REF:-$GUFI_COMMIT}"   # tag 0.8.1
 
 # Pinned sources, checked against their SHA-256 on every build. libomp is
 # the release build_app.sh takes as a Homebrew bottle, built here from
 # LLVM's source the way Homebrew's formula builds it.
 LIBOMP_VERSION=23.1.4
 LLVM_SRC_SHA256=819ecf7351f1a66f76b2d701d8942faaf5faeb324cb90c9d5b090de142434bb2
-PCRE2_VERSION=10.49
-PCRE2_SHA256=53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384
-
-die() { echo "build_gufi: $*" >&2; exit 1; }
+PCRE2_VERSION=$PCRE2_SRC_VERSION
+PCRE2_SHA256=$PCRE2_SRC_SHA256
 
 # Both can come from a workflow's free-text inputs: the target goes into
 # compiler flags and the ref to git, so each must be what it claims to be.
 [[ "$TARGET" =~ ^[0-9]{2}(\.[0-9]{1,2})?$ ]] || die "MACOSX_DEPLOYMENT_TARGET must look like 14.0, not '$TARGET'"
 [[ "$GUFI_REF" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || die "GUFI_REF is not a branch, tag or commit: '$GUFI_REF'"
-if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then die "runs on a Mac with Apple silicon"; fi
+ARCH="$(mac_arch)"
+ASSET="gufi-$([ "$LEMBED" = 1 ] || echo vec-)macos-$ARCH"
 for tool in brew xcrun codesign otool git curl tar python3; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
-
-sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
-
-# fetch URL FILE SHA256: download into the cache once.
-fetch() {
-  local url="$1" file="$2" sum="$3"
-  if [ ! -f "$file" ] || [ "$(sha256_of "$file")" != "$sum" ]; then
-    echo "  fetching $url"
-    curl -fsSL -o "$file.part" "$url"
-    mv "$file.part" "$file"
-  fi
-  [ "$(sha256_of "$file")" = "$sum" ] || die "$file has SHA-256 $(sha256_of "$file"), expected $sum"
-}
 
 mkdir -p "$OUT_DIR" "$CACHE_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
@@ -102,12 +96,35 @@ export SDKROOT HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
 echo "Build tools from Homebrew..."
 # GUFI's contrib/CI/macos.sh list, less pcre2 and libomp, which are built
 # here, and sqlite, which GUFI bundles.
+# Homebrew has no Intel bottle of LLVM, so on Intel the compiler is the
+# Command Line Tools' clang, which takes OpenMP through its preprocessor.
+if [ "$ARCH" = arm64 ]; then BREW_LLVM=llvm; else BREW_LLVM=; fi
 if [ "${SKIP_BREW:-}" != 1 ]; then
-  brew install cmake pkgconf llvm autoconf automake libtool gettext \
-    coreutils findutils gnu-sed gpatch grep diffutils flock
+  # Only what is missing: brew install upgrades a tool that is there, and
+  # Homebrew has no Intel bottles of some. Upgrading the CMake that
+  # macos-15-intel has meant building it from source, 27 minutes.
+  MISSING=
+  for f in cmake pkgconf $BREW_LLVM autoconf automake libtool gettext \
+    coreutils findutils gnu-sed gpatch grep diffutils flock; do
+    brew list --versions "$f" >/dev/null 2>&1 || MISSING="$MISSING $f"
+  done
+  echo "  to install:${MISSING:- none}"
+  # What has no bottle is built from its source, the GNU tools' from a site
+  # that does not always answer. Each try takes up what the last one has.
+  for try in 1 2 3; do
+    # shellcheck disable=SC2086  # a list of names
+    if [ -z "$MISSING" ] || brew install $MISSING; then break; fi
+    [ "$try" -lt 3 ] || die "Homebrew could not install the build tools"
+    echo "  Homebrew could not install them all; again in a minute (try $try of 3 failed)"
+    sleep 60
+  done
 fi
 BREW_PREFIX="$(brew --prefix)"
-LLVM_PREFIX="$(brew --prefix llvm)"
+if [ -n "$BREW_LLVM" ]; then
+  LLVM_BIN="$(brew --prefix llvm)/bin" OPENMP_FLAGS=-fopenmp
+else
+  LLVM_BIN="$(dirname "$(xcrun -f clang)")" OPENMP_FLAGS="-Xpreprocessor -fopenmp"
+fi
 # The llama.cpp that GUFI's sqlite-lembed vendors leans on headers that
 # older C++ libraries pulled in through others (errno, EXIT_FAILURE and
 # std::fill without <cerrno>, <cstdlib> and <algorithm>), which the libc++
@@ -123,12 +140,12 @@ done
 cat >"$WORK/cxx/clang++" <<EOF
 #!/bin/sh
 case " \$* " in
-  *" -c "*) exec "$LLVM_PREFIX/bin/clang++" $INCLUDES "\$@" ;;
+  *" -c "*) exec "$LLVM_BIN/clang++" $INCLUDES "\$@" ;;
 esac
-exec "$LLVM_PREFIX/bin/clang++" "\$@"
+exec "$LLVM_BIN/clang++" "\$@"
 EOF
 chmod 755 "$WORK/cxx/clang++"
-export CC="$LLVM_PREFIX/bin/clang" CXX="$WORK/cxx/clang++"
+export CC="$LLVM_BIN/clang" CXX="$WORK/cxx/clang++"
 COMPILER="$("$CC" --version | head -n 1)"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 echo "  $COMPILER, macOS SDK $SDK_VERSION, deployment target $TARGET"
@@ -156,11 +173,12 @@ echo "PCRE2 $PCRE2_VERSION..."
 fetch "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-$PCRE2_VERSION/pcre2-$PCRE2_VERSION.tar.bz2" \
   "$CACHE_DIR/pcre2-$PCRE2_VERSION.tar.bz2" "$PCRE2_SHA256"
 tar -xjf "$CACHE_DIR/pcre2-$PCRE2_VERSION.tar.bz2" -C "$WORK"
-# Shared only, so that every GUFI file links the one library the tree
-# carries; JIT on, as in the Homebrew build the package path uses.
+# Shared, which libsqlite3-pcre loads, and static (position independent), which
+# GUFI 0.8.0 links into its tools and into gufi_vt; JIT on, as in the Homebrew
+# build the package path uses.
 (
   cd "$WORK/pcre2-$PCRE2_VERSION"
-  run ./configure --prefix="$DEPS" --disable-static --enable-jit
+  run ./configure --prefix="$DEPS" --enable-shared --enable-static --with-pic --enable-jit
   run make -j "$JOBS"
   run make install
 )
@@ -182,6 +200,11 @@ else
 fi
 GUFI_COMMIT="$(git -C "$SRC" rev-parse HEAD)"
 GUFI_DESCRIBE="$(git -C "$SRC" describe --tags --always --dirty)"
+if [ "$LEMBED" = 0 ]; then
+  echo "  without sqlite-lembed and llama.cpp (deploy/common/gufi-no-lembed.patch)"
+  git -C "$SRC" apply --check "$HERE/../common/gufi-no-lembed.patch" || die "gufi-no-lembed.patch does not apply to this GUFI"
+  git -C "$SRC" apply "$HERE/../common/gufi-no-lembed.patch"
+fi
 echo "  $GUFI_DESCRIBE ($GUFI_COMMIT)"
 (
   # GUFI's scripts and dependency builds expect the GNU utilities (sed -i,
@@ -204,15 +227,34 @@ echo "  $GUFI_DESCRIBE ($GUFI_COMMIT)"
   run cmake -S "$SRC" -B "$BUILD" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$STAGE" \
     -DCMAKE_OSX_SYSROOT=macosx -DCMAKE_OSX_DEPLOYMENT_TARGET="$TARGET" \
-    -DDEP_AI=On -DDEP_BUILD_THREADS="$JOBS" -DOpenMP_ROOT="$DEPS" \
-    -DOpenMP_C_FLAGS=-fopenmp -DOpenMP_C_LIB_NAMES=libomp \
-    -DOpenMP_CXX_FLAGS=-fopenmp -DOpenMP_CXX_LIB_NAMES=libomp \
+    -DDEP_AI=On -DDEP_LEMBED="$([ "$LEMBED" = 1 ] && echo On || echo Off)" \
+    -DDEP_BUILD_THREADS="$JOBS" -DOpenMP_ROOT="$DEPS" \
+    -DOpenMP_C_FLAGS="$OPENMP_FLAGS" -DOpenMP_C_LIB_NAMES=libomp \
+    -DOpenMP_CXX_FLAGS="$OPENMP_FLAGS" -DOpenMP_CXX_LIB_NAMES=libomp \
     -DOpenMP_libomp_LIBRARY="$DEPS/lib/libomp.dylib"
   run cmake --build "$BUILD" -j "$JOBS"
   # The Local component is what GUFI's package holds: the tools, and the
   # bundled dependencies' libraries, which a plain install leaves out. It
   # also installs an example config at the absolute /etc/GUFI, so the
   # install goes under a root of its own and only the prefix is used.
+  # GUFI 0.8.0's install copies its dependencies' licenses from <build>/licenses,
+  # which its contrib/CI/licenses.sh downloads (wget) from the projects' main
+  # branches. They are put there from the sources built here, the ones the
+  # tree's licenses/ comes from below.
+  mkdir -p "$BUILD/licenses"
+  B0="$BUILD/builds"
+  stock() {   # stock SOURCE NAME
+    [ -f "$1" ] || die "no license at $1 (has GUFI's dependency layout changed?)"
+    cp "$1" "$BUILD/licenses/$2"
+  }
+  stock "$WORK/pcre2-$PCRE2_VERSION/LICENCE.md" pcre2-LICENSE.md
+  stock "$B0/sqlite-vec-main/LICENSE-APACHE" sqlite-vec-LICENSE-APACHE
+  stock "$B0/sqlite-vec-main/LICENSE-MIT" sqlite-vec-LICENSE-MIT
+  [ "$LEMBED" = 0 ] || stock "$B0/sqlite-lembed/vendor/llama.cpp/LICENSE" llama.cpp-LICENSE
+  stock "$WORK/$LLVM_SRC/openmp/LICENSE.TXT" openmp-LICENSE.TXT
+  stock "$B0/jemalloc-dev/COPYING" jemalloc-COPYING
+  printf '%s\n' "sqlite-lembed has no license file in its repository; its sqlite-dist.toml lists MIT OR Apache." \
+    "See the licenses of sqlite-vec, which are the same, from the same author." >"$BUILD/licenses/sqlite-lembed"
   run env DESTDIR="$WORK/root" cmake --install "$BUILD" --component Local --prefix "$STAGE"
 )
 
@@ -226,6 +268,17 @@ cp -L "$DEPS/lib/libpcre2-8.0.dylib" "$TREE/lib/"
 # carry), build metadata, and links to files that are not installed.
 rm -rf "$TREE/lib/pkgconfig" "$TREE/lib/cmake" "$TREE"/lib/libllama-common* "$TREE"/lib/libpresidio_plugin* \
   "$TREE"/lib/*.a "$TREE"/lib/*.la
+# GUFI 0.8.0 installs some libraries (libvec0, liblembed0, libsqlite3) as links
+# to a file by absolute path, a path of its build that is not in the tree. In
+# the tree they are links to the file of that name beside them.
+for l in "$TREE"/lib/*; do
+  [ -L "$l" ] || continue
+  case "$(readlink "$l")" in
+    /*) own="$(basename "$(readlink "$l")")"
+        rm -f "$l"
+        if [ "$own" != "$(basename "$l")" ] && [ -f "$TREE/lib/$own" ]; then ln -s "$own" "$l"; fi ;;
+  esac
+done
 for l in "$TREE"/lib/* "$TREE"/bin/*; do
   if [ -L "$l" ] && [ ! -e "$l" ]; then rm -f "$l"; fi
 done
@@ -250,6 +303,25 @@ if grep -E "built for newer '?macOS'? version" "$LOG" | sort -u | head -n 20 | g
   die "parts of the build target a newer macOS than $TARGET (above)"
 fi
 
+# A file that loads libraries through @rpath is given the run path macho_relink.py
+# sets for the rest: the folder it is in, or lib/ from bin/. GUFI 0.8.0's
+# sqlite3-pcre has none, and its libdsi_querying has the run path "/lib", which
+# is too short a slot for @loader_path, so macho_relink.py cannot overwrite it.
+# Signed again below.
+for f in "${MACHO[@]}"; do
+  otool -L "$f" | tail -n +2 | grep -q '@rpath/' || continue
+  case "$f" in "$TREE"/bin/*) rp='@loader_path/../lib' ;; *) rp='@loader_path' ;; esac
+  first="$(otool -l "$f" | awk '/cmd LC_RPATH/ {r = 1} r && $1 == "path" {print $2; exit}')"
+  [ "$first" != "$rp" ] || continue
+  echo "  run path of $(basename "$f"): ${first:-none} -> $rp (it loads through @rpath):"
+  otool -L "$f" | tail -n +2 | grep '@rpath/' | sed 's/^/    /'
+  if [ -n "$first" ]; then
+    install_name_tool -rpath "$first" "$rp" "$f" || die "install_name_tool could not change the run path $first of $f"
+  else
+    install_name_tool -add_rpath "$rp" "$f" || die "install_name_tool could not add a run path to $f"
+  fi
+done
+
 echo "Relinking and signing..."
 CHANGED="$(python3 "$HERE/macho_relink.py" "$TREE" | wc -l)"
 echo "  relinked $((CHANGED)) files to load their libraries from the tree (macho_relink.py)"
@@ -268,11 +340,12 @@ B="$BUILD/builds"    # GUFI's DEP_BUILD_PREFIX: its dependencies' sources
 license "$SRC/LICENSE.txt" GUFI-LICENSE.txt
 license "$B/sqlite-vec-main/LICENSE-MIT" sqlite-vec-LICENSE-MIT.txt
 license "$B/sqlite-vec-main/LICENSE-APACHE" sqlite-vec-LICENSE-APACHE.txt
-license "$B/sqlite-lembed/vendor/llama.cpp/LICENSE" llama.cpp-LICENSE.txt
+[ "$LEMBED" = 0 ] || license "$B/sqlite-lembed/vendor/llama.cpp/LICENSE" llama.cpp-LICENSE.txt
 license "$B/jemalloc-dev/COPYING" jemalloc-COPYING.txt
 license "$WORK/$LLVM_SRC/openmp/LICENSE.TXT" libomp-LICENSE.txt
 license "$WORK/pcre2-$PCRE2_VERSION/LICENCE.md" pcre2-LICENCE.md
 # sqlite-lembed has no license file; its sqlite-dist.toml states the license.
+if [ "$LEMBED" = 1 ]; then
 [ -f "$B/sqlite-lembed/sqlite-dist.toml" ] || die "no sqlite-dist.toml in sqlite-lembed"
 {
   echo "sqlite-lembed (https://github.com/asg017/sqlite-lembed) has no license file."
@@ -283,6 +356,7 @@ license "$WORK/pcre2-$PCRE2_VERSION/LICENCE.md" pcre2-LICENCE.md
   echo "The MIT and Apache 2.0 texts are those of sqlite-vec, by the same author:"
   echo "sqlite-vec-LICENSE-MIT.txt and sqlite-vec-LICENSE-APACHE.txt here."
 } >"$TREE/licenses/sqlite-lembed-LICENSE.txt"
+fi
 
 # The versions GUFI's bundled dependencies report, or "unknown".
 version_in() { if [ -f "$1" ]; then head -n 1 "$1" | tr -d '[:space:]'; else echo unknown; fi; }
@@ -291,14 +365,15 @@ SQLITE_VERSION="$(pc_version "$BUILD/deps/sqlite3/lib/pkgconfig/sqlite3.pc")"
 LLAMA_VERSION="$(pc_version "$BUILD/deps/llama.cpp/lib/pkgconfig/llama.pc")"
 VEC_VERSION="$(version_in "$B/sqlite-vec-main/VERSION")"
 LEMBED_VERSION="$(version_in "$B/sqlite-lembed/VERSION")"
-MINOS="$(python3 "$HERE/macho_check.py" --print-minos "${MACHO[@]}")"
+[ "$LEMBED" = 1 ] || LEMBED_VERSION=none LLAMA_VERSION=none
+MINOS="$(python3 "$HERE/macho_check.py" --arch "$ARCH" --print-minos "${MACHO[@]}")"
 
 cat >"$TREE/README.txt" <<README
 GUFI, the Grand Unified File Index (Los Alamos National Laboratory)
 https://github.com/mar-file-system/GUFI
 
 Built from source by the ACTIVATE Studio build (deploy/mac/build_gufi.sh)
-for macOS $TARGET and later on Apple silicon: GUFI $GUFI_DESCRIBE
+for macOS $TARGET and later on $ARCH: GUFI $GUFI_DESCRIBE
 ($GUFI_COMMIT), with the dependencies GUFI bundles (SQLite $SQLITE_VERSION,
 sqlite3-pcre, sqlite-vec $VEC_VERSION, sqlite-lembed $LEMBED_VERSION,
 llama.cpp $LLAMA_VERSION, and jemalloc, linked into the tools), and LLVM
@@ -316,7 +391,7 @@ domain.
 README
 
 GUFI_REF="$GUFI_REF" GUFI_COMMIT="$GUFI_COMMIT" GUFI_DESCRIBE="$GUFI_DESCRIBE" TARGET="$TARGET" \
-  MINOS="$MINOS" SDK="$SDK_VERSION" BUILD_MACOS="$(sw_vers -productVersion)" COMPILER="$COMPILER" \
+  MINOS="$MINOS" ARCH="$ARCH" SDK="$SDK_VERSION" BUILD_MACOS="$(sw_vers -productVersion)" COMPILER="$COMPILER" \
   LIBOMP="$LIBOMP_VERSION" PCRE2="$PCRE2_VERSION" SQLITE="$SQLITE_VERSION" VEC="$VEC_VERSION" \
   LEMBED="$LEMBED_VERSION" LLAMA="$LLAMA_VERSION" python3 - "$TREE/manifest.json" <<'PY'
 import datetime, json, os, sys
@@ -325,7 +400,7 @@ manifest = {
     'gufi': {'ref': e['GUFI_REF'], 'commit': e['GUFI_COMMIT'], 'version': e['GUFI_DESCRIBE']},
     'deploymentTarget': e['TARGET'],
     'minos': e['MINOS'],
-    'arch': 'arm64',
+    'arch': e['ARCH'],
     'components': {
         'libomp': e['LIBOMP'], 'pcre2': e['PCRE2'], 'sqlite': e['SQLITE'],
         'sqlite-vec': e['VEC'], 'sqlite-lembed': e['LEMBED'], 'llama.cpp': e['LLAMA'],
@@ -339,7 +414,7 @@ with open(sys.argv[1], 'w') as fh:
 PY
 
 echo "Checking the tree..."
-"$HERE/check_gufi.sh" --static "$TREE"
+GUFI_LEMBED="$LEMBED" "$HERE/check_gufi.sh" --static "$TREE"
 
 echo "Packing..."
 rm -f "$OUT_DIR/$ASSET.tar.gz" "$OUT_DIR/$ASSET.tar.gz.sha256" "$OUT_DIR/$ASSET.manifest.json"

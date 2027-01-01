@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Button, EmptyState, IconButton, Loader } from '@parallelworks/ui'
+import { Button, EmptyState, IconButton, Loader, StatTile, StatTileGroup } from '@parallelworks/ui'
 import { CloseIcon } from '@parallelworks/ui/icons'
+import { plural } from '../plural'
 
 /**
  * The corpus over time: pick a moment on the scrubber and the panel shows
@@ -27,6 +28,20 @@ interface Diff {
   removed?: { path: string }[]
   modified?: { path: string }[]
   renamed?: { from: string; to: string }[]
+  /** Changes made in the Studio between the two snapshots, with who. */
+  changes?: Change[]
+}
+/** One change made to the main library in the Studio (mainlib.Changed). */
+interface Change { at: number; account: string; action: string; path: string; to?: string }
+
+/** What a change did, as a verb before its path. */
+const DID: Record<string, string> = {
+  upload: 'uploaded', add: 'added', 'new folder': 'made the folder', 'new file': 'made', edit: 'edited', copy: 'copied',
+  move: 'moved', rename: 'renamed', label: 'labeled', delete: 'deleted', 'save chat': 'saved a chat to',
+  'agents.md': 'changed the instructions in', 'transfer in': 'transferred files into', 'transfer out': 'transferred out',
+}
+export function changeLine(c: Change): string {
+  return `${c.account} ${DID[c.action] ?? c.action} ${c.path}${c.to ? ` to ${c.to}` : ''}`
 }
 
 function bytes(n: number): string {
@@ -68,16 +83,25 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
 
   const current = snaps && snaps.length > 0 ? snaps[Math.min(idx, snaps.length - 1)] : null
 
+  // Each pick clears what the last one showed, so the panels never show one
+  // pass's contents or changes under another's date, and an answer that
+  // arrives after a newer pick is dropped.
   useEffect(() => {
     if (!current) return
-    fetch(`/api/kb/history/level?id=${current.id}&dir=${encodeURIComponent(dir)}`)
-      .then(r => r.json()).then(setLevel).catch(() => setLevel(null))
+    const ctl = new AbortController()
+    setLevel(null)
+    fetch(`/api/kb/history/level?id=${current.id}&dir=${encodeURIComponent(dir)}`, { signal: ctl.signal })
+      .then(r => r.json()).then(setLevel).catch(() => { if (!ctl.signal.aborted) setLevel(null) })
+    return () => ctl.abort()
   }, [current, dir])
 
   useEffect(() => {
-    if (!snaps || !current || idx === 0) { setDiff(null); return }
-    fetch(`/api/kb/history/diff?from=${snaps[idx - 1].id}&to=${current.id}`)
-      .then(r => r.json()).then(setDiff).catch(() => setDiff(null))
+    setDiff(null)
+    if (!snaps || !current || idx === 0) return
+    const ctl = new AbortController()
+    fetch(`/api/kb/history/diff?from=${snaps[idx - 1].id}&to=${current.id}`, { signal: ctl.signal })
+      .then(r => r.json()).then(setDiff).catch(() => { if (!ctl.signal.aborted) setDiff(null) })
+    return () => ctl.abort()
   }, [snaps, current, idx])
 
   // Arrow keys travel through time, which is the whole point of a scrubber.
@@ -143,12 +167,12 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
         Snapshots record the file list with sizes and dates, not file contents, so opening a file here shows it as it is today.
       </p>
 
-      <div className="ov-tiles hist-tiles">
-        <div className="card ov-tile"><span className="stat-num">{snaps.length}</span><span className="stat-label">snapshots · {bytes(stored)} on disk</span></div>
-        <div className="card ov-tile"><span className="stat-num">{current!.files.toLocaleString()}</span><span className="stat-label">files at this point</span></div>
-        <div className="card ov-tile"><span className="stat-num">{bytes(current!.bytes)}</span><span className="stat-label">corpus size then</span></div>
-        <div className="card ov-tile"><span className="stat-num">{idx === 0 ? '—' : changed}</span><span className="stat-label">changes in this pass</span></div>
-      </div>
+      <StatTileGroup className="hist-tiles">
+        <StatTile value={snaps.length} label={`${snaps.length === 1 ? 'snapshot' : 'snapshots'} · ${bytes(stored)} on disk`} />
+        <StatTile value={current!.files} label="files at this point" />
+        <StatTile value={bytes(current!.bytes)} label="corpus size then" />
+        <StatTile value={idx === 0 ? '—' : diff?.counts ? changed : '…'} label="changes in this pass" />
+      </StatTileGroup>
 
       <div className="hist-main">
         <section className="card ov-list">
@@ -169,10 +193,11 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
               <span key={c.path}> / <Button variant="ghost" size="sm" onClick={() => setDir(c.path)}>{c.name}</Button></span>
             ))}
           </p>
+          {!level && <Loader inline size={14} label="Loading this pass…" />}
           {level?.dirs?.map(d => (
             <div key={d.path} className="ov-row" onClick={() => setDir(d.path)}>
               <span className="ov-row-path">{d.name}/</span>
-              <span className="ov-row-meta">{d.files.toLocaleString()} files · {bytes(d.bytes)}</span>
+              <span className="ov-row-meta">{plural(d.files, 'file')} · {bytes(d.bytes)}</span>
             </div>
           ))}
           {level?.files?.map(f => (
@@ -212,6 +237,18 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
                     {(list as string[]).length > 12 && <p className="muted">and {(list as string[]).length - 12} more</p>}
                   </div>
                 ))}
+              {!!diff.changes?.length && (
+                <div className="hist-changes" data-testid="hist-who">
+                  <p className="hist-change-label">Who changed what</p>
+                  {diff.changes.slice(-12).reverse().map(c => (
+                    <div key={`${c.at}:${c.action}:${c.path}`} className="ov-row" onClick={() => c.action !== 'delete' && onOpen(c.to || c.path)}>
+                      <span className="ov-row-path">{changeLine(c)}</span>
+                      <span className="muted">{when(Math.floor(c.at / 1000))}</span>
+                    </div>
+                  ))}
+                  {diff.changes.length > 12 && <p className="muted">and {diff.changes.length - 12} earlier</p>}
+                </div>
+              )}
               {diff.counts.added + diff.counts.modified + diff.counts.renamed + diff.counts.removed === 0 && (
                 <p className="muted">Nothing changed in this pass.</p>
               )}
@@ -229,7 +266,7 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
             snapshot are informative; older ones are implied by it. */}
         {checks.filter(c => c.at > (snaps[snaps.length - 1]?.takenAt ?? 0)).reverse().map(c => (
           <span key={c.at} className="hist-check" title="The index was examined and nothing had changed.">
-            <span className="hist-tick-label">{when(c.at)}</span> · checked, no change
+            <span className="hist-tick-label">{when(c.at)} ·</span> <span className="hist-check-said">checked, no change</span>
           </span>
         ))}
         {[...snaps].reverse().map((s) => {
@@ -239,10 +276,10 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
             <button
               className={`hist-tick${i === idx ? ' active' : ''}`}
               onClick={() => setIdx(i)}
-              title={`${when(s.takenAt, true)} · ${s.files.toLocaleString()} files`}
+              title={`${when(s.takenAt, true)} · ${plural(s.files, 'file')}`}
             >
               <span className="hist-tick-label">{when(s.takenAt)}</span>
-              {i === snaps.length - 1 && <span className="hist-now"> now</span>}
+              {i === snaps.length - 1 && <> <span className="hist-now">now</span></>}
             </button>
             <IconButton className="hist-tick-del" icon={<CloseIcon />} label={`Delete this snapshot (${bytes(s.disk)})`} onClick={() => remove(s.id)} />
           </div>

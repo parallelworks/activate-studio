@@ -9,15 +9,16 @@ import { gatewayKey, providerReason } from './gateway.js'
 import { credentialContextName, ensureFreshAccess } from '../access.js'
 import { answerHeld, changesAvailable, holdCall, newHold, viewerOf } from './approvals.js'
 import { approvalPart, asksFirst, insteadOf, isPlatformTool, platformTool, prepareArgs, viewerAccount, type CallArgs } from './platformTools.js'
-import { platformOrigin } from '../sessions.js'
-import { aiHealth, gatewayConfigured, GatewayUnreachable, isSidecarModel, listModels, listSidecarModels, modelFailure, probeProvider, probeableProvider, extractUnlockUrl, invalidateProviderProbes, sidecarConfigured, sidecarTarget, StreamedTurnError, streamTurn, WireMessage, WireToolCall, type TokenUsage } from './gateway.js'
-import { MORE_TOOLS, TOOL_CALLS, TOOL_GROUPS, TOOL_SPECS, activeToolSpecs, activeToolSpecsWithRemote, commandFor, customToolSpecs, executeTool, expandSlashCommand, initialToolGroups, readerAllows, readerToolOptions, selectToolSpecs, skillToolSpec, toolGroupOf, toolOptionLabel } from './tools.js'
+import { platformAvailable } from '../workflowsTab.js'
+import { aiHealth, gatewayConfigured, GatewayUnreachable, isSidecarModel, listModels, listSidecarModels, modelFailure, probeProvider, probeableProvider, probeToolCalling, extractUnlockUrl, invalidateProviderProbes, sidecarConfigured, sidecarTarget, StreamedTurnError, streamTurn, WireMessage, WireToolCall, type TokenUsage, type ToolProbe } from './gateway.js'
+import { MORE_TOOLS, PLATFORM_GROUPS, TOOL_CALLS, TOOL_GROUPS, TOOL_SPECS, activeToolSpecs, activeToolSpecsWithRemote, commandFor, customToolSpecs, executeTool, expandSlashCommand, initialToolGroups, needsPlatform, readerAllows, readerToolOptions, selectToolSpecs, skillToolSpec, toolGroupOf, toolOptionLabel } from './tools.js'
 import { systemPrompt } from './context.js'
+import { CitationStream, type CitationContext, type CitedFile } from './citations.js'
 import { attachmentContext } from '../attachments.js'
 import { effectiveSettings } from '../settings.js'
 import { agentPrompt } from '../extensions.js'
-import { beginAnswer, recordAssistantTurn, recordUserTurn, StoredToolCallPart, takeSteers, toolsUsedIn } from '../conversations.js'
-import { clearSharedKey, clearUserKey, getSharedKeyStatus, getUserKeyStatus, KEY_COOKIE, KEY_COOKIE_P, personalKeysDisabled, resolveUserCred, resolveUserKey, sealKeyCookie, setUserKey, shareUserKey, SINGLE_OWNER } from '../credentials.js'
+import { beginAnswer, recordAssistantTurn, recordUserTurn, StoredToolCallPart, takeSteers, toolsUsedIn, type FolderListing, type SearchHits } from '../conversations.js'
+import { clearSharedKey, clearUserKey, getSharedKeyStatus, getUserKeyStatus, KEY_COOKIE, KEY_COOKIE_P, normalizeBaseUrl, normalizeEndpointOptions, personalKeysDisabled, resolveUserCred, resolveUserKey, sealKeyCookie, setUserKey, shareUserKey, SINGLE_OWNER, type EndpointOptions, type UserCred } from '../credentials.js'
 import { authEnabled } from '../auth.js'
 
 interface StreamBody {
@@ -132,8 +133,9 @@ export function emulatedPrompt(
 
   // The closing block is the whole ask, and it is last on purpose.
   parts.push(hasResults
-    ? 'Answer the question from the lookup results above, in plain text, citing each file you used as '
-      + '[relative/path.md](#open=file:relative/path.md). If those results do not answer it, your entire reply must instead be '
+    ? 'Answer the question from the lookup results above, in plain text, citing each file you used as a link to its path '
+      + 'as the results give it, for example [reports/2024/site survey.pdf](#open=file:reports/2024/site%20survey.pdf). '
+      + 'If those results do not answer it, your entire reply must instead be '
       + `this one JSON object and nothing else, requesting one more lookup:\n${envelope}`
     : 'Your entire reply must be this one JSON object and nothing else, no prose, no markdown fence, no preamble:\n'
       + `${envelope}\n\nChoose the lookup that answers the question and output the JSON now.`)
@@ -477,6 +479,62 @@ function templateKwargsFor(model: string): Record<string, unknown> {
   return {}
 }
 
+/** Whether chat passes a model its tools in the prompt (emulatedPrompt). */
+const emulatesTools = (model: string) => SYSTEM_IN_USER_MODELS.some(k => model.toLowerCase().includes(k))
+
+/** Ids that name something other than a chat model. */
+const NOT_CHAT = /embed|rerank|whisper|tts|speech|transcri|moderation|dall-e|image-|audio/i
+
+/** The model a key test checks tool calling with: the one asked for when it
+ *  is listed (the chat's own pick), else the deployment's default model,
+ *  else the first that looks like a chat model. */
+export function toolCheckModel(ids: string[], preferred?: string | null): string | null {
+  if (preferred && ids.includes(preferred)) return preferred
+  const usable = ids.filter(id => !NOT_CHAT.test(id) && !/studio-(agent|rag)/.test(id) && (!!process.env.PW_ALLOCATION || !id.startsWith('org:')))
+  const fallback = effectiveSettings().ragDefaultModel
+  if (fallback && usable.includes(fallback)) return fallback
+  return usable[0] ?? null
+}
+
+/** A tool check's outcome in words, for Settings. 'emulated' is a model
+ *  chat gives its tools in the prompt, where native calls do not matter. */
+export function toolCheckMessage(model: string, p: ToolProbe | 'emulated'): string {
+  if (p === 'emulated') {
+    return `Chat gives ${model} its tools in the prompt and searches the libraries for it before it answers, because the model is named in CHAT_SYSTEM_IN_USER, so its own tool calling was not checked.`
+  }
+  switch (p.kind) {
+    case 'calls': return `${model} calls tools, so chat can search the libraries with it.`
+    case 'no-call': return `${model} answered without calling the test tool${p.detail ? ` (${p.detail})` : ''}, so chat cannot search the libraries with this model. Choose a model that supports tool calling (function calling), or turn tool calling on where the model is served.`
+    case 'refused': return `The endpoint refused a request that offers ${model} a tool: ${p.detail}. Chat offers the model tools, so chat with it fails. Choose a model that supports tool calling, or turn tool calling on where the model is served.`
+    default: return `Tool calling with ${model} was not checked: ${p.detail}.`
+  }
+}
+
+export interface ToolCheck { model: string; result: ToolProbe['kind'] | 'emulated'; message: string }
+
+/**
+ * A passing key test, with whether chat can use tools with the model it
+ * would use. Information only: nothing is refused on it. The request is
+ * shaped as chat shapes one for that model (streaming or not, its template
+ * arguments), and a model chat drives through prompt-level emulation is
+ * reported as such rather than probed, since chat never asks it for native
+ * tool calls.
+ */
+async function withToolCheck<H extends { status: string; ids?: string[] }>(h: H, t: {
+  key: string | null; baseUrl: string | null; endpoint: EndpointOptions | null; model: string | null; tools: boolean
+}): Promise<H & { toolCheck?: ToolCheck }> {
+  if (h.status !== 'ok' || !t.tools || !h.ids?.length) return h
+  const model = toolCheckModel(h.ids, t.model)
+  if (!model) return h
+  if (emulatesTools(model)) return { ...h, toolCheck: { model, result: 'emulated', message: toolCheckMessage(model, 'emulated') } }
+  const p = await probeToolCalling(model, {
+    key: t.key, baseUrl: t.baseUrl, endpoint: t.endpoint,
+    stream: !NO_STREAM_MODELS.some(k => model.toLowerCase().includes(k)),
+    extra: templateKwargsFor(model),
+  })
+  return { ...h, toolCheck: { model, result: p.kind, message: toolCheckMessage(model, p) } }
+}
+
 export async function chatRoutes(app: FastifyInstance): Promise<void> {
   // The expensive part of a listing is the gateway catalog plus one probe
   // per provider family, and both were paid on every load: about a second
@@ -518,7 +576,7 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     const sidecar = await listSidecarModels()
     let wire: any = {}
     try {
-      if (gatewayConfigured() || cred) wire = await listModels(cred?.key, cred?.baseUrl)
+      if (gatewayConfigured() || cred) wire = await listModels(cred?.key, cred?.baseUrl, cred?.endpoint)
     } catch (e) {
       // A personal provider key that is locked fails right here, at the
       // provider's own /models. Say that, with the unlock link, instead
@@ -623,8 +681,10 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     // are budgeted so a slow provider cannot stall the listing; an
     // unanswered probe changes nothing this pass and the cache catches
     // the next one.
+    // Probes ask the platform gateway about its providers, so an endpoint of
+    // the person's own, which answered its own listing, is not probed.
     const prefixes = new Map<string, string>()
-    for (const m of models) {
+    for (const m of cred?.baseUrl ? [] : models) {
       const id = String(m.id)
       const slash = id.indexOf('/')
       if (slash > 0) {
@@ -727,12 +787,12 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     }
     if (String((req.query as { fresh?: string }).fresh ?? '') === '1') invalidateProviderProbes()
     await ensureFreshAccess(5_000)
-    const health = await aiHealth(cred?.key, cred?.baseUrl)
+    const health = await aiHealth(cred?.key, cred?.baseUrl, { endpoint: cred?.endpoint })
     // Whether the credential also reaches the platform API, which is what
-    // the workflow tools and the DAG viewer use. Two different products
-    // both sell "API keys": an AI gateway key answers the model routes and
-    // nothing else, and a user who pasted one sees models work while every
-    // workflow surface fails 502, with nothing connecting the two. A
+    // the workflow tools and the DAG viewer use. A key the model routes
+    // accept can still be refused there (a platform that still issues
+    // separate AI gateway keys, or one limited to models), and the user
+    // would see models work while every workflow surface fails 502. A
     // provider key with a base URL is never sent to the platform, so it is
     // reported as no-access rather than probed.
     let platformAccess: boolean | null = null
@@ -817,13 +877,30 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     reply.header('set-cookie', keyCookieJar([]))
   }
 
+  // The endpoint options a request sends, against what is stored for the
+  // same endpoint: left out, the stored ones are kept; a header sent with no
+  // value keeps its stored value (normalizeEndpointOptions). A platform key
+  // has none.
+  const optionsFor = (body: { endpoint?: unknown }, baseUrl: string | null, stored: UserCred | null): EndpointOptions | null => {
+    if (!baseUrl) return null
+    const same = stored?.baseUrl === baseUrl
+    return body.endpoint === undefined
+      ? (same ? stored?.endpoint ?? null : null)
+      : normalizeEndpointOptions(body.endpoint, same ? stored?.endpoint : null)
+  }
+
   app.post('/api/me/model-key', async (req, reply) => {
     const owner = keyOwner(req)
     if (!owner) return reply.status(403).send({ error: 'Personal keys need a platform-verified identity; open the app through the platform.' })
-    const body = req.body as { key?: string; persist?: boolean; baseUrl?: string }
-    const key = String(body.key ?? '').trim()
+    const body = req.body as { key?: string; persist?: boolean; baseUrl?: string; endpoint?: unknown }
+    const baseUrl = normalizeBaseUrl(body.baseUrl)
+    const stored = resolveUserCred(owner)
+    // No key keeps the stored one, for the endpoint it was stored for only,
+    // so its options can change without typing the key again. A stored key
+    // is never sent to an address it was not entered for.
+    const key = String(body.key ?? '').trim() || (baseUrl && stored?.baseUrl === baseUrl ? stored.key : '')
     if (!key) return reply.status(400).send({ error: 'key required' })
-    try { setUserKey(owner, key, false, body.baseUrl) } catch (e) { return reply.status(400).send({ error: String((e as Error).message ?? e) }) }
+    try { setUserKey(owner, key, false, baseUrl, optionsFor(body, baseUrl, stored)) } catch (e) { return reply.status(400).send({ error: String((e as Error).message ?? e) }) }
     invalidateProviderProbes(); listings.clear()
     if (req.user) {
       if (body.persist !== false) setKeyCookies(reply, owner)
@@ -882,25 +959,33 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
   })
 
   // Test a candidate key (or the stored one) against the gateway without
-  // exposing anything about it beyond the health classification.
+  // exposing anything about it beyond the health classification. When the
+  // endpoint answers, one more small request says whether chat can use
+  // tools with the model it would use (withToolCheck).
   app.post('/api/me/model-key/test', async (req, reply) => {
     // A re-check is the user saying "I changed something, look again":
     // the provider probe cache must not outlive that.
     invalidateProviderProbes(); listings.clear()
     const owner = keyOwner(req)
     if (!owner) return reply.status(403).send({ error: 'not verified' })
-    const body = req.body as { key?: string; baseUrl?: string } | null
+    const body = req.body as { key?: string; baseUrl?: string; endpoint?: unknown; model?: string; tools?: boolean } | null
     const stored = resolveUserCred(owner)
-    const candidate = String(body?.key ?? '').trim() || stored?.key
-    const baseUrl = String(body?.baseUrl ?? '').trim() || stored?.baseUrl || null
+    const typed = String(body?.key ?? '').trim()
+    const baseUrl = normalizeBaseUrl(body?.baseUrl) || stored?.baseUrl || null
+    // The stored key is tested only against the address it was stored for.
+    const candidate = typed || (stored && (stored.baseUrl ?? null) === baseUrl ? stored.key : null)
+    const check = { model: typeof body?.model === 'string' ? body.model : null, tools: body?.tools !== false }
     if (!candidate) {
+      if (stored) return reply.status(400).send({ error: `enter the key for ${baseUrl}; the stored key is for ${stored.baseUrl ?? 'the platform'}` })
       // Nothing stored: test what requests use instead, the pw CLI's
       // credential or the deployment's.
-      if (!body?.key && !authEnabled()) { await ensureFreshAccess(); return aiHealth(null, null, { ids: true }) }
+      if (!body?.key && !authEnabled()) { await ensureFreshAccess(); return withToolCheck(await aiHealth(null, null, { ids: true }), { key: null, baseUrl: null, endpoint: null, ...check }) }
       return reply.status(400).send({ error: 'no key to test' })
     }
     if (baseUrl && !/^https?:\/\/[^/\s]+/i.test(baseUrl)) return reply.status(400).send({ error: 'the base URL must start with http:// or https://' })
-    return aiHealth(candidate, baseUrl, { ids: true })
+    let endpoint: EndpointOptions | null
+    try { endpoint = optionsFor(body ?? {}, baseUrl, stored) } catch (e) { return reply.status(400).send({ error: String((e as Error).message ?? e) }) }
+    return withToolCheck(await aiHealth(candidate, baseUrl, { ids: true, endpoint }), { key: candidate, baseUrl, endpoint, ...check })
   })
 
   // Tool catalog for the Settings page: built-ins plus custom, with state.
@@ -925,7 +1010,9 @@ export async function chatRoutes(app: FastifyInstance): Promise<void> {
     const cred = resolveUserCred(req.user?.id)
     const own = cred && !cred.baseUrl ? cred.key : null
     const ok = changesAvailable({ viewer: viewerOf(req), key: authEnabled() ? own : (own || gatewayKey() || null) }).ok
-    return { tools: ok ? options : options.filter(o => o.id !== 'changes') }
+    // Without a platform, no switch for the tools that need one.
+    const platform = platformAvailable(req.user?.id)
+    return { tools: options.filter(o => (o.id !== 'changes' || ok) && (platform || !PLATFORM_GROUPS.includes(o.id))) }
   })
 
   app.get('/api/chat/tools', async () => {
@@ -1063,6 +1150,7 @@ ${ctx}` : ctx
     const onSidecar = isSidecarModel(String((req.body as { model?: string })?.model ?? ''))
     const userKey = onSidecar ? sidecarTarget().key : (userCred?.key ?? null)
     const userBase = onSidecar ? sidecarTarget().baseUrl : (userCred?.baseUrl ?? null)
+    const userEndpoint = onSidecar ? null : (userCred?.endpoint ?? null)
     // pw CLI tools only accept a PW credential; a custom-provider key must
     // never leak into platform executions.
     const pwToolKey = userCred && !userCred.baseUrl ? userCred.key : null
@@ -1078,8 +1166,14 @@ ${ctx}` : ctx
       owner: body.conversationId ? getConversation(body.conversationId)?.owner ?? null : null,
       username: req.user?.username ?? null,
     })
-    const platformReads = !!platformOrigin() && !!(pwToolKey || gatewayKey())
-    const offered = (name: string) => !isPlatformTool(name) || (asksFirst(name) ? changes.ok : platformReads)
+    // Whether a platform is reachable at all (workflowsTab.ts). Without one,
+    // nothing that needs it is offered: not the platform reads, not the pw
+    // CLI's workflow and cluster tools, not the agents. A small model handed
+    // those calls them anyway, on any question that mentions storage, and
+    // each failure costs a round.
+    const platform = platformAvailable(req.user?.id)
+    const offered = (name: string) => (platform || !needsPlatform(name))
+      && (!isPlatformTool(name) || (asksFirst(name) ? changes.ok : platform))
     const labelScope = Array.isArray(body.labelScope)
       ? body.labelScope.map(String).filter(Boolean).slice(0, 16)
       : []
@@ -1096,8 +1190,9 @@ ${ctx}` : ctx
     const readerTools = Array.isArray(body.tools) ? new Set(body.tools.map(String)) : null
     const activeGroups = initialToolGroups(recentUserText, toolsUsedIn(body.conversationId))
     if (readerTools) for (const g of [...activeGroups]) if (!readerTools.has(g)) activeGroups.delete(g)
+    if (!platform) for (const g of PLATFORM_GROUPS) activeGroups.delete(g)
     const messages: WireMessage[] = [
-      { role: 'system', content: `${await systemPrompt({ platform: activeGroups.has('workflows') || activeGroups.has('agents') })}\n\nToday's date is ${today}. Treat earlier dates as past; call out deadlines that have already passed.${scopeNote}${persona ? `\n\n--- DEPLOYMENT AGENT INSTRUCTIONS (extensions/agents/default.md) ---\n${persona}` : ''}` },
+      { role: 'system', content: `${await systemPrompt({ platform: activeGroups.has('workflows') || activeGroups.has('agents'), connected: platform })}\n\nToday's date is ${today}. Treat earlier dates as past; call out deadlines that have already passed.${scopeNote}${persona ? `\n\n--- DEPLOYMENT AGENT INSTRUCTIONS (extensions/agents/default.md) ---\n${persona}` : ''}` },
       ...history,
     ]
     // Everything after this is the reply's own: what a held call replays.
@@ -1125,25 +1220,40 @@ ${ctx}` : ctx
     const timing = { rounds: 0, toolCalls: 0, modelMs: 0, toolMs: 0, seedMs: 0, firstModelMs: 0, perRound: [] as string[] }
     const markThinking = () => { if (!reasoningStart) reasoningStart = Date.now() }
     const allocation = body.allocation ?? process.env.PW_ALLOCATION ?? null
+    // Citations are repaired as the text streams (citations.ts): against the
+    // files the tools returned in this conversation, earlier replies' and
+    // this one's as its calls return, and the library it searches.
+    const cited: CitationContext = { known: new Map(), library: String((body as { library?: string }).library ?? '') || null }
+    for (const m of (body.conversationId ? getConversation(body.conversationId)?.messages : null) ?? []) {
+      for (const p of m.parts ?? []) if (p.kind === 'tool_call') for (const f of p.files ?? []) cited.known.set(f.path, f.library)
+    }
+    const cites = new CitationStream(cited)
+    const emit = (t: string) => {
+      // A model that narrates before its tool calls speaks once per turn,
+      // and the turns' text arrives as one reply. Without a break the
+      // sentences run together and a heading or table that opens a turn
+      // lands mid-line, where markdown cannot render it.
+      if (turnBreak && t) {
+        turnBreak = false
+        const sep = turnSeparator(finalContent)
+        if (sep) { finalContent += sep; sse(res, 'content', { text: sep }) }
+      }
+      finalContent += t
+      sse(res, 'content', { text: t })
+    }
+    // What a model turn left held (a bracket at its very end), sent once it ends.
+    const flushCites = () => { const rest = cites.flush(); if (rest) emit(rest) }
     const callbacks = {
       onContent: (t: string) => {
         if (reasoningStart && !reasoningDuration) reasoningDuration = Date.now() - reasoningStart
-        // A model that narrates before its tool calls speaks once per turn,
-        // and the turns' text arrives as one reply. Without a break the
-        // sentences run together and a heading or table that opens a turn
-        // lands mid-line, where markdown cannot render it.
-        if (turnBreak && t) {
-          turnBreak = false
-          const sep = turnSeparator(finalContent)
-          if (sep) { finalContent += sep; sse(res, 'content', { text: sep }) }
-        }
-        finalContent += t
-        sse(res, 'content', { text: t })
+        const out = cites.push(t)
+        if (out) emit(out)
       },
       onReasoning: (t: string) => { markThinking(); modelReasoned = true; finalReasoning += t; sse(res, 'reasoning', { text: t }) },
     }
     let recorded = false
     const finish = (finishReason: string | null, id?: string) => {
+      flushCites()
       req.log.info({ model: body.model, ...timing, totalMs: Date.now() - requestStart, finishReason }, 'reply timing')
       const messageId = id ?? `srv-${Date.now()}`
       // A reply paused for the user's approval has not ended; it is not empty.
@@ -1235,12 +1345,12 @@ ${ctx}` : ctx
           // error), so a retry after that failure goes out without the cap.
           if (dropTokenCap || noTokenCap.has(String(p.model ?? ''))) delete p.max_tokens
           try {
-            if (!emulating) return await streamTurn(p, allocation, callbacks, abort.signal, userKey, userBase)
+            if (!emulating) return await streamTurn(p, allocation, callbacks, abort.signal, userKey, userBase, userEndpoint)
             // Envelope replies must not reach the client as content: buffer,
             // parse, and either surface tool calls or flush the plain text.
             let buffered = ''
             const muted = { ...callbacks, onContent: (t: string) => { buffered += t } }
-            const t = await streamTurn(p, allocation, muted, abort.signal, userKey, userBase)
+            const t = await streamTurn(p, allocation, muted, abort.signal, userKey, userBase, userEndpoint)
             // Native tool calls on the emulated path are the backend's own
             // internal machinery leaking (Gemini Enterprise emits
             // transfer_to_agent handoffs); no tools were sent, so nothing
@@ -1299,6 +1409,7 @@ ${ctx}` : ctx
               req.log.warn({ attempt, wait, model: body.model }, 'provider rate limited; waiting before retrying')
               // Shown while the reply waits, and not kept with it.
               sse(res, 'reasoning', { text: `\n\u21B3 ${String(body.model ?? 'the model').split('/').pop()} is rate limited; retrying in ${wait / 1000} s\n` })
+              cites.drop()
               await new Promise(r => { const t = setTimeout(r, wait); abort.signal.addEventListener('abort', () => { clearTimeout(t); r(null) }, { once: true }) })
               continue
             }
@@ -1310,6 +1421,7 @@ ${ctx}` : ctx
               // which say nothing about whether the cap is supported.
               if (rejectedTokenCap) rememberNoTokenCap(String(body.model ?? ''))
               req.log.warn({ attempt, dropTokenCap, err: String(err?.message ?? err) }, 'serve failed generating; retrying turn')
+              cites.drop()
               continue
             }
             throw err
@@ -1357,7 +1469,7 @@ ${ctx}` : ctx
           answer: resume.allowed === true ? 'Allowed' : 'Declined',
         })
         messages.push(...rec.turn, { role: 'tool', tool_call_id: rec.toolCallId, content: answered.result })
-        for (const g of rec.groups) if (!readerTools || readerTools.has(g)) activeGroups.add(g)
+        for (const g of rec.groups) if ((!readerTools || readerTools.has(g)) && (platform || !PLATFORM_GROUPS.includes(g))) activeGroups.add(g)
         usedTools = true
       }
       // Single-turn backends rationalize textbook questions as answerable
@@ -1374,6 +1486,7 @@ ${ctx}` : ctx
             const callId = `seed-${Date.now()}`
             messages.push({ role: 'assistant', content: null, tool_calls: [{ index: 0, id: callId, type: 'function', function: { name: 'search_kb', arguments: JSON.stringify({ query: q.slice(0, 300) }) } }] } as WireMessage)
             messages.push({ role: 'tool', tool_call_id: callId, content: seeded.result } as WireMessage)
+            for (const f of seeded.files ?? []) cited.known.set(f.path, f.library)
             const line = `\n\u21B3 pre-searched the knowledge base\n`
             finalReasoning += line
             sse(res, 'tool', { phase: 'result', name: 'search_kb', summary: 'pre-searched the knowledge base', pretty: line })
@@ -1401,6 +1514,7 @@ ${ctx}` : ctx
         const turn = await turnWithRetry(
           { model: body.model, messages, tools: toolSpecs, tool_choice: 'auto', max_tokens: maxTokens, ...templateKwargsFor(String(body.model ?? '')) },
         )
+        flushCites()
         timing.rounds++
         timing.modelMs += Date.now() - modelStart
         if (!timing.firstModelMs) timing.firstModelMs = Date.now() - requestStart
@@ -1410,7 +1524,7 @@ ${ctx}` : ctx
         finalModel = turn.model ?? finalModel
         if (turn.finishReason === 'tool_calls' && turn.toolCalls.length > 0) {
           usedTools = true
-          messages.push({ role: 'assistant', content: turn.content || null, tool_calls: turn.toolCalls })
+          messages.push({ role: 'assistant', content: turn.content || null, tool_calls: turn.toolCalls, ...(turn.thinking ? { thinking_blocks: turn.thinking } : {}) })
           const calls = turn.toolCalls as WireToolCall[]
           // A model answering a broad question asks for many files at once
           // (a question about every in-process proposal asked for nine), and
@@ -1463,7 +1577,7 @@ ${ctx}` : ctx
             }
             held = { i, tool: name, args: prepared.args, canonical: prepared.canonical }
           }
-          const outcomes: { result: string; summary: string; failed?: boolean; shown?: string }[] = new Array(calls.length)
+          const outcomes: { result: string; summary: string; failed?: boolean; gufi?: Awaited<ReturnType<typeof executeTool>>['gufi']; files?: CitedFile[]; listing?: FolderListing; hits?: SearchHits }[] = new Array(calls.length)
           const toolStart = Date.now()
           timing.toolCalls += calls.length
           let cursor = 0
@@ -1481,6 +1595,10 @@ ${ctx}` : ctx
                   outcomes[i] = { result: `The reader switched off the ${group} tools for this chat. Answer without them, or say what switching them on would let you do.`, summary: 'switched off by the reader', failed: true }
                   continue
                 }
+                if (def && !available.some(t => def.names.includes(t.function.name))) {
+                  outcomes[i] = { result: `The ${group} tools are not available in this Studio. Answer with the tools you have.`, summary: 'not available', failed: true }
+                  continue
+                }
                 if (def) activeGroups.add(group)
                 outcomes[i] = def
                   ? { result: `Added the ${group} tools: ${def.names.join(', ')}. Use them in your next step.`, summary: `added ${group} tools` }
@@ -1495,6 +1613,13 @@ ${ctx}` : ctx
                   result: `The reader switched off ${toolOptionLabel(tc.function.name)} for this chat, so ${tc.function.name} did not run. Answer without it, or say what switching it on would let you do.`,
                   summary: 'switched off by the reader', failed: true,
                 }
+                continue
+              }
+              // A tool this Studio does not offer (one that needs a platform
+              // where there is none, one turned off, or a name the model made
+              // up) does not run, and the model is told so in a line.
+              if (!available.some(t => t.function.name === tc.function.name)) {
+                outcomes[i] = { result: `${tc.function.name} is not available in this Studio, so it did not run. Answer with the tools you have.`, summary: 'not available', failed: true }
                 continue
               }
               // A tool from a group not sent this reply still runs, and its group joins.
@@ -1523,13 +1648,22 @@ ${ctx}` : ctx
           calls.forEach((tc, i) => {
             // The held call has no result yet; its row waits for the answer.
             if (held?.i === i) { iterParts[i].status = 'waiting'; return }
-            const { result, summary, failed, shown } = outcomes[i]
-            // The tool block shows the summary line, and when expanded what
-            // the tool ran; the model gets the result only.
-            const block = shown ? `${summary}\n\n${shown}` : summary
+            const { result, summary, failed, gufi, files, listing, hits } = outcomes[i]
+            // The tool block shows the summary line and the GUFI commands
+            // the tool ran, kept for the viewer who asked; the model gets
+            // the result only.
             iterParts[i].status = failed ? 'error' : 'ok'
-            iterParts[i].result = block
-            sse(res, 'tool', { phase: 'result', id: iterParts[i].id, name: tc.function.name, summary: block, error: !!failed })
+            iterParts[i].result = summary
+            if (gufi?.length) Object.assign(iterParts[i], { gufi, gufiViewer: viewer?.id })
+            if (files?.length) {
+              iterParts[i].files = files
+              for (const f of files) cited.known.set(f.path, f.library)
+            }
+            if (listing) iterParts[i].listing = listing
+            if (hits) iterParts[i].hits = hits
+            // The listing and the hits, like the commands, are the asker's to see (withOwnCommands).
+            if (listing || hits) iterParts[i].gufiViewer = viewer?.id
+            sse(res, 'tool', { phase: 'result', id: iterParts[i].id, name: tc.function.name, summary, error: !!failed, ...(gufi?.length ? { gufi } : {}), ...(listing ? { listing } : {}), ...(hits ? { hits } : {}) })
             messages.push({ role: 'tool', tool_call_id: tc.id ?? `${tc.function.name}-${iter}`, content: result })
           })
           if (held && viewer && body.conversationId) {
@@ -1558,7 +1692,9 @@ ${ctx}` : ctx
         // its own content and break to the forced-answer turn rather than
         // finishing on narration or silence. After tool use, a few words of
         // chatter ("Open one to see content.") is not an answer either.
-        if (!turn.content.trim() || (usedTools && turn.content.trim().length < 200)) {
+        // A reply that embeds something (a session card, a document page)
+        // shows what was asked for, and stands however short its words are.
+        if (!turn.content.trim() || (usedTools && !/!\[[^\]]*\]\(\/\?embed=/.test(turn.content) && turn.content.trim().length < 200)) {
           req.log.warn({ iter }, 'empty turn with no tool calls; forcing final answer')
           hitLimit = false
           break
@@ -1607,6 +1743,7 @@ ${ctx}` : ctx
         finalTurn = await turnWithRetry(
           { model: body.model, messages: finalMessages, max_tokens: finalMaxTokens, ...templateKwargsFor(String(body.model ?? '')) },
         )
+        flushCites()
         finalModel = finalTurn.model ?? finalModel
         if (finalTurn.usage) usageTotal = addUsage(usageTotal, finalTurn.usage)
         timing.rounds++
@@ -1655,6 +1792,7 @@ ${ctx}` : ctx
     }
     // An aborted or failed stream still keeps whatever was said, and the
     // tool calls it made, so a stopped turn's errors stay readable.
+    if (!recorded) finalContent += cites.flush()
     if (!recorded && (finalContent || finalParts.length)) {
       recordAssistantTurn(body.conversationId, {
         id: `srv-${Date.now()}`, role: 'assistant', content: finalContent,

@@ -17,13 +17,27 @@ describe('the Search page says what search matches', () => {
     fireEvent.click(screen.getByRole('button', { name: 'How search works' }))
     expect(screen.getByText(/passages that say the same thing in other words/)).toBeInTheDocument()
     expect(screen.getByText('Notes: documents')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Settings, Libraries' })).toHaveAttribute('href', '#view=settings:libraries')
-    expect(screen.getByText(/Each result says how it matched: name, words, or meaning/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings, Indexing, Libraries' })).toHaveAttribute('href', '#view=settings:libraries')
+    expect(screen.getByText(/Each result says how it matched: name, folder, words, or meaning/)).toBeInTheDocument()
+    expect(screen.getByText(/a folder the file is in has the search in its name/)).toBeInTheDocument()
   })
 
   it('names and words only where it is off', () => {
     render(<SearchHelp libraries={[lib('kb', 'Notes', 'off', true)]} />)
     expect(screen.getByText(/Search by meaning is off here, so use words the files contain/)).toBeInTheDocument()
+  })
+
+  it('leaves out of that the libraries the search shown left out or did not search by meaning', () => {
+    act(() => setLibrary(ALL_LIBRARIES))
+    const libs = [lib('kb', 'Notes', 'documents'), lib('mine', 'My library', 'documents'), lib('site', 'Site index', null, true), lib('logs', 'Logs', 'documents')]
+    const gone = { id: 'mine', label: 'My library', reason: 'index not found', partial: false }
+    const names = { id: 'logs', label: 'Logs', reason: 'searched by names and words only; meaning was left out, as it could not be started', partial: true }
+    const some = { id: 'site', label: 'Site index', reason: 'some folders may not be opened', partial: true }
+    const { rerender } = render(<SearchHelp libraries={libs} omitted={[gone, names, some]} />)
+    expect(screen.getByText(/and also meaning in Notes, Site index\./)).toBeInTheDocument()
+    rerender(<SearchHelp libraries={libs} omitted={libs.map(l => ({ ...gone, id: l.id, label: l.label }))} />)
+    expect(screen.getByText(/The libraries that have search by meaning were left out of this search\./)).toBeInTheDocument()
+    expect(screen.queryByText(/Search by meaning is off here/)).toBeNull()
   })
 
   it('across libraries, the ones searched by meaning, including an index with vectors of its own', () => {
@@ -109,8 +123,20 @@ describe('what the search box and the page say a search can match', () => {
     expect(searchReach([kb, words('site', 'Site'), words('names', 'Names only', false)], 'names')).toBe('names')
     expect(searchReach([kb, words('site', 'Site')], 'site')).toBe('words')
     expect(searchReach([kb, words('site', 'Site')], 'all')).toBe('meaning')
+    // An index connected as it is, with its vectors in GUFI's external databases.
+    const ext: PublicLibrary = { ...lib('gufi', 'Papers', null), caps: { index: true, fullText: true, vectors: false, extVectors: true } }
+    expect(searchReach([kb, ext], 'gufi')).toBe('meaning')
     expect(SEARCH_PLACEHOLDER.meaning).toMatch(/^Ask in plain words/)
     expect(SEARCH_PLACEHOLDER.names).toBe('Part of a file or folder name')
     expect(SEARCH_NOTE.words).toBe('Names and words, including Office and PDF content')
+  })
+})
+
+describe('how a result was found', () => {
+  it('names every way, the most exact first, and a folder match has its own label', async () => {
+    const { foundBy } = await import('../src/foundBy')
+    expect(foundBy({ mode: 'fts', kinds: ['fts', 'name', 'vector'] })).toBe('Found by its words, its name and its meaning')
+    expect(foundBy({ mode: 'path', kinds: ['path'] })).toBe('Found by a folder it is in')
+    expect(foundBy({ mode: 'vector' })).toBe('Found by its meaning')
   })
 })

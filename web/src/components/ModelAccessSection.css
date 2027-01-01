@@ -8,7 +8,7 @@
 .model-access .cli-contexts td { vertical-align: top; }
 .model-access .cli-contexts tr.in-use td { background: var(--pw-active-pill); }
 .model-access .ctx-badge { margin-left: 6px; }
-.model-access .ctx-error { font-size: 12px; margin-top: 2px; }
+.model-access .ctx-error { font-size: var(--t-meta); margin-top: 2px; }
 .model-access .access-uses { margin: 12px 0 4px; max-width: var(--settings-measure); }
 .model-access .access-uses-wrap { overflow-x: auto; }
 .model-access .access-uses-table td { vertical-align: top; }
@@ -24,4 +24,48 @@
 @media (max-width: 520px) {
   .model-access .key-row .grow { min-width: 0; flex-basis: 100%; }
   .model-access .provider-select { min-width: 0; }
+}
+/* Each source's one-line description, above its details. */
+.model-access .access-lead { margin: 0 0 4px; font-size: var(--t-ui); line-height: 1.5; }
+.model-access .key-as-endpoint { margin: 8px 0 0; }
+.model-access .key-as-endpoint code { overflow-wrap: anywhere; }
+.model-access .endpoint-advanced { margin: 10px 0 0; max-width: var(--settings-measure); }
+.model-access .endpoint-advanced-summary { color: var(--pw-muted); font-size: var(--t-ui); user-select: none; }
+.model-access .endpoint-advanced-body { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px 2px; }
+.model-access .endpoint-advanced-body > .pw-button, .model-access .endpoint-advanced-body > button { align-self: flex-start; }
+.model-access .advanced-label { font-size: var(--t-ui); font-weight: 500; margin-top: 4px; }
+.model-access .header-row .header-name { flex: 0 1 200px; min-width: 140px; }
+.model-access .endpoint-advanced-body .key-note { margin: 0; }
+/* The sources, one described choice each, in one bordered list. */
+.model-access .access-choices { display: flex; flex-direction: column; border: 1px solid var(--theme-border); border-radius: 8px; overflow: hidden; }
+.model-access .access-choices > label { padding: 10px 14px; }
+@media (max-width: 520px) {
+  /* A header's name on its own line, its value beside the remove button. */
+  .model-access .header-row .header-name { flex: 1 1 100%; }
+  .model-access .header-row .grow { flex: 1 1 calc(100% - 48px); }
+}
+.model-access .admin-badge { margin-right: 4px; vertical-align: 1px; }
+
+/* Settings, Accounts: each account a row that opens (AccountRow). The
+   heading is the whole row's button: name and one line on the left, the
+   state and a chevron on the right. */
+.accounts .account-row-heading { margin: 0; font: inherit; }
+.accounts .account-row-head {
+  display: flex; align-items: center; gap: 8px 12px; width: 100%; padding: 12px 16px;
+  border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: inherit;
+}
+.accounts .account-row-head:hover .account-row-chev { color: var(--pw-text); }
+.accounts .account-row-head:focus-visible { outline: 2px solid var(--theme-focus, var(--pw-accent)); outline-offset: -2px; }
+.accounts .account-row-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.accounts .account-row-state { flex-shrink: 0; }
+.accounts .account-row-chev { flex-shrink: 0; color: var(--pw-muted); transition: transform 0.2s ease; }
+.accounts .account-row-chev.open { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .accounts .account-row-chev { transition: none; } }
+.accounts .account-who { margin: 0; }
+/* A phone: the state goes under the name, the chevron stays at the right. */
+@container indexing (max-width: 480px) {
+  .accounts .account-row-head { flex-wrap: wrap; }
+  .accounts .account-row-title { flex-basis: calc(100% - 30px); }
+  .accounts .account-row-state { order: 3; flex-basis: 100%; }
+  .accounts .account-row-chev { order: 2; }
 }

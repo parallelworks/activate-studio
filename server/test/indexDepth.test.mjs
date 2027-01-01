@@ -15,10 +15,10 @@ fs.writeFileSync(path.join(base, 'indexing.json'), JSON.stringify({
 const S = await import('../dist/indexSettings.js')
 
 test('each stop adds to the one before', () => {
-  assert.deepEqual(S.INDEX_DEPTHS, ['names', 'text', 'ocr', 'meaning-documents', 'meaning-full'])
+  assert.deepEqual(S.INDEX_DEPTHS, ['names', 'text', 'ocr', 'meaning-documents', 'meaning-full', 'meaning-whole'])
   assert.deepEqual(S.INDEX_DEPTHS.map(d => { const p = S.depthParts(d); return [p.documents, p.ocr, p.meaning] }),
-    [[false, false, 'off'], [true, false, 'off'], [true, true, 'off'], [true, true, 'documents'], [true, true, 'full']])
-  assert.deepEqual(S.INDEX_DEPTHS.map(S.textArgs), [null, ['--no-ocr'], [], [], []])
+    [[false, false, 'off'], [true, false, 'off'], [true, true, 'off'], [true, true, 'documents'], [true, true, 'full'], [true, true, 'whole']])
+  assert.deepEqual(S.INDEX_DEPTHS.map(S.textArgs), [null, ['--no-ocr'], [], [], [], []])
 })
 
 test('an earlier version\'s settings come to the nearest stop', async () => {

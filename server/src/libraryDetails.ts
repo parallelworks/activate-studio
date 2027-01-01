@@ -4,11 +4,12 @@ import type { FastifyInstance } from 'fastify'
 import { authEnabled } from './auth.js'
 import { entryStats, treeStats, treeStatsKept } from './gufi.js'
 import { KbError, resolveKb } from './kb.js'
-import { getLibrary, PRIMARY_ID, type Library } from './libraries.js'
+import { getLibrary, lacks, PRIMARY_ID, type Library } from './libraries.js'
 import { ALL, scopeLibraries } from './libraryScope.js'
 import { parseSshSite, siteName } from './remoteExec.js'
 import { effectiveSettings } from './settings.js'
 import { effectiveTags, tagMaps, TAG_XATTR } from './tags.js'
+import { libraryEffectiveLabels, libraryLabelsBelow } from './libraryLabels.js'
 import { loadUserLibraries, ownerOf, remoteTarget } from './userLibraries.js'
 
 /**
@@ -30,6 +31,8 @@ export interface Details {
   /** Where the index is: a path here, or host:path for a remote one. Left
    *  out where users sign in, for indexes on the server. */
   index: string | null
+  /** False only when the index is known to hold no words; a tree still
+   *  being looked at, as after a build or a change of folder, is not. */
   fullText: boolean
   size: number
   /** Below a folder, at any depth; the folder itself is not counted. */
@@ -87,13 +90,13 @@ function recorded(lib: Library, viewerId: string | null): { files: number; dirs:
 export async function describe(lib: Library, sub: string, viewerId: string | null, count = false): Promise<Details> {
   const key = `${viewerId ?? ''}|${lib.id}|${sub}`
   const hit = cache.get(key)
-  if (hit && Date.now() - hit.at < TTL_MS && (!count || hit.value.counted)) return hit.value
+  if (hit && Date.now() - hit.at < TTL_MS && (!count || hit.value.counted)) return withKeptLabels(lib, sub, hit.value)
   const t0 = Date.now()
   const name = sub ? path.posix.basename(sub) : lib.label
   const base = {
     path: sub, name,
     library: { id: lib.id, label: lib.label, kind: kindOf(lib, viewerId), site: lib.site ?? null, writable: lib.writable },
-    index: indexOf(lib), fullText: lib.caps.fullText,
+    index: indexOf(lib), fullText: !lacks(lib, 'fullText'),
   }
   const dir = sub.includes('/') ? sub.slice(0, sub.lastIndexOf('/')) : ''
   // A file has an entry in its folder's index; a folder has a db.db of its
@@ -137,7 +140,22 @@ export async function describe(lib: Library, sub: string, viewerId: string | nul
   value.ms = Date.now() - t0
   cache.set(key, { at: Date.now(), value })
   if (cache.size > 300) for (const k of cache.keys()) { cache.delete(k); if (cache.size <= 200) break }
-  return value
+  return withKeptLabels(lib, sub, value)
+}
+
+/** A library other than the main one: the labels in its index (cached
+ *  with the rest) and those the Studio keeps for it, read fresh so a label
+ *  just applied shows at once. */
+function withKeptLabels(lib: Library, sub: string, value: Details): Details {
+  if (lib.primary) return value
+  const { own, inherited } = libraryEffectiveLabels(lib.id, sub, value.labels.own)
+  let within = value.labels.within
+  if (value.type === 'dir') {
+    const counts = new Map(within.map(w => [w.label, w.count]))
+    for (const [label, n] of libraryLabelsBelow(lib.id, sub)) counts.set(label, (counts.get(label) ?? 0) + n)
+    within = [...counts].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count).slice(0, 12)
+  }
+  return { ...value, labels: { own, inherited: [...new Set([...value.labels.inherited, ...inherited])].filter(t => !own.includes(t)), within } }
 }
 
 /** The main folder's labels below a folder, with the label overlay, from

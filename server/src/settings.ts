@@ -8,6 +8,7 @@ import { authEnabled } from './auth.js'
 import { KbError } from './kb.js'
 import { gatewayConfigured } from './chat/gateway.js'
 import { cachedRemoteStatus, invalidateRemote, remoteStatus } from './mcpClient.js'
+import { gufiLogInfo } from './gufiLog.js'
 
 /**
  * Runtime-editable settings, stored beside the index. Environment variables
@@ -27,13 +28,19 @@ const asExecution = (v: unknown): AgentExecution | undefined =>
 export interface UpdatePolicy {
   check: boolean
   install: 'manual' | 'auto'
-  channel: 'stable' | 'prerelease'
+  /** Preview also takes releases published as GitHub prereleases; the
+   *  setting's older value `prerelease` is read as preview (docs/UPDATES.md). */
+  channel: UpdateChannel
 }
+export type UpdateChannel = 'stable' | 'preview'
+/** stable or preview from a setting, with the older `prerelease` as preview. */
+export const asChannel = (v: unknown): UpdateChannel | null =>
+  v === 'stable' ? 'stable' : v === 'preview' || v === 'prerelease' ? 'preview' : null
 const UPDATE_DEFAULTS: UpdatePolicy = { check: true, install: 'manual', channel: 'stable' }
 const asPolicy = (v: Partial<UpdatePolicy> | undefined): UpdatePolicy => ({
   check: typeof v?.check === 'boolean' ? v.check : UPDATE_DEFAULTS.check,
   install: v?.install === 'auto' ? 'auto' : 'manual',
-  channel: v?.channel === 'prerelease' ? 'prerelease' : 'stable',
+  channel: asChannel(v?.channel) ?? 'stable',
 })
 
 export interface StudioSettings {
@@ -46,12 +53,19 @@ export interface StudioSettings {
   theme?: 'light' | 'dark'
   accent?: string
   surface?: string
+  /** The left navigation's width in pixels (Settings, General, Sidebar). */
+  navWidth?: number
   iconUrl?: string
   iconUrlDark?: string
   sweepIntervalSec?: number
+  /** How long a library's search runs before it is stopped and left out,
+   *  in seconds; 0 is no limit (Settings, Indexing, Sync and search). */
+  searchTimeLimitSec?: number
   /** How a search across libraries runs: each library in parallel, merged
    *  here (the default), or as one gufi_vt statement. */
   searchEngine?: 'parallel' | 'gufi_vt'
+  /** Append every GUFI command the Studio runs to a log (gufiLog.ts). */
+  gufiLog?: boolean
   suggestedPrompts?: string[]
   visionModel?: string
   disabledTools?: string[]
@@ -62,6 +76,9 @@ export interface StudioSettings {
   ragAdvertiseRagModel?: boolean
   ragAdvertiseAgentModel?: boolean
   chatSharedHistory?: boolean
+  // Marks chatSharedHistory as an administrator's choice: saving the form
+  // used to write the default too.
+  chatSharedHistoryChosen?: boolean
   ragEndpointAutoStart?: boolean
   ragEndpointName?: string
   requirePersonalKey?: boolean
@@ -87,9 +104,6 @@ export interface StudioSettings {
   /** How delegated agents run: one-shot pw code runs (runner), sessions
    *  in the pw code daemon (sessions), or either, chosen per task (both). */
   agentExecution?: AgentExecution
-  /** Feature preview: voice conversations through an Unmute deployment. */
-  voiceEnabled?: boolean
-  voiceUrl?: string
   /** The first-run setup was finished or skipped (single-user installs). */
   setupDone?: boolean
   /** Chat, agents and every other model call. Off leaves search, the
@@ -99,11 +113,38 @@ export interface StudioSettings {
 }
 
 let cache: StudioSettings | null = null
+/** The file's size and modification time when `cache` was read: another
+ *  process (the Go server in front of this one) may write the file, so a
+ *  change of either reads it again. */
+let cacheStamp = ''
+
+function fileStamp(): string {
+  try { const st = fs.statSync(FILE); return `${st.size}:${st.mtimeMs}:${st.ino}` } catch { return 'none' }
+}
 
 export function loadSettings(): StudioSettings {
-  if (cache) return cache
-  try { cache = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch { cache = {} }
+  const stamp = fileStamp()
+  if (cache && stamp === cacheStamp) return cache
+  try {
+    cache = JSON.parse(fs.readFileSync(FILE, 'utf8'))
+  } catch {
+    // Unreadable or half written: keep what was read last, else nothing.
+    if (stamp !== 'none' && cache) return cache
+    cache = {}
+  }
+  cacheStamp = stamp
   return cache!
+}
+
+/** Write the settings whole, through a temporary file renamed over the
+ *  old, so a reader in another process never sees half a file. */
+async function writeSettingsFile(next: StudioSettings): Promise<void> {
+  await fsp.mkdir(INDEX_BASE, { recursive: true })
+  const tmp = `${FILE}.${process.pid}.tmp`
+  await fsp.writeFile(tmp, JSON.stringify(next, null, 1))
+  await fsp.rename(tmp, FILE)
+  cache = next
+  cacheStamp = fileStamp()
 }
 
 /** A Studio on one person's own computer: nobody signs in, and the platform
@@ -177,7 +218,20 @@ function freshPersonal(s: StudioSettings): boolean {
 }
 
 /** Effective values: saved settings override environment defaults. */
-export function effectiveSettings(): Required<StudioSettings> {
+// Whether people see each other's chats, as the Go server decides it
+// (server-go/internal/settings/sharedhistory.go): with sign-in, off unless
+// it was turned on.
+function sharedHistory(s: StudioSettings): boolean {
+  const env = process.env.CHAT_SHARED_HISTORY ?? ''
+  const saved = s.chatSharedHistory
+  if (!authEnabled()) return saved ?? env !== '0'
+  const chosen = s.chatSharedHistoryChosen
+    ?? (env === '0' || (['ragAdvertiseRagModel', 'ragEndpointAutoStart', 'requirePersonalKey'] as const).some(k => s[k] === undefined))
+  if (saved === false || (saved && chosen)) return saved
+  return ['1', 'true', 'yes', 'on'].includes(env.trim().toLowerCase())
+}
+
+export function effectiveSettings(): Required<Omit<StudioSettings, 'chatSharedHistoryChosen'>> {
   const s = loadSettings()
   return {
     appName: s.appName ?? process.env.APP_NAME ?? 'Studio',
@@ -186,12 +240,15 @@ export function effectiveSettings(): Required<StudioSettings> {
       : freshPersonal(s) ? PERSONAL_SECTIONS : []),
     workflowCollection: s.workflowCollection ?? (process.env.STUDIO_WORKFLOWS ? process.env.STUDIO_WORKFLOWS.split(',').map(x => x.trim()).filter(Boolean) : []),
     theme: s.theme ?? (process.env.THEME === 'dark' ? 'dark' : 'light'),
-    accent: s.accent ?? process.env.APP_ACCENT ?? 'navy',
-    surface: s.surface ?? process.env.APP_SURFACE ?? 'neutral',
+    accent: s.accent ?? process.env.APP_ACCENT ?? 'none',
+    surface: s.surface ?? process.env.APP_SURFACE ?? 'warm',
+    navWidth: s.navWidth ?? 240,
     iconUrl: s.iconUrl ?? process.env.APP_ICON ?? '',
     iconUrlDark: s.iconUrlDark ?? process.env.APP_ICON_DARK ?? '',
     sweepIntervalSec: s.sweepIntervalSec ?? Number(process.env.SWEEP_INTERVAL_SEC ?? 300),
+    searchTimeLimitSec: s.searchTimeLimitSec ?? (Number(process.env.STUDIO_SEARCH_DEADLINE_MS) ? Number(process.env.STUDIO_SEARCH_DEADLINE_MS) / 1000 : 20),
     searchEngine: s.searchEngine ?? (process.env.STUDIO_SEARCH_ENGINE === 'gufi_vt' ? 'gufi_vt' : 'parallel'),
+    gufiLog: s.gufiLog ?? process.env.STUDIO_GUFI_LOG === '1',
     suggestedPrompts: promptsOf(s.suggestedPrompts),
     visionModel: s.visionModel ?? process.env.ADE_VISION_MODEL ?? '',
     disabledTools: s.disabledTools ?? [],
@@ -214,8 +271,6 @@ export function effectiveSettings(): Required<StudioSettings> {
     maxToolRounds: s.maxToolRounds ?? (Number(process.env.STUDIO_MAX_TOOL_ROUNDS) || 50),
     delegationMaxDepth: s.delegationMaxDepth ?? Number(process.env.DELEGATION_MAX_DEPTH ?? 1),
     agentExecution: s.agentExecution ?? asExecution(process.env.AGENT_EXECUTION) ?? 'runner',
-    voiceEnabled: s.voiceEnabled ?? process.env.VOICE_ENABLED === '1',
-    voiceUrl: s.voiceUrl ?? process.env.VOICE_URL ?? '',
     setupDone: s.setupDone ?? false,
     // Off on a new computer of its own until it is turned on (setup's AI
     // step, or Settings); on elsewhere, and where setup finished before this
@@ -228,7 +283,7 @@ export function effectiveSettings(): Required<StudioSettings> {
     ragAllowDeploymentKey: s.ragAllowDeploymentKey ?? process.env.RAG_PROXY_ALLOW_DEPLOYMENT_KEY === '1',
     ragAdvertiseRagModel: s.ragAdvertiseRagModel ?? process.env.RAG_ADVERTISE_RAG_MODEL === '1',
     ragAdvertiseAgentModel: s.ragAdvertiseAgentModel ?? process.env.RAG_ADVERTISE_AGENT_MODEL !== '0',
-    chatSharedHistory: s.chatSharedHistory ?? process.env.CHAT_SHARED_HISTORY !== '0',
+    chatSharedHistory: sharedHistory(s),
     ragEndpointAutoStart: s.ragEndpointAutoStart ?? process.env.RAG_ENDPOINT_AUTOSTART === '1',
     ragEndpointName: s.ragEndpointName ?? process.env.RAG_ENDPOINT_NAME ?? '',
     requirePersonalKey: s.requirePersonalKey ?? process.env.REQUIRE_PERSONAL_KEY === '1',
@@ -273,9 +328,7 @@ export function effectiveSettings(): Required<StudioSettings> {
 /** Save some settings outside the Settings form, keeping the rest. */
 export async function updateSettings(patch: StudioSettings): Promise<StudioSettings> {
   const next: StudioSettings = { ...loadSettings(), ...patch }
-  await fsp.mkdir(INDEX_BASE, { recursive: true })
-  await fsp.writeFile(FILE, JSON.stringify(next, null, 1))
-  cache = next
+  await writeSettingsFile(next)
   return next
 }
 
@@ -288,6 +341,8 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     // pw CLI login. Report whether one exists rather than letting
     // captioning fail quietly on a bring-your-own-key deployment.
     deploymentCredential: gatewayConfigured(),
+    // Where the GUFI command log is written, for the page to name.
+    gufiLogFile: gufiLogInfo(),
   }))
 
   // Connection state for each attached MCP server, so the page can show
@@ -302,7 +357,7 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     const next: StudioSettings = { ...loadSettings() }
     if (body.appName !== undefined) next.appName = String(body.appName).slice(0, 60) || undefined
     if (body.kbLabel !== undefined) next.kbLabel = String(body.kbLabel).slice(0, 60) || undefined
-    if (body.sections !== undefined) next.sections = Array.isArray(body.sections) && body.sections.length ? body.sections.map(String).slice(0, 20) : undefined
+    if (body.sections !== undefined) next.sections = Array.isArray(body.sections) ? body.sections.map(String).slice(0, 20) : undefined
     if (body.workflowCollection !== undefined) {
       const list = Array.isArray(body.workflowCollection) ? body.workflowCollection.map(n => parseWorkflowEntry(String(n))?.entry).filter((n): n is string => !!n) : []
       next.workflowCollection = list.length ? [...new Set(list)].slice(0, 60) : undefined
@@ -319,6 +374,11 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       if (v && !/^https?:\/\//i.test(v) && !v.startsWith('/')) throw new KbError(400, 'icon must be an http(s) URL or an absolute path')
       next[field] = v
     }
+    if (body.navWidth !== undefined) {
+      const n = Number(body.navWidth)
+      if (!Number.isInteger(n) || n < 200 || n > 400) throw new KbError(400, 'navigation width must be a whole number of pixels from 200 to 400')
+      next.navWidth = n
+    }
     if (body.surface !== undefined) {
       const a = String(body.surface)
       if (!/^[a-z][a-z0-9-]{0,23}$/.test(a)) throw new KbError(400, 'invalid surface name')
@@ -328,10 +388,16 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       if (body.searchEngine !== 'parallel' && body.searchEngine !== 'gufi_vt') throw new KbError(400, 'search engine must be parallel or gufi_vt')
       next.searchEngine = body.searchEngine
     }
+    if (body.gufiLog !== undefined) next.gufiLog = Boolean(body.gufiLog)
     if (body.sweepIntervalSec !== undefined) {
       const n = Number(body.sweepIntervalSec)
       if (!Number.isFinite(n) || n < 0 || n > 86400) throw new KbError(400, 'sweep interval must be 0 to 86400 seconds')
       next.sweepIntervalSec = n
+    }
+    if (body.searchTimeLimitSec !== undefined) {
+      const n = Number(body.searchTimeLimitSec)
+      if (!Number.isFinite(n) || n < 0 || n > 86400) throw new KbError(400, 'search time limit must be 0 to 86400 seconds (0 is no limit)')
+      next.searchTimeLimitSec = n
     }
     if (body.suggestedPrompts !== undefined) {
       if (!Array.isArray(body.suggestedPrompts)) throw new KbError(400, 'suggestedPrompts must be an array')
@@ -359,12 +425,6 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       const v = asExecution(body.agentExecution)
       if (!v) throw new KbError(400, 'agent execution must be runner, sessions, or both')
       next.agentExecution = v
-    }
-    if (body.voiceEnabled !== undefined) next.voiceEnabled = !!body.voiceEnabled
-    if (body.voiceUrl !== undefined) {
-      const u = String(body.voiceUrl).trim().replace(/\/+$/, '')
-      if (u && !/^https?:\/\//.test(u)) throw new KbError(400, 'voice URL must be http(s)')
-      next.voiceUrl = u || undefined
     }
     if (body.maxToolRounds !== undefined) {
       const n = Number(body.maxToolRounds)
@@ -416,7 +476,11 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
     if (body.ragAllowDeploymentKey !== undefined) next.ragAllowDeploymentKey = Boolean(body.ragAllowDeploymentKey)
     if (body.ragAdvertiseRagModel !== undefined) next.ragAdvertiseRagModel = Boolean(body.ragAdvertiseRagModel)
     if (body.ragAdvertiseAgentModel !== undefined) next.ragAdvertiseAgentModel = Boolean(body.ragAdvertiseAgentModel)
-    if (body.chatSharedHistory !== undefined) next.chatSharedHistory = Boolean(body.chatSharedHistory)
+    // Saving Settings sends the whole form: only a change is a choice.
+    if (body.chatSharedHistory !== undefined && Boolean(body.chatSharedHistory) !== effectiveSettings().chatSharedHistory) {
+      next.chatSharedHistory = Boolean(body.chatSharedHistory)
+      next.chatSharedHistoryChosen = true
+    }
     if (body.ragEndpointAutoStart !== undefined) next.ragEndpointAutoStart = Boolean(body.ragEndpointAutoStart)
     if (body.requirePersonalKey !== undefined) next.requirePersonalKey = Boolean(body.requirePersonalKey)
     if (body.bannerText !== undefined) next.bannerText = String(body.bannerText).slice(0, 200)
@@ -458,16 +522,14 @@ export async function settingsRoutes(app: FastifyInstance): Promise<void> {
       if (!u || typeof u !== 'object' || Array.isArray(u)) throw new KbError(400, 'updates must be an object')
       if (u.check !== undefined && typeof u.check !== 'boolean') throw new KbError(400, 'updates.check must be true or false')
       if (u.install !== undefined && u.install !== 'manual' && u.install !== 'auto') throw new KbError(400, 'updates.install must be manual or auto')
-      if (u.channel !== undefined && u.channel !== 'stable' && u.channel !== 'prerelease') throw new KbError(400, 'updates.channel must be stable or prerelease')
+      if (u.channel !== undefined && !asChannel(u.channel)) throw new KbError(400, 'updates.channel must be stable or preview')
       next.updates = asPolicy({ ...asPolicy(next.updates), ...u })
     }
     if (body.ragEndpointName !== undefined) {
       const n = String(body.ragEndpointName).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
       next.ragEndpointName = n || undefined
     }
-    await fsp.mkdir(INDEX_BASE, { recursive: true })
-    await fsp.writeFile(FILE, JSON.stringify(next, null, 1))
-    cache = next
+    await writeSettingsFile(next)
     invalidateRemote()
     return { effective: effectiveSettings(), saved: next }
   })

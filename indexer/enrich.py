@@ -67,6 +67,9 @@ IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
 MAX_TEXT = 500_000
 MAX_CAPTION_BYTES = 8 * 1024 * 1024
 MIN_IMAGE_BYTES = 8 * 1024  # skip icons and tiny assets
+# How long pypdf reads one PDF, as pdftotext's timeout below: it is pure
+# Python, and a very long file keeps the text of the pages read by then.
+PYPDF_SECONDS = 180
 
 # What the worker processes may use, set by main() and passed to each.
 OPTIONS = {'ocr': True, 'pdf_reader': 'auto', 'soffice': ''}
@@ -212,14 +215,29 @@ def extract_pdf(path: Path) -> str:
             from pypdf import PdfReader  # type: ignore
             pdf = PdfReader(str(path))
             parts = []
+            stop = time.monotonic() + PYPDF_SECONDS
             for page in pdf.pages:
                 parts.append(page.extract_text() or '')
-                if sum(len(p) for p in parts) > MAX_TEXT:
+                if sum(len(p) for p in parts) > MAX_TEXT or time.monotonic() > stop:
                     break
             text = '\n'.join(parts)
         except Exception:
             text = ''
     return ocr_if_thin(path, text)
+
+
+def pdf_reader_here(reader: str) -> str:
+    """What reads PDFs in this pass, as --pdf-reader allows: pdftotext, pypdf,
+    or '' for nothing, in which case every PDF comes out with no text."""
+    if reader in ('auto', 'pdftotext') and shutil.which('pdftotext'):
+        return 'pdftotext'
+    if reader in ('auto', 'pypdf'):
+        try:
+            import pypdf  # type: ignore  # noqa: F401
+            return 'pypdf'
+        except Exception:
+            pass
+    return ''
 
 
 def extract_legacy(path: Path) -> str:
@@ -605,8 +623,9 @@ def extract_image(path: Path) -> str:
 def image_cache_usable(text: str) -> bool:
     """A cached image result is reused unless it is empty while a vision
     model is configured: a successful caption is never empty, so that entry
-    was written by a failed request or before captioning was switched on."""
-    return bool(text.strip()) or not vision_model()
+    was written by a failed request or before captioning was switched on.
+    A stamp line is metadata, not a caption."""
+    return bool(index_text(text).strip()) or not vision_model()
 
 
 def office_lock_file(name: str) -> bool:
@@ -645,9 +664,49 @@ def extract(path: Path) -> str | None:
     return None
 
 
+# The first line of a cache entry the server's converter wrote names the
+# converter (preextract.ts), for the cache's own use: not the document's text.
+PROVENANCE_PREFIX = '<!-- extracted by downmark '
+# The line an extract cache entry carries, naming the size, mtime, ctime and
+# SHA-256 its source had when it was read. It is metadata, not content.
+STAMP_PREFIX = '<!-- studio source '
+
+
+def index_text(text: str) -> str:
+    """A cache entry's text as it is indexed: without the provenance line
+    and a stamp line of its own, so neither is searched nor shown in a
+    snippet."""
+    if text.startswith(PROVENANCE_PREFIX):
+        nl = text.find('\n')
+        return '' if nl < 0 else text[nl + 1:].lstrip('\n')
+    if text.startswith(STAMP_PREFIX):
+        nl = text.find('\n')
+        return '' if nl < 0 else text[nl + 1:]
+    return text
+
+
 def ensure_words_table(db: sqlite3.Connection) -> None:
     db.execute('DROP TABLE IF EXISTS words')
     db.execute("CREATE VIRTUAL TABLE words USING fts5(tinode UNINDEXED, fname UNINDEXED, wordf)")
+
+
+def private_dir(d: Path) -> None:
+    """Make d and every folder missing above it 0700, and close d if an
+    earlier version left it open. mkdir(mode=..., parents=True) gives the
+    parents the default mode, which leaves the names below listable."""
+    missing = []
+    p = d
+    while not p.exists() and p != p.parent:
+        missing.append(p)
+        p = p.parent
+    for m in reversed(missing):
+        try:
+            m.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        os.chmod(m, 0o700)  # the mode given to mkdir is narrowed by umask only
+    if d.stat().st_mode & 0o077:
+        os.chmod(d, 0o700)
 
 
 def write_cache(cache_file: Path, text: str) -> bool:
@@ -655,11 +714,16 @@ def write_cache(cache_file: Path, text: str) -> bool:
     place), so a pass stopped part way never leaves half an entry that a
     later pass would take as current. A cache that cannot be written (read
     only or full shared storage) must not abort the pass: the text is still
-    indexed, and the next pass retries the write."""
+    indexed, and the next pass retries the write. An entry is the text of a
+    file that may be private, so it is the builder's alone (0600, in folders
+    of 0700)."""
     try:
-        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        private_dir(cache_file.parent)
         tmp = cache_file.with_name(f'{cache_file.name}.{os.getpid()}.tmp')
-        tmp.write_text(text)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, cache_file)
         return True
     except OSError as exc:
@@ -762,6 +826,8 @@ def main() -> int:
                     help='how PDFs downmark did not convert are read')
     ap.add_argument('--soffice', default='', help='LibreOffice soffice, for .ppt, .xls, .doc and OpenDocument files')
     ap.add_argument('--no-documents', action='store_true', help='index PDFs and Office documents by name only')
+    ap.add_argument('--report', default='', help='write what was read to this JSON file: per document type, the files and those with no text')
+    ap.add_argument('--skip-file', default='', help='folders left out of the index, one name a line (the indexer reads it too)')
     args = ap.parse_args()
 
     jobs = args.jobs if args.jobs > 0 else default_jobs()
@@ -778,9 +844,24 @@ def main() -> int:
     native = set() if args.no_documents else {s for s in NATIVE_SUFFIXES if native_reader_available(s)}
     documents = set() if args.no_documents else EXTRACT_SUFFIXES
 
+    # The folders left out: the person's list where the server passes it,
+    # as gufi_dir2index reads it; the old browse list for callers that do not.
+    skip = EXCLUDE_DIRS
+    if args.skip_file:
+        try:
+            with open(args.skip_file, encoding='utf-8') as f:
+                skip = {line.strip() for line in f if line.strip()}
+        except OSError as exc:
+            print(f'  cannot read {args.skip_file}: {exc}', file=sys.stderr)
     kb_root = Path(args.kb_root)
     index_root = Path(args.index)
     cache_root = Path(args.extract_cache)
+    # The cache mirrors the source's names and holds the text of what it
+    # read: its top is the builder's alone, whatever an earlier version made.
+    try:
+        private_dir(cache_root)
+    except OSError as exc:
+        print(f'  cache folder not closed {cache_root}: {exc}', file=sys.stderr)
     walk_root = index_root / args.subdir if args.subdir else index_root
     progress = Progress(args.progress, 'text')
 
@@ -799,9 +880,14 @@ def main() -> int:
         rel_dir = Path(dirpath).relative_to(index_root)
         src_dir = kb_root / rel_dir
         files = []
-        if src_dir.is_dir() and not any(part in EXCLUDE_DIRS for part in rel_dir.parts):
+        if src_dir.is_dir() and not any(part in skip for part in rel_dir.parts):
             try:
                 entries = sorted(os.scandir(src_dir), key=lambda e: e.name)
+            except PermissionError as exc:
+                # macOS answers EPERM where its privacy settings have not let
+                # the app in; the server reads this line and says so.
+                print(f'  cannot list {src_dir}: {exc}', file=sys.stderr)
+                entries = []
             except OSError:
                 entries = []
             for e in entries:
@@ -809,6 +895,9 @@ def main() -> int:
                     if not e.is_file():
                         continue
                     st = e.stat()
+                except PermissionError as exc:
+                    print(f'  cannot read {src_dir / e.name}: {exc}', file=sys.stderr)
+                    continue
                 except OSError:
                     continue
                 suffix = os.path.splitext(e.name)[1].lower()
@@ -878,11 +967,14 @@ def main() -> int:
             n_extracted = sum(1 for t in tasks if t[4] == 'extract')
 
     counts = {'files': 0}
+    # Per document type, the files seen and those that came out with no text.
+    documents_seen: dict = {}
     count_lock = threading.Lock()
 
     def write_dir(item) -> None:
         dbfile, rel_dir, files = item
         rows = []
+        seen: dict = {}
         for name, suffix, ino, source in files:
             text = None
             try:
@@ -890,16 +982,24 @@ def main() -> int:
                     with open(kb_root / rel_dir / name, 'r', errors='replace') as fh:
                         text = fh.read(MAX_TEXT)
                 elif isinstance(source, int) and source in texts:
-                    text = texts[source]
+                    text = index_text(texts[source])
                 else:
                     cache_file = cache_root / rel_dir / (name + '.txt')
                     if cache_file.exists():
                         text = cache_file.read_text(errors='replace')[:MAX_TEXT]
                         if suffix in IMAGE_SUFFIXES and not image_cache_usable(text):
                             text = None
+                        else:
+                            text = index_text(text)
             except OSError:
                 text = None
+            document = suffix not in TEXT_SUFFIXES and suffix not in IMAGE_SUFFIXES
+            if document:
+                n = seen.setdefault(suffix, [0, 0])
+                n[0] += 1
             if not text or not text.strip():
+                if document:
+                    n[1] += 1
                 continue
             # Inodes go in as text. Some parallel filesystems issue numbers
             # past SQLite's signed 64-bit range, which raised OverflowError and
@@ -919,6 +1019,10 @@ def main() -> int:
             db.close()
         with count_lock:
             counts['files'] += len(rows)
+            for suffix, (total, empty) in seen.items():
+                n = documents_seen.setdefault(suffix, {'files': 0, 'noText': 0})
+                n['files'] += total
+                n['noText'] += empty
         progress.add()
 
     progress.step = 'write'
@@ -932,6 +1036,9 @@ def main() -> int:
                 pass
     progress.emit(True)
 
+    if args.report:
+        report = {'documents': documents_seen, 'pdfReader': pdf_reader_here(args.pdf_reader), 'ocr': options['ocr'], 'textFiles': counts['files']}
+        Path(args.report).write_text(json.dumps(report))
     print(f'enriched {len(dirs)} directories: {counts["files"]} files indexed, {n_extracted} extract-cache entries')
     return 0
 

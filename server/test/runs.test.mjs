@@ -14,20 +14,31 @@ fs.writeFileSync(path.join(IX, 'conversations.json'), JSON.stringify([{ id: 'c1'
 globalThis.fetch = async () => { throw new Error('no network in tests') }
 const runs = await import('../dist/runs.js')
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+// Waits for what a step needs, not a fixed span: a loaded runner drifts the
+// poll timer and the writes after it.
+async function until(what, ok, ms = 10_000) {
+  const deadline = Date.now() + ms
+  // A file read while it is written counts as not yet.
+  const met = () => { try { return ok() } catch { return false } }
+  while (!met()) {
+    if (Date.now() > deadline) assert.fail(`waited ${ms} ms for ${what}`)
+    await sleep(15)
+  }
+}
+const lastNote = () => JSON.parse(fs.readFileSync(path.join(IX, 'conversations.json'), 'utf8'))[0].messages.at(-1)
 
 test('a launched run is followed to its end, recorded, and reported into its conversation', async () => {
   let views = 0
   runs.setRunsCli(async args => { assert.deepEqual(args.slice(0, 3), ['workflows', 'runs', 'view']); views++; return JSON.stringify({ slug: args[3], status: views < 3 ? 'running' : 'completed' }) + '\n\nA new version of the PW CLI is available.\n' })
   runs.recordRun({ slug: 'hellobatch-00007', workflow: 'hellobatch', resource: 'vega', conversationId: 'c1', owner: 'me' })
   assert.equal(runs.listRuns()[0].state, 'running')
-  for (let i = 0; i < 40 && runs.listRuns()[0].state !== 'completed'; i++) await sleep(15)
+  await until('the run to complete', () => runs.listRuns()[0].state === 'completed')
   const r = runs.listRuns()[0]
   assert.equal(r.state, 'completed'); assert.ok(r.endedAt)
   const lines = fs.readFileSync(path.join(IX, 'runs.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
   assert.deepEqual(lines.map(l => l.t), ['launch', 'end'])
-  await sleep(30)
-  const conv = JSON.parse(fs.readFileSync(path.join(IX, 'conversations.json'), 'utf8'))[0]
-  const note = conv.messages[conv.messages.length - 1]
+  await until('the note in the conversation', () => lastNote().id !== 'a1')
+  const note = lastNote()
   assert.equal(note.role, 'assistant')
   assert.equal(note.parentId, 'a1', 'parented to the last message so it sits on the active branch')
   assert.match(note.content, /Run hellobatch-00007 of hellobatch on vega finished: completed/)
@@ -42,7 +53,7 @@ test('after a restart, runs that had not ended are watched again from the file',
   const asked = []
   fresh.setRunsCli(async args => { asked.push(args[3]); return JSON.stringify({ status: 'error' }) })
   assert.equal(fresh.watchRegisteredRuns(), 1, 'only the run without an end event')
-  for (let i = 0; i < 40 && fresh.listRuns().find(r => r.slug === 'x-1').state !== 'error'; i++) await sleep(15)
+  await until('x-1 to be read as an error', () => fresh.listRuns().find(r => r.slug === 'x-1').state === 'error')
   assert.deepEqual([...new Set(asked)], ['x-1'])
   assert.equal(fresh.listRuns().find(r => r.slug === 'x-1').state, 'error')
   assert.equal(fresh.listRuns().find(r => r.slug === 'x-2').state, 'completed')

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build tesseract, the OCR engine, for the macOS app on Apple silicon, as a
-# relocatable tree for deploy/mac/build_app.sh (OCR_TARBALL).
+# Build tesseract, the OCR engine, for the macOS app on the Mac it runs on
+# (Apple silicon or Intel), as a relocatable tree for deploy/mac/build_app.sh
+# (OCR_TARBALL).
 #
 # The indexer runs tesseract on pictures (indexer/enrich.py), and downmark
 # hands it each scanned PDF page as a PNG on stdin, with tesseract's tsv
@@ -24,8 +25,8 @@
 # tesseract finds its data through TESSDATA_PREFIX, which studio-run.sh sets
 # to share/tessdata here.
 #
-# Runs on a Mac with Apple silicon and the Command Line Tools, such as
-# GitHub's macos-15 runner, with CMake (from Homebrew when it is missing).
+# Runs on a Mac with the Command Line Tools, such as GitHub's macos-15 or
+# macos-15-intel runner, with CMake (from Homebrew when it is missing).
 # Nothing the tree loads comes from Homebrew.
 #
 # Usage: deploy/mac/build_ocr.sh
@@ -33,45 +34,39 @@
 #   OUT_DIR    where the outputs go (default deploy/mac/out)
 #   CACHE_DIR  downloads, kept between builds (default deploy/mac/.cache)
 #   JOBS       parallel build jobs (default: the number of CPUs)
+#   MACOS_ARCH arm64 or x86_64: the Macs the tree is for (default: this
+#              Mac's). x86_64 builds on Apple silicon too, as mac-app.yml
+#              does: CMake is told the processor (CMAKE_APPLE_SILICON_PROCESSOR)
+#              so each project configures for Intel, not for the Mac it is on.
 #
-# Outputs in OUT_DIR: ocr-macos-arm64.tar.gz (ocr/ as above), its .sha256,
-# and ocr-macos-arm64.manifest.json (the manifest with the archive's name,
-# size and SHA-256).
+# Outputs in OUT_DIR: ocr-macos-<arch>.tar.gz, <arch> arm64 or x86_64 (ocr/
+# as above), its .sha256, and ocr-macos-<arch>.manifest.json (the manifest
+# with the archive's name, size and SHA-256).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT_DIR="${OUT_DIR:-$HERE/out}"
 CACHE_DIR="${CACHE_DIR:-$HERE/.cache}"
-ASSET=ocr-macos-arm64
 TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 
-# Pinned sources, checked against their SHA-256 on every build.
-TESSERACT_VERSION=5.5.3
-TESSERACT_SHA256=9218e62793116d42a9f6d14cd9348518b27f382096eea3d0f2d1a24616bb5884
-LEPTONICA_VERSION=1.87.0
-LEPTONICA_SHA256=c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7
-LIBPNG_VERSION=1.6.59
-LIBPNG_SHA256=2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5
-JPEG_TURBO_VERSION=3.2.0
-JPEG_TURBO_SHA256=6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e
-LIBTIFF_VERSION=4.7.2
-LIBTIFF_SHA256=672bd7d10aee4606171afb864f3570b83340f6a33e2c186dc0512f7145ffdf6a
-LIBWEBP_VERSION=1.6.0
-LIBWEBP_SHA256=e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564
-GIFLIB_VERSION=6.1.3
-GIFLIB_SHA256=b65b66b99f0424b93525f987386f22fc5efb9da2bfc92ad4a532249aaffbab0e
-# English from tessdata_fast, the integer versions of tesseract's LSTM
-# models, and that repository's license.
-TESSDATA_TAG=4.1.0
-ENG_SHA256=7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
-TESSDATA_LICENSE_SHA256=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
-
-die() { echo "build_ocr: $*" >&2; exit 1; }
+# Pinned sources (deploy/common/pins.sh), checked against their SHA-256 on
+# every build.
+NAME=build_ocr
+. "$HERE/../common/lib.sh"
+. "$HERE/../common/pins.sh"
+. "$HERE/../common/ocr_build.sh"
 
 # The target can come from a workflow's free-text input, and goes into
 # compiler flags.
 [[ "$TARGET" =~ ^[0-9]{2}(\.[0-9]{1,2})?$ ]] || die "MACOSX_DEPLOYMENT_TARGET must look like 14.0, not '$TARGET'"
-if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then die "runs on a Mac with Apple silicon"; fi
+HOST_ARCH="$(mac_arch)"
+ARCH="${MACOS_ARCH:-$HOST_ARCH}"
+case "$ARCH" in arm64 | x86_64) ;; *) die "MACOS_ARCH is arm64 or x86_64, not '$ARCH'" ;; esac
+if [ "$ARCH" != "$HOST_ARCH" ]; then
+  [ "$HOST_ARCH" = arm64 ] || die "an $ARCH tree builds on Apple silicon or on a Mac of its own; this one is $HOST_ARCH"
+  export CMAKE_APPLE_SILICON_PROCESSOR="$ARCH"
+fi
+ASSET="ocr-macos-$ARCH"
 for tool in xcrun codesign otool curl tar make python3; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
@@ -79,19 +74,6 @@ if ! command -v cmake >/dev/null 2>&1; then
   command -v brew >/dev/null 2>&1 || die "cmake is required (brew install cmake)"
   HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
 fi
-
-sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
-
-# fetch URL FILE SHA256: download into the cache once.
-fetch() {
-  local url="$1" file="$2" sum="$3"
-  if [ ! -f "$file" ] || [ "$(sha256_of "$file")" != "$sum" ]; then
-    echo "  fetching $url"
-    curl -fsSL --retry 3 -o "$file.part" "$url"
-    mv "$file.part" "$file"
-  fi
-  [ "$(sha256_of "$file")" = "$sum" ] || die "$file has SHA-256 $(sha256_of "$file"), expected $sum"
-}
 
 mkdir -p "$OUT_DIR" "$CACHE_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd -P)"
@@ -105,30 +87,7 @@ TREE="$WORK/ocr"
 LOG="$WORK/build.log"
 mkdir -p "$DEPS" "$STAGE" "$TREE/bin" "$TREE/lib" "$TREE/share/tessdata" "$TREE/licenses"
 
-echo "Sources..."
-fetch "https://github.com/tesseract-ocr/tesseract/archive/refs/tags/$TESSERACT_VERSION.tar.gz" \
-  "$CACHE_DIR/tesseract-$TESSERACT_VERSION.tar.gz" "$TESSERACT_SHA256"
-fetch "https://github.com/DanBloomberg/leptonica/releases/download/$LEPTONICA_VERSION/leptonica-$LEPTONICA_VERSION.tar.gz" \
-  "$CACHE_DIR/leptonica-$LEPTONICA_VERSION.tar.gz" "$LEPTONICA_SHA256"
-fetch "https://github.com/pnggroup/libpng/archive/refs/tags/v$LIBPNG_VERSION.tar.gz" \
-  "$CACHE_DIR/libpng-$LIBPNG_VERSION.tar.gz" "$LIBPNG_SHA256"
-fetch "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$JPEG_TURBO_VERSION/libjpeg-turbo-$JPEG_TURBO_VERSION.tar.gz" \
-  "$CACHE_DIR/libjpeg-turbo-$JPEG_TURBO_VERSION.tar.gz" "$JPEG_TURBO_SHA256"
-fetch "https://download.osgeo.org/libtiff/tiff-$LIBTIFF_VERSION.tar.gz" \
-  "$CACHE_DIR/tiff-$LIBTIFF_VERSION.tar.gz" "$LIBTIFF_SHA256"
-fetch "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-$LIBWEBP_VERSION.tar.gz" \
-  "$CACHE_DIR/libwebp-$LIBWEBP_VERSION.tar.gz" "$LIBWEBP_SHA256"
-fetch "https://downloads.sourceforge.net/project/giflib/giflib-6.x/giflib-$GIFLIB_VERSION.tar.gz" \
-  "$CACHE_DIR/giflib-$GIFLIB_VERSION.tar.gz" "$GIFLIB_SHA256"
-fetch "https://github.com/tesseract-ocr/tessdata_fast/raw/$TESSDATA_TAG/eng.traineddata" \
-  "$CACHE_DIR/eng-fast-$TESSDATA_TAG.traineddata" "$ENG_SHA256"
-fetch "https://github.com/tesseract-ocr/tessdata_fast/raw/$TESSDATA_TAG/LICENSE" \
-  "$CACHE_DIR/tessdata_fast-LICENSE-$TESSDATA_TAG" "$TESSDATA_LICENSE_SHA256"
-for f in tesseract-$TESSERACT_VERSION leptonica-$LEPTONICA_VERSION libpng-$LIBPNG_VERSION \
-  libjpeg-turbo-$JPEG_TURBO_VERSION tiff-$LIBTIFF_VERSION libwebp-$LIBWEBP_VERSION giflib-$GIFLIB_VERSION; do
-  tar -xzf "$CACHE_DIR/$f.tar.gz" -C "$WORK"
-  [ -d "$WORK/$f" ] || die "$f.tar.gz does not unpack to $f/"
-done
+ocr_fetch_sources
 
 # Every compile and link targets the deployment target, with Apple's
 # compilers; pkg-config, where a project asks it, sees only what is built
@@ -137,6 +96,15 @@ export MACOSX_DEPLOYMENT_TARGET="$TARGET"
 SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 CC="$(xcrun -f clang)"
 CXX="$(xcrun -f clang++)"
+# For another Mac's processor, the compilers themselves say so: giflib is
+# built with make, which CMake's CMAKE_APPLE_SILICON_PROCESSOR never reaches.
+if [ "$ARCH" != "$HOST_ARCH" ]; then
+  mkdir -p "$WORK/cc"
+  printf '#!/bin/sh\nexec "%s" -arch %s "$@"\n' "$CC" "$ARCH" >"$WORK/cc/clang"
+  printf '#!/bin/sh\nexec "%s" -arch %s "$@"\n' "$CXX" "$ARCH" >"$WORK/cc/clang++"
+  chmod 755 "$WORK/cc/clang" "$WORK/cc/clang++"
+  CC="$WORK/cc/clang" CXX="$WORK/cc/clang++"
+fi
 export SDKROOT CC CXX PKG_CONFIG_LIBDIR="$DEPS/lib/pkgconfig" CMAKE_POLICY_VERSION_MINIMUM=3.5
 COMPILER="$("$CC" --version | head -n 1)"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
@@ -145,69 +113,14 @@ echo "  $COMPILER, macOS SDK $SDK_VERSION, deployment target $TARGET, CMake $(cm
 # Nothing from Homebrew or /usr/local: a library found there would be
 # linked in place of the one built here.
 CM=(-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_PREFIX_PATH="$DEPS"
-  -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="$TARGET"
+  -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$TARGET"
   -DCMAKE_OSX_SYSROOT="$SDKROOT" -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local"
   -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON)
 
-# run CMD...: a build step, its output kept for the checks at the end.
-run() { "$@" 2>&1 | tee -a "$LOG"; }
-# cmake_build NAME SOURCE ARGS...: configure, build and install one project.
-cmake_build() {
-  local name="$1" src="$2"
-  shift 2
-  echo "$name..."
-  run cmake -S "$src" -B "$WORK/build-$name" "${CM[@]}" "$@" || die "$name: configure failed (above)"
-  run cmake --build "$WORK/build-$name" -j "$JOBS" || die "$name: build failed (above)"
-  run cmake --install "$WORK/build-$name" || die "$name: install failed (above)"
-  # A library found outside this build would be linked into the tree.
-  local outside
-  outside="$(grep -E '^[A-Za-z0-9_]+(_LIBRARY|_LIBRARIES|_INCLUDE_DIR|_DIR|_LIBRARY_RELEASE)[A-Za-z0-9_]*:(FILEPATH|PATH|STRING)=(/opt/homebrew|/usr/local)' \
-    "$WORK/build-$name/CMakeCache.txt" || true)"
-  [ -z "$outside" ] || die "$name found libraries outside the build:"$'\n'"$outside"
-}
-
-cmake_build libpng "$WORK/libpng-$LIBPNG_VERSION" \
-  -DPNG_SHARED=OFF -DPNG_STATIC=ON -DPNG_FRAMEWORK=OFF -DPNG_TESTS=OFF -DPNG_TOOLS=OFF
-cmake_build libjpeg-turbo "$WORK/libjpeg-turbo-$JPEG_TURBO_VERSION" \
-  -DENABLE_SHARED=OFF -DENABLE_STATIC=ON -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF
-# JPEG and zlib only, as leptonica reads TIFF; every other codec off.
-cmake_build libtiff "$WORK/tiff-$LIBTIFF_VERSION" \
-  -DBUILD_SHARED_LIBS=OFF -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF \
-  -Dtiff-opengl=OFF -Dtiff-cxx=OFF -Dzlib=ON -Djpeg=ON -Dold-jpeg=OFF -Djpeg12=OFF -Dlibdeflate=OFF \
-  -Dlzma=OFF -Dzstd=OFF -Dwebp=OFF -Djbig=OFF -Dlerc=OFF \
-  -DJPEG_INCLUDE_DIR="$DEPS/include" -DJPEG_LIBRARY="$DEPS/lib/libjpeg.a"
-cmake_build libwebp "$WORK/libwebp-$LIBWEBP_VERSION" \
-  -DBUILD_SHARED_LIBS=OFF -DWEBP_BUILD_ANIM_UTILS=OFF -DWEBP_BUILD_CWEBP=OFF -DWEBP_BUILD_DWEBP=OFF \
-  -DWEBP_BUILD_GIF2WEBP=OFF -DWEBP_BUILD_IMG2WEBP=OFF -DWEBP_BUILD_VWEBP=OFF -DWEBP_BUILD_WEBPINFO=OFF \
-  -DWEBP_BUILD_WEBPMUX=OFF -DWEBP_BUILD_EXTRAS=OFF -DWEBP_BUILD_LIBWEBPMUX=ON
-
-echo "giflib..."
-# Its Makefile, for the static library only.
-run make -C "$WORK/giflib-$GIFLIB_VERSION" -j "$JOBS" libgif.a CC="$CC" || die "giflib: build failed (above)"
-cp "$WORK/giflib-$GIFLIB_VERSION/libgif.a" "$DEPS/lib/"
-cp "$WORK/giflib-$GIFLIB_VERSION/gif_lib.h" "$DEPS/include/"
-
-# Shared, so that it links the static image libraries in itself; every
-# format is required (STRICT_CONF), so a missing one stops the build. TIFF
-# by its library, not libtiff's CMake package.
-cmake_build leptonica "$WORK/leptonica-$LEPTONICA_VERSION" \
-  -DBUILD_SHARED_LIBS=ON -DBUILD_PROG=OFF -DSW_BUILD=OFF -DSTRICT_CONF=ON \
-  -DENABLE_ZLIB=ON -DENABLE_PNG=ON -DENABLE_JPEG=ON -DENABLE_TIFF=ON -DENABLE_WEBP=ON -DENABLE_GIF=ON \
-  -DENABLE_OPENJPEG=OFF -DCMAKE_DISABLE_FIND_PACKAGE_tiff=ON \
-  -DPNG_PNG_INCLUDE_DIR="$DEPS/include" -DPNG_LIBRARY="$DEPS/lib/libpng16.a" \
-  -DJPEG_INCLUDE_DIR="$DEPS/include" -DJPEG_LIBRARY="$DEPS/lib/libjpeg.a" \
-  -DTIFF_INCLUDE_DIR="$DEPS/include" -DTIFF_LIBRARY="$DEPS/lib/libtiff.a" \
-  -DGIF_INCLUDE_DIR="$DEPS/include" -DGIF_LIBRARY="$DEPS/lib/libgif.a" \
-  -DWebP_DIR="$DEPS/share/WebP/cmake"
-
-# TIFF through leptonica, which reads every page of one; tesseract's own
-# use of libtiff only quiets its warnings.
-cmake_build tesseract "$WORK/tesseract-$TESSERACT_VERSION" \
-  -DCMAKE_INSTALL_PREFIX="$STAGE" -DCMAKE_INSTALL_RPATH="@executable_path/../lib" \
-  -DBUILD_SHARED_LIBS=OFF -DBUILD_TRAINING_TOOLS=OFF -DBUILD_TESTS=OFF -DGRAPHICS_DISABLED=ON \
-  -DDISABLED_LEGACY_ENGINE=ON -DDISABLE_ARCHIVE=ON -DDISABLE_CURL=ON -DDISABLE_TIFF=ON \
-  -DOPENMP_BUILD=OFF -DENABLE_LTO=OFF -DENABLE_NATIVE=OFF -DENABLE_CCACHE=OFF -DINSTALL_CONFIGS=ON \
-  -DLeptonica_DIR="$DEPS/lib/cmake/leptonica"
+TESS_RPATH="@executable_path/../lib"
+OUTSIDE_PREFIXES="/opt/homebrew|/usr/local"
+LEPTONICA_EXTRA=()
+ocr_build
 
 echo "Assembling the tree..."
 cp "$STAGE/bin/tesseract" "$TREE/bin/"
@@ -240,7 +153,7 @@ for f in "$TREE/bin/tesseract" "$TREE/lib/$LEPT"; do
   out="$(codesign --force --sign - "$f" 2>&1)" || die "codesign could not sign $f: $out"
   codesign --verify "$f" || die "codesign rejects $f after signing"
 done
-python3 "$HERE/macho_check.py" --max-minos "$TARGET" "$TREE/bin/tesseract" "$TREE/lib/$LEPT" ||
+python3 "$HERE/macho_check.py" --arch "$ARCH" --max-minos "$TARGET" "$TREE/bin/tesseract" "$TREE/lib/$LEPT" ||
   die "the Mach-O check failed (above)"
 
 echo "Licenses..."
@@ -259,12 +172,12 @@ license "$WORK/libwebp-$LIBWEBP_VERSION/COPYING" libwebp-COPYING.txt
 license "$WORK/libwebp-$LIBWEBP_VERSION/PATENTS" libwebp-PATENTS.txt
 license "$WORK/giflib-$GIFLIB_VERSION/COPYING" giflib-COPYING.txt
 
-MINOS="$(python3 "$HERE/macho_check.py" --print-minos "$TREE/bin/tesseract" "$TREE/lib/$LEPT")"
+MINOS="$(python3 "$HERE/macho_check.py" --arch "$ARCH" --print-minos "$TREE/bin/tesseract" "$TREE/lib/$LEPT")"
 cat >"$TREE/README.txt" <<README
 tesseract, the OCR engine (https://github.com/tesseract-ocr/tesseract)
 
 Built from source by the ACTIVATE Studio build (deploy/mac/build_ocr.sh)
-for macOS $TARGET and later on Apple silicon: tesseract $TESSERACT_VERSION, without
+for macOS $TARGET and later on $ARCH: tesseract $TESSERACT_VERSION, without
 its training tools or legacy engine, and leptonica $LEPTONICA_VERSION
 (lib/$LEPT), which reads PNG, JPEG, TIFF, WebP and GIF through libpng
 $LIBPNG_VERSION, libjpeg-turbo $JPEG_TURBO_VERSION, libtiff $LIBTIFF_VERSION, libwebp $LIBWEBP_VERSION and giflib
@@ -280,7 +193,7 @@ replaces. manifest.json records the build. The licenses are in licenses/.
 README
 
 TARGET="$TARGET" MINOS="$MINOS" SDK="$SDK_VERSION" BUILD_MACOS="$(sw_vers -productVersion)" COMPILER="$COMPILER" \
-  TESSERACT="$TESSERACT_VERSION" LEPTONICA="$LEPTONICA_VERSION" LIBPNG="$LIBPNG_VERSION" JPEG="$JPEG_TURBO_VERSION" \
+  ARCH="$ARCH" TESSERACT="$TESSERACT_VERSION" LEPTONICA="$LEPTONICA_VERSION" LIBPNG="$LIBPNG_VERSION" JPEG="$JPEG_TURBO_VERSION" \
   TIFF="$LIBTIFF_VERSION" WEBP="$LIBWEBP_VERSION" GIF="$GIFLIB_VERSION" TESSDATA="$TESSDATA_TAG" \
   python3 - "$TREE/manifest.json" <<'PY'
 import datetime, json, os, sys
@@ -289,7 +202,7 @@ manifest = {
     'tesseract': e['TESSERACT'],
     'deploymentTarget': e['TARGET'],
     'minos': e['MINOS'],
-    'arch': 'arm64',
+    'arch': e['ARCH'],
     'components': {
         'leptonica': e['LEPTONICA'], 'libpng': e['LIBPNG'], 'libjpeg-turbo': e['JPEG'],
         'libtiff': e['TIFF'], 'libwebp': e['WEBP'], 'giflib': e['GIF'],
@@ -304,16 +217,22 @@ with open(sys.argv[1], 'w') as fh:
 PY
 
 echo "Checking it runs, from a clean environment..."
-check_ocr() {
-  env -i PATH=/usr/bin:/bin TESSDATA_PREFIX="$TREE/share/tessdata" "$TREE/bin/tesseract" "$@"
-}
-check_ocr --version 2>&1 | head -n 1 | grep -q "tesseract $TESSERACT_VERSION" || die "tesseract --version does not say $TESSERACT_VERSION"
-check_ocr --list-langs 2>&1 | grep -qx eng || die "tesseract does not list eng"
-for img in "$HERE"/testdata/ocr-sample.*; do
-  case "$img" in *.pdf) continue ;; esac
-  check_ocr "$img" stdout 2>/dev/null | grep -qi heliotrope || die "tesseract does not read $(basename "$img")"
-  echo "  reads $(basename "$img")"
-done
+# An Intel tree built on Apple silicon runs through Rosetta; without it, the
+# reads are left to check_app.sh --run on an Intel Mac.
+if [ "$ARCH" != "$HOST_ARCH" ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+  echo "  not run: this Mac has no Rosetta for an $ARCH tesseract"
+else
+  check_ocr() {
+    env -i PATH=/usr/bin:/bin TESSDATA_PREFIX="$TREE/share/tessdata" "$TREE/bin/tesseract" "$@"
+  }
+  check_ocr --version 2>&1 | head -n 1 | grep -q "tesseract $TESSERACT_VERSION" || die "tesseract --version does not say $TESSERACT_VERSION"
+  check_ocr --list-langs 2>&1 | grep -qx eng || die "tesseract does not list eng"
+  for img in "$HERE"/testdata/ocr-sample.*; do
+    case "$img" in *.pdf) continue ;; esac
+    check_ocr "$img" stdout 2>/dev/null | grep -qi heliotrope || die "tesseract does not read $(basename "$img")"
+    echo "  reads $(basename "$img")"
+  done
+fi
 
 echo "Packing..."
 rm -f "$OUT_DIR/$ASSET.tar.gz" "$OUT_DIR/$ASSET.tar.gz.sha256" "$OUT_DIR/$ASSET.manifest.json"

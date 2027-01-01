@@ -9,7 +9,7 @@ import { deleteConversations, isOwnConversation } from '../adapter'
  * stands in, in the main pane like the package's own Attachments page.
  */
 
-type Row = { id: string; title?: string; preview?: string; updatedAt?: string; createdAt: string; messageCount: number; owner?: string | null }
+type Row = { id: string; title?: string; preview?: string; updatedAt?: string; lastTurnAt?: string; createdAt: string; messageCount: number; owner?: string | null; isOwner?: boolean }
 
 const when = (iso?: string) => {
   if (!iso) return ''
@@ -107,8 +107,8 @@ export function ChatsManager({ activeId, onOpen, onActiveDeleted, onClose }: {
       <ConfirmModal
         open={confirming}
         onClose={() => setConfirming(false)}
-        title={`Delete ${picked.size} conversation${picked.size === 1 ? '' : 's'} and their transcripts?`}
-        description="This cannot be undone."
+        title={`Delete ${picked.size} conversation${picked.size === 1 ? '' : 's'}?`}
+        description="This cannot be undone. A copy saved to a library stays there."
         confirmLabel={busy ? 'Deleting…' : 'Delete'}
         destructive
         onConfirm={remove}
@@ -128,7 +128,7 @@ export function ChatsManager({ activeId, onOpen, onActiveDeleted, onClose }: {
               <button className="chats-row-open" onClick={() => onOpen(c.id)} title="Open">
                 <span className="chats-row-title">{c.title || c.preview || 'Untitled'}</span>
                 <span className="chats-row-meta">
-                  {when(c.updatedAt ?? c.createdAt)} · {c.messageCount} message{c.messageCount === 1 ? '' : 's'}
+                  {when(c.lastTurnAt ?? c.updatedAt ?? c.createdAt)} · {c.messageCount} message{c.messageCount === 1 ? '' : 's'}
                 </span>
               </button>
             </li>

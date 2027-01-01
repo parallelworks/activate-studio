@@ -30,19 +30,26 @@ const MIN_MESSAGES = 6
 
 /**
  * The package names its thread scroller `chat-thread`, and the messages are
- * the children of its first element, the centred column. The lookup used
- * to key on that column's width class, which has changed twice: max-w-4xl
- * in the earlier chat package, max-w-[50rem] from @parallelworks/ui 0.24,
- * and a variable width from 0.32. Since the first change the rail found no
- * list and stayed hidden.
+ * the children of the centred column inside it. The lookup used to key on
+ * that column's width class, which has changed twice: max-w-4xl in the
+ * earlier chat package, max-w-[50rem] from @parallelworks/ui 0.24, and a
+ * variable width from 0.32. Since the first change the rail found no list
+ * and stayed hidden. It then took the scroller's first child, until 0.116.1
+ * wrapped the column in a height floor (the WebKit scroll fix). From 0.120
+ * the package marks the column itself, `data-transcript`, for its find;
+ * the first child remains the fallback for a thread without the mark.
  */
 function scrollHost(): HTMLElement | null {
   return document.querySelector<HTMLElement>('.chat-canvas .chat-thread')
 }
 
+export function messageListIn(host: Pick<HTMLElement, 'querySelector' | 'firstElementChild'> | null): HTMLElement | null {
+  const list = host?.querySelector('[data-transcript]') ?? host?.firstElementChild
+  return list instanceof HTMLElement ? list : null
+}
+
 function messageList(): HTMLElement | null {
-  const first = scrollHost()?.firstElementChild
-  return first instanceof HTMLElement ? first : null
+  return messageListIn(scrollHost())
 }
 
 /** The shape this needs from an element, kept narrow so the rule below
@@ -119,6 +126,14 @@ function installDebug(ticks: number, min: number): void {
   }
 }
 
+/** A message's text as it reads on screen: innerText keeps the breaks
+ *  between its blocks, which textContent ran together ("Answered: green"
+ *  and the next line as "greenCOLOR=green"). */
+function shownText(n: Element): string {
+  const shown = (n as HTMLElement).innerText
+  return (typeof shown === 'string' ? shown : n.textContent ?? '').replace(/\s+/g, ' ').trim()
+}
+
 export function ConversationScrubber() {
   const { currentConversation, isStreaming } = useChat()
   const [ticks, setTicks] = useState<Tick[]>([])
@@ -130,6 +145,10 @@ export function ConversationScrubber() {
   const [cardTop, setCardTop] = useState(0)
   const cardRef = useRef<HTMLDivElement>(null)
   const [current, setCurrent] = useState(0)
+  // The tick in focus while the keyboard is on the rail: the rail's one Tab
+  // stop follows it, so Tab after Home leaves the rail instead of landing
+  // on the tick in view.
+  const [focused, setFocused] = useState<number | null>(null)
   // A click on a tick the thread cannot scroll to the top (one of the last
   // few) keeps that tick current once the scroll reaches the end, until the
   // reader scrolls away from the end.
@@ -161,7 +180,7 @@ export function ConversationScrubber() {
       const aligned = real.length === nodes.length
       const next = nodes.map((n, i) => aligned
         ? { role: (real[i].role === 'user' ? 'user' : 'assistant') as Tick['role'], text: (real[i].content ?? '').trim() }
-        : { role: null, text: (n.textContent ?? '').trim() })
+        : { role: null, text: shownText(n) })
       // Replace only on a real change, since this runs on every mutation
       // the thread makes, streaming included.
       setTicks(prev => (prev.length === next.length
@@ -299,10 +318,23 @@ export function ConversationScrubber() {
             className={`chat-scrubber-tick${t.role === 'user' ? ' user' : ''}${i === current ? ' current' : ''}`}
             style={{ width: `${MIN_TICK + Math.round((MAX_TICK - MIN_TICK) * Math.sqrt(t.text.length / longest))}px` }}
             title={`Message ${i + 1} of ${ticks.length}`}
+            aria-label={`Message ${i + 1} of ${ticks.length}`}
+            // One Tab stop for the whole rail, the message in view; Up and
+            // Down move along it, so Tab does not walk every message.
+            tabIndex={i === (focused ?? current) ? 0 : -1}
+            onKeyDown={e => {
+              const to = e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? ticks.length - 1 : -1
+              if (to < 0 || to >= ticks.length || to === i) return
+              e.preventDefault()
+              ;(e.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus()
+            }}
             onMouseEnter={e => show(i, e.currentTarget)}
             onMouseLeave={() => setHover(h => (h === i ? null : h))}
-            onFocus={e => show(i, e.currentTarget)}
-            onBlur={() => setHover(null)}
+            onFocus={e => { setFocused(i); show(i, e.currentTarget) }}
+            onBlur={e => {
+              setHover(null)
+              if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) setFocused(null)
+            }}
             onClick={() => jump(i)}
           />
         ))}

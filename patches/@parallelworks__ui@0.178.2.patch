@@ -1,0 +1,1862 @@
+diff --git a/dist/ai/adapter/types.d.ts b/dist/ai/adapter/types.d.ts
+index f04137b..9b448fa 100644
+--- a/dist/ai/adapter/types.d.ts
++++ b/dist/ai/adapter/types.d.ts
+@@ -20,6 +20,9 @@ export interface StreamRequest {
+     conversationId: string;
+     parentMessageId?: string | null;
+     userMessageId: string;
++    /** Studio patch (retryMessage): the failed message this one is the Retry
++     *  of, sent again at the end of the chat, which stands for it. */
++    retryOf?: string;
+     allocation?: string | null;
+     useResponses?: boolean;
+     tools?: string[];
+diff --git a/dist/ai/components/ChatEmptyState.js b/dist/ai/components/ChatEmptyState.js
+index 10330c7..ad645a2 100644
+--- a/dist/ai/components/ChatEmptyState.js
++++ b/dist/ai/components/ChatEmptyState.js
+@@ -61,9 +61,8 @@ function ChatEmptyState({ targetSession }) {
+ 		isLoadingModels,
+ 		setSelectedProvider
+ 	]);
+-	const handleSendMessage = useCallback(async (content, attachmentIds, attachmentMeta) => {
+-		await sendMessage(content, attachmentIds, void 0, attachmentMeta);
+-	}, [sendMessage]);
++	// The composer puts a message back when it was not sent, so it is told.
++	const handleSendMessage = useCallback((content, attachmentIds, attachmentMeta) => sendMessage(content, attachmentIds, void 0, attachmentMeta), [sendMessage]);
+ 	const handleSuggestedPrompt = useCallback((prompt) => {
+ 		handleSendMessage(prompt);
+ 	}, [handleSendMessage]);
+diff --git a/dist/ai/components/ChatInput.js b/dist/ai/components/ChatInput.js
+index 376db48..c1159b7 100644
+--- a/dist/ai/components/ChatInput.js
++++ b/dist/ai/components/ChatInput.js
+@@ -94,7 +94,18 @@ function fitToContent(el, fittedText) {
+ }
+ var draftsSwept = false;
+ function ChatInput({ onSend, history, recall, disabled = false, placeholder, conversationId, onEditLastMessage, allowEmpty = false, attachments: attachmentsWanted = true, files, requireModel = true, inputLabel, sendLabel, sendTestId, slash, shell = false, notices, activity, context, reserveContext = false, settingsLeft, settingsRight = /* @__PURE__ */ jsx(ComposerControls, {}), hint, turn, tools: toolsAllowed = true, pastes, ref }) {
+-	const [input, setInput] = useState(() => readDraft(conversationId));
++	const [input, setInputState] = useState(() => readDraft(conversationId));
++	// The text the box is to hold, as last set (queued) and as last drawn
++	// (drawn): they differ while text the page set is on its way to the box.
++	const queuedInput = useRef(input);
++	const drawnInput = useRef(input);
++	const setInput = useCallback((value) => {
++		queuedInput.current = typeof value === "function" ? value(queuedInput.current) : value;
++		setInputState(value);
++	}, []);
++	useLayoutEffect(() => {
++		drawnInput.current = input;
++	});
+ 	const [caret, setCaret] = useState(null);
+ 	const forgets = (value) => {
+ 		const skip = history?.skip;
+@@ -174,7 +185,30 @@ function ChatInput({ onSend, history, recall, disabled = false, placeholder, con
+ 		}
+ 	}), [handleFilesDropped, takeBack]);
+ 	useEffect(() => {
+-		if (!disabled && consumeInputFocus(conversationId)) textareaRef.current?.focus();
++		if (!disabled && consumeInputFocus(conversationId)) {
++			textareaRef.current?.focus();
++			// The chat was made from the start screen's composer: what was
++			// typed there after Send, before this one took its place, comes
++			// here.
++			// It goes in as the browser's own edit, so that undo takes it
++			// back, and the box's input event hands it on as typing: after
++			// this effect, where React would put the old text back first,
++			// and before the next key.
++			const typed = readDraft(void 0);
++			if (typed) {
++				clearDraft(void 0);
++				queueMicrotask(() => {
++					const el = textareaRef.current;
++					const focused = !!el && el.ownerDocument.activeElement === el;
++					if (focused) el.setSelectionRange(el.value.length, el.value.length);
++					if (!(focused && el.ownerDocument.execCommand?.("insertText", false, typed))) {
++						const value = queuedInput.current ? `${queuedInput.current}${typed}` : typed;
++						setInput(value);
++						saveDraft(value);
++					}
++				});
++			}
++		}
+ 	}, [
+ 		disabled,
+ 		conversationId,
+@@ -257,6 +291,7 @@ function ChatInput({ onSend, history, recall, disabled = false, placeholder, con
+ 	};
+ 	const handleChange = (e) => {
+ 		const el = e.currentTarget;
++		if (e.nativeEvent === typedEarly.current) return;
+ 		if (shell && (shellMode || isShellLine(el.value))) {
+ 			setInputAndPersist(shellMode ? `!${el.value}` : enterShell(el));
+ 			readCaret(el);
+@@ -267,6 +302,56 @@ function ChatInput({ onSend, history, recall, disabled = false, placeholder, con
+ 		readCaret(el);
+ 		setInputAndPersist(el.value);
+ 	};
++	// A letter typed is taken from its input event before React's own
++	// listeners run. React may first draw a render that was waiting (the
++	// chat drawn anew as it is made, read again, or as a reply ends), and
++	// that render put the text before the letter back in the box: React then
++	// saw no change and the letter was lost. Text the page set itself and
++	// has not drawn yet still wins.
++	const typedEarly = useRef(null);
++	const handleChangeNow = useRef(handleChange);
++	handleChangeNow.current = handleChange;
++	useEffect(() => {
++		const early = (e) => {
++			const el = textareaRef.current;
++			if (!el || e.target !== el || queuedInput.current !== drawnInput.current) return;
++			handleChangeNow.current({
++				currentTarget: el,
++				nativeEvent: e
++			});
++			typedEarly.current = e;
++		};
++		window.addEventListener("input", early, true);
++		return () => window.removeEventListener("input", early, true);
++	}, []);
++	// A box taken away in the middle of an input method's composition (the
++	// start screen's, as the chat is made) keeps as its draft only what was
++	// committed: the input method commits the rest into the box that takes
++	// the focus.
++	const composing = useRef(null);
++	const conversationNow = useRef(conversationId);
++	conversationNow.current = conversationId;
++	useEffect(() => {
++		const el = textareaRef.current;
++		if (!el) return;
++		const start = () => {
++			composing.current = el.selectionStart;
++		};
++		const end = () => {
++			composing.current = null;
++		};
++		el.addEventListener("compositionstart", start);
++		el.addEventListener("compositionend", end);
++		return () => {
++			el.removeEventListener("compositionstart", start);
++			el.removeEventListener("compositionend", end);
++			const from = composing.current;
++			if (from === null || from > el.value.length) return;
++			const committed = el.value.slice(0, from) + el.value.slice(Math.max(from, el.selectionEnd));
++			if (committed) storeDraft(conversationNow.current, committed);
++			else clearDraft(conversationNow.current);
++		};
++	}, []);
+ 	const composerHistory = useComposerHistory(history, input, setInput, shell);
+ 	const box = useRef({
+ 		conversationId,
+diff --git a/dist/ai/components/ChatMessage.js b/dist/ai/components/ChatMessage.js
+index 18dfc5d..df32a41 100644
+--- a/dist/ai/components/ChatMessage.js
++++ b/dist/ai/components/ChatMessage.js
+@@ -313,6 +313,17 @@ function ChatMessage({ message, allMessages, isStreaming = false, latest = false
+ 						className: "text-xs font-medium theme-muted-text hover:theme-text transition-colors",
+ 						children: expanded ? common.showLess : common.showMore
+ 					}),
++					// Studio patch (the quiet mark): a message that was not sent,
++					// sent again at the end of the chat, says so in words, with no
++					// error and no Retry; it can be reached by keyboard and is read
++					// by a screen reader as a note.
++					isUser && message.notSent && !hasError && /* @__PURE__ */ jsx("p", {
++						role: "note",
++						tabIndex: 0,
++						"data-testid": "not-sent",
++						className: cx("chat-not-sent mt-1 text-[12px] theme-muted-text", isRightAligned && "text-right"),
++						children: t.notSent ?? "Not sent. It was sent again at the end of the chat."
++					}),
+ 					message.stopped && !isStreaming && /* @__PURE__ */ jsx("span", {
+ 						className: "inline-flex items-center mt-1 text-[11px] italic theme-muted-text",
+ 						children: t.stopped
+diff --git a/dist/ai/components/ChatMessageList.js b/dist/ai/components/ChatMessageList.js
+index ff10789..a088ad8 100644
+--- a/dist/ai/components/ChatMessageList.js
++++ b/dist/ai/components/ChatMessageList.js
+@@ -13,6 +13,7 @@ import { prefersReducedMotion } from "../../reducedMotion.js";
+ import { useChat, useChatStream } from "../core/ChatProvider.js";
+ import { useChatConfig } from "../core/config.js";
+ import { createGlide } from "../core/glide.js";
++import { onScreen } from "../core/onScreen.js";
+ import { ReaderHoldContext } from "../core/readerHold.js";
+ import { replyOf, sliceReplies } from "../core/replySlices.js";
+ import { RowMemoryContext, createRowMemory, useExpandAll } from "../core/rowMemory.js";
+@@ -111,6 +112,9 @@ function heldRows(content) {
+ 	return rows.filter((row) => row !== null);
+ }
+ var READ_PARTS = 25;
++/** How often a hidden list, whose rows' text can't be read, looks whether it
++*  shows again. */
++var HIDDEN_WAIT_MS = 500;
+ /** The next messages to read for a search: those the list doesn't draw and
+ *  hasn't read, about READ_PARTS parts of them, nearest the window first. With a
+ *  query, only those whose stored text holds it. */
+@@ -138,10 +142,16 @@ function SearchReader({ messages, start, end, textIndex, indexing, readsStored,
+ 	const readerRef = useRef(null);
+ 	useEffect(() => {
+ 		if (!indexing || reading.length > 0) return;
+-		const timer = setTimeout(() => {
++		let timer;
++		const read = () => {
++			if (!onScreen(readerRef.current)) {
++				timer = setTimeout(read, HIDDEN_WAIT_MS);
++				return;
++			}
+ 			const next = unread(messages, start, end, textIndex, readsStored);
+ 			if (next.length > 0) setReading(next);
+-		}, 0);
++		};
++		timer = setTimeout(read, 0);
+ 		return () => clearTimeout(timer);
+ 	}, [
+ 		indexing,
+@@ -156,7 +166,7 @@ function SearchReader({ messages, start, end, textIndex, indexing, readsStored,
+ 	useLayoutEffect(() => {
+ 		if (reading.length === 0) return;
+ 		const rows = [...readerRef.current?.children ?? []];
+-		for (const message of reading) {
++		if (onScreen(readerRef.current)) for (const message of reading) {
+ 			const row = rows.find((r) => r instanceof HTMLElement && r.dataset["row"] === message.id);
+ 			textIndex.set(message, row ? visibleText(row) : "");
+ 		}
+@@ -192,12 +202,51 @@ var KeepPlace = class extends Component {
+ 		return null;
+ 	}
+ };
++var NO_STREAM = {
++	isThinking: false,
++	streamingContent: "",
++	streamingReasoning: "",
++	streamingParts: [],
++	thinkingStartTime: null
++};
++/** A finger on the thread. It reads back when it moves down the screen, as a
++*  wheel turned up does, and the list lets go of the latest turn then, if
++*  there is anything above to read. A finger moving up reads on and keeps it.
++*  iPadOS fires touchmove for any drag, including one at the end of a thread
++*  that cannot move, and no scroll followed to take the list back, so "Jump
++*  to latest" stayed up at the latest turn: a touch that moved nothing gives
++*  the list back to the end. */
++var TOUCH_SLOP = 4;
++function releaseTouch(el, { release, repin }) {
++	let low = null;
++	let top = 0;
++	return {
++		start(e) {
++			low = e.touches?.[0]?.clientY ?? null;
++			top = el.scrollTop;
++		},
++		move(e) {
++			const y = e.touches?.[0]?.clientY;
++			if (y === void 0 || low === null) {
++				release();
++				return;
++			}
++			if (y - low > TOUCH_SLOP && el.scrollTop > 0) release();
++			low = Math.min(low, y);
++		},
++		end() {
++			low = null;
++			if (Math.abs(el.scrollTop - top) < 1 && el.scrollHeight - el.scrollTop - el.clientHeight < BOTTOM_SLACK) repin();
++		}
++	};
++}
+ var jumpClasses = "chat-composer chat-jump rounded-full px-3 py-1.5 text-xs font-medium theme-text transition-colors";
+ var pinFrameClasses = "relative flex min-h-0 flex-1 flex-col";
+ function ChatMessageList({ messages: given, allMessages, streamingMessage: streamingMessageProp, streamingStore, queuedMessages, handedOverMessages, onRemoveQueued, canRemoveQueued, onEditQueued, queueDelivery = "afterReply", onSendQueuedNow, sendingQueuedNow = false, sendQueuedNowShortcut, unsent, onRetryUnsent, editingMessageId, showAuthor, currentUsername, onNavigateBranch, onEditMessage, onSaveEdit, onCancelEdit, onRegenerateMessage, onRetryMessage, onOpenReasoning, onApprovalAnswer, messageActions, inputElement, isStreaming: isStreamingProp, flush, foldEveryRun, label, footer, workingIndicator = true, pinPrompt, whole = false, textIndex, indexing = false, readsStored, onReachStart, loadingStart = false, earlierPrompt, loadReply, ref }) {
+ 	const messages = useMemo(() => sliceReplies(given), [given]);
+ 	const { adapter, isStreaming: providerStreaming } = useChat();
+-	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = useChatStream();
++	const providerStream = useChatStream();
++	const { isThinking, streamingContent, streamingReasoning, streamingParts, thinkingStartTime } = streamingMessageProp === void 0 && !streamingStore ? providerStream : NO_STREAM;
+ 	const isStreaming = isStreamingProp ?? providerStreaming;
+ 	const conversationId = messages[0]?.conversationId;
+ 	const textInParts = streamingParts.some((part) => part.kind === "text");
+@@ -399,7 +448,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		const lowest = keep.length > 0 ? Math.min(...keep) : indexOfRow(rows.at(-1));
+ 		const highest = keep.length > 0 ? Math.max(...keep) : indexOfRow(rows[0]);
+ 		const remember = (gone) => {
+-			const index = windowRef.current.textIndex;
++			const index = onScreen(content) ? windowRef.current.textIndex : void 0;
+ 			for (const row of index ? rows : []) {
+ 				const message = all[indexOfRow(row)];
+ 				if (message && gone(indexOfRow(row))) index?.set(message, visibleText(row));
+@@ -443,6 +492,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 	const [pinned, setPinned] = useChangingState(true);
+ 	const openedAtRef = useRef(0);
+ 	const dockHeightRef = useRef(0);
++	const clampDockRef = useRef(null);
+ 	const sentRef = useRef(null);
+ 	const touchedAtRef = useRef(Number.NEGATIVE_INFINITY);
+ 	const releaseReaderHold = useCallback(() => {
+@@ -469,8 +519,11 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		const dockHeight = dockRef.current?.offsetHeight ?? 0;
+ 		const shrank = Math.max(0, dockHeightRef.current - dockHeight);
+ 		dockHeightRef.current = dockHeight;
+-		const scrolledUp = scrollTop < lastScrollTopRef.current - (shrank && shrank + 1);
+-		const scrolledDown = scrollTop >= lastScrollTopRef.current && scrollTop !== releasedAtRef.current;
++		const lastDockHeight = clampDockRef.current ?? dockHeight;
++		const clamped = isNearBottomRef.current && dockHeight !== lastDockHeight && lastScrollTopRef.current - scrollTop < Math.max(dockHeight, lastDockHeight);
++		clampDockRef.current = dockHeight;
++		const scrolledUp = !clamped && scrollTop < lastScrollTopRef.current - (shrank && shrank + 1);
++		const scrolledDown = clamped || scrollTop >= lastScrollTopRef.current && scrollTop !== releasedAtRef.current;
+ 		releasedAtRef.current = null;
+ 		lastScrollTopRef.current = scrollTop;
+ 		placedAtRef.current = scrollTop;
+@@ -485,19 +538,29 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		release,
+ 		setPinned
+ 	]);
++	const raiseFloor = useCallback(() => {
++		const floor = floorRef.current;
++		const height = contentRef.current?.offsetHeight ?? 0;
++		if (floor && height > (Number.parseFloat(floor.style.minHeight) || 0)) floor.style.minHeight = `${height}px`;
++	}, []);
+ 	const followBottom = useCallback(() => {
+ 		const el = containerRef.current;
+ 		if (!el || !isNearBottomRef.current) return;
+ 		const before = placedAtRef.current;
+ 		handleScroll();
+ 		if (isNearBottomRef.current) {
++			raiseFloor();
+ 			el.scrollTop = el.scrollHeight;
+ 			lastScrollTopRef.current = el.scrollTop;
+ 			placedAtRef.current = el.scrollTop;
+ 			const moved = el.scrollTop - before;
+ 			if (!sentRef.current && Math.abs(moved) <= FOLLOW_GLIDE_PX && performance.now() - openedAtRef.current > SETTLING_MS) glide.by(moved, FOLLOW_GLIDE_PX);
+ 		}
+-	}, [glide, handleScroll]);
++	}, [
++		glide,
++		handleScroll,
++		raiseFloor
++	]);
+ 	const jumpToLatest = useCallback(() => {
+ 		glideRef.current?.abort();
+ 		const el = containerRef.current;
+@@ -621,20 +684,36 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		const container = containerRef.current;
+ 		if (!container) return;
+ 		const releaseOnWheelUp = (e) => {
+-			if (e.deltaY < 0) release();
++			if (e.deltaY < 0 && container.scrollTop > 0) release();
+ 		};
++		const touch = releaseTouch(container, {
++			release,
++			repin: () => {
++				const { messages: all, end: last } = windowRef.current;
++				if (last !== all.length) return;
++				isNearBottomRef.current = true;
++				setPinned(true);
++			}
++		});
+ 		container.addEventListener("scroll", handleScroll);
+ 		container.addEventListener("wheel", releaseOnWheelUp, { passive: true });
+-		container.addEventListener("touchmove", release, { passive: true });
++		container.addEventListener("touchstart", touch.start, { passive: true });
++		container.addEventListener("touchmove", touch.move, { passive: true });
++		container.addEventListener("touchend", touch.end, { passive: true });
++		container.addEventListener("touchcancel", touch.end, { passive: true });
+ 		return () => {
+ 			container.removeEventListener("scroll", handleScroll);
+ 			container.removeEventListener("wheel", releaseOnWheelUp);
+-			container.removeEventListener("touchmove", release);
++			container.removeEventListener("touchstart", touch.start);
++			container.removeEventListener("touchmove", touch.move);
++			container.removeEventListener("touchend", touch.end);
++			container.removeEventListener("touchcancel", touch.end);
+ 		};
+ 	}, [
+ 		handleScroll,
+ 		hasContent,
+-		release
++		release,
++		setPinned
+ 	]);
+ 	const [anchor, setAnchor] = useChangingState(null);
+ 	const [gutter, setGutter] = useChangingState(0);
+@@ -755,6 +834,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		} else if (el && kept?.row.isConnected) {
+ 			const moved = kept.row.getBoundingClientRect().top - glide.offset() - kept.top;
+ 			if (Math.abs(moved) >= 1) {
++				raiseFloor();
+ 				el.scrollTop += moved;
+ 				lastScrollTopRef.current = el.scrollTop;
+ 			}
+@@ -774,7 +854,8 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		asksForEarlier,
+ 		fitWindow,
+ 		fillWindow,
+-		glide
++		glide,
++		raiseFloor
+ 	]);
+ 	useEffect(() => {
+ 		if (messageCount === 0) {
+@@ -832,6 +913,7 @@ function ChatMessageList({ messages: given, allMessages, streamingMessage: strea
+ 		});
+ 		observer.observe(content);
+ 		if (dock) observer.observe(dock);
++		if (containerRef.current) observer.observe(containerRef.current);
+ 		return () => {
+ 			observer.disconnect();
+ 			content.removeEventListener("click", touched, true);
+diff --git a/dist/ai/components/ChatThread.js b/dist/ai/components/ChatThread.js
+index e0f8c2a..33f25bf 100644
+--- a/dist/ai/components/ChatThread.js
++++ b/dist/ai/components/ChatThread.js
+@@ -29,8 +29,14 @@ function ChatThread({ conversationId, find }) {
+ 		sendMessage(content, attachmentIds, void 0, attachmentMeta);
+ 	}, [sendMessage]);
+ 	const onEdit = useCallback((message, content) => {
++		// Studio patch (retryMessage): a failed message with nothing after
++		// it, edited, is sent in its place, with its id and attachments.
++		if (message.error && messages[messages.length - 1]?.id === message.id) {
++			sendMessage(content, message.attachments?.map((a) => a.id), message.parentId ?? null, void 0, void 0, message.id);
++			return;
++		}
+ 		sendMessage(content, void 0, message.parentId || void 0);
+-	}, [sendMessage]);
++	}, [messages, sendMessage]);
+ 	const onRegenerate = useCallback((messageId) => {
+ 		const reply = messages.find((m) => m.id === messageId);
+ 		const asked = messages.find((m) => m.id === reply?.parentId);
+diff --git a/dist/ai/components/TranscriptFind.js b/dist/ai/components/TranscriptFind.js
+index 6219a1b..6273618 100644
+--- a/dist/ai/components/TranscriptFind.js
++++ b/dist/ai/components/TranscriptFind.js
+@@ -13,6 +13,9 @@ import { MAX_MATCHES, collectText, countMatches, findPattern, rangesIn, revealRa
+ import { isMac } from "../utils.js";
+ import { jsx, jsxs } from "react/jsx-runtime";
+ // src/ai/components/TranscriptFind.tsx
++/** How often a hidden transcript that changed, in which nothing can be found,
++*  looks whether it shows again. */
++var HIDDEN_WAIT_MS = 500;
+ var MATCHES = "transcript-find";
+ var CURRENT = "transcript-find-current";
+ var NONE = {
+@@ -467,7 +470,11 @@ function useTranscriptFind(root, enabled, source) {
+ 		let timer;
+ 		const again = () => {
+ 			if (timer) return;
+-			timer = setTimeout(() => {
++			timer = setTimeout(function find() {
++				if (!onScreen(target)) {
++					timer = setTimeout(find, HIDDEN_WAIT_MS);
++					return;
++				}
+ 				timer = void 0;
+ 				run();
+ 			}, 200);
+diff --git a/dist/ai/core/ChatProvider.js b/dist/ai/core/ChatProvider.js
+index 577f839..2248611 100644
+--- a/dist/ai/core/ChatProvider.js
++++ b/dist/ai/core/ChatProvider.js
+@@ -30,7 +30,8 @@ function replyFailure(error) {
+ }
+ var NO_FAILURE = {
+ 	error: null,
+-	retryAt: null
++	retryAt: null,
++	stepsTaken: null
+ };
+ function attachmentRefs(ids, meta) {
+ 	if (!ids?.length) return;
+@@ -52,7 +53,9 @@ function heldSendArgs(held) {
+ 		last.attachmentIds.length > 0 ? last.attachmentIds : void 0,
+ 		void 0,
+ 		Object.keys(last.attachmentMeta).length > 0 ? last.attachmentMeta : void 0,
+-		preceding.length > 0 ? preceding : void 0
++		preceding.length > 0 ? preceding : void 0,
++		void 0,
++		last.retryOf
+ 	];
+ }
+ /** The wire history for the messages shown, oldest first. */
+@@ -62,6 +65,11 @@ function historyMessages(messages, selectedProvider) {
+ 			role: m.role,
+ 			content: m.content || null
+ 		};
++		// Studio patch (historyMessages): each of the person's messages goes
++		// with the chat's id for it, by which the server leaves out one that
++		// was not sent (it failed, or it was sent again at the end of the
++		// chat): its Retry tells it to the model once.
++		if (m.role === "user" && m.id) msg.history_id = m.id;
+ 		if (m.role === "assistant" && m.reasoning) msg.reasoning_content = m.reasoning;
+ 		if (m.role === "assistant" && m.toolCalls?.length) msg.tool_calls = m.toolCalls;
+ 		if (m.role === "assistant" && m.responsesOutput?.length && m.model === selectedProvider) msg.responses_output = m.responsesOutput;
+@@ -70,6 +78,7 @@ function historyMessages(messages, selectedProvider) {
+ 	});
+ }
+ var NO_TOOLS = [];
++var NEW_CONVERSATION = "new";
+ var WATCH_POLL_MS = 1e3;
+ var ChatContext = createContext(void 0);
+ var ChatStreamContext = createContext(void 0);
+@@ -108,7 +117,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 	const [streamOwner] = useState(() => ({}));
+ 	const followingRef = useRef(null);
+ 	const watchingRef = useRef(null);
+-	const { onStreamingChunk, startStreaming, stopAnimationLoop, drainReveal, afterReveal, resetAnimationRefs, targetStreamContentRef, streamActiveRef, streamingConversationIdRef, backgroundStreamsRef, abortControllerRef } = useSSEStream(dispatch);
++	const { onStreamingChunk, startStreaming, stopAnimationLoop, drainReveal, afterReveal, resetAnimationRefs, targetStreamContentRef, revealedLengthRef, streamActiveRef, streamingConversationIdRef, backgroundStreamsRef, abortControllerRef } = useSSEStream(dispatch);
+ 	const currentConversationIdRef = useRef(null);
+ 	const inputFocusPendingRef = useRef(null);
+ 	const consumeInputFocus = useCallback((conversationId) => {
+@@ -148,8 +157,9 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		selectedProviderRef.current = state.selectedProvider;
+ 	}, [state.selectedProvider]);
+ 	const isSelectedModelAvailable = !!state.selectedProvider && (!state.hasLoadedModels || state.models.some((m) => m.id === state.selectedProvider));
+-	const isSendingRef = useRef(false);
+-	const pendingQueueRef = useRef([]);
++	const sendingRef = useRef(/* @__PURE__ */ new Set());
++	const queuesRef = useRef(/* @__PURE__ */ new Map());
++	const queueDueRef = useRef(/* @__PURE__ */ new Set());
+ 	const sendMessageRef = useRef(null);
+ 	const loadConversations = useCallback(async () => {
+ 		if (!hasLoadedConversationsRef.current) dispatch({
+@@ -172,36 +182,57 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			});
+ 		}
+ 	}, [adapter]);
++	const queuedMessage = useCallback((held) => ({
++		id: held.id,
++		role: "user",
++		content: held.content,
++		timestamp: held.timestamp,
++		author: currentUser,
++		attachments: attachmentRefs(held.attachmentIds, held.attachmentMeta),
++		...held.retryOf ? { retryOf: held.retryOf } : {}
++	}), [currentUser]);
+ 	const streamingToConversationRef = useRef(null);
+ 	const loadSequenceRef = useRef(0);
+-	const releaseSends = useCallback((sent) => {
+-		const next = sent ? heldSendArgs(pendingQueueRef.current) : null;
+-		if (next) {
+-			pendingQueueRef.current = [];
+-			dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
++	const takeQueue = useCallback((id) => {
++		const held = queuesRef.current.get(id) ?? [];
++		queuesRef.current.delete(id);
++		queueDueRef.current.delete(id);
++		if (held.length && currentConversationIdRef.current === id) dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
++		return held;
++	}, []);
++	const sendQueue = useCallback((id) => {
++		if (sendingRef.current.has(id)) return;
++		if (currentConversationIdRef.current !== id) {
++			if (queuesRef.current.get(id)?.length) queueDueRef.current.add(id);
++			return;
+ 		}
++		const next = heldSendArgs(takeQueue(id));
++		if (next) sendMessageRef.current?.(...next);
++	}, [takeQueue]);
++	const releaseSends = useCallback((id, sent) => {
+ 		setTimeout(() => {
+-			isSendingRef.current = false;
+-			if (next) sendMessageRef.current?.(...next);
++			sendingRef.current.delete(id);
++			if (sent) sendQueue(id);
+ 		}, 0);
+-	}, []);
++	}, [sendQueue]);
+ 	const followReply = useCallback((id, live) => {
+ 		followingRef.current = live;
+-		isSendingRef.current = true;
++		sendingRef.current.add(id);
+ 		abortControllerRef.current = live.controller;
++		const drawn = () => streamingConversationIdRef.current === id;
+ 		live.follower = {
+-			onContent: onStreamingChunk,
+-			onReasoning: (reasoning) => dispatch({
++			onContent: (chunk) => onStreamingChunk(id, chunk),
++			onReasoning: (reasoning) => drawn() && dispatch({
+ 				type: "APPEND_STREAMING_REASONING",
+ 				reasoning,
+ 				conversationId: id
+ 			}),
+-			onPart: (delta) => afterReveal(() => dispatch({
++			onPart: (delta) => drawn() && afterReveal(() => dispatch({
+ 				type: "APPLY_STREAMING_PART",
+ 				delta,
+ 				conversationId: id
+ 			})),
+-			onUsage: (usage) => dispatch({
++			onUsage: (usage) => drawn() && dispatch({
+ 				type: "SET_STREAMING_USAGE",
+ 				usage,
+ 				conversationId: id
+@@ -227,9 +258,8 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 					type: "CLEAR_STREAMING_CONTENT",
+ 					conversationId: id
+ 				});
+-				if (followingRef.current !== live) return;
+-				followingRef.current = null;
+-				releaseSends(!!message);
++				if (followingRef.current === live) followingRef.current = null;
++				releaseSends(id, !!message);
+ 			}
+ 		};
+ 	}, [
+@@ -247,7 +277,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			reply
+ 		};
+ 		watchingRef.current = watch;
+-		isSendingRef.current = true;
++		sendingRef.current.add(id);
+ 		streamingConversationIdRef.current = id;
+ 		targetStreamContentRef.current = reply.content;
+ 		streamActiveRef.current = true;
+@@ -267,7 +297,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			if (next === void 0 || next?.messageId === watch.reply.messageId) {
+ 				if (next) {
+ 					const text = next.content.slice(watch.reply.content.length);
+-					if (text) onStreamingChunk(text);
++					if (text) onStreamingChunk(id, text);
+ 					const reasoning = next.reasoning.slice(watch.reply.reasoning.length);
+ 					if (reasoning) dispatch({
+ 						type: "APPEND_STREAMING_REASONING",
+@@ -303,7 +333,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 				type: "SET_CURRENT_CONVERSATION",
+ 				conversation
+ 			});
+-			releaseSends(true);
++			releaseSends(id, true);
+ 		};
+ 		setTimeout(poll, WATCH_POLL_MS);
+ 	}, [
+@@ -321,21 +351,41 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		watchingRef.current = null;
+ 	}, []);
+ 	const loadConversation = useCallback(async (id) => {
+-		if (streamingToConversationRef.current === id && currentConversationIdRef.current === id) return;
++		const sequence = ++loadSequenceRef.current;
++		if (streamingToConversationRef.current === id && currentConversationIdRef.current === id && (streamingConversationIdRef.current === id || !backgroundStreamsRef.current.get(id)?.isActive)) {
++			dispatch({
++				type: "SET_LOADING_CONVERSATION",
++				isLoadingConversation: false
++			});
++			return;
++		}
+ 		if (watchingRef.current && watchingRef.current.id !== id) {
++			sendingRef.current.delete(watchingRef.current.id);
+ 			watchingRef.current = null;
+-			isSendingRef.current = false;
+ 		}
+-		if (streamingConversationIdRef.current && streamingConversationIdRef.current !== id) resetAnimationRefs();
+-		const bgStream = backgroundStreamsRef.current.get(id);
++		if (streamingConversationIdRef.current && streamingConversationIdRef.current !== id) {
++			const left = streamingConversationIdRef.current;
++			resetAnimationRefs();
++			streamingConversationIdRef.current = null;
++			dispatch({
++				type: "SET_STREAMING",
++				isStreaming: false,
++				conversationId: left
++			});
++			dispatch({
++				type: "CLEAR_STREAMING_CONTENT",
++				conversationId: left
++			});
++		}
+ 		dispatch({
+ 			type: "SET_LOADING_CONVERSATION",
+ 			isLoadingConversation: true
+ 		});
+-		const sequence = ++loadSequenceRef.current;
++		const wasLive = !!backgroundStreamsRef.current.get(id)?.isActive;
+ 		let conversation;
+ 		try {
+ 			conversation = await adapter.conversations.get(id);
++			if (wasLive && !conversation.generating && !backgroundStreamsRef.current.has(id)) conversation = await adapter.conversations.get(id);
+ 		} catch (error) {
+ 			if (loadSequenceRef.current !== sequence) return;
+ 			dispatch({
+@@ -343,6 +393,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 				isLoadingConversation: false
+ 			});
+ 			toast.error(errorText(error));
++			streamingConversationIdRef.current = null;
+ 			currentConversationIdRef.current = null;
+ 			dispatch({
+ 				type: "SET_CURRENT_CONVERSATION",
+@@ -355,26 +406,43 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			type: "SET_LOADING_CONVERSATION",
+ 			isLoadingConversation: false
+ 		});
++		const returned = currentConversationIdRef.current !== id;
+ 		currentConversationIdRef.current = id;
+ 		dispatch({
+ 			type: "SET_CURRENT_CONVERSATION",
+ 			conversation
+ 		});
++		if (returned) {
++			for (const held of queuesRef.current.get(id) ?? []) dispatch({
++				type: "ADD_QUEUED_MESSAGE",
++				message: queuedMessage(held),
++				conversationId: id
++			});
++			if (queueDueRef.current.has(id)) setTimeout(() => sendQueue(id), 0);
++		}
++		const bgStream = backgroundStreamsRef.current.get(id);
+ 		if (bgStream?.isActive) {
++			resetAnimationRefs();
+ 			streamingConversationIdRef.current = id;
+ 			targetStreamContentRef.current = bgStream.content;
++			revealedLengthRef.current = bgStream.content.length;
+ 			streamActiveRef.current = true;
++			const inParts = bgStream.parts.reduce((n, part) => part.kind === "text" ? n + part.text.length : n, 0);
+ 			dispatch({
+ 				type: "RESTORE_BACKGROUND_STREAM",
+-				content: "",
++				content: bgStream.content,
+ 				reasoning: bgStream.reasoning,
+-				parts: bgStream.parts
++				parts: bgStream.parts.length && inParts < bgStream.content.length ? applyPartDelta(bgStream.parts, {
++					type: "text",
++					text: bgStream.content.slice(inParts)
++				}) : bgStream.parts
+ 			});
+ 			startStreaming(id);
+ 			if (bgStream.owner !== streamOwner) followReply(id, bgStream);
+ 		} else if (conversation.generating) watchReply(id, conversation.generating);
+ 	}, [
+ 		adapter,
++		sendQueue,
+ 		streamOwner,
+ 		followReply,
+ 		watchReply,
+@@ -480,6 +548,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			toast.error(errorText(error));
+ 			return false;
+ 		}
++		queuesRef.current.delete(id);
+ 		dispatch({
+ 			type: "REMOVE_CONVERSATION",
+ 			conversationId: id
+@@ -511,6 +580,11 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			follower: null
+ 		};
+ 		backgroundStreamsRef.current.set(targetConversationId, live);
++		const drawn = () => streamingConversationIdRef.current === targetConversationId;
++		const superseded = () => {
++			const now = backgroundStreamsRef.current.get(targetConversationId);
++			return !!now && now !== live;
++		};
+ 		let finished = null;
+ 		dispatch({
+ 			type: "SET_STREAMING",
+@@ -541,13 +615,13 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 						text: chunk
+ 					});
+ 					live.content += chunk;
+-					onStreamingChunk(chunk);
++					onStreamingChunk(targetConversationId, chunk);
+ 					live.follower?.onContent(chunk);
+ 				},
+ 				onReasoning: (reasoning) => {
+ 					markStreamStart();
+ 					thinkingEnd = Date.now();
+-					dispatch({
++					if (drawn()) dispatch({
+ 						type: "APPEND_STREAMING_REASONING",
+ 						reasoning,
+ 						conversationId: targetConversationId
+@@ -556,7 +630,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 					live.follower?.onReasoning(reasoning);
+ 				},
+ 				onUsage: (usage) => {
+-					dispatch({
++					if (drawn()) dispatch({
+ 						type: "SET_STREAMING_USAGE",
+ 						usage,
+ 						conversationId: targetConversationId
+@@ -574,7 +648,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 						kind: "text",
+ 						text: liveText
+ 					}], delta);
+-					afterReveal(() => dispatch({
++					if (drawn()) afterReveal(() => dispatch({
+ 						type: "APPLY_STREAMING_PART",
+ 						delta,
+ 						conversationId: targetConversationId
+@@ -583,7 +657,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 					live.follower?.onPart(delta);
+ 				}
+ 			}, controller.signal);
+-			await drainReveal();
++			if (drawn()) await drainReveal();
+ 			const thinkingDuration = assistantReasoning && thinkingStart !== null ? (thinkingEnd ?? Date.now()) - thinkingStart : null;
+ 			const assistantMessage = {
+ 				id: assistantMessageId || crypto.randomUUID(),
+@@ -609,31 +683,40 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		} catch (error) {
+ 			if (error instanceof DOMException && error.name === "AbortError") return "aborted";
+ 			console.error("Failed to send message:", error);
+-			onFailure(replyFailure(error));
++			// Studio patch (retryMessage): a reply that took steps before it
++			// failed answered its message, as the chat keeps it (stepsTaken).
++			onFailure({
++				...replyFailure(error),
++				...live.parts.length ? { stepsTaken: true } : {}
++			});
+ 			return "failed";
+ 		} finally {
+-			abortControllerRef.current = null;
+-			const { unrevealed } = stopAnimationLoop();
+-			if (unrevealed) dispatch({
+-				type: "APPEND_STREAMING_CONTENT",
+-				content: unrevealed,
+-				conversationId: targetConversationId
+-			});
+-			streamingConversationIdRef.current = null;
+-			if (backgroundStreamsRef.current.get(targetConversationId) === live) backgroundStreamsRef.current.delete(targetConversationId);
++			if (abortControllerRef.current === controller) abortControllerRef.current = null;
++			if (!superseded()) {
++				if (drawn()) {
++					const { unrevealed } = stopAnimationLoop();
++					if (unrevealed) dispatch({
++						type: "APPEND_STREAMING_CONTENT",
++						content: unrevealed,
++						conversationId: targetConversationId
++					});
++					streamingConversationIdRef.current = null;
++				}
++				backgroundStreamsRef.current.delete(targetConversationId);
++				setTimeout(() => {
++					if (streamingToConversationRef.current === targetConversationId && !backgroundStreamsRef.current.has(targetConversationId)) streamingToConversationRef.current = null;
++				}, 500);
++				dispatch({
++					type: "SET_STREAMING",
++					isStreaming: false,
++					conversationId: targetConversationId
++				});
++				dispatch({
++					type: "CLEAR_STREAMING_CONTENT",
++					conversationId: targetConversationId
++				});
++			}
+ 			live.follower?.onFinish(finished);
+-			setTimeout(() => {
+-				streamingToConversationRef.current = null;
+-			}, 500);
+-			dispatch({
+-				type: "SET_STREAMING",
+-				isStreaming: false,
+-				conversationId: targetConversationId
+-			});
+-			dispatch({
+-				type: "CLEAR_STREAMING_CONTENT",
+-				conversationId: targetConversationId
+-			});
+ 		}
+ 	}, [
+ 		adapter,
+@@ -647,33 +730,37 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		abortControllerRef,
+ 		streamOwner
+ 	]);
+-	const sendMessage = useCallback(async (content, attachmentIds, parentId, attachmentMeta, precedingMessages) => {
+-		if (isSendingRef.current) {
+-			const convId = currentConversationIdRef.current;
+-			if (!convId) return false;
++	// Studio patch (retryMessage): again is the id of a failed message sent
++	// again in its place: it keeps its id and parent, and is not told to
++	// the model before itself. retryOf is the failed message whose copy at
++	// the end of the chat this is: the server keeps that it stands for it,
++	// and so does the copy, for its own Retry. settle shows the failed one
++	// as it is to stand once the message is taken: queued or sent.
++	const sendMessage = useCallback(async (content, attachmentIds, parentId, attachmentMeta, precedingMessages, again, retryOf, settle) => {
++		if (sendingRef.current.has(currentConversationIdRef.current ?? NEW_CONVERSATION)) {
++			// A new chat still being made holds its later messages too, under
++			// NEW_CONVERSATION until it has an id (activate-studio#1254).
++			const convId = currentConversationIdRef.current ?? NEW_CONVERSATION;
+ 			const MAX_QUEUED_MESSAGES = 10;
+-			if (pendingQueueRef.current.length >= MAX_QUEUED_MESSAGES) {
++			const queue = queuesRef.current.get(convId) ?? [];
++			if (queue.length >= MAX_QUEUED_MESSAGES) {
+ 				toast.error(`You can queue up to ${MAX_QUEUED_MESSAGES} messages while waiting for a response`);
+ 				return false;
+ 			}
+-			const queuedId = crypto.randomUUID();
+-			pendingQueueRef.current.push({
+-				id: queuedId,
++			const held = {
++				id: crypto.randomUUID(),
+ 				content,
+ 				attachmentIds: attachmentIds ? [...attachmentIds] : [],
+-				attachmentMeta: attachmentMeta ? { ...attachmentMeta } : {}
+-			});
++				attachmentMeta: attachmentMeta ? { ...attachmentMeta } : {},
++				timestamp: DateTime.now().toISO(),
++				...retryOf ? { retryOf } : {}
++			};
++			queuesRef.current.set(convId, [...queue, held]);
++			settle?.();
+ 			dispatch({
+ 				type: "ADD_QUEUED_MESSAGE",
+-				message: {
+-					id: queuedId,
+-					role: "user",
+-					content,
+-					timestamp: DateTime.now().toISO(),
+-					author: currentUser,
+-					attachments: attachmentRefs(attachmentIds, attachmentMeta)
+-				},
+-				conversationId: convId
++				message: queuedMessage(held),
++				conversationId: convId === NEW_CONVERSATION ? void 0 : convId
+ 			});
+ 			return true;
+ 		}
+@@ -682,21 +769,25 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			toast.error(resolvedConfig.strings.modelPicker.selectFirst);
+ 			return false;
+ 		}
+-		isSendingRef.current = true;
+-		if (pendingQueueRef.current.length > 0) {
+-			const held = pendingQueueRef.current;
+-			pendingQueueRef.current = [];
+-			dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
+-			precedingMessages = [...held.map(({ id: _id, ...rest }) => rest), ...precedingMessages ?? []];
+-		}
+ 		let conversationId = currentConversationIdRef.current;
++		sendingRef.current.add(conversationId ?? NEW_CONVERSATION);
++		const held = conversationId ? takeQueue(conversationId) : [];
++		if (held.length > 0) precedingMessages = [...held.map(({ id: _id, ...rest }) => rest), ...precedingMessages ?? []];
+ 		let isNewConversation = false;
+ 		if (!conversationId) {
++			const making = loadSequenceRef.current;
+ 			const newId = await createConversation();
++			sendingRef.current.delete(NEW_CONVERSATION);
++			// Those sent while it was made stay held when it cannot be, and
++			// follow this message when it is sent again; not into another chat
++			// the person has gone to meanwhile.
+ 			if (!newId) {
+-				isSendingRef.current = false;
++				if (loadSequenceRef.current !== making) queuesRef.current.delete(NEW_CONVERSATION);
+ 				return false;
+ 			}
++			const early = queuesRef.current.get(NEW_CONVERSATION) ?? [];
++			queuesRef.current.delete(NEW_CONVERSATION);
++			sendingRef.current.add(newId);
+ 			conversationId = newId;
+ 			isNewConversation = true;
+ 			currentConversationIdRef.current = newId;
+@@ -713,6 +804,16 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 					canCollaborate: true
+ 				}
+ 			});
++			// They wait for this message's reply in the chat now made, and go
++			// after it in order, as any message sent while a reply is written.
++			if (early.length) {
++				queuesRef.current.set(newId, [...early, ...queuesRef.current.get(newId) ?? []]);
++				for (const held of early) dispatch({
++					type: "ADD_QUEUED_MESSAGE",
++					message: queuedMessage(held),
++					conversationId: newId
++				});
++			}
+ 			inputFocusPendingRef.current = newId;
+ 			navigation.toConversation(newId);
+ 			if (generatedTitle) adapter.conversations.rename(newId, generatedTitle).then(() => {
+@@ -722,7 +823,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		streamingToConversationRef.current = conversationId;
+ 		const targetConversationId = conversationId;
+ 		startStreaming(targetConversationId);
+-		let lastBranchId = parentId || state.currentConversation?.activeBranchId || null;
++		let lastBranchId = again ? parentId ?? null : parentId || state.currentConversation?.activeBranchId || null;
+ 		const precedingApiMessages = [];
+ 		if (precedingMessages?.length) for (const pm of precedingMessages) {
+ 			const pmId = crypto.randomUUID();
+@@ -733,21 +834,28 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 				content: pm.content,
+ 				attachments: attachmentRefs(pm.attachmentIds, pm.attachmentMeta),
+ 				timestamp: DateTime.now().toISO(),
+-				author: currentUser
++				author: currentUser,
++				...pm.retryOf ? { retryOf: pm.retryOf } : {}
+ 			};
+ 			dispatch({
+ 				type: "ADD_MESSAGE",
+ 				message: pmMessage,
+ 				conversationId: targetConversationId
+ 			});
++			// With the id the page shows it with and the message it follows, so
++			// the server keeps it there and the turn's message, whose parent is
++			// the last of them, hangs where the page drew it.
+ 			precedingApiMessages.push({
++				id: pmId,
++				parent_id: lastBranchId,
+ 				role: "user",
+ 				content: pm.content,
+-				attachment_ids: pm.attachmentIds.length ? pm.attachmentIds : void 0
++				attachment_ids: pm.attachmentIds.length ? pm.attachmentIds : void 0,
++				...pm.retryOf ? { retry_of: pm.retryOf } : {}
+ 			});
+ 			lastBranchId = pmId;
+ 		}
+-		const userMessageId = crypto.randomUUID();
++		const userMessageId = again || crypto.randomUUID();
+ 		const userMessage = {
+ 			id: userMessageId,
+ 			parentId: lastBranchId,
+@@ -755,9 +863,20 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			content,
+ 			attachments: attachmentRefs(attachmentIds, attachmentMeta),
+ 			timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+-			author: currentUser
++			author: currentUser,
++			...retryOf ? { retryOf } : {}
+ 		};
+-		dispatch({
++		settle?.();
++		if (again) dispatch({
++			type: "UPDATE_MESSAGE",
++			messageId: again,
++			updates: {
++				...userMessage,
++				...NO_FAILURE
++			},
++			conversationId: targetConversationId
++		});
++		else dispatch({
+ 			type: "ADD_MESSAGE",
+ 			message: userMessage,
+ 			conversationId: targetConversationId
+@@ -771,7 +890,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			});
+ 		};
+ 		const apiMessages = [
+-			...historyMessages(isNewConversation ? [] : state.currentConversation?.messages || [], state.selectedProvider),
++			...historyMessages(isNewConversation ? [] : (state.currentConversation?.messages || []).filter((m) => m.id !== again && m.id !== retryOf), state.selectedProvider),
+ 			...precedingApiMessages,
+ 			{
+ 				role: "user",
+@@ -788,6 +907,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 				conversationId,
+ 				parentMessageId: userMessage.parentId ?? null,
+ 				userMessageId,
++				...retryOf ? { retryOf } : {},
+ 				allocation: state.selectedAllocation,
+ 				useResponses,
+ 				...tools ? { tools: enabledToolIds } : {}
+@@ -795,16 +915,8 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 			if (outcome === "sent" && isNewConversation) loadConversations();
+ 			return outcome === "sent";
+ 		} finally {
+-			if (outcome === "sent") {
+-				const next = heldSendArgs(pendingQueueRef.current);
+-				pendingQueueRef.current = [];
+-				dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
+-				if (next) setTimeout(() => {
+-					isSendingRef.current = false;
+-					sendMessageRef.current?.(...next);
+-				}, 0);
+-				else isSendingRef.current = false;
+-			} else isSendingRef.current = false;
++			if (outcome === "sent") releaseSends(targetConversationId, true);
++			else sendingRef.current.delete(targetConversationId);
+ 		}
+ 	}, [
+ 		adapter,
+@@ -820,8 +932,11 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		createConversation,
+ 		loadConversations,
+ 		navigation,
++		queuedMessage,
++		releaseSends,
+ 		startStreaming,
+-		streamReply
++		streamReply,
++		takeQueue
+ 	]);
+ 	useEffect(() => {
+ 		sendMessageRef.current = sendMessage;
+@@ -829,12 +944,12 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 	const answerToolApproval = useCallback(async (approvalId, answer) => {
+ 		const conversation = state.currentConversation;
+ 		const modelString = state.selectedProvider;
+-		if (answer.kind !== "confirm" || !conversation || !modelString || isSendingRef.current) return;
++		if (answer.kind !== "confirm" || !conversation || !modelString || sendingRef.current.has(conversation.id)) return;
+ 		const pausedAt = conversation.messages.findIndex((m) => m.role === "assistant" && m.parts?.some((p) => p.kind === "approval" && p.id === approvalId && !p.resolved));
+ 		const paused = conversation.messages[pausedAt];
+ 		if (!paused) return;
+-		isSendingRef.current = true;
+ 		const targetConversationId = conversation.id;
++		sendingRef.current.add(targetConversationId);
+ 		const t = resolvedConfig.strings.agentTranscript;
+ 		const askedParts = paused.parts ?? [];
+ 		let pausedParts = askedParts;
+@@ -907,7 +1022,7 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 				updatePaused({ parts: askedParts });
+ 			}
+ 		} finally {
+-			isSendingRef.current = false;
++			sendingRef.current.delete(targetConversationId);
+ 		}
+ 	}, [
+ 		resolvedConfig,
+@@ -965,14 +1080,35 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		const messages = state.currentConversation?.messages || [];
+ 		const failedMessage = messages.find((m) => m.id === messageId);
+ 		if (!failedMessage?.error || !currentConvId) return false;
++		// With no model chosen nothing would be sent: the failure stays, and
++		// its Retry with it.
++		if (!isSelectedModelAvailable || !state.selectedProvider) {
++			toast.error(resolvedConfig.strings.modelPicker.selectFirst);
++			return false;
++		}
+ 		if (failedMessage.role === "user") {
+-			dispatch({
++			// Studio patch (retryMessage): the failed message is sent once.
++			// Where nothing came after it, in its place, with its id; else at
++			// the end of the chat, as a copy that stands for it (retryOf, the
++			// message a copy itself stands for, and kept with the copy): it
++			// leaves its place once the copy is taken, as the chat read again
++			// shows it. Where its failed reply took steps, those answered it:
++			// it stays where it is, with no failure and no Retry, and its steps
++			// show when the chat is read again.
++			const atEnd = messages[messages.length - 1]?.id === messageId;
++			const ids = failedMessage.attachments?.map((a) => a.id);
++			if (atEnd) return sendMessage(failedMessage.content || "", ids, failedMessage.parentId ?? null, void 0, void 0, messageId, failedMessage.retryOf);
++			const stays = failedMessage.stepsTaken === true;
++			return sendMessage(failedMessage.content || "", ids, void 0, void 0, void 0, void 0, failedMessage.retryOf ?? messageId, () => dispatch(stays ? {
+ 				type: "UPDATE_MESSAGE",
+ 				messageId,
+ 				updates: NO_FAILURE,
+ 				conversationId: currentConvId
+-			});
+-			return sendMessage(failedMessage.content || "", failedMessage.attachments?.map((a) => a.id), failedMessage.parentId || void 0);
++			} : {
++				type: "REMOVE_MESSAGES",
++				messageIds: [messageId],
++				conversationId: currentConvId
++			}));
+ 		}
+ 		if (failedMessage.role === "assistant") {
+ 			const parentMessage = messages.find((m) => m.id === failedMessage.parentId);
+@@ -990,6 +1126,9 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 	}, [
+ 		state.currentConversation?.messages,
+ 		state.currentConversation?.id,
++		isSelectedModelAvailable,
++		state.selectedProvider,
++		resolvedConfig,
+ 		sendMessage
+ 	]);
+ 	const stopStreaming = useCallback(() => {
+@@ -998,17 +1137,17 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		if (bgStream) bgStream.follower = null;
+ 		if (bgStream && followingRef.current === bgStream) {
+ 			followingRef.current = null;
+-			isSendingRef.current = false;
++			sendingRef.current.delete(conversationId);
+ 		}
+ 		const watched = watchingRef.current?.id === conversationId ? watchingRef.current : null;
+ 		if (watched) {
+ 			watchingRef.current = null;
+-			isSendingRef.current = false;
++			sendingRef.current.delete(conversationId);
+ 		}
+ 		const stopped = conversationId ? adapter.conversations.stop?.(conversationId) : void 0;
+-		if (abortControllerRef.current) {
+-			abortControllerRef.current.abort();
+-			abortControllerRef.current = null;
++		if (bgStream) {
++			bgStream.controller.abort();
++			if (abortControllerRef.current === bgStream.controller) abortControllerRef.current = null;
+ 		}
+ 		const stoppedContent = bgStream?.content || watched?.reply.content || "";
+ 		const stoppedReasoning = bgStream?.reasoning || watched?.reply.reasoning || "";
+@@ -1092,28 +1231,24 @@ function ChatProvider({ adapter, currentUser, navigation, activeConversationId =
+ 		});
+ 	}, [state.currentConversation]);
+ 	const removeQueuedMessage = useCallback((id) => {
+-		pendingQueueRef.current = pendingQueueRef.current.filter((m) => m.id !== id);
++		for (const [conversationId, queue] of queuesRef.current) queuesRef.current.set(conversationId, queue.filter((m) => m.id !== id));
+ 		dispatch({
+ 			type: "REMOVE_QUEUED_MESSAGE",
+ 			id
+ 		});
+ 	}, []);
+ 	const flushQueuedMessages = useCallback(() => {
+-		if (isSendingRef.current) return;
+-		const next = heldSendArgs(pendingQueueRef.current);
+-		if (!next) return;
+-		pendingQueueRef.current = [];
+-		dispatch({ type: "CLEAR_QUEUED_MESSAGES" });
+-		sendMessageRef.current?.(...next);
+-	}, []);
++		const id = currentConversationIdRef.current;
++		if (id) sendQueue(id);
++	}, [sendQueue]);
+ 	const clearCurrentConversation = useCallback(() => {
+ 		currentConversationIdRef.current = null;
+ 		loadSequenceRef.current++;
+ 		streamingConversationIdRef.current = null;
+ 		resetAnimationRefs();
+-		pendingQueueRef.current = [];
+-		isSendingRef.current = false;
++		sendingRef.current.delete(NEW_CONVERSATION);
+ 		followingRef.current = null;
++		if (watchingRef.current) sendingRef.current.delete(watchingRef.current.id);
+ 		watchingRef.current = null;
+ 		inputFocusPendingRef.current = null;
+ 		dispatch({
+diff --git a/dist/ai/core/chatReducer.d.ts b/dist/ai/core/chatReducer.d.ts
+index f41ad70..3104622 100644
+--- a/dist/ai/core/chatReducer.d.ts
++++ b/dist/ai/core/chatReducer.d.ts
+@@ -84,6 +84,12 @@ export type ChatAction = {
+     messageId: string;
+     updates: Partial<ChatMessage>;
+     conversationId: string;
++} | {
++    /** Studio patch: messages taken out of the thread, with the replies
++     *  that answer them. */
++    type: 'REMOVE_MESSAGES';
++    messageIds: string[];
++    conversationId: string;
+ } | {
+     type: 'ADD_CONVERSATION';
+     conversation: ConversationSummary;
+diff --git a/dist/ai/core/chatReducer.js b/dist/ai/core/chatReducer.js
+index 4a3c6ec..1740729 100644
+--- a/dist/ai/core/chatReducer.js
++++ b/dist/ai/core/chatReducer.js
+@@ -181,6 +181,19 @@ function chatReducer(state, action) {
+ 					} : msg)
+ 				}
+ 			};
++		case "REMOVE_MESSAGES": {
++			// Studio patch: messages taken out of the thread, and the
++			// assistant's that answer them.
++			if (!state.currentConversation || state.currentConversation.id !== action.conversationId) return state;
++			const out = new Set(action.messageIds);
++			return {
++				...state,
++				currentConversation: {
++					...state.currentConversation,
++					messages: (state.currentConversation.messages || []).filter((msg) => !out.has(msg.id) && !(msg.role === "assistant" && out.has(msg.parentId)))
++				}
++			};
++		}
+ 		case "ADD_CONVERSATION":
+ 			if (state.conversations.some((c) => c.id === action.conversation.id)) return state;
+ 			return {
+diff --git a/dist/ai/core/links.js b/dist/ai/core/links.js
+index d3eb83a..b0b8340 100644
+--- a/dist/ai/core/links.js
++++ b/dist/ai/core/links.js
+@@ -1,5 +1,6 @@
+ // src/ai/core/links.ts
+-var URL_PATTERN = /\bhttps?:\/\/[^\s<>"]+/gi;
++// Studio: a backtick closes the address, and so does a Markdown link's "](".
++var URL_PATTERN = /\bhttps?:\/\/(?:(?!\]\()[^\s<>"`])+/gi;
+ var TRAILING_PUNCTUATION = /[.,:;!?*_~'"]/;
+ var CLOSERS = {
+ 	")": "(",
+diff --git a/dist/ai/core/useSSEStream.js b/dist/ai/core/useSSEStream.js
+index d53aa5c..0c5710f 100644
+--- a/dist/ai/core/useSSEStream.js
++++ b/dist/ai/core/useSSEStream.js
+@@ -70,8 +70,8 @@ function useSSEStream(dispatch) {
+ 		settleDrain,
+ 		runPending
+ 	]);
+-	const onStreamingChunk = useCallback((chunk) => {
+-		if (!streamActiveRef.current) return;
++	const onStreamingChunk = useCallback((conversationId, chunk) => {
++		if (!streamActiveRef.current || streamingConversationIdRef.current !== conversationId) return;
+ 		targetStreamContentRef.current += chunk;
+ 		if (streamRafRef.current === null) streamRafRef.current = requestAnimationFrame(animateStreamContent);
+ 	}, [animateStreamContent]);
+@@ -127,6 +127,7 @@ function useSSEStream(dispatch) {
+ 		afterReveal,
+ 		resetAnimationRefs,
+ 		targetStreamContentRef,
++		revealedLengthRef,
+ 		streamActiveRef,
+ 		streamingConversationIdRef,
+ 		backgroundStreamsRef,
+diff --git a/dist/ai/strings.d.ts b/dist/ai/strings.d.ts
+index 1925124..39e1918 100644
+--- a/dist/ai/strings.d.ts
++++ b/dist/ai/strings.d.ts
+@@ -257,6 +257,8 @@ export interface ChatStrings {
+     };
+     messageMeta: {
+         stopped: string;
++        /** Studio patch (the quiet mark): a message not sent, sent again at the end of the chat. */
++        notSent: string;
+         tokens: (total: number) => string;
+         tokensBreakdown: (prompt: number, completion: number) => string;
+         /** What a message's copy button names: "Copy message", then "Copied message". */
+diff --git a/dist/ai/strings.js b/dist/ai/strings.js
+index 5356d01..a991214 100644
+--- a/dist/ai/strings.js
++++ b/dist/ai/strings.js
+@@ -250,6 +250,8 @@ var defaultChatStrings = {
+ 	},
+ 	messageMeta: {
+ 		stopped: "Stopped",
++		// Studio patch (the quiet mark).
++		notSent: "Not sent. It was sent again at the end of the chat.",
+ 		tokens: (total) => countOf(total, "token", "tokens"),
+ 		tokensBreakdown: (prompt, completion) => `${prompt.toLocaleString()} in · ${completion.toLocaleString()} out`,
+ 		copyLabel: "message",
+diff --git a/dist/ai/types.d.ts b/dist/ai/types.d.ts
+index 1368574..b54465d 100644
+--- a/dist/ai/types.d.ts
++++ b/dist/ai/types.d.ts
+@@ -242,6 +242,8 @@ export interface ChatMessage {
+     reasoningDuration?: number | undefined;
+     responsesOutput?: unknown[] | null | undefined;
+     stopped?: boolean | undefined;
++    /** Studio patch (the quiet mark): not sent, and sent again at the end of the chat. */
++    notSent?: boolean | undefined;
+     timestamp?: string | undefined;
+     tokensUsed?: TokenUsage | undefined;
+     toolCallId?: string | undefined;
+diff --git a/dist/components/Markdown.js b/dist/components/Markdown.js
+index 8c450b5..b424cb7 100644
+--- a/dist/components/Markdown.js
++++ b/dist/components/Markdown.js
+@@ -1,4 +1,4 @@
+-import { Suspense, lazy, useEffect, useState } from "react";
++import { Component, Suspense, lazy, useEffect, useState } from "react";
+ import { cx } from "../cx.js";
+ import { jsx } from "react/jsx-runtime";
+ // src/components/Markdown.tsx
+@@ -16,7 +16,30 @@ function preloadMarkdown() {
+ 	});
+ 	return loading;
+ }
+-var LazyMarkdownImpl = lazy(preloadMarkdown);
++// Studio patch (partLoad): a renderer that cannot load leaves the text as
++// written in its place, as while it loads, rather than taking the page down
++// to the host's nearest boundary. An error drawing it once loaded is the
++// host's, as before.
++var RendererLoadFailure = class extends Error {
++	constructor(cause) {
++		super("The Markdown renderer did not load", { cause });
++	}
++};
++var LazyMarkdownImpl = lazy(() => preloadMarkdown().catch((error) => {
++	throw new RendererLoadFailure(error);
++}));
++var AsWrittenOnFailure = class extends Component {
++	state = { error: void 0 };
++	static getDerivedStateFromError(error) {
++		return { error: error ?? /* @__PURE__ */ new Error("Markdown failed to draw") };
++	}
++	render() {
++		const { error } = this.state;
++		if (error === void 0) return this.props.children;
++		if (error instanceof RendererLoadFailure) return this.props.fallback;
++		throw error;
++	}
++};
+ /** True once the renderer has loaded or failed, or `waitMs` has passed, so a
+ *  host can hold markdown back rather than show it as plain text that then
+ *  reflows. Starts the load. */
+@@ -41,12 +64,16 @@ function useMarkdownReady(waitMs) {
+ *  new tab, and inline code breaks after path separators. */
+ function Markdown(props) {
+ 	const [MarkdownImpl] = useState(() => loaded?.default ?? LazyMarkdownImpl);
+-	return /* @__PURE__ */ jsx(Suspense, {
+-		fallback: /* @__PURE__ */ jsx("div", {
+-			className: cx("markdown whitespace-pre-wrap text-start w-full", props.compact && "markdown-compact"),
+-			children: props.children
+-		}),
+-		children: /* @__PURE__ */ jsx(MarkdownImpl, { ...props })
++	const asWritten = /* @__PURE__ */ jsx("div", {
++		className: cx("markdown whitespace-pre-wrap text-start w-full", props.compact && "markdown-compact"),
++		children: props.children
++	});
++	return /* @__PURE__ */ jsx(AsWrittenOnFailure, {
++		fallback: asWritten,
++		children: /* @__PURE__ */ jsx(Suspense, {
++			fallback: asWritten,
++			children: /* @__PURE__ */ jsx(MarkdownImpl, { ...props })
++		})
+ 	});
+ }
+ export { Markdown as default, preloadMarkdown, useMarkdownReady };
+diff --git a/dist/components/MarkdownImpl.js b/dist/components/MarkdownImpl.js
+index 8474e59..bd7417e 100644
+--- a/dist/components/MarkdownImpl.js
++++ b/dist/components/MarkdownImpl.js
+@@ -9,6 +9,8 @@ import { CachedBlock, processorFor, wholeDocument } from "./markdownCache.js";
+ import { rehypeCodeBreaks } from "./markdownCodeBreaks.js";
+ import { openFence } from "./markdownFence.js";
+ import { hasMath, loadedKatex, mightHaveMath, useKatex, withKatex, withMathSyntax } from "./markdownMath.js";
++import { normalizeMath } from "./mathDelimiters.js";
++import { rehypeOwnOriginImages } from "./ownOriginImages.js";
+ import { readIsDark } from "./useCssIsDark.js";
+ import { jsx } from "react/jsx-runtime";
+ // src/components/MarkdownImpl.tsx
+@@ -33,9 +35,9 @@ function loadMermaid() {
+ 	});
+ 	return mermaidLoad;
+ }
+-var rehypePlugins = [...Object.values(defaultRehypePlugins), rehypeCodeBreaks];
++var rehypePlugins = [...Object.entries(defaultRehypePlugins).flatMap(([name, plugin]) => name === "harden" ? [rehypeOwnOriginImages, plugin] : [plugin]), rehypeCodeBreaks];
+ var remarkPlugins = Object.entries(defaultRemarkPlugins).map(([name, plugin]) => name === "gfm" ? [Array.isArray(plugin) ? plugin[0] : plugin, { singleTilde: false }] : plugin);
+-var httpsImagesRehypePlugins = [...Object.entries(defaultRehypePlugins).flatMap(([name, plugin]) => name === "harden" ? [rehypeHttpsImagesOnly, plugin] : [plugin]), rehypeCodeBreaks];
++var httpsImagesRehypePlugins = [...Object.entries(defaultRehypePlugins).flatMap(([name, plugin]) => name === "harden" ? [rehypeHttpsImagesOnly, rehypeOwnOriginImages, plugin] : [plugin]), rehypeCodeBreaks];
+ var CodeContext = createContext({
+ 	copy: true,
+ 	download: "file",
+@@ -195,6 +197,7 @@ function MarkdownImpl({ children, isStreaming, controls, components, httpsImages
+ 		a: MarkdownLink,
+ 		...components
+ 	}), [components]);
++	const text = useMemo(() => normalizeMath(children || ""), [children]);
+ 	return /* @__PURE__ */ jsx(CodeContext, {
+ 		value: codeConfig,
+ 		children: /* @__PURE__ */ jsx("div", {
+@@ -213,7 +216,7 @@ function MarkdownImpl({ children, isStreaming, controls, components, httpsImages
+ 				rehypePlugins: httpsImagesOnly ? httpsImagesRehypePlugins : rehypePlugins,
+ 				shikiTheme: CODE_THEMES,
+ 				components: renderers,
+-				children: (isStreaming ? withoutUnfinishedTable(children || "") : children) || ""
++				children: isStreaming ? withoutUnfinishedTable(text) : text
+ 			})
+ 		})
+ 	});
+diff --git a/dist/components/mathDelimiters.js b/dist/components/mathDelimiters.js
+new file mode 100644
+index 0000000..12ae620
+--- /dev/null
++++ b/dist/components/mathDelimiters.js
+@@ -0,0 +1,294 @@
++// src/components/mathDelimiters.ts
++/**
++* Math as models write it, rewritten as the markdown renderer reads it.
++*
++* Models write \( \) and \[ \] around math, and often single dollars. The
++* math plugin (remark-math, single-dollar math off) reads only double
++* dollars: CommonMark reads \( as an escaped parenthesis, so the formula
++* showed as text with its backslashes gone. Single-dollar math stays off
++* there because a price is not math; here a single-dollar span counts as
++* math only when it is shaped like math ($x$, not $5 and $10, $HOME/$USER).
++*
++* Each span becomes $$...$$: inline where it was inline, and a display
++* block ($$ on lines of its own) for \[ \]. Code, escaped characters and
++* double-dollar math pass through as written. A formula KaTeX cannot read
++* is shown as its source by rehype-katex, never dropped.
++*/
++var BLANK = /^[ \t>]*\r?$/;
++var PREFIX = /^((?:[ \t]*>)*[ \t]*)((?:[-*+]|\d{1,9}[.)])[ \t]+)?/;
++var FENCE = /^(?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})(.*)$/;
++var FENCE_CLOSE = /^(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})[ \t]*\r?$/;
++var ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
++var WORD = /[\p{L}\p{N}]/u;
++function lineEnd(text, from) {
++	const at = text.indexOf("\n", from);
++	return at < 0 ? text.length : at;
++}
++/** Where the line after the newline at `nl` is blank. */
++function blankAfter(text, nl) {
++	return BLANK.test(text.slice(nl + 1, lineEnd(text, nl + 1)));
++}
++/** The end of a fenced code block opening at `start`, through its closing
++*  fence's line; the end of the text when it is still open. */
++function fencedEnd(text, start, fence) {
++	let at = lineEnd(text, start);
++	while (at < text.length) {
++		const next = lineEnd(text, at + 1);
++		const run = text.slice(at + 1, next).match(FENCE_CLOSE)?.[1] ?? "";
++		if (run[0] === fence[0] && run.length >= fence.length) return next;
++		at = next;
++	}
++	return text.length;
++}
++/** The index of `close` (a backslash and one character) after `from`, with
++*  escaped characters stepped over, before any blank line; -1 if none. */
++function closeOf(text, from, close) {
++	for (let j = from; j < text.length; j++) {
++		const c = text[j];
++		if (c === "\\") {
++			if (text[j + 1] === close) return j;
++			j++;
++		} else if (c === "\n" && blankAfter(text, j)) return -1;
++	}
++	return -1;
++}
++/** A code span opening with the run of `run` backticks at `start` ends
++*  here (after its closing run), or -1 when it does not close before a
++*  blank line, and the backticks are then text. */
++function codeSpanEnd(text, start, run) {
++	let j = start + run;
++	while (j < text.length) {
++		const c = text[j];
++		if (c === "`") {
++			let k = j;
++			while (text[k] === "`") k++;
++			if (k - j === run) return k;
++			j = k;
++		} else {
++			if (c === "\n" && blankAfter(text, j)) return -1;
++			j++;
++		}
++	}
++	return -1;
++}
++/** Where a single-dollar span opening at `start` closes, or -1 when it is
++*  not math: the first dollar after it must close it, with no space before
++*  it and no letter or digit after it, so prices and shell variables stay. */
++function dollarClose(text, start) {
++	for (let j = start + 1; j < text.length; j++) {
++		const c = text[j];
++		if (c === "\\") j++;
++		else if (c === "\n") {
++			if (blankAfter(text, j)) return -1;
++		} else if (c === "$") {
++			if (text[j + 1] === "$" || /\s/.test(text[j - 1] ?? "") || WORD.test(text[j + 1] ?? "")) return -1;
++			return j;
++		}
++	}
++	return -1;
++}
++/** The next run of exactly `run` dollars from `from`, or -1. */
++function runAt(text, from, run) {
++	for (let j = text.indexOf("$", from); j >= 0; j = text.indexOf("$", j)) {
++		let k = j;
++		while (text[k] === "$") k++;
++		if (k - j === run) return j;
++		j = k;
++	}
++	return -1;
++}
++/** A math span inline: double dollars, more where the formula itself holds
++*  a run of dollars, on one line (a line opening with $$ and more after it
++*  would be read as the start of a display block), or on the lines it had
++*  when they are kept. */
++function inline(body, keepLines = false) {
++	const flat = keepLines ? body : body.replace(/[ \t]*\r?\n[ \t]*/g, " ");
++	const longest = Math.max(0, ...(flat.match(/\$+/g) ?? []).map((run) => run.length));
++	const fence = "$".repeat(Math.max(2, longest + 1));
++	const pad = flat.startsWith("$") || flat.endsWith("$") ? " " : "";
++	return fence + pad + flat + pad + fence;
++}
++/** The prefix that keeps a line inside the same blockquote and list item. */
++function continuation(line) {
++	const m = line.match(PREFIX);
++	return (m?.[1] ?? "") + " ".repeat(m?.[2]?.length ?? 0);
++}
++/** Whether a span opening at `start` can keep its lines: not when it opens
++*  its line, where $$ and more would start a display block. */
++function keepsLines(text, start, body) {
++	if (!body.includes("\n")) return true;
++	const lead = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
++	return PREFIX.exec(lead)?.[0].length !== lead.length;
++}
++/** Rewrites \( \), \[ \] and math-shaped single-dollar spans as the double
++*  dollar math the markdown renderer reads. */
++function normalizeMath(text, { keepLines = false } = {}) {
++	if (!text || !/\\[([]|\$/.test(text)) return text;
++	let out = "";
++	let i = 0;
++	let trimNext = false;
++	while (i < text.length) {
++		const c = text[i];
++		if (trimNext) {
++			trimNext = false;
++			if (c === " " || c === "	") {
++				i++;
++				trimNext = true;
++				continue;
++			}
++		}
++		if (i === 0 || text[i - 1] === "\n") {
++			const fence = text.slice(i, lineEnd(text, i)).match(FENCE);
++			const run = fence?.[1] ?? "";
++			if (run && !(run[0] === "`" && fence?.[2]?.includes("`"))) {
++				const end = fencedEnd(text, i, run);
++				out += text.slice(i, end);
++				i = end;
++				continue;
++			}
++		}
++		if (c === "`") {
++			let k = i;
++			while (text[k] === "`") k++;
++			const end = codeSpanEnd(text, i, k - i);
++			out += text.slice(i, end < 0 ? k : end);
++			i = end < 0 ? k : end;
++			continue;
++		}
++		if (c === "\\") {
++			const next = text[i + 1] ?? "";
++			if (next === "(") {
++				const close = closeOf(text, i + 2, ")");
++				const body = close < 0 ? "" : text.slice(i + 2, close);
++				if (body.trim() && (!keepLines || keepsLines(text, i, body))) {
++					out += inline(body, keepLines);
++					i = close + 2;
++					continue;
++				}
++			} else if (next === "[") {
++				const done = keepLines ? displayInPlace(text, i) : display(text, i);
++				if (done) {
++					out = out.replace(/[ \t]+$/, done.split ? "" : "$&") + done.out;
++					i = done.end;
++					trimNext = done.trim;
++					continue;
++				}
++			}
++			const take = ASCII_PUNCTUATION.test(next) ? 2 : 1;
++			out += text.slice(i, i + take);
++			i += take;
++			continue;
++		}
++		if (c === "$") {
++			let k = i;
++			while (text[k] === "$") k++;
++			const run = k - i;
++			if (run >= 2) {
++				const close = runAt(text, k, run);
++				const lead = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);
++				const end = close >= 0 ? close + run : BLANK.test(lead) && run === 2 ? text.length : k;
++				out += text.slice(i, end);
++				i = end;
++				continue;
++			}
++			const prev = text[i - 1] ?? "";
++			const next = text[i + 1] ?? "";
++			const close = !!next && !/\s/.test(next) && !WORD.test(prev) ? dollarClose(text, i) : -1;
++			const body = close > i + 1 ? text.slice(i + 1, close) : "";
++			if (body && (!keepLines || keepsLines(text, i, body))) {
++				out += inline(body, keepLines);
++				i = close + 1;
++				continue;
++			}
++			out += c;
++			i++;
++			continue;
++		}
++		out += c;
++		i++;
++	}
++	return out;
++}
++/** \[ \] at `start` as a display block: its own $$ lines, kept inside the
++*  blockquote or list item it is in. Inline in a table row or a heading,
++*  whose line it cannot leave. Null when it is not math (no closing \]
++*  before a blank line, except a block still arriving at the end). */
++function display(text, start) {
++	const begin = text.lastIndexOf("\n", start - 1) + 1;
++	const line = text.slice(begin, lineEnd(text, start));
++	const lead = text.slice(begin, start);
++	const cont = continuation(line);
++	const atBlock = PREFIX.exec(lead)?.[0].length === lead.length;
++	const close = closeOf(text, start + 2, "]");
++	if (close < 0) {
++		const rest = text.slice(start + 2);
++		if (!atBlock || /\\\]/.test(rest) || /\n[ \t>]*\r?\n/.test(rest)) return null;
++		const first = rest.length - rest.replace(/^[ \t]*/, "").length;
++		return {
++			out: "$$" + (rest[first] === "\n" || first === rest.length ? rest.slice(first) : `\n${cont}${rest.slice(first)}`),
++			end: text.length,
++			split: false,
++			trim: false
++		};
++	}
++	let body = text.slice(start + 2, close);
++	if (!body.trim() || !atBlock && !/[\\^_=+<>{}|]/.test(body)) return null;
++	if (/^[ \t]*(?:>[ \t]*)*(?:\||#{1,6}[ \t])/.test(line)) return {
++		out: inline(body),
++		end: close + 2,
++		split: false,
++		trim: false
++	};
++	let end = close + 2;
++	const after = text.slice(end, lineEnd(text, end));
++	const stop = after.match(/^[ \t]*([.,;:]+)[ \t]*\r?$/);
++	if (stop) {
++		body = body.replace(/[ \t]+$/, "") + stop[1];
++		end += after.length - (after.endsWith("\r") ? 1 : 0);
++	}
++	const lines = body.split("\n");
++	const first = lines[0] ?? "";
++	let out = atBlock ? "$$" : `\n${cont}$$`;
++	if (lines.length === 1) out += `\n${cont}${first.trim()}\n${cont}$$`;
++	else {
++		if (first.trim()) out += `\n${cont}${first.trim()}`;
++		for (const middle of lines.slice(1, -1)) out += `\n${middle}`;
++		const last = lines[lines.length - 1] ?? "";
++		out += BLANK.test(last) ? `\n${last}$$` : `\n${last.replace(/[ \t]+$/, "")}\n${cont}$$`;
++	}
++	const restOfLine = text.slice(end, lineEnd(text, end));
++	const more = !BLANK.test(restOfLine);
++	if (more) out += `\n${cont}`;
++	return {
++		out,
++		end,
++		split: !atBlock,
++		trim: more
++	};
++}
++/** \[ \] at `start` with every line kept: $$ in place of \[ and \] where
++*  each has a line of its own, inline where the block is on one line. */
++function displayInPlace(text, start) {
++	const begin = text.lastIndexOf("\n", start - 1) + 1;
++	const lead = text.slice(begin, start);
++	const atBlock = PREFIX.exec(lead)?.[0].length === lead.length;
++	const close = closeOf(text, start + 2, "]");
++	if (close < 0) return null;
++	const body = text.slice(start + 2, close);
++	if (!body.trim() || !atBlock && !/[\\^_=+<>{}|]/.test(body)) return null;
++	const end = close + 2;
++	if (!body.includes("\n")) return {
++		out: inline(body),
++		end,
++		split: false,
++		trim: false
++	};
++	const lines = body.split("\n");
++	return atBlock && !(lines[0] ?? "").trim() && BLANK.test(lines[lines.length - 1] ?? "") && BLANK.test(text.slice(end, lineEnd(text, end))) ? {
++		out: `$$${body}$$`,
++		end,
++		split: false,
++		trim: false
++	} : null;
++}
++export { normalizeMath };
+diff --git a/dist/components/ownOriginImages.js b/dist/components/ownOriginImages.js
+new file mode 100644
+index 0000000..102366e
+--- /dev/null
++++ b/dist/components/ownOriginImages.js
+@@ -0,0 +1,109 @@
++// src/components/ownOriginImages.ts
++/**
++* Images in Markdown whose address is this Studio's own make no request.
++*
++* An answer, a task's text or a library file is text the Studio did not
++* write, and an image in it is fetched as soon as it is drawn, by the
++* browser, signed in as the person. With an address of the Studio (written
++* out, or relative: /x, x, ./x, ../x, //host, \\host) that is a GET of the
++* Studio signed in as the person, which the text's author chose. rehype-harden blocked a relative one until 1.1.12 (v1.235);
++* this blocks it again, wherever it comes from, and draws the same
++* "[Image blocked: …]" in its place. Any other address, and data: images,
++* are rehype-harden's to judge.
++*
++* Two kinds the Studio itself tells a model to write still show, told apart
++* by their address alone: /api/kb/raw?path= and /api/kb/pdf-page?path= (a
++* library file, or a page of one, read and drawn by LibraryImage) and
++* /?embed= (a live viewer, drawn by EmbedFrame in a frame of its own; its
++* address names what to show, the Studio's page loads it).
++*
++* This is the Studio's patch; web/src/ownOriginImages.ts is the same code,
++* for the Markdown the Studio draws itself. Here it is for the package's
++* Markdown: the chat's answers, piko's, approvals and file previews. It
++* runs after rehype-raw and rehype-sanitize, so it sees raw HTML as the
++* page would, and just before rehype-harden.
++*/
++/** rehype-harden's own look for a blocked image (its DEFAULT_BLOCKED_IMAGE_CLASS). */
++var BLOCKED_CLASS = "inline-block bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 px-3 py-1 rounded text-sm";
++/** Whether the browser would ask this Studio for an address: one with no
++*  scheme (relative, or //host, \\host), or one it reads against the page as
++*  of its own origin (written out, or its scheme with one slash or none, as
++*  `http:/x` on an http page). One it cannot read asks nothing, and is
++*  blocked as well. */
++function asksTheStudio(raw) {
++	const s = raw.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "").replace(/[\t\n\r]/g, "");
++	if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) return true;
++	const origin = typeof location === "undefined" ? null : location.origin;
++	try {
++		return new URL(s, typeof location === "undefined" ? void 0 : location.href).origin === origin;
++	} catch {
++		return true;
++	}
++}
++/** A library file, a page of one, or a live viewer: the Studio's own. */
++function studiosOwnImage(raw) {
++	if (typeof location === "undefined") return false;
++	let u;
++	try {
++		u = new URL(raw, location.href);
++	} catch {
++		return false;
++	}
++	if (u.origin !== location.origin) return false;
++	if (u.pathname === "/api/kb/raw" || u.pathname === "/api/kb/pdf-page") return u.searchParams.has("path");
++	return u.pathname === "/" && u.searchParams.has("embed");
++}
++function blocked(raw) {
++	return typeof raw === "string" && asksTheStudio(raw) && !studiosOwnImage(raw);
++}
++/** The addresses in a srcset, as hast keeps it (a list) or as written. */
++function srcSetUrls(v) {
++	return (Array.isArray(v) ? v.map(String) : typeof v === "string" ? v.split(",") : []).map((c) => c.trim().split(/\s+/)[0]).filter(Boolean);
++}
++/** The properties that load an address when the element is drawn. */
++var LOADS = {
++	img: ["src"],
++	source: ["src"],
++	video: ["src", "poster"],
++	audio: ["src"],
++	track: ["src"],
++	input: ["src"],
++	embed: ["src"],
++	iframe: ["src"],
++	object: ["data"],
++	image: ["href", "xLinkHref"],
++	feImage: ["href", "xLinkHref"]
++};
++function walk(node) {
++	const kids = node.children;
++	if (!kids) return;
++	for (let i = 0; i < kids.length; i++) {
++		const n = kids[i];
++		if (n.type === "element" && n.tagName && n.properties) {
++			const p = n.properties;
++			const srcSetBlocked = "srcSet" in p && srcSetUrls(p.srcSet).some(blocked);
++			if (n.tagName === "img" && (blocked(p.src) || srcSetBlocked && typeof p.src !== "string")) {
++				const alt = typeof p.alt === "string" && p.alt ? p.alt : "No description";
++				kids[i] = {
++					type: "element",
++					tagName: "span",
++					properties: { className: BLOCKED_CLASS.split(" ") },
++					children: [{
++						type: "text",
++						value: `[Image blocked: ${alt}]`
++					}]
++				};
++				continue;
++			}
++			for (const key of LOADS[n.tagName] ?? []) if (blocked(p[key])) delete p[key];
++			if ((n.tagName === "img" || n.tagName === "source") && srcSetBlocked) delete p.srcSet;
++		}
++		walk(n);
++	}
++}
++function rehypeOwnOriginImages() {
++	return (tree) => {
++		walk(tree);
++	};
++}
++export { asksTheStudio, rehypeOwnOriginImages, studiosOwnImage };
+diff --git a/dist/components/search.js b/dist/components/search.js
+index 3360d95..f42608a 100644
+--- a/dist/components/search.js
++++ b/dist/components/search.js
+@@ -2,9 +2,12 @@ import { Combobox } from "@base-ui/react/combobox";
+ import { useCallback } from "react";
+ // src/components/search.ts
+ var fold = (text) => text.replaceAll("-", "");
++// The C and POSIX locales collate in code-point order: case counts there, so
++// "code group" would miss "Code Group". Search with English rules there.
++var searchLocale = /-u-va-posix\b/.test(new Intl.Collator().resolvedOptions().locale) ? "en" : void 0;
+ /** Whether a query matches any of the texts, the way every picker in the package searches. */
+ function useQueryMatch() {
+-	const { contains } = Combobox.useFilter();
++	const { contains } = Combobox.useFilter({ locale: searchLocale });
+ 	return useCallback((query, ...texts) => {
+ 		const q = fold(query);
+ 		return texts.some((text) => text !== void 0 && contains(fold(text), q));

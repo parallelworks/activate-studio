@@ -10,6 +10,7 @@ import { reindexForDir } from './indexing.js'
 import { effectiveSettings } from './settings.js'
 import { authEnabled } from './auth.js'
 import { heldCallsIn, viewerOf } from './chat/approvals.js'
+import type { GufiCommand } from './gufiTrace.js'
 
 /**
  * Server-side conversation store, one JSON file beside the index. Browser
@@ -74,6 +75,33 @@ async function exportToKb(c: StoredConversation): Promise<void> {
   } catch { /* export is best-effort; the JSON store is the source of truth */ }
 }
 
+/** A folder listing a tool call returned; the model gets it as text.
+ *  Entries stop at LISTED_MAX. */
+export interface FolderListing {
+  /** Absent for the main folder. */
+  library?: string
+  total: number
+  entries: { path: string; dir?: true; size?: number }[]
+}
+
+export const LISTED_MAX = 200
+
+/** The files a search call found, for its row to show; the model gets
+ *  them as text. */
+export interface SearchHits {
+  entries: {
+    path: string
+    /** Absent for the main folder. */
+    library?: string
+    /** What matched: name, path, fts, vector. */
+    kinds?: string[]
+    snippet?: string
+  }[]
+}
+
+/** The most characters of a hit's snippet the row keeps. */
+export const HIT_SNIPPET_MAX = 300
+
 /** Tool call made during the turn, in ai-chat's ToolCallPart shape; the
  *  package renders these as tool blocks above the message content. A call
  *  held for the user's approval is 'waiting' until it is answered, and then
@@ -86,6 +114,17 @@ export interface StoredToolCallPart {
   status: 'ok' | 'error' | 'waiting'
   result?: string
   decision?: { status: 'approved' | 'denied'; by: 'user'; name?: string; at?: string; note?: string }
+  /** The files the call returned, which a later reply's citations may
+   *  link to (chat/citations.ts). */
+  files?: { path: string; library: string | null }[]
+  /** The folder listing the call returned, for its row to show. */
+  listing?: FolderListing
+  /** The files a search call found, for its row to show. */
+  hits?: SearchHits
+  /** The GUFI commands the call ran, and the viewer whose request ran
+   *  them: only that viewer is shown them (withOwnCommands). */
+  gufi?: GufiCommand[]
+  gufiViewer?: string
 }
 
 /** A held call's approval request, in ai-chat's ApprovalPart shape; its id
@@ -311,6 +350,26 @@ export function withHolders(c: StoredConversation, viewerId: string | null): Sto
   }
 }
 
+/**
+ * The GUFI commands a call ran name paths and files in the libraries it
+ * read, so they are shown only to the viewer whose request ran them; anyone
+ * else who opens the conversation sees the calls without them. With sign-in
+ * off there is one viewer. Computed on read, never stored.
+ */
+export function withOwnCommands(c: StoredConversation, viewerId: string | null): StoredConversation {
+  const kept = (p: StoredPart): p is StoredToolCallPart => p.kind === 'tool_call' && !!(p.gufi || p.listing || p.hits)
+  const ran = (m: StoredMessage) => !!m.parts?.some(kept)
+  if (!c.messages.some(ran)) return c
+  const own = (p: StoredToolCallPart) => !authEnabled() || (!!p.gufiViewer && p.gufiViewer === viewerId)
+  return {
+    ...c,
+    messages: c.messages.map(m => !ran(m) ? m : {
+      ...m, parts: m.parts!.map(p => !kept(p) ? p : own(p) ? { ...p, gufiViewer: undefined }
+        : { ...p, gufi: undefined, listing: undefined, hits: undefined, gufiViewer: undefined }),
+    }),
+  }
+}
+
 /** The tools a conversation's recent replies used, so a follow-up keeps them. */
 export function toolsUsedIn(conversationId: string | undefined, lastMessages = 8): string[] {
   if (!conversationId) return []
@@ -354,7 +413,8 @@ export async function conversationRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/chat/conversations/:id', async req => {
     const c = findVisible((req.params as { id: string }).id, req.user?.username)
-    return { ...withHolders(withUnanswered(c), viewerOf(req)?.id ?? null), isOwner: true, canCollaborate: true }
+    const viewerId = viewerOf(req)?.id ?? null
+    return { ...withOwnCommands(withHolders(withUnanswered(c), viewerId), viewerId), isOwner: true, canCollaborate: true }
   })
 
   app.post('/api/chat/conversations', async req => {

@@ -1,16 +1,17 @@
 import crypto from 'node:crypto'
 import { getLibrary, requireWritable, listLibraries, publicLibrary, settingsLibrary, addLibrary, removeLibrary, probeAll, PRIMARY_ID } from './libraries.js'
-import { ALL, scopeLibraries, searchScope } from './libraryScope.js'
+import { ALL, scopeLibraries, scopeWithOmitted, searchScope } from './libraryScope.js'
+import { meaningPhrase, refineOf, validateText } from './refine.js'
 import type { FastifyInstance } from 'fastify'
 import { execFile } from 'node:child_process'
 import path from 'node:path'
 import fs, { createReadStream } from 'node:fs'
 import fsp from 'node:fs/promises'
-import { EXCLUDE_DIRS, GATEWAY_BASE, GUFI_INDEX, INDEX_BASE, KB_ROOT, PROJECT_ROOT, PW_CLI, gufiAvailable, indexerEnv } from './config.js'
-import { KbError, extractPath, listDir, moveCacheEntry, readFileContent, resolveKb } from './kb.js'
+import { EXCLUDE_DIRS, GATEWAY_BASE, GUFI_INDEX, INDEX_BASE, KB_ROOT, PORT, PROJECT_ROOT, PW_CLI, gufiAvailable, gufiInstalled, indexerEnv } from './config.js'
+import { KbError, extractPath, hiddenName, listDir, moveCacheEntry, readFileContent, resolveKb } from './kb.js'
 import { indexSettings, isIndexDepth, isMeaningLevel, saveIndexSettings } from './indexSettings.js'
 import { CONVERTIBLE, mimeFor, officeToPdf, OfficePreviewUnavailable, pdfPageCount, pdfPagePng, pdfPreviewPaths, previewPdfFor, removePdfPreview } from './preview.js'
-import { blendHits, corpusStats, searchFts, searchNames, searchVector, wantsSemantic } from './gufi.js'
+import { blendHits, corpusStats, invalidateDbList, searchFts, searchNames, searchVector, wantsSemantic } from './gufi.js'
 import { invalidateContext } from './chat/context.js'
 import { incrementalIndexDir, indexRootDb, reindexForFile, requestSweep } from './indexing.js'
 import { indexRoutes } from './indexRoutes.js'
@@ -22,6 +23,8 @@ import { listModels } from './chat/gateway.js'
 import { getJob, startJob } from './jobs.js'
 import { buildInfo } from './version.js'
 import { annotateHits, readTagsBatch } from './tags.js'
+import { annotateLibraryHits, libraryLabelMaps } from './libraryLabels.js'
+import { officeMedia, officeOutline } from './officePreview.js'
 import { gatewayKey } from './chat/gateway.js'
 import { convertToDynamicForm, dumpYaml, getAllDeps, getStepLabel, workflowHasUserInputs } from '@parallelworks/workflow-parser'
 import { parse as parseYaml } from 'yaml'
@@ -31,6 +34,7 @@ import { effectiveSettings } from './settings.js'
 import { curatedNames, platformAvailable } from './workflowsTab.js'
 import { authEnabled, authHeaderName } from './auth.js'
 import { remoteDownload, remoteFile, remoteTree } from './userLibraries.js'
+import { downloadOriginal, openOriginal } from './originals.js'
 import { localBuildOffered, requestLibrarySync } from './libraryBuild.js'
 import { traced } from './gufiTrace.js'
 
@@ -125,18 +129,62 @@ export function imageSizes(body: Buffer, type: string): string {
 }
 
 /**
+ * A deployment's own image as the manifest lists it, or null when an
+ * installed app cannot have it and has the Studio's mark: not square, under
+ * Chrome's smallest (144 pixels), or of a size not read here (only PNG is;
+ * the Go server reads JPEG, GIF and WebP too). src is relative to the
+ * manifest, so it holds under a path.
+ */
+export function installIcon(src: string, body: Buffer, type: string): WebManifestIcon | null {
+  const sizes = imageSizes(body, type)
+  const [w, h] = sizes.split('x').map(Number)
+  return w === h && w >= 144 ? { src: src.replace(/^\//, ''), type, sizes } : null
+}
+
+/** One of the Studio's own icon files as the manifest names it: relative to
+ *  the manifest, and with the file's hash, since a browser that installed
+ *  the Studio looks at an icon again only when its address changes. */
+function markSrc(file: string): string {
+  try {
+    const body = fs.readFileSync(path.join(PROJECT_ROOT, 'web', 'dist', file))
+    return `${file}?v=${crypto.createHash('sha1').update(body).digest('hex').slice(0, 10)}`
+  } catch { return file }
+}
+
+/**
  * The web app manifest. No `id`: an id resolves against the origin rather
  * than the manifest's folder, so on a Studio mounted under a path it would
  * take the host's identity; without one the start URL is the identity.
- * The deployment's own icon comes first; the default mark's PNGs stay as
- * the sizes browsers require to offer installation.
+ * With an icon of the deployment's own (installIcon) the Studio's mark is
+ * not listed: browsers take the largest icon, and on a Mac and on Android the
+ * maskable one, whatever comes first.
  */
-export function webManifest(o: { name: string; dark: boolean; brand: WebManifestIcon | null; banner?: string | null }): Record<string, unknown> {
-  const bg = o.dark ? '#0c1320' : '#f3f4f6'
+/** The cookie holding the page ground the person last saw, as six hex
+ *  digits; the page sets it (web/src/theme.ts) and the manifest reads it. */
+export const GROUND_COOKIE = 'ade_ground'
+
+/** The request's ground cookie as "#rrggbb", or null. */
+export function groundOf(cookieHeader: string | undefined): string | null {
+  for (const part of String(cookieHeader ?? '').split(';')) {
+    const eq = part.indexOf('=')
+    if (eq < 0 || part.slice(0, eq).trim() !== GROUND_COOKIE) continue
+    const v = part.slice(eq + 1).trim()
+    return /^[0-9a-f]{6}$/i.test(v) ? '#' + v.toLowerCase() : null
+  }
+  return null
+}
+
+export function webManifest(o: { name: string; dark: boolean; brand: WebManifestIcon | null; banner?: string | null; ground?: string | null; src?: (file: string) => string }): Record<string, unknown> {
+  // The splash an installed app shows before the page paints takes the
+  // ground the person last saw, so a person on the light theme of a dark
+  // deployment does not open on a dark screen; without it, the
+  // deployment's default theme's.
+  const bg = o.ground && /^#[0-9a-f]{6}$/i.test(o.ground) ? o.ground.toLowerCase() : o.dark ? '#1f1f1e' : '#f8f8f6'
   // With a classification banner, the title bar takes the banner's color so
   // the two read as one strip from the first frame of an installed launch.
   const bar = o.banner && /^#[0-9a-f]{6}$/i.test(o.banner) ? o.banner : bg
   const name = o.name || 'Studio'
+  const src = o.src ?? markSrc
   return {
     name,
     short_name: name.length > 12 ? name.split(/\s+/).pop()!.slice(0, 12) : name,
@@ -151,11 +199,10 @@ export function webManifest(o: { name: string; dark: boolean; brand: WebManifest
     ...(bar !== bg ? { display_override: ['window-controls-overlay'] } : {}),
     background_color: bg,
     theme_color: bar,
-    icons: [
-      ...(o.brand ? [o.brand] : []),
-      { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-      { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-      { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    icons: o.brand ? [o.brand] : [
+      { src: src('icon-192.png'), sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: src('icon-512.png'), sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: src('icon-maskable-512.png'), sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
   }
 }
@@ -243,13 +290,11 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
       theme: eff.theme,
       accent: eff.accent,
       surface: eff.surface,
+      navWidth: eff.navWidth,
       suggestedPrompts: eff.suggestedPrompts,
       bannerText: eff.bannerText,
       bannerColor: eff.bannerColor,
       bannerWhenEmbedded: eff.bannerWhenEmbedded,
-      // Feature previews a deployment has switched on; the client shows
-      // their controls only when the flag and its configuration are both present.
-      features: { voice: { enabled: !!eff.voiceEnabled && !!eff.voiceUrl, url: eff.voiceUrl || '' } },
       libraries: listLibraries(eff.kbLabel, req.user?.id ?? null).map(publicLibrary),
       sections: eff.sections.length ? eff.sections : undefined,
       // Off hides Chat, Agents and the footer's model line.
@@ -258,6 +303,10 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
       // (a Studio off ACTIVATE) the tab is not offered.
       platform: platformAvailable(req.user?.id),
       workflowCount: curatedNames().length,
+      // The port the Studio listens on, where no one signs in: Settings
+      // offers it in the desktop app's window, which shows the page
+      // through a port of its own (web studioAddress.ts).
+      port: authEnabled() ? undefined : PORT,
       user,
     }
   })
@@ -321,7 +370,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
   // The installable-app manifest, built per deployment so each installs
   // under its own name and icon. Never cached: a rename or a new icon has
   // to reach the next install.
-  app.get('/manifest.webmanifest', async (_req, reply) => {
+  app.get('/manifest.webmanifest', async (req, reply) => {
     const eff = effectiveSettings()
     let brand: WebManifestIcon | null = null
     const configured = configuredIcon(false)
@@ -329,11 +378,12 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
       const got = isUrl(configured)
         ? await fetchRemoteIcon(configured).catch(() => null)
         : fs.existsSync(configured) ? { body: fs.readFileSync(configured), type: mimeFor(configured) } : null
-      if (got) brand = { src: brandUrl('icon') ?? '/api/brand-icon', type: got.type, sizes: imageSizes(got.body, got.type) }
+      const url = brandUrl('icon')
+      if (got && url) brand = installIcon(url, got.body, got.type)
     }
     reply.header('Cache-Control', 'no-store, must-revalidate')
     const banner = eff.bannerText?.trim() ? (eff.bannerColor || '#24612e') : null
-    return reply.type('application/manifest+json').send(webManifest({ name: eff.appName, dark: eff.theme === 'dark', brand, banner }))
+    return reply.type('application/manifest+json').send(webManifest({ name: eff.appName, dark: eff.theme === 'dark', brand, banner, ground: groundOf(req.headers.cookie) }))
   })
 
   // The combined tree, library=all: one top-level folder per library the
@@ -348,49 +398,85 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
     return { lib, sub: rest.join('/') }
   }
 
+  // The labels the Studio keeps for a library other than the main one, on
+  // a listing of it (libraryLabels.ts).
+  const withKeptLabels = <E extends { path: string }>(id: string, entries: E[]): (E & { tags?: string[] })[] => {
+    const { fileTags } = libraryLabelMaps(id)
+    if (!fileTags.size) return entries
+    return entries.map(e => (fileTags.get(e.path)?.length ? { ...e, tags: fileTags.get(e.path) } : e))
+  }
+
+  // A listing of folders on this computer, with each entry's own labels
+  // straight from the filesystem xattrs (one getfattr per listing), so a
+  // just-applied label shows without waiting on the index, and for a library
+  // other than the main one the labels the Studio keeps for it. With one
+  // library selected and with All libraries alike.
+  const withLocalLabels = async <E extends { path: string }>(lib: { id: string; primary?: boolean }, root: string, entries: E[]): Promise<(E & { tags?: string[] })[]> => {
+    const out = entries as (E & { tags?: string[] })[]
+    const tagged = await readTagsBatch(entries.map(e => resolveKb(e.path, root))).catch(() => new Map<string, string[]>())
+    for (const e of out) {
+      const t = tagged.get(resolveKb(e.path, root))
+      if (t?.length) e.tags = t
+    }
+    if (!lib.primary) {
+      const { fileTags } = libraryLabelMaps(lib.id)
+      for (const e of out) {
+        const kept = fileTags.get(e.path)
+        if (kept?.length) e.tags = [...new Set([...(e.tags ?? []), ...kept])]
+      }
+    }
+    return out
+  }
+
   app.get('/api/kb/tree', async req => {
-    const { path: rel = '' } = req.query as { path?: string }
+    const { path: rel = '', hidden } = req.query as { path?: string; hidden?: string }
+    const showHidden = hidden === '1'
+    // A cluster's listing comes from its index, which holds dot entries too.
+    const remote = async (root: string, sub: string) =>
+      (await remoteTree(root, sub)).filter(e => showHidden || !hiddenName(e.name))
     if (inAll(req)) {
       if (!rel.replace(/^\/+|\/+$/g, '')) {
         return { path: '', entries: allLibs(req).map(l => ({ name: l.site ? `${l.label} (on ${l.site})` : l.label, path: l.id, type: 'dir', size: 0, mtime: 0, kind: 'dir' })) }
       }
       const { lib, sub } = splitAll(req, rel)
-      const entries = lib.site ? await remoteTree(lib.indexRoot, sub) : lib.sourceRoot ? await listDir(sub, lib.sourceRoot) : []
-      return { path: rel, entries: entries.map(e => ({ ...e, path: `${lib.id}/${e.path}` })) }
+      const labeled = lib.site
+        ? withKeptLabels(lib.id, await remote(lib.indexRoot, sub))
+        : lib.sourceRoot ? await withLocalLabels(lib, lib.sourceRoot, await listDir(sub, lib.sourceRoot, showHidden)) : []
+      return { path: rel, entries: labeled.map(e => ({ ...e, path: `${lib.id}/${e.path}` })) }
     }
     // A user's library on a cluster lists from its index there.
     const lib = libOf(req)
-    if (lib.site) return { path: rel, entries: await remoteTree(lib.indexRoot, rel) }
+    if (lib.site) return { path: rel, entries: withKeptLabels(lib.id, await remote(lib.indexRoot, rel)) }
     const root = sourceOf(req)
-    const entries = await listDir(rel, root)
-    // Own labels straight from the filesystem xattrs (one getfattr per
-    // listing), so a just-applied label shows without waiting on the index.
-    const tagged = await readTagsBatch(entries.map(e => resolveKb(e.path, root))).catch(() => new Map<string, string[]>())
-    for (const e of entries) {
-      const t = tagged.get(resolveKb(e.path, root))
-      if (t?.length) (e as typeof e & { tags?: string[] }).tags = t
-    }
-    return { path: rel, entries }
+    return { path: rel, entries: await withLocalLabels(lib, root, await listDir(rel, root, showHidden)) }
   })
 
+  // A library's file for the viewer, from its own location and, when the
+  // library names another host for reading originals, from there when that
+  // cannot give it (originals.ts).
+  const throughHost = (lib: { readThrough?: unknown }) => !!lib.readThrough
   app.get('/api/kb/file', async req => {
     const { path: rel = '' } = req.query as { path?: string }
+    const viewerId = (req as { user?: { id?: string } }).user?.id ?? null
     if (inAll(req)) {
       const { lib, sub } = splitAll(req, rel)
+      if (throughHost(lib)) return { ...(await openOriginal(lib, sub, { viewerId })).file, path: rel }
       if (lib.site) return { ...(await remoteFile(lib.indexRoot, sub)), path: rel }
       if (!lib.sourceRoot) throw new KbError(409, `${lib.label} has no files on this host; it can be searched and described but not opened`)
       return { ...(await readFileContent(sub, lib.sourceRoot, lib.cacheRoot ?? undefined)), path: rel }
     }
     const lib = libOf(req)
+    if (throughHost(lib)) return openOriginal(lib, rel, { viewerId }).then(o => o.file)
     if (lib.site) return remoteFile(lib.indexRoot, rel)
     return readFileContent(rel, sourceOf(req), lib.cacheRoot ?? undefined)
   })
 
   app.get('/api/kb/download', async (req, reply) => {
     const { path: rel = '' } = req.query as { path?: string }
-    const remote = inAll(req) ? splitAll(req, rel) : (() => { const l = libOf(req); return l.site ? { lib: l, sub: rel } : null })()
-    if (remote?.lib.site) {
-      const f = await remoteDownload(remote.lib.indexRoot, remote.sub)
+    const viewerId = (req as { user?: { id?: string } }).user?.id ?? null
+    const remote = inAll(req) ? splitAll(req, rel) : (() => { const l = libOf(req); return l.site || throughHost(l) ? { lib: l, sub: rel } : null })()
+    if (remote && (remote.lib.site || throughHost(remote.lib))) {
+      const f = throughHost(remote.lib) ? await downloadOriginal(remote.lib, remote.sub, { viewerId }) : await remoteDownload(remote.lib.indexRoot, remote.sub)
       reply.header('Content-Type', mimeFor(f.name))
       reply.header('Content-Disposition', `attachment; filename="${f.name.replace(/"/g, '')}"`)
       return reply.send(f.body)
@@ -456,15 +542,28 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
   // subtree once, so deleting fifty files costs a handful of reindexes.
   app.post('/api/kb/delete', async req => {
     requireWritable(libOf(req))
-    const body = req.body as { paths?: string[] }
+    const body = req.body as { paths?: string[]; async?: boolean }
     const paths = (body.paths ?? []).slice(0, 500)
     if (!paths.length) throw new KbError(400, 'paths required')
+    if (body.async) {
+      return startJob('delete', paths.length, async h => {
+        const r = await deletePaths(paths, (done, current) => h.progress({ phase: 'deleting', done, current }))
+        h.progress({ phase: 'indexing', done: paths.length, current: '' })
+        return { deleted: r.deleted, skipped: r.skipped, indexMs: await reindexDeleted(r) }
+      })
+    }
+    const r = await deletePaths(paths)
+    return { deleted: r.deleted, skipped: r.skipped, indexMs: await reindexDeleted(r) }
+  })
+
+  async function deletePaths(paths: string[], onProgress?: (done: number, current: string) => void) {
     const deleted: string[] = []
     const skipped: { path: string; reason: string }[] = []
     const roots = new Set<string>()
     let rootDb = false
-    for (const rel of paths) {
+    for (const [i, rel] of paths.entries()) {
       const cleaned = rel.replace(/^\/+|\/+$/g, '')
+      onProgress?.(i, cleaned)
       try {
         for (const part of cleaned.split('/')) {
           if (EXCLUDE_DIRS.has(part) || part.startsWith('.')) throw new KbError(400, 'protected path')
@@ -483,11 +582,15 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
         skipped.push({ path: cleaned, reason: err instanceof KbError ? err.message : 'not found' })
       }
     }
+    return { deleted, skipped, roots, rootDb }
+  }
+
+  async function reindexDeleted({ roots, rootDb }: { roots: Set<string>; rootDb: boolean }): Promise<number> {
     let indexMs = 0
     for (const root of roots) indexMs += (await incrementalIndexDir(root)).ms
     if (rootDb) indexMs += (await indexRootDb()).ms
-    return { deleted, skipped, indexMs }
-  })
+    return indexMs
+  }
 
   // Propose labels for material that has none. Nothing is applied here;
   // the reviewer decides, and applying runs through the ordinary tag path.
@@ -500,7 +603,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
     if (!model) {
       // No default set: use the first model the caller's credential can
       // reach, so labelling works without configuring anything.
-      const wire = await listModels(cred?.key, cred?.baseUrl).catch(() => null) as { data?: { id: string }[]; models?: { id: string }[] } | null
+      const wire = await listModels(cred?.key, cred?.baseUrl, cred?.endpoint).catch(() => null) as { data?: { id: string }[]; models?: { id: string }[] } | null
       const first = (wire?.data ?? wire?.models ?? []).map(m => m?.id).filter(Boolean)[0]
       if (!first) throw new KbError(400, 'No model is available to this deployment for labelling. Add your model credential in Settings, Model access.')
       model = first
@@ -513,6 +616,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
         model,
         key: cred?.key ?? null,
         baseUrl: cred?.baseUrl ?? null,
+        endpoint: cred?.endpoint ?? null,
       })
     } catch (e) {
       const detail = String((e as Error).message ?? e)
@@ -597,7 +701,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
   // the next sweep reconciles whatever this misses.
   app.delete('/api/kb/dir', async req => {
     requireWritable(libOf(req))
-    const { path: rel = '' } = req.query as { path?: string }
+    const { path: rel = '', async: inBackground } = req.query as { path?: string; async?: string }
     const cleaned = rel.replace(/^\/+|\/+$/g, '')
     if (!cleaned) throw new KbError(400, 'refusing to delete the knowledge base root')
     for (const part of cleaned.split('/')) {
@@ -607,18 +711,37 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
     const st = await fsp.stat(abs).catch(() => null)
     if (!st) throw new KbError(404, 'not found')
     if (!st.isDirectory()) throw new KbError(400, 'not a directory; use the file delete')
-    await fsp.rm(abs, { recursive: true })
-    for (const cache of ['extract', 'pdf-preview', 'pdf-pages', 'model-cache']) {
-      await fsp.rm(path.join(INDEX_BASE, cache, cleaned), { recursive: true, force: true }).catch(() => {})
+    const remove = async () => {
+      await fsp.rm(abs, { recursive: true })
+      for (const cache of ['extract', 'pdf-preview', 'pdf-pages', 'model-cache']) {
+        await fsp.rm(path.join(INDEX_BASE, cache, cleaned), { recursive: true, force: true }).catch(() => {})
+      }
+      await fsp.rm(path.join(GUFI_INDEX, cleaned), { recursive: true, force: true }).catch(() => {})
+      invalidateDbList()
+      invalidateContext()
     }
-    await fsp.rm(path.join(GUFI_INDEX, cleaned), { recursive: true, force: true }).catch(() => {})
-    invalidateContext()
+    if (inBackground === '1') {
+      return startJob('delete', 1, async h => {
+        h.progress({ phase: 'deleting', current: cleaned })
+        await remove()
+        return { deleted: [cleaned], skipped: [] }
+      })
+    }
+    await remove()
     return { deleted: cleaned }
   })
 
   app.delete('/api/kb/file', async req => {
-    requireWritable(libOf(req))
-    const { path: rel = '' } = req.query as { path?: string }
+    let { path: rel = '' } = req.query as { path?: string }
+    // With All libraries selected an earlier client sent the combined
+    // tree's path (<library id>/<path>) with library=all; take it apart.
+    if (inAll(req)) {
+      const { lib, sub } = splitAll(req, rel)
+      requireWritable(lib)
+      rel = sub
+    } else {
+      requireWritable(libOf(req))
+    }
     if (!rel) throw new KbError(400, 'path required')
     for (const part of rel.split('/')) {
       if (EXCLUDE_DIRS.has(part) || part.startsWith('.')) throw new KbError(400, 'path not deletable')
@@ -658,25 +781,47 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
     }
   })
 
-  // Search one library, or with library=all every library the viewer can
-  // read; each hit says which library it is in.
+  // Search one library, several (library=a,b or library repeated), or with
+  // library=all every library the viewer can read; each hit says which
+  // library it is in. q is the single search box; name, text and match a
+  // refined search (refine.ts), which takes their place when given.
   app.get('/api/search', async req => {
-    const { q = '', limit = '50', library } = req.query as { q?: string; limit?: string; library?: string }
-    if (!q.trim()) return { hits: [] }
+    const { q = '', limit = '50', library, name, text, match } = req.query as { q?: string; limit?: string; library?: string | string[]; name?: string; text?: string; match?: string }
+    const refine = refineOf({ name, text, match })
+    if (!q.trim() && !refine) return { hits: [] }
+    if (refine) await validateText(refine.text)
     const n = Math.min(Number(limit) || 50, 1000)
     const viewer = (req as { user?: { id?: string } }).user?.id ?? null
-    const libs = String(library ?? '').toLowerCase() === ALL ? scopeLibraries(ALL, viewer, effectiveSettings().kbLabel) : [libOf(req)]
-    if (!gufiAvailable() && libs.every(l => !l.site)) return { hits: [], error: 'index not built yet' }
+    const scope = scopeWithOmitted(library, viewer, effectiveSettings().kbLabel)
+    const libs = scope.libs
+    // Each library's own state (the main folder not indexed yet, say) is
+    // named in omitted; only GUFI missing here stops a search of this computer.
+    if (!gufiInstalled() && libs.every(l => !l.site)) return { hits: [], error: 'GUFI is not installed here' }
     const slow: string[] = []
-    const { result: hits, commands } = await traced(() => searchScope(libs, q, n, { semantic: wantsSemantic(q), slow }))
-    // Labels belong to the knowledge base; other libraries' hits carry none,
-    // so a label filter keeps knowledge-base hits only.
+    // omitted: every library in scope left out, or searched in part, and why.
+    const omitted = scope.omitted
+    const semantic = refine ? !!refine.text && wantsSemantic(meaningPhrase(refine.text)) : wantsSemantic(q)
+    const { result: hits, commands } = await traced('search', () => searchScope(libs, refine ? '' : q, n, { semantic, slow, omitted, refine }))
+    // The main library's labels are on its files and in its index; the
+    // other libraries' are kept by the Studio (libraryLabels.ts). A label
+    // filter applies to both.
     const { tags } = req.query as { tags?: string }
     const filter = tags ? tags.split(',').filter(Boolean) : undefined
     const annotated = await annotateHits(hits.filter(h => h.library.id === PRIMARY_ID), filter)
     const keep = new Map(annotated.map(h => [h.path, h]))
+    const others = annotateLibraryHits(hits.filter(h => h.library.id !== PRIMARY_ID), filter)
+    const keepOther = new Map(others.map(h => [`${h.library.id}\0${h.path}`, h]))
     // slow: libraries that had not answered within the deadline, left out.
-    return { hits: hits.flatMap(h => (h.library.id === PRIMARY_ID ? (keep.has(h.path) ? [{ ...keep.get(h.path)!, library: h.library }] : []) : filter?.length ? [] : [h])), gufi: commands, ...(slow.length ? { slow } : {}) }
+    return {
+      hits: hits.flatMap(h => {
+        if (h.library.id === PRIMARY_ID) return keep.has(h.path) ? [{ ...keep.get(h.path)!, library: h.library }] : []
+        const o = keepOther.get(`${h.library.id}\0${h.path}`)
+        return o ? [o] : []
+      }),
+      gufi: commands,
+      ...(slow.length ? { slow } : {}),
+      ...(omitted.length ? { omitted } : {}),
+    }
   })
 
   // Status, jobs, the log, readers and settings of the index (indexRoutes.ts).
@@ -722,16 +867,16 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
 
   // The failure message has to name the caller's actual situation. "You
   // have not added a credential" was written for the empty case and kept
-  // being shown to users who had added one of the wrong kind: an AI
-  // gateway key or a provider key works for chat and is never sent to the
-  // platform API, so every workflow surface failed while Settings said
-  // connected.
+  // being shown to users who had added one that does not work there: a
+  // provider key works for chat and is never sent to the platform API, and
+  // an expired or revoked platform key is refused by it, so every workflow
+  // surface failed while Settings said connected.
   const credentialRemedy = (userId: string | undefined, cliError: string): string => {
     const cred = resolveUserCred(userId)
     const yours = cred
       ? (cred.baseUrl
         ? 'your stored credential is a provider key, which covers chat only and is never sent to the platform'
-        : 'your stored credential was rejected by the platform API; an AI gateway API key works for chat but does not grant platform access, so use a platform token or platform API key')
+        : 'your stored credential was rejected by the platform API, so it may have expired or been revoked')
       : 'you have not added your own under Settings, Model access'
     return `no platform credential available (this deployment has none, and ${yours}), and the pw CLI on this host is not usable (${cliError.slice(0, 120)}). Add a platform token or API key in Settings, authenticate the CLI here, or set PW_API_KEY.`
   }
@@ -813,10 +958,17 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
 
   // PDF preview as page images: the browser PDF plugin is unavailable in
   // the platform's sandboxed session iframe, so the client shows PNGs.
+  // The rendered pages of another library's file are cached under its id,
+  // so two libraries' files at the same path do not share them.
+  const previewKey = (req: { query?: unknown; body?: unknown }, rel: string) => {
+    const lib = libOf(req)
+    return lib.primary ? rel : path.join('.libraries', lib.id, rel)
+  }
+
   app.get('/api/kb/pdf-info', async req => {
     const { path: rel = '' } = req.query as { path?: string }
     const abs = resolveKb(rel, sourceOf(req))
-    const pdf = await previewPdfFor(abs, rel)
+    const pdf = await previewPdfFor(abs, previewKey(req, rel))
     return { pages: await pdfPageCount(pdf) }
   })
 
@@ -824,10 +976,28 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
     const { path: rel = '', page = '1' } = req.query as { path?: string; page?: string }
     const n = Math.max(1, Math.floor(Number(page) || 1))
     const abs = resolveKb(rel, sourceOf(req))
-    const png = await pdfPagePng(abs, rel, n)
+    const png = await pdfPagePng(abs, previewKey(req, rel), n)
     reply.header('Content-Type', 'image/png')
     reply.header('Cache-Control', 'public, max-age=300')
     return reply.send(createReadStream(png))
+  })
+
+  // Word, PowerPoint and Excel files and their OpenDocument counterparts,
+  // read without LibreOffice: each slide's, paragraph's, table's and
+  // sheet's text, and the pictures in them (officePreview.ts). The viewer
+  // shows this where the pages cannot be rendered as images.
+  app.get('/api/kb/office-preview', async req => {
+    const { path: rel = '' } = req.query as { path?: string }
+    return officeOutline(resolveKb(rel, sourceOf(req)))
+  })
+
+  app.get('/api/kb/office-media', async (req, reply) => {
+    const { path: rel = '', name = '' } = req.query as { path?: string; name?: string }
+    const media = officeMedia(resolveKb(rel, sourceOf(req)), name)
+    imageOnly(reply)
+    reply.header('Content-Type', media.type)
+    reply.header('Cache-Control', 'private, max-age=300')
+    return reply.send(media.body)
   })
 
   // ---- libraries: what is mounted, and adding or removing one ----
@@ -839,9 +1009,9 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
     return { library: settingsLibrary(lib) }
   })
   // How deep a library is indexed (names, text, ocr, meaning-documents,
-  // meaning-full), for one the Studio builds. The main folder and a library
+  // meaning-full, meaning-whole), for one the Studio builds. The main folder and a library
   // built of a folder here apply it at their next sync, which a change asks
-  // for soon; a library built on a remote system, at its next Refresh. An
+  // for soon; a library built on a remote system, at its next Rebuild. An
   // index the Studio only reads stays as it was built. The meaning route is
   // what an earlier client sends: a level of search by meaning, which moves
   // the depth to the nearest stop.
@@ -857,7 +1027,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
   const depthChanged = (id: string) => { if (id === 'kb') requestSweep(); else requestLibrarySync(id) }
   app.put('/api/libraries/:id/depth', async req => {
     const depth = ((req.body ?? {}) as { depth?: unknown }).depth
-    if (!isIndexDepth(depth)) throw new KbError(400, 'depth: names, text, ocr, meaning-documents or meaning-full')
+    if (!isIndexDepth(depth)) throw new KbError(400, 'depth: names, text, ocr, meaning-documents, meaning-full or meaning-whole')
     const id = builtLibrary(req)
     await saveIndexSettings(id, { depth })
     depthChanged(id)
@@ -866,7 +1036,7 @@ export async function kbRoutes(app: FastifyInstance): Promise<void> {
   })
   app.put('/api/libraries/:id/meaning', async req => {
     const level = ((req.body ?? {}) as { level?: unknown }).level
-    if (!isMeaningLevel(level)) throw new KbError(400, 'level: off, documents or full')
+    if (!isMeaningLevel(level)) throw new KbError(400, 'level: off, documents, full or whole')
     const id = builtLibrary(req)
     await saveIndexSettings(id, { meaning: level })
     depthChanged(id)

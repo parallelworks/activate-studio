@@ -24,13 +24,14 @@ import { gatewayKey } from './chat/gateway.js'
 import { resolveUserCred } from './credentials.js'
 import { effectiveSettings } from './settings.js'
 import { KbError } from './kb.js'
-import { entryTitle, githubThumbnail, parseWorkflowEntry, type WorkflowEntry } from './workflowEntries.js'
+import { entryTitle, githubRawBase, githubThumbnail, parseWorkflowEntry, type WorkflowEntry } from './workflowEntries.js'
 import { browseGithub, githubDefinition, githubSummary, resolveGithubEntry } from './githubWorkflows.js'
 import { recordRun, listRuns, markRunEnded, isTerminalRunState } from './runs.js'
 import { withWorkspace } from './workspace.js'
 import { workflowRecord } from './platformRecords.js'
 import { ensureFreshAccess, platformReachability } from './access.js'
 import { cliNetworkFailure, unreachableMessage } from './net.js'
+import { platformGateway } from './sessions.js'
 
 /** The credential platform calls run under: the viewer's own platform key,
  *  else the deployment's. A provider key (one with a baseUrl) is chat-only.
@@ -44,9 +45,12 @@ export function platformKeyFor(userId: string | undefined): { key: string | null
   return { key: dep || null, own: false }
 }
 
-/** Whether this deployment can reach a platform at all, for the tab's visibility. */
+/** Whether this deployment can reach a platform at all, for the tab's
+ *  visibility and the chat's platform tools: a platform credential, and a
+ *  gateway that is a platform's (sessions.ts). A Studio on a computer of
+ *  its own with a model server beside it and no pw CLI sign-in has neither. */
 export function platformAvailable(userId: string | undefined): boolean {
-  return !!platformKeyFor(userId).key
+  return platformGateway() && !!platformKeyFor(userId).key
 }
 
 type Cli = (args: string[], key: string | null, timeoutMs?: number) => Promise<string>
@@ -250,10 +254,11 @@ export function iconCandidates(imageUrl: string | undefined, fallbackUrl: string
   let anonymousOk = true
   try {
     const h = new URL(primary).hostname
-    anonymousOk = primary.startsWith(platform) || h === 'github.com' || h.endsWith('.githubusercontent.com')
+    anonymousOk = primary.startsWith(platform) || h === 'github.com' || h.endsWith('.githubusercontent.com') || primary.startsWith(`${githubRawBase()}/`)
   } catch { /* not a URL */ }
   const ordered = anonymousOk ? [primary, fallback] : [fallback, primary]
-  return [...new Set(ordered.filter(u => /^https:\/\//.test(u)))]
+  // https only, and GitHub's raw host as configured (STUDIO_GITHUB_RAW_URL).
+  return [...new Set(ordered.filter(u => /^https:\/\//.test(u) || u.startsWith(`${githubRawBase()}/`)))]
 }
 
 /**

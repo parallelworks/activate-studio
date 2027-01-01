@@ -57,7 +57,9 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 CHUNK_CHARS = 1000
-CHUNK_OVERLAP = 120
+MAX_TOKENS = 256
+EMBED_CAP = 800          # the window of the model at MAX_TOKENS tokens
+CHUNK_OVERLAP = 120      # of EMBED_CAP: neighbours share it
 MAX_CHUNKS_PER_FILE = 12
 # sqlite-lembed does not truncate: token-dense text (code, markup) can
 # overflow the MiniLM context and segfault. 800 chars is safe for prose and
@@ -74,11 +76,24 @@ DOCUMENT_SUFFIXES = (
     '.pdf', '.doc', '.docx', '.odt', '.rtf', '.ppt', '.pptx', '.odp',
     '.md', '.markdown', '.txt', '.rst', '.tex', '.org', '.adoc',
     '.png', '.jpg', '.jpeg', '.gif', '.webp', '.tif', '.tiff',
+    '.emlx', '.eml',
 )
 # The model this run embeds with: MODEL_NAME, or the ONNX backend's id.
 MODEL_ID = MODEL_NAME
 # Rows per task handed to an ONNX worker process.
 ONNX_TASK = 256
+
+
+# A words row written before enrich.py dropped the converter's provenance
+# line may still start with it; passages are cut from the text without it.
+PROVENANCE_PREFIX = '<!-- extracted by downmark '
+
+
+def index_text(text: str) -> str:
+    if text.startswith(PROVENANCE_PREFIX):
+        nl = text.find('\n')
+        return '' if nl < 0 else text[nl + 1:].lstrip('\n')
+    return text
 
 
 def prose_like(c: str) -> bool:
@@ -95,20 +110,53 @@ def embeds_file(fname: str, documents_only: bool) -> bool:
     return not documents_only or low.endswith(DOCUMENT_SUFFIXES)
 
 
-def chunk(text: str, cap: int = MAX_CHUNKS_PER_FILE) -> list[str]:
+# Passages tile the text only under the embedding endpoint preview, which
+# the server passes as STUDIO_EMBED_TILE=1 (Tiling in the Go pass). Off,
+# the cut is the one before: passages stepping by their length less the
+# overlap, hashed by the model and head alone.
+TILE = os.environ.get('STUDIO_EMBED_TILE') == '1'
+LEGACY_WINDOW = (EMBED_CAP, CHUNK_CHARS - CHUNK_OVERLAP)
+
+
+def window(max_tokens: int = MAX_TOKENS) -> tuple[int, int]:
+    """The model's window at max_tokens (WindowForTokens): the characters it
+    reads from a passage's start (cap) and how far passage starts advance
+    (step), the cap less the overlap neighbours share, so no character is
+    left between one passage's vector and the next's. Without TILE, the
+    legacy window (OfflineCut)."""
+    if not TILE:
+        return LEGACY_WINDOW
+    if max_tokens <= 0 or max_tokens >= MAX_TOKENS:
+        cap = EMBED_CAP
+    else:
+        cap = max_tokens * EMBED_CAP // MAX_TOKENS
+    overlap = cap * CHUNK_OVERLAP // EMBED_CAP
+    return max(1, cap), max(1, cap - overlap)
+
+
+def chunk(text: str, cap: int = MAX_CHUNKS_PER_FILE, win=None) -> list[str]:
+    """Passages of CHUNK_CHARS characters, one every win's step, cut wherever
+    that falls; those that read as prose, at most cap of them."""
+    win = win or window()
     out = []
     i = 0
     while i < len(text) and len(out) < cap:
         c = text[i:i + CHUNK_CHARS]
         if prose_like(c):
             out.append(c)
-        i += CHUNK_CHARS - CHUNK_OVERLAP
+        i += win[1]
     return out
 
 
-def chunk_hash(text: str) -> str:
-    """The cache key: the model and the text that is actually embedded."""
-    return hashlib.sha1(f'{MODEL_ID}\0{text[:EMBED_CAPS[0]]}'.encode('utf-8', 'replace')).hexdigest()
+def chunk_hash(text: str, win=None) -> str:
+    """The cache key: the cut's shape, the model and the text that is
+    actually embedded (ChunkHash in the Go pass: the same key for the same
+    model and text)."""
+    win = win or window()
+    if tuple(win) == LEGACY_WINDOW:
+        return hashlib.sha1(f'{MODEL_ID}\0{text[:EMBED_CAP]}'.encode('utf-8', 'replace')).hexdigest()
+    cut = f'w{win[0]}.{win[1]}'
+    return cut + ':' + hashlib.sha1(f'{MODEL_ID}\0{cut}\0{text[:win[0]]}'.encode('utf-8', 'replace')).hexdigest()
 
 
 def sql_str(s: str) -> str:
@@ -251,6 +299,7 @@ def main() -> int:
     ap.add_argument('--max-chunks', type=int, default=MAX_CHUNKS_PER_FILE, help=f'passages embedded per file, from its start (default {MAX_CHUNKS_PER_FILE})')
     ap.add_argument('--documents-only', action='store_true', help='embed documents and images only; code and data stay in full-text search')
     ap.add_argument('--progress', action='store_true', help='print @progress lines on stdout')
+    ap.add_argument('--report', default='', help='write what was embedded to this JSON file: chunks, and the errors that left vectors out')
     args = ap.parse_args()
 
     jobs = args.jobs if args.jobs > 0 else default_jobs()
@@ -302,6 +351,7 @@ def run(args, jobs: int, dbs: list, scratch: Path, progress: Progress) -> int:
     used: set = set()
     with_chunks: list = []
     lock = threading.Lock()
+    win = window(args.max_tokens)
 
     def chunk_db(dbfile: Path):
         db = sqlite3.connect(str(dbfile), timeout=60)
@@ -318,9 +368,9 @@ def run(args, jobs: int, dbs: list, scratch: Path, progress: Progress) -> int:
             for tinode, fname, wordf in rows:
                 if not embeds_file(fname, args.documents_only):
                     continue
-                for seq, c in enumerate(chunk(wordf or '', args.max_chunks)):
+                for seq, c in enumerate(chunk(index_text(wordf or ''), args.max_chunks, win)):
                     if c.strip():
-                        ins.append((str(tinode), fname, seq, c, chunk_hash(c)))
+                        ins.append((str(tinode), fname, seq, c, chunk_hash(c, win)))
             db.executemany('INSERT INTO gchunks (tinode, fname, seq, ctext, h) VALUES (?, ?, ?, ?, ?)', ins)
             db.commit()
         finally:
@@ -341,7 +391,7 @@ def run(args, jobs: int, dbs: list, scratch: Path, progress: Progress) -> int:
                 used.add(h)
                 if h not in known and h not in queued:
                     queued.add(h)
-                    new.append((h, c[:EMBED_CAPS[0]]))
+                    new.append((h, c[:win[0]]))
             if new:
                 with lock:
                     pending.executemany('INSERT OR IGNORE INTO pending (h, t) VALUES (?, ?)', new)
@@ -495,6 +545,8 @@ def run(args, jobs: int, dbs: list, scratch: Path, progress: Progress) -> int:
     for err in errors[:10]:
         print('embed error:', err, file=sys.stderr)
     print(f'embedded: {n_pending} new chunks with {MODEL_ID}, {len(with_chunks)} directory tables written, {len(errors)} errors', flush=True)
+    if args.report:
+        Path(args.report).write_text(json.dumps({'model': MODEL_ID, 'chunks': n_chunks, 'errors': len(errors), 'firstError': errors[0][:300] if errors else ''}))
     # A chunk the tokenizer cannot take is skipped, not a failed pass: the
     # rest of the directory is searchable by meaning, and all of it by text.
     return 0
