@@ -347,6 +347,14 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			if passages > 1 {
 				return m.passagesOutcome(hits, libs, passages, semantic, more(hits)+cut), nil
 			}
+			libOf := func(id string) libraries.Library {
+				for _, l := range libs {
+					if l.ID == id {
+						return l
+					}
+				}
+				return libraries.Library{ID: id}
+			}
 			var b strings.Builder
 			files := []conversations.File{}
 			found := []conversations.Hit{}
@@ -354,13 +362,13 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 				if i > 0 {
 					b.WriteString("\n")
 				}
-				b.WriteString("[library " + h.Library.ID + "] " + h.Path + "\n  " + orStr(h.Snippet, "(filename match)"))
+				b.WriteString(libraryMark(libOf(h.Library.ID)) + " " + h.Path + "\n  " + orStr(h.Snippet, "(filename match)"))
 				files = append(files, fileIn(h.Path, h.Library.ID))
 				found = append(found, rowHit(h, h.Library.ID))
 			}
 			result := "No matches."
 			if len(hits) > 0 {
-				result = b.String() + "\nRead a hit with read_kb_file and its library id."
+				result = b.String() + "\nRead a hit with read_kb_file and its library."
 			}
 			with := map[string]bool{}
 			for _, h := range hits {
@@ -613,7 +621,12 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 			}
 			kind = " (" + what + "; nothing is written in it now: " + strings.TrimSuffix(l.HeldWhy, ".") + ")"
 		}
-		s := l.ID + ": " + l.Label + kind
+		// Its name first, as the person sees it; the id after, for a
+		// tool's library argument and a link.
+		s := l.ID + kind
+		if name := strings.TrimSpace(l.Label); name != "" && name != l.ID {
+			s = name + ", id " + l.ID + kind
+		}
 		// The other names it answers to: the one everyone else sees, and the
 		// one it had before it was renamed.
 		if names := l.Names(); len(names) > 1 {
@@ -899,11 +912,10 @@ func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Libra
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		name := l.Label
-		if name == "" {
-			name = h.Library.ID
+		if l.ID == "" {
+			l.ID = h.Library.ID
 		}
-		b.WriteString("[library " + h.Library.ID + ": " + name + "] " + h.Path)
+		b.WriteString(libraryMark(l) + " " + h.Path)
 		if tags := h.Tags; tags != nil && len(*tags) > 0 {
 			b.WriteString(" [labels: " + strings.Join(*tags, ", ") + "]")
 		}
@@ -950,7 +962,7 @@ func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Libra
 	}
 	result := "No matches."
 	if len(hits) > 0 {
-		result = strings.TrimRight(b.String(), "\n") + "\nRead a hit with read_kb_file and its library id."
+		result = strings.TrimRight(b.String(), "\n") + "\nRead a hit with read_kb_file and its library."
 	}
 	var notes []string
 	if short {

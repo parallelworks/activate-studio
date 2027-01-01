@@ -88,15 +88,16 @@ func (g toolGuide) find() string {
 	if g.has["search_kb"] {
 		b.WriteString("\n- Find files with " + g.tool("search_kb") + " (file names, the words inside files, and meaning), not find, grep or ls.")
 		if g.has["list_libraries"] {
-			b.WriteString(" " + g.tool("list_libraries") + " names the libraries; its library argument takes an id, a library's name or \"all\", and without one it searches ")
+			b.WriteString(" " + g.tool("list_libraries") + " names the libraries; its library argument takes a library's name, its id or \"all\", and without one it searches ")
 		} else {
-			b.WriteString(" Its library argument takes an id, a library's name or \"all\"; without one it searches ")
+			b.WriteString(" Its library argument takes a library's name, its id or \"all\"; without one it searches ")
 		}
 		if g.chat {
 			b.WriteString("the libraries the person chose for this chat.")
 		} else {
 			b.WriteString("the Studio's main library.")
 		}
+		b.WriteString(" " + libraryByName)
 	}
 	if g.has["query_corpus"] {
 		b.WriteString("\n- Ask " + g.tool("query_corpus") + " about many files at once: the largest, newest or oldest, recent changes, totals by type, and the biggest folders.")

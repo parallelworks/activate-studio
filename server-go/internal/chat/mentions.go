@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"net/http"
 	"regexp"
 	"sort"
@@ -155,12 +156,11 @@ func (m *Module) mentionBlock(c context.Context, mn mention, ctx ToolCtx, each i
 	head := "### " + mn.path
 	var want any
 	if mn.lib != "" {
-		head += " [library " + mn.lib
-		if names := m.libraryNames(ctx)[mn.lib]; len(names) > 0 && names[0] != mn.lib {
-			name := names[0]
-			head += ", " + name
+		l := libraries.Library{ID: mn.lib}
+		if names := m.libraryNames(ctx)[mn.lib]; len(names) > 0 {
+			l.Label = names[0]
 		}
-		head += "]"
+		head += " " + libraryMark(l)
 		want = mn.lib
 	}
 	lib, err := m.namedLibrary(want, ctx)

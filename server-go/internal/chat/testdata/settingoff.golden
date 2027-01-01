@@ -1,18 +1,18 @@
 == all libraries -- stream e4f4784cc6c73a3c9a3aa6072b6e4f0beb9b7ea0683ba883bd7d4a854e52de33 2484
-== all libraries -- model call 1 add8e683f2fd32d566c403efde2fff19114f8b01852eaed2aa222d4024731db1 35459
-== all libraries -- model call 2 8d60d47ba9fe97d530b75a471fb835cf3017d18e0ea3909fe57d1e96ba98ec35 37362
+== all libraries -- model call 1 b5988292b1ab0171854297f4962af6432f2fc19a53c99f56563993508e6bff2b 35584
+== all libraries -- model call 2 967d277b9860ae5ff63e45e2a670b30cb5b2769f47292a02be0fa80eb1014086 37487
 == no library named -- stream e4f4784cc6c73a3c9a3aa6072b6e4f0beb9b7ea0683ba883bd7d4a854e52de33 2484
-== no library named -- model call 1 add8e683f2fd32d566c403efde2fff19114f8b01852eaed2aa222d4024731db1 35459
-== no library named -- model call 2 8d60d47ba9fe97d530b75a471fb835cf3017d18e0ea3909fe57d1e96ba98ec35 37362
+== no library named -- model call 1 b5988292b1ab0171854297f4962af6432f2fc19a53c99f56563993508e6bff2b 35584
+== no library named -- model call 2 967d277b9860ae5ff63e45e2a670b30cb5b2769f47292a02be0fa80eb1014086 37487
 == the main library named -- stream 7c34f1012f7f2818c508f53ad4bd9b33a026e7e3e34bb757060ff7596b716479 2489
-== the main library named -- model call 1 add8e683f2fd32d566c403efde2fff19114f8b01852eaed2aa222d4024731db1 35459
-== the main library named -- model call 2 e2bce61f418d2a0c904cfeee4abd85cc667d8a513540f50f83bed79f9ecc87a0 37411
+== the main library named -- model call 1 b5988292b1ab0171854297f4962af6432f2fc19a53c99f56563993508e6bff2b 35584
+== the main library named -- model call 2 1ead20cf537eda8ecc4846ab0cb8ebbc3abc71f2a6c2eff0a1d6b533c368897b 37548
 == another library -- stream 1de44f80d1c39c700796ec73e5cda906065cea3365bc675a68ec5afa6ad47398 2431
-== another library -- model call 1 add8e683f2fd32d566c403efde2fff19114f8b01852eaed2aa222d4024731db1 35459
-== another library -- model call 2 040a3bbf8a563f2267e03e3acf2dc0c320e87abc4d274555309f28055e778e93 37950
+== another library -- model call 1 b5988292b1ab0171854297f4962af6432f2fc19a53c99f56563993508e6bff2b 35584
+== another library -- model call 2 076d9a42e817e87b4326f4e7984f0e25b26e9447dcd47e21c76fbfce03402e67 38111
 == several -- stream e4f4784cc6c73a3c9a3aa6072b6e4f0beb9b7ea0683ba883bd7d4a854e52de33 2484
-== several -- model call 1 add8e683f2fd32d566c403efde2fff19114f8b01852eaed2aa222d4024731db1 35459
-== several -- model call 2 8d60d47ba9fe97d530b75a471fb835cf3017d18e0ea3909fe57d1e96ba98ec35 37362
+== several -- model call 1 b5988292b1ab0171854297f4962af6432f2fc19a53c99f56563993508e6bff2b 35584
+== several -- model call 2 967d277b9860ae5ff63e45e2a670b30cb5b2769f47292a02be0fa80eb1014086 37487
 == piko, scope -- tools/list 37fd48d28a1ab6052f9db2a456a2db83e044bfa370af457d7208612e27c1289c 30936
 == piko, scope -- search_kb {"query":"budgets"} d19c6907bec81b5a2ada0010e9f5c34370ed4a20ceecca38a9d95ad7812a0a0c 271
 == piko, scope -- search_kb {"query":"budgets","library":"kb"} d19c6907bec81b5a2ada0010e9f5c34370ed4a20ceecca38a9d95ad7812a0a0c 271
@@ -35,11 +35,11 @@
 == piko, scope all -- get_labels {} 5732b8a703f31997d9aa84e0482d35273f7707169848de96c5a5dd47db0db588 111
 == piko, scope desktop -- tools/list 37fd48d28a1ab6052f9db2a456a2db83e044bfa370af457d7208612e27c1289c 30936
 == piko, scope desktop -- search_kb {"query":"budgets"} 4b1d86d53331e633468502eff87b7a054b5befe2180e4fa576fc3047e0ef3fad 266
-== piko, scope desktop -- search_kb {"query":"budgets","library":"kb"} fd0bd12325f75e51722eb716558e7808504dd0486bcf6747640877ca54f5a3df 280
+== piko, scope desktop -- search_kb {"query":"budgets","library":"kb"} 3af62a7817c562e77e461667d3f8647c630c8a41ca4b63dd3b41fefcef0370dd 292
 == piko, scope desktop -- search_kb {"query":"budgets","library":"all"} 4b1d86d53331e633468502eff87b7a054b5befe2180e4fa576fc3047e0ef3fad 266
 == piko, scope desktop -- read_kb_file {"path":"notes.md"} 8a112a902debea0f62e3d9eb543e301834b15f4839bbb7a3142f1b40f0a5911b 312
-== piko, scope desktop -- read_kb_file {"path":"notes.md","library":"kb"} 8b4e4582937d293bca891197da46c5d056a7a86f8e84fd464d5ed76daa6f6827 211
+== piko, scope desktop -- read_kb_file {"path":"notes.md","library":"kb"} cd47c89cb9c83022eb0836ad8ff9edeb1c2d0af0b5fbe0e4bc0f3447e98b86e2 223
 == piko, scope desktop -- read_kb_file {"path":"mine.md","library":"desktop"} 67c5a0a5be0dd0e058b59387bd39620ae633fc0cd0c7c6fd323fc3299c2bf98f 294
 == piko, scope desktop -- list_kb_dir {"path":""} 93947758069f3c214e53a23302f6d65ba095e8a401feb6197ae2a5587cc5f943 254
-== piko, scope desktop -- list_kb_dir {"path":"shut","library":"kb"} 8b4e4582937d293bca891197da46c5d056a7a86f8e84fd464d5ed76daa6f6827 211
+== piko, scope desktop -- list_kb_dir {"path":"shut","library":"kb"} cd47c89cb9c83022eb0836ad8ff9edeb1c2d0af0b5fbe0e4bc0f3447e98b86e2 223
 == piko, scope desktop -- get_labels {} 5732b8a703f31997d9aa84e0482d35273f7707169848de96c5a5dd47db0db588 111

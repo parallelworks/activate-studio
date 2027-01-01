@@ -121,6 +121,33 @@ type citing struct {
 	failed map[int]bool
 }
 
+// libraryOf is the library a step named as its library argument: by its
+// id, else by the name the person sees, where one library has it (the
+// assistant is told to call a library by its name). "" for none.
+func (c *citing) libraryOf(named string) string {
+	if named == "" {
+		return ""
+	}
+	for _, l := range c.libs {
+		if l.ID == named {
+			return l.ID
+		}
+	}
+	found := ""
+	for _, l := range c.libs {
+		if strings.EqualFold(strings.TrimSpace(l.Label), strings.TrimSpace(named)) {
+			if found != "" {
+				return named
+			}
+			found = l.ID
+		}
+	}
+	if found == "" {
+		return named
+	}
+	return found
+}
+
 // citedPaths is POST /api/libraries/cited.
 func (s *Service) citedPaths(w http.ResponseWriter, r *http.Request) error {
 	raw, err := readBody(r)
@@ -399,8 +426,9 @@ func (c *citing) find(ctx context.Context) (map[string]citedCand, map[string][]s
 		func(p string, also []citedAlso) []citedGroup {
 			g := citedGroup{only: true}
 			for _, a := range also[:min(len(also), maxCitedAlso)] {
+				lib := c.libraryOf(a.Lib)
 				for i, l := range c.libs {
-					if a.Lib != "" && l.ID == a.Lib || a.Lib == "" && l.Primary && l.inScope {
+					if lib != "" && l.ID == lib || a.Lib == "" && l.Primary && l.inScope {
 						if rel, ok := citable(a.Path); ok {
 							g.cands = append(g.cands, citedCand{i, rel})
 						}

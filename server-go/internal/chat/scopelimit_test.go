@@ -140,7 +140,7 @@ func TestScopedChatLoopKeepsTheScope(t *testing.T) {
 	gw.mu.Lock()
 	last := string(gw.requests[len(gw.requests)-1])
 	gw.mu.Unlock()
-	if !strings.Contains(last, `Not searched: projects is outside this chat's scope`) || strings.Contains(last, "Reservoir survey notes kept in projects") {
+	if !strings.Contains(last, `Not searched: Projects is outside this chat's scope`) || strings.Contains(last, "Reservoir survey notes kept in projects") {
 		t.Errorf("the model read: %s", last)
 	}
 	if len(seen) != 2 {
@@ -183,9 +183,9 @@ func TestScopedPWCodeChatThroughMCP(t *testing.T) {
 	for _, c := range []struct{ name, args, want string }{
 		{"search_kb", `{"query":"reservoir","library":"all"}`, "this chat does not search it"},
 		{"search_kb", `{"query":"reservoir"}`, "this chat does not search it"},
-		{"search_kb", `{"query":"reservoir","library":"kb"}`, "Not searched: kb is outside this chat's scope"},
-		{"query_corpus", `{"canned":"largest","library":"share"}`, "Not searched: share is outside this chat's scope"},
-		{"read_kb_file", `{"path":"reservoir-onedrive.txt","library":"onedrive"}`, "Not searched: onedrive is outside this chat's scope"},
+		{"search_kb", `{"query":"reservoir","library":"kb"}`, "Not searched: My library is outside this chat's scope"},
+		{"query_corpus", `{"canned":"largest","library":"share"}`, "Not searched: Share is outside this chat's scope"},
+		{"read_kb_file", `{"path":"reservoir-onedrive.txt","library":"onedrive"}`, "Not searched: Onedrive is outside this chat's scope"},
 		{"list_libraries", `{}`, "This chat is scoped to these libraries"},
 	} {
 		got := rpc(c.name, c.args)
@@ -229,7 +229,7 @@ func TestScopeLimitsEveryLibraryTool(t *testing.T) {
 		}
 		return got, o
 	}
-	const outside = "is outside this chat's scope. The person chose desktop, papers in the chat's Scope menu; only they can change it."
+	const outside = "outside this chat's scope. The person chose Desktop, Papers in the chat's Scope menu; only they can change it."
 	for _, name := range []string{"search_kb", "query_corpus"} {
 		// No library, or "all": the chat's two.
 		for _, arg := range []any{nil, "", "all", "ALL", []any{"all"}} {
@@ -251,7 +251,7 @@ func TestScopeLimitsEveryLibraryTool(t *testing.T) {
 		}
 		// Some inside, some outside: the inside ones, and a line for the rest.
 		c, o := run(name, map[string]any{"query": "reservoir", "library": "papers,share"}, scope)
-		if !c.ran || c.library != "papers" || o.Result != "ran\nNot searched: share "+outside {
+		if !c.ran || c.library != "papers" || o.Result != "ran\nNot searched: Share is "+outside {
 			t.Errorf("%s papers,share: ran %v with %#v, said %q", name, c.ran, c.library, o.Result)
 		}
 		// A library by the name the person sees.
@@ -267,7 +267,7 @@ func TestScopeLimitsEveryLibraryTool(t *testing.T) {
 	}
 	for _, name := range []string{"read_kb_file", "read_original", "list_kb_dir", "show_in_viewer", "apply_labels"} {
 		c, o := run(name, map[string]any{"path": "a.txt", "library": "projects"}, scope)
-		if c.ran || !o.Failed || o.Result != "Not searched: projects "+outside {
+		if c.ran || !o.Failed || o.Result != "Not searched: Projects is "+outside {
 			t.Errorf("%s outside: ran %v, said %q", name, c.ran, o.Result)
 		}
 		for _, arg := range []any{nil, "papers", "Papers"} {
@@ -327,11 +327,11 @@ func TestScopedChatToolsEndToEnd(t *testing.T) {
 		t.Errorf("a scope with the main library: %s", o.Result)
 	}
 	o = exec("read_kb_file", `{"path":"reservoir-projects.txt","library":"projects"}`, scope)
-	if !strings.HasPrefix(o.Result, "Not searched: projects is outside") || strings.Contains(o.Result, "Reservoir survey") {
+	if !strings.HasPrefix(o.Result, "Not searched: Projects is outside") || strings.Contains(o.Result, "Reservoir survey") {
 		t.Errorf("read_kb_file outside: %s", o.Result)
 	}
 	o = exec("list_kb_dir", `{"path":"","library":"onedrive"}`, scope)
-	if !strings.HasPrefix(o.Result, "Not searched: onedrive is outside") {
+	if !strings.HasPrefix(o.Result, "Not searched: Onedrive is outside") {
 		t.Errorf("list_kb_dir outside: %s", o.Result)
 	}
 	o = exec("list_kb_dir", `{"path":"","library":"papers"}`, scope)
@@ -387,7 +387,7 @@ func TestScopedSearchRunsGUFIOnlyThere(t *testing.T) {
 	o, _ := m.executeInGo(r, "query_corpus", `{"canned":"largest","library":"all"}`, ToolCtx{Library: scope})
 	check("query_corpus all", o, scope...)
 	o, _ = m.executeInGo(r, "search_kb", `{"query":"reservoir","library":"onedrive"}`, ToolCtx{Library: scope})
-	if len(o.Gufi) != 0 || !strings.HasPrefix(o.Result, "Not searched: onedrive") {
+	if len(o.Gufi) != 0 || !strings.HasPrefix(o.Result, "Not searched: Onedrive") {
 		t.Errorf("outside: %s %s", o.Gufi, o.Result)
 	}
 }

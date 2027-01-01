@@ -82,6 +82,16 @@ describe('what may be a path', () => {
     expect(steps.get('q3 final.md')).toEqual([{ path: 'reports/q3 final.md', lib: 'u-a' }])
     expect(steps.has('step.md')).toBe(false)
   })
+
+  it('reads a hit by its library as results mark it now, the name first and the id after', () => {
+    const m = (parts: unknown[]) => [{ id: 'a', role: 'assistant', content: '', parts }] as unknown as ChatMessage[]
+    const steps = stepFiles(m([
+      { kind: 'tool_call', id: '1', name: 'search_kb', args: '{"query":"x"}', result: '[library Field docs (id u-docs)] plan/two.md\n  a snippet\n[library Reports, 2026 (id r26)] q/three.md\n[library kb] four.md\n' },
+    ]))
+    expect(steps.get('two.md')).toEqual([{ path: 'plan/two.md', lib: 'u-docs' }])
+    expect(steps.get('three.md')).toEqual([{ path: 'q/three.md', lib: 'r26' }])
+    expect(steps.get('four.md')).toEqual([{ path: 'four.md', lib: 'kb' }])
+  })
 })
 
 const adapterWith = (conversation: unknown) => ({

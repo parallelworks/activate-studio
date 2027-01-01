@@ -81,7 +81,7 @@ func scopeOne(scope []string) string {
 
 // errOneLibrary is the answer to a read or a listing that names no one
 // library where the chat searches several.
-const errOneLibrary = `name one library (an id from list_libraries) to read or list; "all" is for search and query`
+const errOneLibrary = `name one library (its name from list_libraries) to read or list; "all" is for search and query`
 
 // defaultLibrary is the library a read, a listing or a label change works
 // in when the model names none: the chat's one library, else the main one
@@ -101,16 +101,29 @@ func defaultLibrary(ctx ToolCtx) (string, error) {
 			return id, nil
 		}
 	}
-	return "", &toolError{`name one library (an id from list_libraries) to read or list; this chat searches ` + strings.Join(ctx.Library, ", ") + `, and several libraries are for search and query`}
+	return "", &severalLibraries{ids: ctx.Library}
+}
+
+// severalLibraries is the answer to a read or a listing that names no
+// library where the chat searches several without the main one. The tool
+// call's answer names them as the model reads them (said, executeInGo).
+type severalLibraries struct {
+	ids  []string
+	said string
+}
+
+func (e *severalLibraries) Error() string {
+	return `name one library (its name from list_libraries) to read or list; this chat searches ` + firstNonEmpty(e.said, strings.Join(e.ids, ", ")) + `, and several libraries are for search and query`
 }
 
 // libraryScopeNote tells the model which libraries the chat searches when
-// the user chose some of them: nothing for the main one, one other or all.
-func libraryScopeNote(scope []string) string {
-	if len(scope) < 2 {
+// the user chose some of them (said: as the model reads them, calledOf):
+// nothing for the main one, one other or all.
+func libraryScopeNote(said []string) string {
+	if len(said) < 2 {
 		return ""
 	}
-	return "\n\nThe user has scoped this conversation to these libraries: " + strings.Join(scope, ", ") + ". search_kb and query_corpus search them, and only them: \"all\" means all of these, and a library outside them is not searched. read_kb_file, read_original and list_kb_dir work in one library at a time: pass the library a search result names."
+	return "\n\nThe user has scoped this conversation to these libraries: " + calledList(said) + ". search_kb and query_corpus search them, and only them: \"all\" means all of these, and a library outside them is not searched. read_kb_file, read_original and list_kb_dir work in one library at a time: pass the library a search result names."
 }
 
 // The libraries the person chose for a chat are a limit on every tool in
@@ -133,29 +146,38 @@ var (
 )
 
 // outsideScope is the one line a tool answers for the libraries it was
-// asked for that the chat does not search.
-func outsideScope(names, scope []string) string {
+// asked for that the chat does not search, each by its name.
+func (m *Module) outsideScope(names []string, ctx ToolCtx) string {
+	scope := ctx.Library
 	if isNoLibrary(scope) {
 		return "Not searched: " + noLibraryTool + "."
 	}
-	return "Not searched: " + strings.Join(names, ", ") + " is outside this chat's scope. The person chose " + strings.Join(scope, ", ") + " in the chat's Scope menu; only they can change it."
+	verb := " is"
+	if len(names) > 1 {
+		verb = " are"
+	}
+	return "Not searched: " + calledList(m.called(ctx, names)) + verb + " outside this chat's scope. The person chose " + calledList(m.called(ctx, scope)) + " in the chat's Scope menu; only they can change it."
 }
 
 // scopeID is the id of the library a tool names, as the person sees it or
 // by id, "" when it names none this viewer has.
+//
+// It is the library the tool itself reads (Registry.Find): a name that is
+// one library's name and another's id in another case is the first, so the
+// scope is checked for the library that would be read.
 func (m *Module) scopeID(name string, ctx ToolCtx) string {
+	named := ""
+	if m.Corpus != nil && m.Corpus.Reg != nil {
+		if l, err := m.namedLibrary(name, ctx); err == nil {
+			named = l.ID
+		}
+	}
 	for _, id := range ctx.Library {
-		if strings.EqualFold(id, name) {
+		if strings.EqualFold(id, name) && (named == "" || strings.EqualFold(named, id)) {
 			return id
 		}
 	}
-	if m.Corpus == nil || m.Corpus.Reg == nil {
-		return ""
-	}
-	if l, err := m.namedLibrary(name, ctx); err == nil {
-		return l.ID
-	}
-	return ""
+	return named
 }
 
 // inScope is whether the chat searches the library with this id.
@@ -183,7 +205,7 @@ func (m *Module) withinScope(fn func(*Module, *http.Request, map[string]any, Too
 			return fn(m, r, args, ctx)
 		}
 		if id := m.scopeID(named, ctx); id != "" && !inScope(id, ctx.Library) {
-			return &Outcome{Result: outsideScope([]string{named}, ctx.Library), Summary: "outside this chat's scope", Failed: true}, nil
+			return &Outcome{Result: m.outsideScope([]string{named}, ctx), Summary: "outside this chat's scope", Failed: true}, nil
 		}
 		return fn(m, r, args, ctx)
 	}
@@ -213,11 +235,11 @@ func (m *Module) withinScope(fn func(*Module, *http.Request, map[string]any, Too
 		if name == "query_corpus" {
 			summary = "0 rows: outside this chat's scope"
 		}
-		return &Outcome{Result: outsideScope(out, ctx.Library), Summary: summary}, nil
+		return &Outcome{Result: m.outsideScope(out, ctx), Summary: summary}, nil
 	}
 	o, err := fn(m, r, withArg(args, "library", strings.Join(kept, ",")), ctx)
 	if err == nil && o != nil && len(out) > 0 {
-		o.Result += "\n" + outsideScope(out, ctx.Library)
+		o.Result += "\n" + m.outsideScope(out, ctx)
 	}
 	return o, err
 }

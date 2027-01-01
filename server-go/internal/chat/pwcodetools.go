@@ -419,10 +419,11 @@ func (m *Module) pwScope(r *http.Request, body *streamBody, link *conversations.
 	// Where the shared library is closed to the person, the session's own
 	// instructions say so (sessionClosedNote): the scope said here is the
 	// person's choice, as they made it, less the shared library.
-	return scopeSaid(saidScope(r, library), labels)
+	return scopeSaid(m.calledFor(r, saidScope(r, library)), labels)
 }
 
-// scopeSaid is what a session is told of the chat's scope, or "".
+// scopeSaid is what a session is told of the chat's scope, or "": its
+// libraries as the model reads them (calledOf), and its labels.
 func scopeSaid(library, labels []string) string {
 	note := ""
 	if len(labels) > 0 {

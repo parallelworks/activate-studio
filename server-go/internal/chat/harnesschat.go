@@ -427,8 +427,12 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 		}
 	}
 	if scope != link.ScopeNote {
-		if scope == "" {
+		switch {
+		case scope == "":
 			scope = "The person no longer limits this conversation to some of the libraries or labels."
+		case link.LastMessage != "":
+			// A change in a chat the harness has answered in (scopeChanged).
+			scope += " " + scopeChangeRule
 		}
 		b.WriteString(scope + "\n\n")
 	}

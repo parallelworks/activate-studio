@@ -147,6 +147,14 @@ func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx
 		return nil, false
 	}
 	args := callArgs(argsJSON)
+	// The libraries the Studio's own tools are asked for, by id
+	// (libnames.go).
+	if builtin {
+		var two string
+		if args, two = m.libraryArgs(args, ctx); two != "" {
+			return &Outcome{Result: two, Summary: "more than one library by that name", Failed: true}, true
+		}
+	}
 	// A path in a library's folder on this computer is that library's,
 	// for the gate as for the tool (computerpath.go).
 	args, wrong := m.libraryPaths(r, name, args, ctx)
@@ -173,6 +181,10 @@ func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx
 		}
 	default:
 		out, err = m.runCustomTool(r.Context(), *custom, args)
+	}
+	var several *severalLibraries
+	if errors.As(err, &several) {
+		several.said = calledList(m.called(ctx, several.ids))
 	}
 	if err != nil {
 		return &Outcome{Result: "Tool error: " + err.Error(), Summary: "error", Failed: true}, true

@@ -339,7 +339,7 @@
     "id": "call_1",
     "kind": "tool_call",
     "name": "mcp__studio__show_in_viewer",
-    "result": "Not searched: projects is outside this chat's scope. The person chose kb, papers, scans in the chat's Scope menu; only they can change it.",
+    "result": "Not searched: Projects is outside this chat's scope. The person chose My library, Papers, Scans in the chat's Scope menu; only they can change it.",
     "status": "error"
    }
   },
