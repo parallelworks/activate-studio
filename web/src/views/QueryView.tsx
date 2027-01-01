@@ -11,6 +11,7 @@ import { LibraryScope } from '../components/LibraryScope'
 import { useAppConfig } from '../config'
 import { libraryLabel } from '../libraryLabel'
 import { warmRemoteHosts } from '../api'
+import { revealFolder } from '../nav'
 import { openInLibrary, scopeBody, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
 import { SavedQuerySql } from '../components/SavedQuerySql'
@@ -32,6 +33,8 @@ interface QueryResult {
   truncated: boolean
   /** Across all libraries: each row's library id. */
   rowLibraries?: string[]
+  /** The rows whose folder is a library's own top: they show its name. */
+  topRows?: number[]
   /** Across all libraries: those that could not answer. */
   failed?: { library: string; error: string }[]
   /** Every library left out, or answered only in part, and why. */
@@ -333,7 +336,13 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   }
 
   // A row opens in the library it came from.
-  const maybeOpen = (cell: string, row?: number) => {
+  const maybeOpen = (cell: string, row?: number, col?: number) => {
+    // A library's own top opens the library: its name is no path in it.
+    if (row != null && col === pathCol && isTop(row)) {
+      const id = rowLibrary(row)
+      if (id) revealFolder(id, '')
+      return
+    }
     if (!(cell.includes('/') || /\.\w{1,5}$/.test(cell))) return
     const lib = row != null ? result?.rowLibraries?.[row] : undefined
     if (lib === 'all') return
@@ -362,7 +371,10 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const rowLibrary = (i: number) => result?.rowLibraries?.[i] ?? oneLibrary
   // The selection is keyed by library and path, so the same path in two
   // libraries is two rows.
-  const keyOfRow = (i: number) => itemKey(rowLibrary(i), result!.rows[i][pathCol])
+  // A library's own top is keyed "/", never by its name, which a folder in
+  // it may have too.
+  const isTop = (i: number) => result?.topRows?.includes(i) ?? false
+  const keyOfRow = (i: number) => itemKey(rowLibrary(i), isTop(i) ? '/' : result!.rows[i][pathCol])
   const rowKeys = pathCol >= 0 && result ? [...new Set(result.rows.flatMap((r, i) => (r[pathCol] ? [keyOfRow(i)] : [])))] : []
   const allSelected = rowKeys.length > 0 && sel.size === rowKeys.length
   const labeling = pathCol >= 0 && rowKeys.length > 0
@@ -615,7 +627,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
             {result.rows.map((r, i) => (
               <tr key={i} className={pathCol >= 0 && r[pathCol] && sel.has(keyOfRow(i)) ? 'multi' : ''}>
                 {pathCol >= 0 && (
-                  <Table.Item className="sel-col" title={rowLibrary(i) === 'all' ? NOT_ONE : undefined}>
+                  <Table.Item className="sel-col" title={rowLibrary(i) === 'all' ? NOT_ONE : isTop(i) ? 'A library\'s top folder cannot be labeled or transferred from here.' : undefined}>
                     {r[pathCol] && <RowCheck checked={sel.has(keyOfRow(i))} onToggle={() => toggleSel(keyOfRow(i))} />}
                   </Table.Item>
                 )}
@@ -624,7 +636,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                   const looksPath = result.columns[j] !== 'library' && (result.columns[j] === 'path' || result.columns[j] === 'directory' || cell.includes('/'))
                   return (
                     <Table.Item key={j} className={looksPath ? 'cell-path' : ''}
-                      onClick={looksPath ? () => maybeOpen(cell, i) : undefined}>
+                      onClick={looksPath ? () => maybeOpen(cell, i, j) : undefined}>
                       {isBytes ? fmtBytes(cell) : cell}
                     </Table.Item>
                   )

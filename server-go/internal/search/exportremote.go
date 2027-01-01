@@ -330,7 +330,7 @@ rm -f -- $files
 // textExportScript makes the text export name in the host's folder dir of
 // the rows gufi_query wrote there, as gufi.TextExport makes one here (the
 // header, the library's paths, cells with no tab or line break), and prints
-// its header. Every row stays on the host. ROOT, WIDTH and HEAD go through
+// its header. Every row stays on the host. ROOT, TOP, WIDTH and HEAD go through
 // the environment, since awk reads escapes in a -v value; in the C locale
 // its strings are bytes, whatever encoding the names are in. SQL of your own
 // is read twice: first for its widest row, which names its columns.
@@ -342,7 +342,9 @@ function clean(c) {
   return c
 }
 function put(n,  i, l) {
-  l = clean(cell[1])
+  l = cell[1]
+  if (top != "" && (l == substr(root, 1, length(root) - 1) || l == root)) l = top
+  l = clean(l)
   for (i = 2; i <= n; i++) l = l "\t" clean(cell[i])
   print l
 }
@@ -356,7 +358,7 @@ function heading(  i, l) {
   } else print head
 }
 BEGIN {
-  root = ENVIRON["ROOT"]; head = ENVIRON["HEAD"]
+  root = ENVIRON["ROOT"]; top = ENVIRON["TOP"]; head = ENVIRON["HEAD"]
   width = ENVIRON["WIDTH"] + 0; raw = ENVIRON["RAW"] + 0
 }
 $0 == "" { next }
@@ -382,6 +384,10 @@ END {
 		raw, passes = "1", `pass=1 "$f" pass=2 "$f"`
 		cols = gufi.SelectColumnNames(plan.Stages.E)
 	}
+	top := ""
+	if plan.NamesFolders() {
+		top = p.Top
+	}
 	width := len(cols)
 	if cols == nil {
 		cols = gufi.RawColumns(plan.Stages.E, 1, false)
@@ -389,7 +395,7 @@ END {
 	return `set -u
 cd ` + shQuote(dir) + ` || exit 3
 f=./` + shQuote(name) + `
-LC_ALL=C ROOT=` + shQuote(p.RootPath()+"/") + ` HEAD=` + shQuote(gufi.TextLine(cols)) + ` WIDTH=` + strconv.Itoa(width) + ` RAW=` + raw + ` \
+LC_ALL=C ROOT=` + shQuote(p.RootPath()+"/") + ` TOP=` + shQuote(top) + ` HEAD=` + shQuote(gufi.TextLine(cols)) + ` WIDTH=` + strconv.Itoa(width) + ` RAW=` + raw + ` \
   awk ` + shQuote(awk) + ` ` + passes + ` > "$f.tmp" || exit 5
 mv -f -- "$f.tmp" "$f" || exit 5
 head -n 1 "$f"

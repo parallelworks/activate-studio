@@ -29,11 +29,14 @@ type QueryFailure struct {
 	Error   string `json:"error"`
 }
 
-// QueryResult is query.ts's QueryResult, in its key order.
+// QueryResult is query.ts's QueryResult, in its key order. TopRows are the
+// rows whose folder is a library's own top, which has no path within the
+// library: they are named by topName, and open the library.
 type QueryResult struct {
 	Columns       []string             `json:"columns"`
 	Rows          [][]string           `json:"rows"`
 	RowLibraries  []string             `json:"rowLibraries,omitempty"`
+	TopRows       []int                `json:"topRows,omitempty"`
 	ElapsedMS     int64                `json:"elapsedMs"`
 	Truncated     bool                 `json:"truncated"`
 	Failed        *[]QueryFailure      `json:"failed,omitempty"`
@@ -73,8 +76,13 @@ type QueryCommand struct {
 	Command string `json:"command"`
 }
 
+// topName is what a query's rows and exports call a library's own top
+// folder. The name alone would read as a folder of that name inside the
+// library, which it may well hold.
+func topName(label string) string { return label + " (top folder)" }
+
 func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) (*gufi.Planner, error) {
-	p := &gufi.Planner{IndexRoot: l.IndexRoot, Direct: libraries.ReadsEntries([]libraries.Library{l})}
+	p := &gufi.Planner{IndexRoot: l.IndexRoot, Top: topName(l.Label), Direct: libraries.ReadsEntries([]libraries.Library{l})}
 	if ext := ExternalPattern(); ext != nil {
 		switch {
 		case l.ExtText:
@@ -608,6 +616,17 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 			}
 			return nil, err
 		}
+		if plan.NamesFolders() {
+			rows := make([][]string, len(r.Rows)) // r's may be kept for the next ask
+			for i, row := range r.Rows {
+				rows[i] = row
+				if p.IsTop(cell(row, 0)) {
+					rows[i] = append([]string{p.Top}, row[1:]...)
+					r.TopRows = append(r.TopRows, i)
+				}
+			}
+			r.Rows = rows
+		}
 		r.Omitted = om.Items()
 		return &r, nil
 	}
@@ -806,6 +825,12 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 	}
 	res := &QueryResult{Columns: cols, Rows: [][]string{}, hasRowLibrary: true, ElapsedMS: time.Since(t0).Milliseconds(),
 		Truncated: len(merged) > gufi.MaxRows, Failed: &failed, Engine: engine, Omitted: om.Items(), Nested: nested}
+	planners := map[string]*gufi.Planner{}
+	if plans[0].plan.NamesFolders() {
+		for _, x := range plans {
+			planners[x.l.ID] = x.p
+		}
+	}
 	for i, t := range merged {
 		if i >= gufi.MaxRows {
 			break
@@ -816,7 +841,12 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		} else if name == "" {
 			name = t.id
 		}
-		res.Rows = append(res.Rows, append([]string{name}, t.row...))
+		row := append([]string{name}, t.row...)
+		if p := planners[t.id]; p != nil && p.IsTop(cell(t.row, 0)) {
+			row[1] = p.Top
+			res.TopRows = append(res.TopRows, i)
+		}
+		res.Rows = append(res.Rows, row)
 		res.RowLibraries = append(res.RowLibraries, t.id)
 	}
 	if engine == "merge" && len(plans) > 1 {

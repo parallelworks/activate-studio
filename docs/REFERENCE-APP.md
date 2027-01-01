@@ -289,7 +289,8 @@ For anyone else `GET /api/updates` gives `current` and `adminsOnly: true`, with 
 
 ### Update routes
 
-- `GET /api/updates`: `mode`, `current` (`version`, `builtAt`), `policy` (`check`, `install` `manual` or `auto`, `channel` `stable` or `prerelease`), `latest` (`version`, `publishedAt`, `notes`, `url`), `releases`, `available`, `canInstall`, `reason`, `command`, `state`, `progress`, `error`, `checkedAt`, `previous`, `reopen`.
+- `GET /api/updates`: `mode`, `current` (`version`, `builtAt`), `policy` (`check`, `install` `manual` or `auto`, `channel` `stable` or `prerelease`), `latest` (`version`, `publishedAt`, `notes`, `url`), `releases`, `available`, `canInstall`, `reason`, `command`, `state`, `progress`, `installing`, `error`, `checkedAt`, `previous`, `reopen`.
+- `installing` is the version the install under way goes to, while one is, whoever started it. `canInstall` is false meanwhile and `reason` says nothing of it: `state` and `progress` do. A page that presses **Update now**, **Install** or **Roll back** while another's install runs follows that one.
 - `latest` is the newest release on the channel; for the app, the newest that carries the signed app.
 - `releases` lists every release newer than the running version up to and including `latest`, newest first, each with `version`, `publishedAt`, `url` and `entries` (`title`, `pr`, `body`) parsed from its notes. A release whose macOS build failed is in the list when a later one is installable, since its changes come with it.
 - `command` is the commands that update a clone of the repository (`git pull`, `pnpm install`, `pnpm build`), and null for the app, including an app its user cannot write to.

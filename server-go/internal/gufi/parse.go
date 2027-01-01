@@ -404,6 +404,16 @@ func (p *Planner) StripIndexPrefix(cell string) string {
 	return strings.TrimPrefix(cell, p.rootPrefix())
 }
 
+// NamesFolders is whether plan's rows are folders, named in their first
+// column. SQL of your own names what it likes, so its rows are left alone.
+func (plan Plan) NamesFolders() bool {
+	return !plan.Raw && len(plan.Columns) > 0 && plan.Columns[0] == "directory"
+}
+
+// IsTop is whether cell, a folder relative to the index, is the index's own
+// top, which has no path within it and so is still whole.
+func (p *Planner) IsTop(cell string) bool { return cell == "" || cell == p.RootPath() }
+
 // Rows is query.ts's parse and its raw counterpart: the rows of a plan's
 // output, cells relative to the index, at most MaxRows. A raw plan's
 // columns are named as RawColumns says.

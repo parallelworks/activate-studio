@@ -175,6 +175,7 @@ type Updater struct {
 	op         chan struct{} // closed when the operation under way ends
 	refused    string        // a version that failed verification here; auto install skips it
 	rollback   *string       // what the run loop's rollback did, reported once
+	installing string        // the version the download or install under way goes to
 	wanted     bool          // Update now was asked for during an automatic download
 	lastTry    time.Time
 	scheduled  bool
@@ -1092,9 +1093,6 @@ func (u *Updater) refusal(mode string, rel *release, available bool) *string {
 	if !u.hasApp(*rel) {
 		return strp("The release " + rel.Tag + " has no signed " + k.label + ".")
 	}
-	if u.inProgress() {
-		return strp("An update is already " + u.st.State + ".")
-	}
 	return nil
 }
 
@@ -1188,11 +1186,14 @@ type Status struct {
 	Package     *PackageInfo          `json:"package"`
 	State       string                `json:"state"`
 	Progress    *Progress             `json:"progress"`
-	Error       *string               `json:"error"`
-	CheckedAt   *string               `json:"checkedAt"`
-	Offline     bool                  `json:"offline"`
-	Previous    any                   `json:"previous"`
-	Reopen      bool                  `json:"reopen"`
+	// Installing is the version the install under way goes to, whoever
+	// started it: a page that did not may offer another.
+	Installing string  `json:"installing,omitempty"`
+	Error      *string `json:"error"`
+	CheckedAt  *string `json:"checkedAt"`
+	Offline    bool    `json:"offline"`
+	Previous   any     `json:"previous"`
+	Reopen     bool    `json:"reopen"`
 	// RollbackFailed: Error is why Roll back failed, which the page says
 	// beside Roll back, and the sidebar as Roll back failed.
 	RollbackFailed bool `json:"rollbackFailed,omitempty"`
@@ -1252,7 +1253,7 @@ func (u *Updater) status() Status {
 		pkgCommand = packageCommand(*pkg)
 	}
 	s := Status{Mode: mode, Current: cur, Policy: pol, Releases: []UpdateRelease{}, Available: available,
-		CanInstall: mode == "app" && available && reason == nil, Reason: reason, Package: pkg,
+		CanInstall: mode == "app" && available && reason == nil && !u.inProgress(), Reason: reason, Package: pkg,
 		State: u.st.State, Progress: u.st.Progress, Error: u.st.Error, CheckedAt: u.loadSaved().CheckedAt,
 		Offline: u.st.Offline, Versions: []UpdateVersion{}, StateFormat: u.state.StateFormat(), Snapshots: []Brief{}}
 	if rel != nil {
@@ -1275,6 +1276,10 @@ func (u *Updater) status() Status {
 	}
 	s.RollbackFailed = u.rollbackErr != nil && u.st.Error == u.rollbackErr && u.st.State == "error"
 	s.HeldForText = u.heldWait
+	switch u.st.State {
+	case "downloading", "verifying", "installing", "restarting", "relaunch":
+		s.Installing = u.installing
+	}
 	if u.idleStop != nil && len(u.waitingFor) > 0 {
 		s.WaitingFor = append([]string(nil), u.waitingFor...)
 	}
@@ -2472,6 +2477,7 @@ func (u *Updater) startInstall(rel release, o installOpts) {
 	u.wanted = false
 	u.st.State = "downloading"
 	u.st.Error = nil
+	u.installing = rel.Tag
 	u.rollback = nil
 	c := u.beginOp()
 	u.spawn(func() {
@@ -2576,6 +2582,7 @@ func (u *Updater) autoInstall() {
 	}
 	if !(u.prepared != nil && u.prepared.Version == rel.Tag && exists(u.beside("new"))) {
 		c := u.beginOp()
+		u.installing = rel.Tag
 		u.mu.Unlock()
 		p, err := u.prepare(rel, installOpts{})
 		u.mu.Lock()

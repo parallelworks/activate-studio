@@ -433,6 +433,44 @@ describe('the Updates section', () => {
     expect(button.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
+  it('a press while another install runs follows that one, with no error: Update now, Install a version and Roll back', async () => {
+    const versions = [{ version: 'v1.139', publishedAt: null, url: '', channel: 'stable' as const, current: false, newer: false }]
+    for (const press of ['Update now', 'Roll back to v1.139']) {
+      const s = server({ updates: status({ previous: { version: 'v1.139', size: null }, versions }) })
+      stubServer(s)
+      const reload = vi.fn()
+      const { unmount } = render(<UpdatesSection pollMs={5} reload={reload} />)
+      const button = await screen.findByRole('button', { name: press })
+      // Someone else picked v1.138 since this page read the status.
+      const theirs = status({ state: 'downloading', canInstall: false, installing: 'v1.138', progress: { bytes: 1, total: 2048 } })
+      s.updates = theirs
+      const plain = globalThis.fetch
+      vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => init?.method === 'POST' && String(input) === '/api/updates/rollback'
+        ? reply({ error: 'An update is downloading; wait for it to finish.' }, 409) : plain(input, init)))
+      fireEvent.click(button)
+      if (press !== 'Update now') fireEvent.click(await screen.findByRole('button', { name: 'Roll back' }))
+      expect(await screen.findByText('Downloading version v1.138')).toBeInTheDocument()
+      expect(screen.queryByText(/wait for it to finish|is already/)).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Update now' })).toBeNull()
+      // Its end is this page's too: v1.138, not the version offered here.
+      s.updates = { ...theirs, state: 'restarting' }
+      expect(await screen.findByText('This page reloads when version v1.138 is running.')).toBeInTheDocument()
+      s.version = 'v1.138'
+      await waitFor(() => expect(reload).toHaveBeenCalled())
+      unmount()
+    }
+  })
+
+  it('two presses of Update now before the first is answered ask for one install', async () => {
+    const s = server({ onPost: (url, srv) => { if (url === '/api/updates/install') srv.updates = status({ state: 'verifying', canInstall: false, installing: 'v1.141' }) } })
+    stubServer(s)
+    render(<UpdatesSection pollMs={5} reload={vi.fn()} />)
+    const button = await screen.findByRole('button', { name: 'Update now' })
+    act(() => { button.click(); button.click() })
+    expect(await screen.findByText("Checking the download's signature and checksum")).toBeInTheDocument()
+    expect(s.calls.filter(c => c.url === '/api/updates/install')).toHaveLength(1)
+  })
+
   it('on Stable while running a Preview: Move to Stable asks, then installs the older Stable by version', async () => {
     const s = server({
       updates: status({ current: { version: 'v1.150', builtAt: null }, latest: { version: 'v1.145', publishedAt: null, notes: '', url: '' }, available: false, canInstall: false, moveToStable: { version: 'v1.145' } }),

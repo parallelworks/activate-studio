@@ -170,6 +170,9 @@ function apply(s: UpdatesStatus): void {
   const was = lastState
   const failed = s.state === 'error' ? flow.failed || UNDER_WAY.has(was) || was === 'restarting' : UNDER_WAY.has(s.state) ? false : flow.failed
   lastState = s.state
+  // The server says which version is going in, which can be another than
+  // this page offers: someone else picked it, or a newer one came out.
+  if (s.installing) target = s.installing
   set({ status: s, readError: '', failed })
   armRefresh()
   // A check the server is running (one this read started, say): read again
@@ -333,13 +336,31 @@ export function useUpdateFlow(): UpdateFlow {
   return useSyncExternalStore(subscribe, snapshot, snapshot)
 }
 
+/** Whether another install or rollback, this page's or anyone's, is under
+ *  way: a press meanwhile starts nothing, and its progress is on the page. */
+const another = () => flow.busy === 'install' || flow.busy === 'rollback' || underWay(flow)
+
+/** The status, where an install or rollback is under way on the server. */
+async function underWayThere(): Promise<UpdatesStatus | null> {
+  const s = await updatesApi.status().catch(() => null)
+  return s && underWay({ ...EMPTY, status: s }) ? s : null
+}
+
 async function act(kind: 'check' | 'install' | 'rollback', call: () => Promise<UpdatesStatus>): Promise<boolean> {
   set({ busy: kind, error: '', failed: false, rollbackFailed: false })
   try {
     apply(await call())
     return true
   } catch (e) {
-    if (kind !== 'check') { target = null; asked = false }
+    if (kind !== 'check') {
+      target = null
+      asked = false
+      // Refused because someone else's is under way: that one is followed.
+      const my = gen
+      const s = await underWayThere()
+      if (my !== gen) return false
+      if (s) { apply(s); return false }
+    }
     set({ error: errText(e), failed: kind !== 'check', rollbackFailed: kind === 'rollback' })
     return false
   } finally {
@@ -356,6 +377,7 @@ export const updateActions = {
   install: async (terminalsAsked = false) => {
     if (!(await leavePage())) return false
     if (!terminalsAsked && !(await askTerminalsEnd('Updating', 'Update now'))) return false
+    if (another()) return false
     target = flow.status?.latest?.version ?? null
     asked = true
     return act('install', updatesApi.install)
@@ -364,6 +386,7 @@ export const updateActions = {
   installVersion: async (version: string, restoreState = false, terminalsAsked = false) => {
     if (!(await leavePage())) return false
     if (!terminalsAsked && !(await askTerminalsEnd('Installing it', 'Install'))) return false
+    if (another()) return false
     target = version
     asked = true
     return act('install', () => updatesApi.installVersion(version, restoreState))
@@ -373,6 +396,7 @@ export const updateActions = {
   rollback: async (terminalsAsked = false) => {
     if (!(await leavePage())) return false
     if (!terminalsAsked && !(await askTerminalsEnd('Rolling back', 'Roll back'))) return false
+    if (another()) return false
     target = flow.status?.previous?.version ?? null
     asked = true
     return act('rollback', updatesApi.rollback)
