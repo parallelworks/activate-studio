@@ -13,6 +13,7 @@ import { chatOfSession } from './sessionChat'
 import { keepBody, keptUntilAnswer } from './session/keptUntilAnswer'
 import { CHAT_GONE, KEPT_IN_EVENT, type KeptIn } from '../chatGone'
 import { chatTurned } from '../chatTurn'
+import { SCOPE_HEADER, scopeHeaderNow } from './sentScope'
 
 /** The header that names the chat a session request is for. */
 const CHAT_HEADER = 'X-Studio-Chat'
@@ -101,6 +102,7 @@ pwClient.use({
 // The sends after it go as they would.
 const SESSION_PATH = /^\/api\/code\/machines\/([^/]+)\/sessions\/([^/]+)/
 const SEND_PATH = /^\/api\/code\/machines\/([^/]+)\/sessions\/([^/]+)\/(messages|direction)$/
+const TAKES_SCOPE = /^\/api\/code\/machines\/[^/]+\/sessions\/[^/]+\/(?:subagents\/[^/]+\/)?(?:messages|direction|direction\/now|commands|plan)$/
 // The send each try is of, and its words, by its request as it went. The
 // words are read before it goes: a browser gives a request's body once, so
 // one that was sent has none to read or clone.
@@ -123,6 +125,9 @@ pwClient.use({
     if (!chat) return undefined
     const headers = new Headers(request.headers)
     headers.set(CHAT_HEADER, chat)
+    // What starts or steers a turn carries the chat's Scope as the person
+    // had it when they sent it (sentScope.ts).
+    if (request.method === 'POST' && TAKES_SCOPE.test(new URL(request.url).pathname)) headers.set(SCOPE_HEADER, send?.scope ?? scopeHeaderNow())
     const named = new Request(request, { headers })
     if (send) triesOf.set(named, send)
     if (text !== undefined) wordsOf.set(named, text)

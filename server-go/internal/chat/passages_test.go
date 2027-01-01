@@ -67,34 +67,34 @@ func TestSearchKBPassagesAnswer(t *testing.T) {
 	far := hit("u-lab", "survey/far.md")
 	far.Snippet = "A far ridge, seen once."
 	marked := m.passagesOutcome([]search.ScopedHit{all(hit("u-lab", "survey/lynx.md", "The lynx crossed the ridge.", "Three sightings near the creek.")), far}, libs, 3, true, "")
-	want := `[library u-lab: Lab notes] survey/lynx.md
+	want := `[library Lab notes (id u-lab)] survey/lynx.md
   full path on me@lab-index: /data/notes/survey/lynx.md
   1. The lynx crossed the ridge.
   2. Three sightings near the creek.
   3. A female with two kittens.
 
-[library u-far: Far notes] puma.md
+[library Far notes (id u-far)] puma.md
   full path on me@files-host: /srv/originals/notes/puma.md
   1. A puma track by the tank.
 
-[library words: Word notes] hare.md
+[library Word notes (id words)] hare.md
   full path: /home/me/words/hare.md
   1. the snowshoe [hare] numbers fell
-Read a hit with read_kb_file and its library id.
+Read a hit with read_kb_file and its library.
 A file with fewer than 3 passages has no more distinct ones near the search. Word notes was not searched by meaning, so its files give one passage each, from the text around the best match.`
 	if out.Result != want {
 		t.Fatalf("answer:\n%s\n\nwant:\n%s", out.Result, want)
 	}
-	wantMarked := `[library u-lab: Lab notes] survey/lynx.md
+	wantMarked := `[library Lab notes (id u-lab)] survey/lynx.md
   full path on me@lab-index: /data/notes/survey/lynx.md
   1. The lynx crossed the ridge.
   2. Three sightings near the creek.
 
-[library u-lab: Lab notes] survey/far.md
+[library Lab notes (id u-lab)] survey/far.md
   full path on me@lab-index: /data/notes/survey/far.md
   1. A far ridge, seen once.
   (the search did not bring more passages of this file; it may have more)
-Read a hit with read_kb_file and its library id.
+Read a hit with read_kb_file and its library.
 A file with fewer than 3 passages, unless marked so, has no more distinct ones near the search.`
 	if marked.Result != wantMarked {
 		t.Fatalf("answer:\n%s\n\nwant:\n%s", marked.Result, wantMarked)
@@ -109,23 +109,23 @@ A file with fewer than 3 passages, unless marked so, has no more distinct ones n
 	fox := all(hit("words", "fox.md", "The fox ran far."))
 	fox.PassagesLooked = true
 	parts := m.passagesOutcome([]search.ScopedHit{long, big, fox}, libs, 3, true, "")
-	wantParts := `[library u-lab: Lab notes] survey/long.md
+	wantParts := `[library Lab notes (id u-lab)] survey/long.md
   full path on me@lab-index: /data/notes/survey/long.md
   1. The lynx crossed the ridge.
   2. Three sightings near the creek.
   (the index has the meaning of only the first part of this file; the rest was looked at for the words searched)
 
-[library u-far: Far notes] big.md
+[library Far notes (id u-far)] big.md
   full path on me@files-host: /srv/originals/notes/big.md
   1. A puma track by the tank.
   2. The puma came back in spring.
   3. No puma since.
   (the index holds only the first part of this file's text)
 
-[library words: Word notes] fox.md
+[library Word notes (id words)] fox.md
   full path: /home/me/words/fox.md
   1. The fox ran far.
-Read a hit with read_kb_file and its library id.
+Read a hit with read_kb_file and its library.
 A file with fewer than 3 passages has no more distinct ones near the search. Word notes was not searched by meaning, so its passages are the places in its files that hold the words searched.`
 	if parts.Result != wantParts {
 		t.Fatalf("answer:\n%s\n\nwant:\n%s", parts.Result, wantParts)

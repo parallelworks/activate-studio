@@ -27,6 +27,13 @@ let chatLibrary: ChatLibraries = null
 export function setChatLibrary(v: ChatLibraries): void { chatLibrary = (Array.isArray(v) ? (v.length ? v : null) : v || null) }
 export function getChatLibrary(): ChatLibraries { return chatLibrary }
 
+/** The kinds of tools left on under +, Tools, as the chat package has them,
+ *  for what piko's view sends (pwcode/sentScope.ts); null until the list is
+ *  read, which leaves the chat's as they were. */
+let chatTools: string[] | null = null
+export function setChatTools(ids: readonly string[] | null): void { chatTools = ids ? [...ids] : null }
+export function getChatTools(): string[] | null { return chatTools }
+
 /** Reasoning effort for the chat's turns: '' leaves it to the model, else
  *  one of EFFORTS. Each conversation keeps its own, a new chat starts from
  *  the last one chosen, and both are kept in this browser. */

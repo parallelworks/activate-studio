@@ -475,6 +475,7 @@ var Routes = map[string]Entry{
 	"POST /api/chat/pwcode/{id}/follow":                                {},
 	"POST /api/chat/pwcode/{id}/interrupt":                             {},
 	"POST /api/chat/pwcode/{id}/new-session":                           {},
+	"POST /api/chat/pwcode/{id}/scope":                                 {},
 	"POST /api/code-page/machines/{machine}/sessions":                  {},
 	"POST /api/code-page/machines/{machine}/sessions/{id}":             {},
 	"POST /api/code-page/machines/{machine}/sessions/{id}/{rest...}":   {},

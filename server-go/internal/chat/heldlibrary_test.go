@@ -65,10 +65,10 @@ func TestTheAssistantsWriteInAHeldFolderLibrarySaysWhy(t *testing.T) {
 	}
 	// list_libraries says the same of it, not that it is read only.
 	out, _ := Default.executeInGo(r, "list_libraries", `{}`, ToolCtx{ConversationID: sp("c-held-lib")})
-	if out == nil || !strings.Contains(out.Result, "drive: Drive (a folder on this computer; nothing is written in it now: "+strings.TrimSuffix(why, ".")+")") {
+	if out == nil || !strings.Contains(out.Result, "Drive, id drive (a folder on this computer; nothing is written in it now: "+strings.TrimSuffix(why, ".")+")") {
 		t.Fatalf("list_libraries: %+v", out)
 	}
-	if line := out.Result[strings.Index(out.Result, "drive: Drive"):]; strings.Contains(strings.SplitN(line, "\n", 2)[0], "read only") {
+	if line := out.Result[strings.Index(out.Result, "Drive, id drive"):]; strings.Contains(strings.SplitN(line, "\n", 2)[0], "read only") {
 		t.Errorf("list_libraries calls it read only: %q", line)
 	}
 }

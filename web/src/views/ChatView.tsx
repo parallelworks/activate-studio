@@ -23,7 +23,7 @@ import { NewChatTargetSlot, useByComposer } from '../pwcode/NewChatTarget'
 import { dropLibraryStart, onStart, startOf } from '../pwcode/newChatStart'
 import { assistantClosed, closedSaid, LEFT_OUT, noLibrary, sharedLeftOut } from '../assistantFolders'
 import { CHAT_HERE_EVENT } from '../pwcode/chatHere'
-import { answersNow, setNewChatEngine, useEngine } from '../chatEngine'
+import { answersNow, knownEngine, setNewChatEngine, useEngine } from '../chatEngine'
 import { MentionPalette } from '../components/MentionPalette'
 import { MentionLinks } from '../components/MentionLinks'
 import { breakable } from '../components/breakable'
@@ -48,7 +48,9 @@ import { boxHasFocus, followBoxFocus } from '../chat/focusAfterMove'
 import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
 import { fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
-import { EFFORT_WORDS, setLabelScope, setPersona } from '../labelScope'
+import { EFFORT_WORDS, setChatTools, setLabelScope, setPersona } from '../labelScope'
+import { tellChatScope } from '../pwcode/sentScope'
+import { rescopeHeld } from '../pwcode/session/heldSends'
 import { ChatHeader, ChatHeadRow } from '../components/ChatHeader'
 import { ChatScopeLine, type ChatScopeState } from '../components/ChatScope'
 import { useChatScope } from '../chatScope'
@@ -661,14 +663,22 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
     }
   }, [])
 
+  // The open chat piko or an outside harness answers, which a change of
+  // its Scope is told to at once: from its next tool call, not its next
+  // message (pwcode/sentScope.ts).
+  const scopeTold = useRef<string | null>(null)
+  const tellScope = useCallback(() => {
+    if (!scopeTold.current) return
+    rescopeHeld(scopeTold.current)
+    tellChatScope(scopeTold.current)
+  }, [])
   const toggleScope = (tag: string) => {
-    setScope(s => {
-      const next = new Set(s)
-      if (next.has(tag)) next.delete(tag)
-      else next.add(tag)
-      setLabelScope([...next])
-      return next
-    })
+    const next = new Set(scope)
+    if (next.has(tag)) next.delete(tag)
+    else next.add(tag)
+    setLabelScope([...next])
+    setScope(next)
+    tellScope()
   }
 
   // The package's default link is a real anchor (/chat/<id>) meant for a
@@ -742,6 +752,8 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
   const cfg = useAppConfig()
   // A chat with a pw code session shows the session itself (pwcode/).
   const pw = useChatLink(activeId)
+  const answeredBy = knownEngine(activeId)
+  scopeTold.current = activeId && (pw.link?.session || (answeredBy && answeredBy !== 'pwcode' && answeredBy !== 'studio')) ? activeId : null
   const held = useModelHeld()
   // Signed in and only a model missing, with models to choose: the empty
   // state's button opens the picker in the box, not Accounts.
@@ -794,7 +806,7 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
   // Said above the attachments before one is added, where the viewer's go
   // into the shared library and its folder permissions close them.
   const attachClosed = closedSaid(libraries, 'attachments')
-  const [chatScope, setChatScope] = useChatScope(cfg.libraries)
+  const [chatScope, setChatScope] = useChatScope(cfg.libraries, tellScope)
   // Where a message would read a library the assistant does not read now
   // (the shared library while it follows its folders' permissions), the
   // empty chat says so in place of its starters, which would be refused.
@@ -807,7 +819,7 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
   const emptyLine = closed ?? none ?? leftOut
   const scopeNow: ChatScopeState = {
     libraries, value: chatScope, onChange: setChatScope, signIn: cfg.signIn, none: !!none,
-    vocab, labels: scope, onLabel: toggleScope, onClearLabels: () => { setScope(new Set()); setLabelScope([]) },
+    vocab, labels: scope, onLabel: toggleScope, onClearLabels: () => { setScope(new Set()); setLabelScope([]); tellScope() },
   }
 
   const canvasRef = useRef<HTMLDivElement>(null)
@@ -1020,6 +1032,7 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
           </StudioChatLayout>
           {activeId && !showAttachments && !showManage && <ConversationScrubber />}
           <SteerBridge />
+          <ChatToolsKept />
           {/* A pw code session's composer has its own command menu, which
               this one would answer Enter for. */}
           {!showAttachments && !showManage && !pw.shown && <SlashPalette canvas={canvasRef} conversationId={activeId} persona={persona} machine={pw.machine} session={pw.link?.session} />}
@@ -1034,6 +1047,15 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
       </div>
     </ChatProvider>
   )
+}
+
+/** The kinds of tools left on under +, Tools, kept for what piko's view
+ *  sends (pwcode/sentScope.ts), once the chat package has read the list. */
+function ChatToolsKept() {
+  const { tools, enabledToolIds } = useChat()
+  const key = tools.length ? enabledToolIds.join('\n') : null
+  useEffect(() => { setChatTools(tools.length ? enabledToolIds : null) }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  return null
 }
 
 /**

@@ -68,12 +68,12 @@ func owedContext(c *conversations.Conversation, text string) string {
 // untoldScope is the scope a session has not been told of, with the first
 // message sent to it from its view: one a command started, whose chat has
 // a scope. A line pw code reads as a skill is sent as it is.
-func untoldScope(c *conversations.Conversation, t *pwTarget, text string) string {
+func (m *Module) untoldScope(r *http.Request, c *conversations.Conversation, t *pwTarget, text string) string {
 	l := c.PWCode
 	if c.ID == "" || t.relay || l.Continued || l.ScopeNote != "" || strings.TrimSpace(text) == "" || slashLine.MatchString(strings.TrimSpace(text)) {
 		return ""
 	}
-	return scopeSaid(l.Library, l.LabelScope)
+	return m.scopeWords(r, l.Library, l.LabelScope)
 }
 
 // pwNeedsAt is whether a viewer's pw code needed a model, when last asked.

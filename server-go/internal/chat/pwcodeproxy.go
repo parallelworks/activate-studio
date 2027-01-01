@@ -685,6 +685,20 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	// turns it is owed, a scope it has not been told of, and the Studio's
 	// instructions (told).
 	sentText, owed, scope, told := "", "", "", false
+	scopeTold := false
+	// The Scope the page had when the person sent it: the session's tool
+	// calls run in it from now on (pwcodescope.go). A session over a relay
+	// calls the tools as the person, with no chat's Scope. A send the
+	// Studio has already (again, or an answer kept for it) takes none: it
+	// carries the Scope it began with, and a change the person made since
+	// is the one that holds.
+	var sent *scopeSent
+	said := ""
+	if scopeTakers[key] && !t.relay && !again && !m.sentAlready(sendAt) {
+		if sent = scopeOfRequest(r); sent != nil {
+			said = m.takeScope(r, c, sent)
+		}
+	}
 	switch key {
 	case "PATCH /settings":
 		if err := m.checkSettings(r, c, t, body); err != nil {
@@ -724,8 +738,14 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			if c.PWCode.Untold && strings.TrimSpace(sentText) != "" {
 				told = true
 				text += m.relayInstructions(r)
-			} else if scope = untoldScope(c, t, sentText); scope != "" {
+			} else if sent != nil {
+				if note := scopeNoteFor(c.PWCode, said, sentText); note != "" {
+					text += relayInstructionsHead + note
+					scope, scopeTold = said, true
+				}
+			} else if scope = m.untoldScope(r, c, t, sentText); scope != "" {
 				text += relayInstructionsHead + scope
+				scopeTold = true
 			}
 			owed = owedContext(c, sentText)
 			if text = owed + text; text != sentText {
@@ -849,9 +869,9 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if again {
 			break
 		}
-		if scope != "" || owed != "" || told {
+		if scopeTold || owed != "" || told {
 			m.changeLink(c, func(l *conversations.PWCodeLink) {
-				if scope != "" {
+				if scopeTold {
 					l.ScopeNote = scope
 				}
 				if owed != "" {
@@ -884,6 +904,14 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	return reqbody.OK(w, v)
+}
+
+// scopeTakers are the requests from piko's view that carry the chat's
+// Scope as the person had it (scopeHeader): what they send starts or
+// steers a turn.
+var scopeTakers = map[string]bool{
+	"POST /messages": true, "POST /direction": true, "POST /direction/now": true, "POST /commands": true, "POST /plan": true,
+	"POST /subagents/{sub}/messages": true, "POST /subagents/{sub}/direction": true, "POST /subagents/{sub}/direction/now": true,
 }
 
 // notLiveYet is what the chat says when the session could not be taken up

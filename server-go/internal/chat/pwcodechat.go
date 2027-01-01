@@ -1698,10 +1698,17 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	// The session's tool calls run in the scope of this message; the
 	// session is told of a scope it has not seen.
-	scopeNote := ""
+	// A change of it, in a session that has had a message, is said after
+	// what the person typed (scopeTail), as a message from piko's view
+	// says it (pwcodescope.go).
+	scopeNote, scopeTail := "", ""
 	if note := m.pwScope(r, body, link); !t.relay && !opens && (note != link.ScopeNote || (fresh && note != "")) {
 		link.ScopeNote = note
-		scopeNote = "Scope from the Studio's chat bar: " + firstNonEmpty(note, "the person's default libraries.") + "\n\n"
+		if fresh {
+			scopeNote = "Scope from the Studio's chat bar: " + firstNonEmpty(note, "the person's default libraries.") + "\n\n"
+		} else {
+			scopeTail = scopeChanged(note)
+		}
 	}
 	// A session on another machine is given the Studio's instructions with
 	// its first message: nothing else takes them there.
@@ -1711,7 +1718,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	m.changeLink(c, func(l *conversations.PWCodeLink) {
 		l.Library, l.LabelScope, l.Tools = link.Library, link.LabelScope, link.Tools
-		if scopeNote != "" {
+		if scopeNote != "" || scopeTail != "" {
 			l.ScopeNote = link.ScopeNote
 		}
 		if opens {
@@ -1756,6 +1763,14 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	images, note := m.pwcodeAttachments(ctx, r, t.client, link.Session, attached, jsonv.Path(d, "history"))
 	text := scopeNote + carried + withAttachments(content, images, note) + told
+	if scopeTail != "" {
+		if told == "" {
+			text += relayInstructionsHead
+		} else {
+			text += "\n\n"
+		}
+		text += scopeTail
+	}
 
 	// The turn runs on past the request, so its reply is recorded when the
 	// person has left; the request writes its events while it lasts.

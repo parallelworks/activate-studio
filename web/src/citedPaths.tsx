@@ -99,7 +99,9 @@ export function textPaths(text: string): TextPath[][] {
 /* ---- the files a chat's steps name in full ---- */
 
 const OPEN_LINK = /#open=file:([^)\s&"\]]+)(?:&q=[^)\s&"\]]*)?(?:&lib=([a-z0-9][a-z0-9_-]*))?/g
-const IN_LIBRARY = /\[library ([a-z0-9][a-z0-9_-]*)\] ([^\n]+)/g
+// A search hit's library, by its name with its id after it, as results
+// mark it now, or by its id alone, as they did and as a chat kept them.
+const IN_LIBRARY = /\[library (?:[^\]\n]*? \(id ([a-z0-9][a-z0-9_-]*)\)|([a-z0-9][a-z0-9_-]*))\] ([^\n]+)/g
 const STUDIO_TOOL = /studio|_kb\b|_kb_|corpus|read_original|show_in_viewer|list_libraries/i
 const FILE_ARG = /^(?:file_?path|path|notebook_path|filename)$/
 const MAX_STEPS = 4000
@@ -141,7 +143,7 @@ export function stepFiles(messages: readonly ChatMessage[]): Map<string, Also[]>
       const result = typeof p.result === 'string' ? p.result.slice(0, 100_000) : ''
       links(result)
       if (!result || !STUDIO_TOOL.test(p.name ?? '')) continue
-      for (const r of result.matchAll(IN_LIBRARY)) add(r[2], r[1])
+      for (const r of result.matchAll(IN_LIBRARY)) add(r[3], r[1] ?? r[2])
       for (const line of result.split('\n', 2000)) {
         const l = line.trim().replace(/^(?:[-*]|\d+[.)])\s+/, '')
         if (l.length < 400 && !l.startsWith('[library ') && codePath(l) === l && EXT.test(l)) add(l)

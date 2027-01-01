@@ -173,7 +173,7 @@ func TestShowInViewerKeepsTheScope(t *testing.T) {
 	if strings.Contains(o.Result, "](") || !strings.HasPrefix(o.Result, "Not found in this chat's libraries (Desktop, Notes): specs/plot.png") || strings.Contains(o.Result, "Papers") || strings.Contains(o.Result, "papers") {
 		t.Errorf("unnamed, outside: %q", o.Result)
 	}
-	if o := b.show(t, `{"kind":"file","target":"specs/plot.png","library":"papers"}`, scope); !o.Failed || !strings.HasPrefix(o.Result, "Not searched: papers is outside this chat's scope") {
+	if o := b.show(t, `{"kind":"file","target":"specs/plot.png","library":"papers"}`, scope); !o.Failed || !strings.HasPrefix(o.Result, "Not searched: Papers is outside this chat's scope") {
 		t.Errorf("named, outside: %q", o.Result)
 	}
 	if o := b.show(t, `{"kind":"file","target":"specs/plot.png","library":"desktop"}`, scope); strings.Contains(o.Result, "](") || o.Result != "Not found in Desktop: specs/plot.png" {
