@@ -554,6 +554,9 @@ jobs:
             deploy/windows/build_installer.ps1
             deploy/windows/installer.iss
             deploy/windows/update_e2e.go
+            desktop/wails/go.mod
+            desktop/wails/go.sum
+            desktop/wails/fracarg
             server-go/go.mod
           sparse-checkout-cone-mode: false
       # The update check's helper (update_e2e.go) is run with Go.
@@ -562,6 +565,12 @@ jobs:
         with:
           go-version-file: server-go/go.mod
           cache: false
+      # The window's zoom reaches WebView2 as a fraction, which needs a
+      # processor of this kind to test. The package uses Go's own library only.
+      - name: a fraction handed to Windows
+        if: matrix.part == 'update' && matrix.platform == 'arm64' && matrix.from == 'zip'
+        working-directory: desktop/wails
+        run: go test -count=1 -v ./fracarg
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: activate-studio-windows-${{ matrix.platform }}

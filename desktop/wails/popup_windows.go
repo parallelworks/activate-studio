@@ -424,7 +424,7 @@ func (a *App) finishPopup(p *popup) {
 	z := a.zoom
 	a.mu.Unlock()
 	if z > 0 {
-		_ = p.chrome.GetController().PutZoomFactor(z)
+		putZoom(p.chrome.GetController(), z)
 	}
 	limitChromium(p.chrome)
 	// The page knows it is a pop-up: the self test runs in the main window
@@ -554,7 +554,7 @@ func (a *App) popupsZoom(z float64) {
 	onWindowThread(a.ctx, func() {
 		for _, p := range popups.open {
 			if p.ready {
-				_ = p.chrome.GetController().PutZoomFactor(z)
+				putZoom(p.chrome.GetController(), z)
 				p.chrome.Eval(fmt.Sprintf("window.__studioShell && window.__studioShell.setZoom && window.__studioShell.setZoom(%g)", z))
 			}
 		}

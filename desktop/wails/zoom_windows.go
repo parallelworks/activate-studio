@@ -4,9 +4,12 @@ package main
 // factor, which lays the page out at the new size as Edge's zoom does. A
 // level the host sets applies across navigations.
 //
-// The window opens at the saved level through Wails' own option
-// (windows.Options.ZoomFactor, main.go). Wails v2 has no call to change it
-// afterwards, so setPageZoom reaches the web view Wails made: its Windows
+// Wails' own option for the level a window opens at
+// (windows.Options.ZoomFactor) is not used: on Windows on ARM it can hand
+// WebView2 another number (fracarg), and a number WebView2 refuses ends the
+// process before its window shows. nativeWindow gives the level instead, while
+// the window is hidden. Wails v2 has no call to change the level, so
+// setPageZoom reaches the web view Wails made: its Windows
 // frontend, which the runtime keeps in the context as "frontend", holds the
 // *edge.Chromium (go-webview2, a public package) in its chromium field and
 // the window in mainWindow, whose Invoke runs a function on the window's
@@ -21,8 +24,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
+	"unsafe"
 
 	"github.com/wailsapp/go-webview2/pkg/edge"
+
+	"github.com/parallelworks/activate-studio/desktop/wails/fracarg"
 )
 
 const pageZoomWorks = true
@@ -68,12 +75,23 @@ func webviewZoom(ctx context.Context, z float64) bool {
 	if !ok {
 		return false
 	}
-	return win.Invoke(func() {
-		// The controller's own call returns its error; Chromium.PutZoomFactor
-		// would hand it to go-webview2's error callback, which can end the
-		// process.
-		if ctl := chromium.GetController(); ctl != nil {
-			_ = ctl.PutZoomFactor(z)
-		}
-	})
+	return win.Invoke(func() { putZoom(chromium.GetController(), z) })
+}
+
+// putZoom is the controller's put_ZoomFactor. go-webview2's own passes the
+// level as a whole number, which Windows on ARM does not read (fracarg), and
+// Chromium.PutZoomFactor ends the process where WebView2 refuses it.
+func putZoom(ctl *edge.ICoreWebView2Controller, z float64) {
+	if ctl == nil {
+		return
+	}
+	vt, _ := fieldOf(ctl, "vtbl")
+	f, _ := fieldOf(vt, "PutZoomFactor")
+	put, ok := f.(edge.ComProc)
+	if !ok || put == 0 {
+		return
+	}
+	if hr := uint32(fracarg.Call(uintptr(put), uintptr(unsafe.Pointer(ctl)), z)); hr != 0 {
+		log.Printf("zoom %g: WebView2 answered 0x%08x", z, hr)
+	}
 }

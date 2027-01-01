@@ -145,8 +145,8 @@ func TestWailsKeepsWhatZoomReaches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := fields(ctl, "_ICoreWebView2ControllerVtbl"); v["Close"] != "ComProc" {
-		t.Errorf("go-webview2's controller table has no Close: %v", v)
+	if v := fields(ctl, "_ICoreWebView2ControllerVtbl"); v["Close"] != "ComProc" || v["PutZoomFactor"] != "ComProc" {
+		t.Errorf("go-webview2's controller table: Close %q, PutZoomFactor %q", v["Close"], v["PutZoomFactor"])
 	}
 }
 
