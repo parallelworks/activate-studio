@@ -523,10 +523,16 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 // site (InteractiveCommand), whose bytes show the connection works
 // (remote.Pool.Heard). nil for any other.
 func (s *Routes) movedOn(t target) func() {
-	if t.local || t.piko != "" || t.pikoThere || !remote.IsSSH(t.site) || s.pool == nil {
+	if !s.overShared(t) {
 		return nil
 	}
 	return s.pool.Heard(t.site)
+}
+
+// overShared is whether a shell on t is a login shell on a plain ssh site,
+// which signs in over the pool's shared connection.
+func (s *Routes) overShared(t target) bool {
+	return !t.local && t.piko == "" && !t.pikoThere && remote.IsSSH(t.site) && s.pool != nil
 }
 
 // termValue is the terminal the page draws with: xterm.js, which speaks
@@ -615,6 +621,11 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 			_ = ptmx.Close()
 			ptmx.Kill()
 		})
+		if s.overShared(t) {
+			// A sign-in the person makes here that goes through clears a
+			// refusal the Studio kept for the computer (WatchSignIn).
+			go s.pool.WatchSignIn(r.Context(), t.site)
+		}
 		return ptmx, nil
 	}
 	var handler func(ws *websocket.Conn)

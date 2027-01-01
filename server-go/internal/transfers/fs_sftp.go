@@ -459,9 +459,13 @@ func (r *RemoteFS) sftpList(ctx context.Context, rel string, max int) ([]Entry, 
 	}
 	items, err := op.c.ReadDirContext(ctx, op.abs(rel))
 	if errors.Is(err, fs.ErrPermission) {
-		// As the helper says it (codeNoEntry), with the location's own
-		// folder named for its top.
+		// As the helper says it (codeNoEntry). The location's own folder,
+		// where it may be entered (its "." is there) and not listed, says
+		// so by its name, and that a path in it can be typed.
 		if p == "." && r.Dir != "" {
+			if _, serr := op.c.Stat(op.abs(rel) + "/."); serr == nil {
+				return nil, false, r.named(403, r.Dir+": "+topUnlisted)
+			}
 			p = r.Dir
 		}
 		return nil, false, r.named(403, p+": the account there may not open this folder")
@@ -917,3 +921,7 @@ func sftpHome(ctx context.Context, run Runner, site, key string) (string, error)
 	}
 	return h, nil
 }
+
+// topUnlisted is what a location whose own folder may be entered and not
+// listed says after the folder's path, over the helper (tool) as over SFTP.
+const topUnlisted = "this folder cannot be listed with the account there. Type the path of a folder in it to open that folder."

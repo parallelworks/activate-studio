@@ -216,7 +216,7 @@ func TestSFTPFS(t *testing.T) {
 		_, _, err := top.List(ctx, "", 10)
 		_, _, inErr := top.List(ctx, "in", 10)
 		os.Chmod(shut, 0o755)
-		if statusOf(err) != 403 || !strings.HasSuffix(messageOf(err), ": "+shut+": the account there may not open this folder") || inErr != nil {
+		if statusOf(err) != 403 || !strings.HasSuffix(messageOf(err), ": "+shut+": "+topUnlisted) || inErr != nil {
 			t.Errorf("SFTP list of a top that may not be listed: %d %q; a folder in it: %v", statusOf(err), messageOf(err), inErr)
 		}
 	}

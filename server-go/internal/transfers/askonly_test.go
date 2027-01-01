@@ -457,7 +457,7 @@ func TestALocationWhoseFolderMayNotBeListedStaysUsable(t *testing.T) {
 		t.Fatalf("the list: %+v", l)
 	}
 	if _, err := r.s.Browse(press(), single, "saved:disk", nil); statusOf(err) != 403 || awayOf(err) ||
-		messageOf(err) != "ada@disk.example.com: "+data+": the account there may not open this folder" {
+		messageOf(err) != "ada@disk.example.com: "+data+": "+topUnlisted {
 		t.Errorf("its top: %d %q away=%v", statusOf(err), messageOf(err), awayOf(err))
 	}
 	f := "f"

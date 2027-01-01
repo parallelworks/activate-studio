@@ -203,6 +203,7 @@ Each library has 20 seconds to answer by default. **Settings**, **Indexing**, **
 - Tick rows with a path to label them or **Transfer…** them.
 - Across libraries, a file in a library inside another's folder is one row, under the inner library. Totals by type or owner count it in both, and a line above the rows says which libraries.
 - **GUFI command** shows what ran, ready to copy.
+- After this computer sleeps and wakes, or changes network, a query on another computer may wait on a dead connection. After 10 seconds without a word, the Studio checks that the computer answers. If not, the query stops within seconds and says so, and the next try connects again. A long query that works is not stopped.
 
 ### Export
 
@@ -226,6 +227,8 @@ Click a file in the **Library**, or a search result, to open it. Tabs above the 
 - **Images** open on **Preview**, and 3D models (`.stl`, `.step`) in a viewer you can turn.
 - **Email** (`.eml`, `.emlx`) opens as its message.
 - Other files show their text, or offer **Download**.
+
+A file on another computer, opened over a dead connection, stops within seconds and says the computer did not answer, as a query does. A large file that is still arriving over a slow link is not stopped.
 
 ### Zoom and find
 
@@ -420,6 +423,8 @@ The line under a piko chat's message box says what piko may do without asking yo
 A step piko did not run because of this line, such as writing a file in **Reads only**, says so under the step. **Change what piko may do** there opens the same list; nothing changes until you pick. For a shell command, open its line to see it.
 
 Each step piko takes has a dot: green when it went through, red when it failed, with piko's own words for why. A file write or edit that failed shows those words, not the change, which was not made. A command whose output begins with Error is green when it went through.
+
+A search by piko on a computer that refused the sign-in tries it once in a turn your message starts, as a search you send does, and a refusal then holds for the rest of the turn. What piko does on its own, such as a scheduled task, tries at most once in ten minutes, as the assistant's tools do.
 
 The widest mode offered on this computer is set under [Permissions](#view=help:piko-on-your-computer).
 
@@ -921,7 +926,7 @@ A copy library whose last pass failed says so in **Status** beside its count: it
 
 After a refused sign-in the Studio does not sign in there by itself, as some computers lock an account after a few refused tries. It tries once each time you press **Check**, **Update now** or **Rebuild**, send a search with Enter, or open a file there.
 
-Once any of these gets through, all your libraries on that computer are looked at again, without another sign-in.
+Once one of these, or a **Terminal** sign-in, gets through, your libraries there are all looked at, without another sign-in.
 
 What the page reads by itself does not try: results shown as you type, the **@** list, a file still selected when you come back to the Library, a new chat's folder shortcuts, the folders a new transfer opens on, and the files and pictures a chat's replies name. The **@** list says which libraries it left out.
 
@@ -1032,6 +1037,8 @@ The drawer stays open as you move between pages. Drag its top edge to resize it,
 - Shells on this computer are told the terminal draws full color. Over ssh or on a cluster they usually are not, as ssh does not pass it on unless both ends allow it, so piko there draws the band behind your messages in a plain grey.
 
 On a Studio people sign in to, **+** opens a shell on your own ACTIVATE workspace, as you, after your ACTIVATE sign-in. Shells on the Studio's own computer are not offered there, since they would run as the Studio's account. A cluster login always uses your own ACTIVATE sign-in.
+
+A sign-in over ssh in the terminal that goes through tells the Studio that computer takes you again: your libraries there stop saying **Sign-in refused** without a **Check**.
 
 # Your account and the app
 
