@@ -568,7 +568,7 @@ With **Who can open it** set to **Only people the folder permissions allow** (on
 
 `GET /api/index/access`: whether the main library's index takes its folders' permissions: `{on, state, inUse, unknown, closed, unread, other, restarts, why, place, tree, reached, at, by, moved, failed, byHand, rereading, report, lost, required, movedFrom, placeMissing, rebuild, awaited, changing}`.
 
-- `changing` is `on` or `off` while a change of the setting is being built: what was chosen, saved once it is built. `on` is the choice saved; `inUse` is `state` `on`. `restarts`: the Studio restarts itself.
+- `changing` is `on` or `off` while a change of the setting is being built: what was chosen, saved once it is built. `on` is the choice saved; `inUse` is `state` `on`. `restarts`: the Studio restarts itself. `restartBy`, where it cannot (`app.RestartBy`), is how it is restarted by hand: `workflow` where a workflow run started it without its run loop (a container), `server` for a server started otherwise. The apps and the run loop restart it themselves, so the page never says to quit an app: on macOS and Windows, quitting leaves the background server running.
 - `state` is what the index in use is, decided once at the start (`config.ResolveIndex`): `off`, `on`, or `notKnown` where the choice, its second record, the tree's mark, the record of what the syncs saw (`INDEX_BASE/sync-seal.json` against the mark's `gen`), its place or the main folder cannot be read or do not agree, with `unknown` saying why, `closed` the trees closed to other accounts for it, and `unread` that the choice itself cannot be read.
 - `lost`: the choice is gone and its second record (`<config>/activate-studio/index-access/<hash>.json`, one for each main folder and `INDEX_BASE` together) is this `INDEX_BASE`'s. `required`: the launch set `STUDIO_FOLDER_PERMISSIONS=required`. `movedFrom`: the main folder the choice was made for, where the library looks moved. `placeMissing`: the place or the tree is not there (a disk not mounted yet).
 - `rebuild`: the index is being built again whole because the record of what the syncs saw is not the tree's, on from the next start. `awaited`: a tree turned off whose place is not there, removed at the start that finds it.
@@ -605,7 +605,7 @@ Other bodies:
 
 - `{keepOff: true}`, where `diskGone` has a warning, saves a choice of off, which ends it and touches nothing the record names, and answers the page's state; 409 where there is no such warning.
 - `{removeOther: true}` removes what a choice for another main folder left (its trees, closed first, the choice and its second record) and answers the page's state.
-- `{recheck: true}` answers `{recheck: {state, why, restarts}}`, what a start would find now, and restarts the Studio where it would no longer be `notKnown` and it can.
+- `{recheck: true}` answers `{recheck: {state, why, restarts, restartBy}}`, what a start would find now, and restarts the Studio where it would no longer be `notKnown` and it can. After a change of the setting made meanwhile, which asked for the restart already, it says `restarts` too, where the Studio can restart itself.
 
 `{moved: true, confirm}`, where `movedFrom` is set:
 

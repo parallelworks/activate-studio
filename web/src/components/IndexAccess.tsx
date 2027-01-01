@@ -36,16 +36,24 @@ export function bytes(b: number | undefined): string {
   return `${i === 0 ? b : b.toFixed(b < 10 ? 1 : 0)} ${units[i]}`
 }
 
-/** How this Studio is restarted, to use a choice saved. */
-export function restartHow(restarts: boolean | undefined): string {
-  return restarts
-    ? 'The Studio restarts by itself once the index is built.'
-    : 'Restart the Studio to use it: stop it and start it again from its workflow, or quit and open the app.'
+/** How this Studio is restarted, to use a choice saved: by itself, or by
+ *  hand as the server says (the apps and the workflow's run loop restart it
+ *  themselves; a workflow run from a container is started again there, a
+ *  server started otherwise is stopped and started again). */
+export function restartHow(restarts: boolean | undefined, by?: RestartBy): string {
+  if (restarts) return 'The Studio restarts by itself once the index is built.'
+  return `Restart the Studio to use it: ${restartByHand(by)}.`
 }
 
+/** How the server said it is restarted by hand (app.RestartBy). */
+export type RestartBy = 'workflow' | 'server' | ''
+
+/** The steps that restart it by hand, in a clause. */
+export const restartByHand = (by?: RestartBy) => by === 'workflow' ? 'stop it and start it again from its workflow' : 'stop its server and start it again'
+
 /** Until the next start: what is in use, and that nothing is synced. */
-export function untilRestart(on: boolean, restarts: boolean | undefined): string {
-  return `${on ? 'It is on' : 'It is off'} from the next start. Until then the index in use stays as it is, closed to other accounts, and is not synced, so changes to the library are not in search. ${restartHow(restarts)}`
+export function untilRestart(on: boolean, restarts: boolean | undefined, by?: RestartBy): string {
+  return `${on ? 'It is on' : 'It is off'} from the next start. Until then the index in use stays as it is, closed to other accounts, and is not synced, so changes to the library are not in search. ${restartHow(restarts, by)}`
 }
 
 /** notKnownText says why it is not known, what was closed, and the way on. */

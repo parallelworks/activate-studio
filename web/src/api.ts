@@ -937,6 +937,8 @@ export interface IndexAccess {
    *  folders' permissions (a choice saved is in use from the next start);
    *  unknown, why that is not known. restarts: the Studio restarts itself. */
   state?: 'off' | 'on' | 'notKnown'; inUse?: boolean; unknown?: string; restarts?: boolean
+  /** Where it cannot restart itself: how it is restarted by hand. */
+  restartBy?: 'workflow' | 'server' | ''
   on: boolean; why?: string; place?: string; tree: string; reached?: string; at?: string; by?: string; moved?: boolean; failed?: string; byHand?: boolean; rereading?: number; report?: IndexAccessReport
   /** Not known: the trees it may concern, each closed to other accounts;
    *  unread, the choice itself cannot be read. */
@@ -1009,7 +1011,7 @@ export interface IndexAccessCheck {
    *  be changed by another account: it is not turned on then. */
   gufiWhy?: string
 }
-export interface IndexAccessRecheck { state: 'off' | 'on' | 'notKnown'; why?: string; restarts?: boolean }
+export interface IndexAccessRecheck { state: 'off' | 'on' | 'notKnown'; why?: string; restarts?: boolean; restartBy?: 'workflow' | 'server' | '' }
 
 export interface IndexStatus {
   /** The sync's walk of the folder, while it runs. */

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Callout, Field, Input, Modal, Select, type SelectItem, StatusBadge } from '@parallelworks/ui'
 import { api, type IndexAccess, type IndexAccessCheck, type IndexAccessRecheck, type IndexAccessReport, type IndexJob } from '../api'
 import { useIndexStatus } from '../indexActivity'
-import { accessGaps, accessLine, bytes, MODES_ONLY, NEEDS_PLACE, notKnownText, otherText, restartHow } from './IndexAccess'
+import { accessGaps, accessLine, bytes, MODES_ONLY, NEEDS_PLACE, notKnownText, otherText, restartByHand, restartHow } from './IndexAccess'
 import { errText } from './PrimaryFolder'
 
 /**
@@ -46,7 +46,7 @@ function buildStep(job: IndexJob | null | undefined): string {
 export function changingText(info: IndexAccess, step = '', built = false): string {
   if (built && info.restarts) return `Built ${info.changing === 'on' ? 'with' : 'without'} the folders’ permissions. The Studio is restarting to put it in use.`
   const at = step ? `; now at ${step}` : ''
-  const after = info.restarts ? 'The Studio restarts by itself once it is built.' : restartHow(false)
+  const after = info.restarts ? 'The Studio restarts by itself once it is built.' : restartHow(false, info.restartBy)
   // Not known, only administrators open the library now, and until then.
   if (info.state === 'notKnown') return `Being turned ${info.changing}. The index is being built ${info.changing === 'on' ? 'with' : 'without'} the folders’ permissions${at}. ${after} Until then, only administrators can open the library.`
   if (info.changing === 'on') return `Being turned on. The index is being built with the folders’ permissions${at}. ${after} Until then everything is as before.`
@@ -74,8 +74,8 @@ function took(ms: number | null | undefined): string {
 export function opensNow(info: IndexAccess): { text: string; tone: 'info' | 'warning' | 'success' | null } {
   const onlyAdmins = 'Until then, only administrators can open the library'
   if (info.state === 'notKnown') {
-    if (info.moved && info.on) return { text: `On from the next start: the index has been built again with the folders’ permissions. ${onlyAdmins}. ${restartHow(info.restarts)}`, tone: 'info' }
-    if (info.moved) return { text: `Being turned off. The index is built again without the folders’ permissions. Until the Studio restarts, only administrators can open the library. ${restartHow(info.restarts)}`, tone: 'info' }
+    if (info.moved && info.on) return { text: `On from the next start: the index has been built again with the folders’ permissions. ${onlyAdmins}. ${restartHow(info.restarts, info.restartBy)}`, tone: 'info' }
+    if (info.moved) return { text: `Being turned off. The index is built again without the folders’ permissions. Until the Studio restarts, only administrators can open the library. ${restartHow(info.restarts, info.restartBy)}`, tone: 'info' }
     if (info.rebuild) return { text: `The index’s record of what it has read is not its own: a version of the Studio without this setting may have run, or the index was put back from a copy. So the index is being built again whole with the folders’ permissions, and is on from the start after that. ${onlyAdmins}, and the index is not synced.`, tone: 'warning' }
     if (info.lost) return { text: `The setting was on for this library, and the Studio’s data folder no longer holds it, as when that folder was emptied or made again. ${onlyAdmins}, and its index is not built or synced, until you turn it on again or off.`, tone: 'warning' }
     if (info.movedFrom) return { text: `The setting was made for ${info.movedFrom}, and the main folder is now another: the library looks moved, or its path now leads somewhere else. ${onlyAdmins}, and its index is not built or synced, until you say which. ${info.unknown ?? ''}`.trim(), tone: 'warning' }
@@ -91,11 +91,11 @@ export function opensNow(info: IndexAccess): { text: string; tone: 'info' | 'war
     return { text: 'On. Each person opens only the folders, and the part of the index, that their own account may open. Parts of the Studio that do not yet read the library as the person are closed while this is on.', tone: 'success' }
   }
   if (info.inUse) {
-    return { text: `Being turned off. Until the index is built again and the Studio restarts, the parts of the Studio that do not yet read the library as the person stay closed. ${restartHow(info.restarts)}`, tone: 'info' }
+    return { text: `Being turned off. Until the index is built again and the Studio restarts, the parts of the Studio that do not yet read the library as the person stay closed. ${restartHow(info.restarts, info.restartBy)}`, tone: 'info' }
   }
   if (info.on) {
-    if (info.required && !info.inUse && !info.moved) return { text: `Not on yet. The Studio was launched asking for this. ${restartHow(info.restarts)}`, tone: 'info' }
-    return { text: `Not on yet. The index is built with the folders’ permissions and is in use from the next start. Until then, everyone who signs in can still open every folder of the library, and the index is not synced. ${restartHow(info.restarts)}`, tone: 'info' }
+    if (info.required && !info.inUse && !info.moved) return { text: `Not on yet. The Studio was launched asking for this. ${restartHow(info.restarts, info.restartBy)}`, tone: 'info' }
+    return { text: `Not on yet. The index is built with the folders’ permissions and is in use from the next start. Until then, everyone who signs in can still open every folder of the library, and the index is not synced. ${restartHow(info.restarts, info.restartBy)}`, tone: 'info' }
   }
   if (info.required) return { text: 'The Studio was launched asking that the library open only to the people its folder permissions allow. An administrator turned that off here.', tone: 'info' }
   return { text: '', tone: null }
@@ -105,7 +105,7 @@ export function opensNow(info: IndexAccess): { text: string; tone: 'info' | 'war
 export function recheckText(r: IndexAccessRecheck): string {
   if (r.state === 'notKnown') return `Still not known: ${r.why ?? ''}`.trim()
   if (r.restarts) return 'A start would find it now. The Studio restarts to use it.'
-  return `A start would find it ${r.state === 'on' ? 'on' : 'off'} now. Restart the Studio to use it: stop it and start it again from its workflow, or quit and open the app.`
+  return `A start would find it ${r.state === 'on' ? 'on' : 'off'} now. Restart the Studio to use it: ${restartByHand(r.restartBy)}.`
 }
 
 /** Who stops seeing which folders, from a check: what is said, and the
@@ -370,7 +370,7 @@ export function LibraryOpens({ main, running, onGate, onChanged }: {
                   })()
                 : <li>Which folders close to whom is shown once you check the folder to keep the index in, below.</li>}
               <li>Each person reads with their own account: they need login access to this cluster and their own ACTIVATE sign-in.</li>
-              <li>{lastBuild ? `The last build took ${took(lastBuild)}. ` : ''}{notKnown ? 'Until it is built again and in use, only administrators can open the library.' : 'Until it is built again and in use, everything is as before.'} {restartHow(info.restarts)}</li>
+              <li>{lastBuild ? `The last build took ${took(lastBuild)}. ` : ''}{notKnown ? 'Until it is built again and in use, only administrators can open the library.' : 'Until it is built again and in use, everything is as before.'} {restartHow(info.restarts, info.restartBy)}</li>
             </ul>
           </Callout>
           <Field label="Folder to keep the index in" required help={`${NEEDS_PLACE} A folder people can reach, on this system.`}>
@@ -407,7 +407,7 @@ export function LibraryOpens({ main, running, onGate, onChanged }: {
       </Modal>
 
       <Modal open={asking === 'moved'} onClose={() => setAsking(null)} title="The same library, moved"
-        description={`The index is built again with the folders’ permissions for ${main}, in the folder chosen for it before, beside the index of ${info.movedFrom ?? 'the folder before'}, which is removed once the new one is in use. It is on from the next start; until then only administrators can open the library. ${restartHow(info.restarts)}`}
+        description={`The index is built again with the folders’ permissions for ${main}, in the folder chosen for it before, beside the index of ${info.movedFrom ?? 'the folder before'}, which is removed once the new one is in use. It is on from the next start; until then only administrators can open the library. ${restartHow(info.restarts, info.restartBy)}`}
         footer={(
           <>
             <Button variant="secondary" onClick={() => setAsking(null)}>Cancel</Button>

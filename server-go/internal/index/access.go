@@ -1163,7 +1163,7 @@ func (ix *Indexer) otherFolder() (a config.IndexAccess, ok bool) {
 func (ix *Indexer) accessAnswer() *accessView {
 	a := ix.savedAccess()
 	on := a.On && ix.forHere(a)
-	v := &accessView{On: on, State: "off", Why: ix.accessOffered(), Tree: ix.P.GufiIndex, Moved: ix.movedAway(), Restarts: app.CanRestart(), Required: ix.inUse.Required}
+	v := &accessView{On: on, State: "off", Why: ix.accessOffered(), Tree: ix.P.GufiIndex, Moved: ix.movedAway(), Restarts: app.CanRestart(), RestartBy: app.RestartBy(), Required: ix.inUse.Required}
 	switch {
 	case ix.unknown != "":
 		v.State, v.Unknown = "notKnown", ix.unknown
@@ -1303,6 +1303,9 @@ type accessView struct {
 	// Changing is the choice a build under way is putting in place, "on" or
 	// "off": saved, and in use from the next start, once it is built.
 	Changing string `json:"changing,omitempty"`
+	// RestartBy is how it is restarted by hand where it cannot itself
+	// (app.RestartBy).
+	RestartBy string `json:"restartBy,omitempty"`
 }
 
 // onWhileNotKnown: while it is not known, turning it on is allowed where
@@ -2042,11 +2045,18 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 			in := config.ResolveIndex(ix.places())
 			state := map[config.IndexState]string{config.IndexOff: "off", config.IndexOn: "on", config.IndexNotKnown: "notKnown"}[in.State]
 			restarts := false
-			if ix.unknown != "" && in.State != config.IndexNotKnown && !ix.movedAway() && app.CanRestart() && ix.App != nil {
-				restarts = true
-				ix.App.RequestRestart(0)
+			if in.State != config.IndexNotKnown && app.CanRestart() && ix.App != nil {
+				switch {
+				case ix.movedAway():
+					// A change made meanwhile asked for the restart
+					// already (startAccessAs, offNow).
+					restarts = true
+				case ix.unknown != "":
+					restarts = true
+					ix.App.RequestRestart(0)
+				}
 			}
-			return writeOK(w, map[string]any{"recheck": map[string]any{"state": state, "why": in.Why, "restarts": restarts}})
+			return writeOK(w, map[string]any{"recheck": map[string]any{"state": state, "why": in.Why, "restarts": restarts, "restartBy": app.RestartBy()}})
 		}
 		if body["moved"] == true {
 			switch {
