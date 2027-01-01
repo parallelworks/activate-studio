@@ -138,6 +138,9 @@ func (e *Engine) runLocalIn(ctx context.Context, args []string, stdin []byte, ti
 	}
 	gufitrace.Note(ctx, argv, o)
 	stdout := string(res.Stdout)
+	if errors.Is(err, gufi.ErrStopping) {
+		return "", err
+	}
 	if err != nil && !errors.Is(err, gufi.ErrTimeout) && res.Elapsed == 0 {
 		return "", err
 	}

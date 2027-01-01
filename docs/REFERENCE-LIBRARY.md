@@ -402,6 +402,7 @@ A hidden tab reads nothing and closes its socket after 10 seconds; when it shows
 - A library's own top folder has no path within it, so a `directory` column names it `<library's name> (top folder)`, in the answer and in an export: the name alone would read as a folder of that name inside the library. `POST /api/query` lists such rows, by their index in `rows`, in `topRows`: the page opens the library for one. SQL of your own returns what it selects.
 - On the Query page a row of a `directory` column opens that folder in its library's tree, and a file's row opens the file.
 - A query on the page stops the one before it, as where several libraries are ticked one after another, and so do **Reset** and closing the page. A query whose request ends is stopped with the commands it started, here and, once it has run for a second, on the host.
+- The Studio's stop ends the GUFI reads still running here, with what they started, and begins no others (`gufi.Runner.Stop`); their requests answer 503. A Studio killed with no stop leaves a statement across libraries to run to its end.
 - SQL of your own has no aggregation, so its `tsv` is written a file a thread (`<name>.0`, `<name>.1` and on) and joined into one file in thread order, a line break in a cell ends its row, and it has no SQLite form.
 - A run stops after 30 minutes.
 

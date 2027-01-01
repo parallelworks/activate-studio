@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -14,6 +15,10 @@ import (
 
 // ErrBusy is a run refused because the queue is full.
 var ErrBusy = apierr.New(503, "the index is busy; try again shortly")
+
+// ErrStopping is a run ended, or not begun, as the Studio stops: no other
+// way to the answer is tried after it.
+var ErrStopping = apierr.New(503, "the Studio is stopping")
 
 // Runner admits GUFI runs: at most Concurrency at once, the rest waiting
 // in arrival order, up to QueueMax of them. Each run has a timeout, and a
@@ -31,6 +36,9 @@ type Runner struct {
 	active  int
 	waiters []*waiter
 	stats   Stats
+
+	stopping context.Context
+	stop     context.CancelFunc
 }
 
 type waiter struct {
@@ -72,6 +80,7 @@ func NewRunner(e Executor, log *slog.Logger, o RunnerOptions) *Runner {
 		log = slog.New(slog.DiscardHandler)
 	}
 	r := &Runner{exec: e, log: log, concurrency: o.Concurrency, queueMax: o.QueueMax, timeout: o.Timeout, threads: o.Threads}
+	r.stopping, r.stop = context.WithCancel(context.Background())
 	if r.concurrency <= 0 {
 		r.concurrency = 2
 	}
@@ -153,6 +162,32 @@ func (r *Runner) release() {
 	r.mu.Unlock()
 }
 
+// stopWait is how long Stop waits for the runs it ended.
+const stopWait = time.Second
+
+// Stop ends every run under way, with what it started, and those waiting;
+// none begins after it. They are reads, which the Studio's stop has no use
+// for: left running they would outlive it. It returns once they have ended,
+// or after stopWait.
+func (r *Runner) Stop() {
+	r.stop()
+	for end := time.Now().Add(stopWait); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if s := r.Stats(); s.Running == 0 && s.Queued == 0 {
+			return
+		}
+	}
+}
+
+// Until is ctx, ended by Stop too, for a read that is no GUFI run.
+func (r *Runner) Until(ctx context.Context) (context.Context, context.CancelFunc) {
+	if r == nil {
+		return context.WithCancel(ctx)
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	off := context.AfterFunc(r.stopping, func() { cancel(ErrStopping) })
+	return ctx, func() { off(); cancel(nil) }
+}
+
 // capThreads lowers a -n above the runner's thread budget.
 func (r *Runner) capThreads(args []string) []string {
 	if r.threads <= 0 {
@@ -178,9 +213,17 @@ func (r *Runner) capThreads(args []string) []string {
 // Run admits c, runs it, and logs it.
 func (r *Runner) Run(ctx context.Context, c Command) (Result, error) {
 	t0 := time.Now()
+	ctx, done := r.Until(ctx)
+	defer done()
+	if r.stopping.Err() != nil {
+		return Result{}, ErrStopping
+	}
 	depth, err := r.acquire(ctx)
 	wait := time.Since(t0)
 	if err != nil {
+		if context.Cause(ctx) == ErrStopping {
+			return Result{}, ErrStopping
+		}
 		r.log.Warn("gufi run not admitted", "tool", c.Tool, "queue_depth", depth, "wait_ms", ms(wait), "err", err.Error())
 		return Result{}, err
 	}
@@ -190,6 +233,11 @@ func (r *Runner) Run(ctx context.Context, c Command) (Result, error) {
 	}
 	c.Args = r.capThreads(c.Args)
 	res, err := r.exec.Exec(ctx, c)
+	// A TERM comes from nowhere but a stop: the desktop shell sends it to the
+	// server's group, where it can reach a run before the server stops it.
+	if (err != nil && context.Cause(ctx) == ErrStopping) || res.Signal == syscall.SIGTERM.String() {
+		err = ErrStopping
+	}
 	r.mu.Lock()
 	r.stats.Runs++
 	r.stats.WaitMS += ms(wait)
@@ -205,7 +253,7 @@ func (r *Runner) Run(ctx context.Context, c Command) (Result, error) {
 	if res.Signal != "" {
 		attrs = append(attrs, "signal", res.Signal)
 	}
-	if err != nil {
+	if err != nil && err != ErrStopping {
 		r.log.Warn("gufi run", append(attrs, "err", err.Error())...)
 	} else {
 		r.log.Info("gufi run", attrs...)

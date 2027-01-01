@@ -274,6 +274,8 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 					q = ref.Name
 				}
 			}
+			c, done := m.A.Gufi.Until(c)
+			defer done()
 			rels := search.GrepFallback(c, q, m.A.Cfg.KBRoot, limit)
 			files := make([]conversations.File, len(rels))
 			for i, p := range rels {

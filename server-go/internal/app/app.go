@@ -499,6 +499,11 @@ func (a *App) Drain(reason string, grace time.Duration) {
 		}
 	}
 	waits.Wait()
+	// GUFI's reads for requests still open, which nothing waits for. After
+	// the waits: a write let finish there may read the index.
+	if a.Gufi != nil {
+		a.Gufi.Stop()
+	}
 	if a.streams.Load() > 0 {
 		a.SetStopStage(StageStreams)
 	}
