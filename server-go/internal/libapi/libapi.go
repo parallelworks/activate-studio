@@ -423,7 +423,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	// in the outer library alone keeps its hit there.
 	later := len(filter) > 0
 	var noWords []string
-	hits := s.Engine.SearchScope(ctx, libs, text, n, search.ScopeOpts{Semantic: semantic, Slow: &slow, Omitted: om, Refine: refine, JoinLater: later, NoWords: &noWords})
+	hits := s.Engine.SearchScope(ctx, libs, text, n, search.ScopeOpts{Semantic: semantic, Slow: &slow, Omitted: om, Refine: refine, JoinLater: later, NoWords: &noWords, Labels: filter})
 	cmds := commands()
 	hits = s.Engine.AnnotateOmitting(ctx, hits, filter, om, started)
 	if later {
@@ -432,7 +432,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	if cmds == nil {
 		cmds = []gufitrace.Command{}
 	}
-	notes := search.PageNotes(hits, noWords, libs, text, refine)
+	notes := search.PageNotes(hits, noWords, libs, text, refine, filter)
 	apierr.JSON(w, 200, searchAnswer{Hits: hits, Gufi: cmds, Slow: slow, Omitted: om.Items(), Searched: searchedOf(libs, om.Items()), LastSearch: s.lastSearches(libs), Notes: notes})
 	return nil
 }

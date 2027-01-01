@@ -74,6 +74,11 @@ type ScopeOpts struct {
 	// in full, and found no file (noWords): a caller that lists their
 	// files by meaning says those are the nearest, not matches.
 	NoWords *[]string
+	// Labels limits the search to the files that carry one of these
+	// labels, their own or a folder's, in every library: each is searched
+	// among them alone, and one whose labels cannot be read in the
+	// search's time is left out, in Omitted. Empty is no limit.
+	Labels []string
 	// heard is what the libraries of this search answered (noteLast).
 	heard *heard
 }
@@ -277,6 +282,8 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		o.Omitted = &libraries.Omissions{}
 	}
 	refine := o.Refine
+	limited := len(o.Labels) > 0
+	want := kb.WantedLabels(o.Labels)
 	libs = e.withoutGaps(libs, o)
 	o.heard = &heard{}
 	started, asked, h := time.Now(), libs, o.heard
@@ -305,7 +312,8 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	extOnly := slices.ContainsFunc(libs, func(l libraries.Library) bool {
 		return l.ExtText || l.Caps.ExtText || l.Caps.ExtVectors || l.ExtCounting
 	})
-	if refine == nil && len(libs) > 1 && !extOnly && !person && o.Passages <= 1 && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
+	// Nor does it take the condition of a search limited to labels.
+	if !limited && refine == nil && len(libs) > 1 && !extOnly && !person && o.Passages <= 1 && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
 		return e.searchScopeVt(ctx, libs, q, limit, o)
 	}
 	nameLimit := o.NameLimit
@@ -442,6 +450,13 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		if shared && !e.personRoot(l.IndexRoot) {
 			key = fmt.Sprintf("%s\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v", host, words, vec, ownVec(l), ownWords(l), guard(l), commonOnly(l))
 		}
+		if limited {
+			// Labels are each library's own: two that share an index are
+			// not one walk.
+			for slices.ContainsFunc(groups[key], func(x libraries.Library) bool { return x.IndexRoot == l.IndexRoot }) {
+				key += "\x00again"
+			}
+		}
 		if _, ok := groups[key]; !ok {
 			order = append(order, key)
 		}
@@ -455,6 +470,10 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	var slowMu sync.Mutex
 	late := func(ls []libraries.Library) {
 		for _, l := range ls {
+			if limited && slices.ContainsFunc(o.Omitted.Items(), func(w libraries.Omission) bool { return w.ID == l.ID && !w.Partial }) {
+				// Left out already, as its labels could not be read.
+				continue
+			}
 			if o.Slow != nil {
 				slowMu.Lock()
 				*o.Slow = append(*o.Slow, l.Label)
@@ -490,6 +509,31 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				wctx, meaning = withMeaningSink(wctx)
 			}
 			go func() {
+				// Labels: the labeled paths of each library, and what asks
+				// whether a file carries one.
+				paths, covers := map[string][]string{}, map[string]labelCover{}
+				members := members
+				if limited {
+					var read []libraries.Library
+					for _, l := range members {
+						ps, part, err := e.labelPaths(wctx, l, want)
+						if err != nil {
+							if wctx.Err() == nil {
+								o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: e.labelWhy(ctx, l, err)})
+							}
+							continue
+						}
+						if part != "" {
+							o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: part, Partial: true})
+						}
+						paths[l.IndexRoot], covers[l.ID] = ps, coverOf(ps)
+						read = append(read, l)
+					}
+					if members = read; len(members) == 0 {
+						done <- nil
+						return
+					}
+				}
 				var roots []string
 				byRoot := map[string][]libraries.Library{}
 				for _, l := range members {
@@ -502,7 +546,14 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				if vec {
 					vs = vectors
 				}
-				raw, err := e.WalkSearch(wctx, q, limitsFor(words && ownWords(members[0]), vec && ownVec(members[0]), guard(members[0]), commonOnly(members[0]), members), roots, vs, refine)
+				lim := limitsFor(words && ownWords(members[0]), vec && ownVec(members[0]), guard(members[0]), commonOnly(members[0]), members)
+				var raw []gufi.WalkRow
+				var err error
+				if limited {
+					raw, err = e.labeledWalk(wctx, q, lim, roots, paths, vs, refine)
+				} else {
+					raw, err = e.WalkSearch(wctx, q, lim, roots, vs, refine)
+				}
 				var rows []gufi.WalkRow
 				if err != nil {
 					// Stopped: at the time limit it is left out as late.
@@ -514,6 +565,9 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				} else {
 					for _, r := range raw {
 						for _, l := range byRoot[r.Root] {
+							if limited && !covers[l.ID].has(r.Path) {
+								continue
+							}
 							c := r
 							c.Path = l.ID + sep + r.Path
 							rows = append(rows, c)
@@ -550,6 +604,11 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 						}
 					}
 				}
+				if limited && err != nil {
+					// Left out whole.
+					done <- nil
+					return
+				}
 				leftOut := meaning.reason()
 				if leftOut != "" {
 					for _, l := range members {
@@ -560,7 +619,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				for _, l := range members {
 					// gvec only: none to read where the vectors are in
 					// external databases alone.
-					if !wantVec(l) || l.Remote() || !ownVec(l) || leftOut != "" || excludes {
+					if !wantVec(l) || l.Remote() || !ownVec(l) || leftOut != "" || excludes || limited && len(covers[l.ID]) == 0 {
 						continue
 					}
 					if vec {
@@ -575,7 +634,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 							continue
 						}
 					}
-					hits, err := e.SearchVector(wctx, phrase, vecLimit*mult, l.IndexRoot)
+					hits, err := e.searchVectorIn(wctx, phrase, vecLimit*mult, l.IndexRoot, covers[l.ID])
 					if err != nil {
 						if wctx.Err() == nil {
 							failed(l, err, true, "not searched by meaning: ")
@@ -583,7 +642,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 						continue
 					}
 					for _, h := range hits {
-						if keep(h.Path) {
+						if keep(h.Path) && (!limited || covers[l.ID].has(h.Path)) {
 							rows = append(rows, gufi.WalkRow{Kind: "vector", R: h.Score, Path: l.ID + sep + h.Path, Name: h.Name, Size: h.Size, Mtime: h.Mtime, Snippet: h.Snippet, Root: l.IndexRoot})
 						}
 					}
@@ -733,6 +792,11 @@ func (e *Engine) Annotate(ctx context.Context, hits []ScopedHit, filter []string
 // why, is said as a note. The walk goes on, so the next search has them.
 func (e *Engine) AnnotateOmitting(ctx context.Context, hits []ScopedHit, filter []string, om *libraries.Omissions, started time.Time) []ScopedHit {
 	if e.Tags == nil {
+		if len(filter) > 0 && om != nil {
+			for _, h := range hits {
+				om.Add(libraries.Omission{ID: h.Library.ID, Label: h.Library.Label, Reason: errNoLabels.Error()})
+			}
+		}
 		out := []ScopedHit{}
 		for _, h := range hits {
 			h.Tags = &[]string{}
@@ -761,6 +825,9 @@ func (e *Engine) AnnotateOmitting(ctx context.Context, hits []ScopedHit, filter 
 		return h
 	}
 	pathOf := func(h ScopedHit) string { return h.Path }
+	if len(filter) > 0 && om != nil {
+		prim, other = e.labelsStillRead(ctx, prim, other, om)
+	}
 	prim = kb.AnnotateHits(ctx, e.Tags, prim, pathOf, with, filter)
 	var until time.Time
 	if limit := e.TimeLimitMs(ScopeOpts{}); limit > 0 {
@@ -815,4 +882,40 @@ func (e *Engine) AnnotateOmitting(ctx context.Context, hits []ScopedHit, filter 
 		}
 	}
 	return out
+}
+
+// labelsStillRead is prim and other, a limited search's hits of the main
+// library and of the others, without those of a library whose labels can no
+// longer be read, which is left out and named: read as having none, its
+// hits would go without a word.
+func (e *Engine) labelsStillRead(ctx context.Context, prim, other []ScopedHit, om *libraries.Omissions) ([]ScopedHit, []ScopedHit) {
+	gone := func(h ScopedHit, err error) {
+		om.Add(libraries.Omission{ID: h.Library.ID, Label: h.Library.Label, Reason: err.Error()})
+	}
+	if len(prim) > 0 {
+		paths := make([]string, len(prim))
+		for i, h := range prim {
+			paths[i] = h.Path
+		}
+		if _, err := e.Tags.LabelsRead(ctx, paths); err != nil {
+			gone(prim[0], err)
+			prim = nil
+		}
+	}
+	errs := map[string]error{}
+	var kept []ScopedHit
+	for _, h := range other {
+		k := h.Library.StateKey()
+		err, asked := errs[k]
+		if !asked {
+			if err = e.Tags.Library.Unread(k); err != nil {
+				gone(h, err)
+			}
+			errs[k] = err
+		}
+		if err == nil {
+			kept = append(kept, h)
+		}
+	}
+	return prim, kept
 }

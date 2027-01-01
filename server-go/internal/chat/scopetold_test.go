@@ -287,7 +287,7 @@ func TestANewPikoChatsFirstMessageHasItsScopeAfterTheTypedWords(t *testing.T) {
 	// A first message as a chat made before sent it, read back.
 	for _, old := range []string{
 		scopeOpening + "The user has scoped this conversation to these libraries: kb, papers. search_kb and query_corpus search them.\n\nFind it.",
-		scopeOpening + "The person has scoped this conversation to material labeled: finance. search_kb is restricted to those labels.\n\nThe user has scoped this conversation to these libraries: kb, papers.\n\nFind it.\n\nAnd the older one.",
+		scopeOpening + "The person has scoped this conversation to material labeled: finance. " + labelsHold + "\n\nThe user has scoped this conversation to these libraries: kb, papers.\n\nFind it.\n\nAnd the older one.",
 		scopeOpening + "the person's default libraries.\n\nFind it." + relayInstructionsHead + "More.",
 	} {
 		want := "Find it."

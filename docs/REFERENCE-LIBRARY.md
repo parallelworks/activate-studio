@@ -288,6 +288,7 @@ No library drops out silently (`server-go/internal/libraries/omissions.go`). `GE
 - `words not searched yet: its text is being read`, or `words not searched: its index has no text yet` (a library built at a depth that reads text whose index has no `words` table yet);
 - for a search by meaning, `not searched by meaning yet: its text is being read` or `not searched by meaning yet: meaning is still being computed` while a library at a Meaning depth is built (meaning runs last), and `not searched by meaning: its index has no vectors yet` after;
 - `did not answer within 20 s` (the limit in force); `not reachable over ssh: ...`; `search failed: ...`;
+- for a search limited to labels, `its labels could not be read: ...`, or the time limit's reason where they were still being read, for a library whose labels are not there to keep to: it is not searched at all. Partial, `the labels of a part of its index could not be read, so a labeled file there may be missing`, for the main library;
 - on macOS `macOS has not allowed ACTIVATE Studio to read <folder>; allow it in System Settings, Privacy & Security, Files and Folders (or Full Disk Access)` (elsewhere `permission denied reading <folder>`), with `; results are from its last pass` when its index still answers;
 - `a folder could not be read (...)` or `N folders could not be read (...)` for folders inside it;
 - for a library on another computer (over ssh or pw ssh), what was refused there, never this computer's permissions: `<host> refused the sign-in over ssh: press Check on <label>'s card in Settings, Indexing, Libraries, or run <ssh command> in a terminal to see why`, with the host and the command as the library was added (a name of `~/.ssh/config`, its port), where ssh answers `Permission denied (publickey,...)`, `Too many authentication failures` or `No more authentication methods` (no key loaded, an agent gone, a ticket run out); `the account on <host> may not open <path>` or `... may not read its index` where `gufi_query` there failed on a folder it may not open; and, partial, `the account on <host> may not open a folder of its index, such as <folder>; the rest was searched` (or `N folders`) where the walk answered without folders `gufi_query` named as denied on its error output, which it does with exit 0 (`RemoteDeniedReason`; the one-walk search, not the gufi_vt setting's), or `... may not open its index`, not partial, where that is the index's own folder.
@@ -310,6 +311,24 @@ A search runs one walk of a library's index for every kind of match it can find 
 - On a synthetic index of 24,000 directories and 100,000 files, with words in a quarter of the directories and vectors in a tenth, a search took about 1.0 s in one walk. Without vectors in the index the walk takes about 0.85 s; names and words alone about 0.7 s, and the folder-path matches add about 0.15 s. Timings on a shared host, median of five.
 - Meaning comes from the same walk for directories embedded with the ONNX model (`gvecmodel` `minilm-l6-mean-int8`, with or without a `-t<N>` truncation). A library whose walk returns no passages by meaning while its index has vectors (embedded with the earlier GGUF model, say) is searched by meaning the earlier way, through `gufi_sqlite3`.
 - On a rolled-up index, the walk does not visit the directories rolled into their parents, so their own tables (the Studio's words and vectors, external databases) are not read there; names and paths are. The Studio does not roll up the indexes it builds.
+
+### A search limited to labels
+
+The Search page's label chips, a chat's labels (**Scope**) and the `tags` the model gives `search_kb` are one limit, `ScopeOpts.Labels` (`server-go/internal/search/labelwalk.go`): only files carrying one of the labels, their own or a folder's, are found, however low they rank.
+
+- Each library's labeled folders and files are read before its walk: the main library's from its index and the label overlay (`Tags.MainCarrying`), another's from its `labels.json` (`LibraryLabels.Carrying`), and for the shared library with its folders' permissions on, from the person's own reading of the index alone (`PersonLabels`). The time it takes counts towards the search time limit.
+- A library whose labels cannot be read, or not in time, is left out and named, never searched without the limit. One where nothing carries the label is not walked.
+- The walk's statements read each folder's files through a view of the labeled ones (`gufi/labels.go`), so they alone take its places by name, by words and by meaning. The paths go in as data, in a table of the walk's own. A search with no label sends the statements it always did.
+- On this computer the walk starts at the labeled folders and the folders of labeled files, or at the top where those are too many for a command line. A list over 48 KB, and any list on Windows, is read from a file made for that walk, in the same place and with the same permissions as [a long search's vectors](#a-long-search-on-windows).
+- On another computer the whole index is walked, and the list is in the command, which Linux limits to 128 KiB an argument. A longer list goes in several walks, three at a time. In a person's reading of the shared library it travels with the query's other hidden values, in one walk.
+- The `gufi_vt` setting of **Search across libraries** does not take the limit: such a search uses the walk.
+- The hits' labels are then read again, as they are shown, and a hit that no longer carries one is dropped.
+- The model's `tags` narrow a chat's labels and never widen them: tags outside them leave the chat's own limit.
+- Where nothing is found, `search_kb` answers that no file with the label matches and names the libraries it searched.
+- Without GUFI, `search_kb`'s text search of the main library reads the labels from the files and the overlay.
+- Query's label filter is its own (see [Query](#query)).
+
+Measured with the one-walk search by name, words and meaning on a made-up library of 70,000 files with vectors, 15 results, as the median in ms with the index's files in the page cache (and not in it): without a label 257 (324); one labeled file 14 (6); a labeled folder of 20,000 files 116 (143); most of the library 242 (313); 20,000 files labeled one by one 304 (348). Those 20,000 took 7 walks for a library on another computer, about 1.1 to 1.3 s in all against a stand-in for ssh on the same host.
 
 ### How results are ranked
 

@@ -155,32 +155,44 @@ func (e *Engine) vectorsFromFile(argv []string) (out []string, done func(), ok b
 	if _, _, _, ok := gufi.VectorsFromFile(argv, ""); !ok {
 		return argv, func() {}, false, nil
 	}
-	dir := walkValuesDirFor(e.IndexBase)
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, nil, true, err
-	}
-	if st, err := os.Lstat(dir); err != nil {
-		return nil, nil, true, err
-	} else if !st.IsDir() || !stagingOwnerOnly(st) {
-		return nil, nil, true, fmt.Errorf("%s is not a folder only this account can enter", dir)
-	}
-	f, err := os.CreateTemp(dir, walkValuesPrefix+"*.db")
+	path, done, err := e.walkValuesFile()
 	if err != nil {
 		return nil, nil, true, err
 	}
-	path := f.Name()
-	f.Close()
-	var once sync.Once
-	done = func() { once.Do(func() { os.Remove(path) }) }
-	// GUFI built under Cygwin takes C:/... as it takes C:\..., and reads
-	// '' as a quote in the SQL that names the file.
-	place := strings.ReplaceAll(filepath.ToSlash(path), "'", "''")
-	out, qv, qm, _ := gufi.VectorsFromFile(argv, place)
+	out, qv, qm, _ := gufi.VectorsFromFile(argv, sqlPlace(path))
 	if err := writeVectorsDB(path, qv, qm); err != nil {
 		done()
 		return nil, nil, true, err
 	}
 	return out, done, true, nil
+}
+
+// walkValuesFile is an empty file for one walk's values in walkValuesDir,
+// readable by the Studio's account only; done removes it.
+func (e *Engine) walkValuesFile() (path string, done func(), err error) {
+	dir := walkValuesDirFor(e.IndexBase)
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", nil, err
+	}
+	if st, err := os.Lstat(dir); err != nil {
+		return "", nil, err
+	} else if !st.IsDir() || !stagingOwnerOnly(st) {
+		return "", nil, fmt.Errorf("%s is not a folder only this account can enter", dir)
+	}
+	f, err := os.CreateTemp(dir, walkValuesPrefix+"*.db")
+	if err != nil {
+		return "", nil, err
+	}
+	path = f.Name()
+	f.Close()
+	var once sync.Once
+	return path, func() { once.Do(func() { os.Remove(path) }) }, nil
+}
+
+// sqlPlace is path as -I names it in ATTACH '...': GUFI built under Cygwin
+// takes C:/... as it takes C:\..., and ” is a quote in the SQL.
+func sqlPlace(path string) string {
+	return strings.ReplaceAll(filepath.ToSlash(path), "'", "''")
 }
 
 // writeVectorsDB writes the walk's vectors file at path: tables qv

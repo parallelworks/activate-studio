@@ -33,13 +33,19 @@ func TestAWalksVectorsCanBeReadFromAFile(t *testing.T) {
 	queries := []string{"lynx", "lynx survey tracks",
 		"alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu amber basil cedar dune",
 		`"blue tank" kiln -rust OR valve stem`, "kiln -rust", `kiln valve -rust -scale -"blue tank"`}
-	for _, q := range queries {
+	// Limited to labels too, their paths in a second such file.
+	labels := &LabelSet{Roots: []LabeledRoot{{Root: root, Paths: []string{"surveys"}}}, File: strings.Replace(place, "q-123", "q-456", 1)}
+	for i := 0; i < 2*len(queries); i++ {
+		q, limited := queries[i/2], i%2 == 1
 		for _, common := range []bool{false, true} {
 			// The limits SearchScope sets for search_kb, with five passages.
 			lim := WalkLimits{Names: 5, Paths: 5, Words: 45, WordsPerDir: 15, Vectors: 10, VectorsPerDir: 10,
 				StudioText: true, StudioVectors: true, External: &ext, Guard: true, CommonOnly: common, Passages: 5, PassageFiles: 20}
+			if limited {
+				lim.Labels = labels
+			}
 			for _, dims := range []int{0, 1536, 3072} {
-				name := fmt.Sprintf("%.12q common %v, %d dimensions", q, common, dims)
+				name := fmt.Sprintf("%.12q common %v, labels %v, %d dimensions", q, common, limited, dims)
 				vecs := []QueryVector{{Pattern: "minilm-l6-mean-int8", Hex: mini}, {Pattern: "minilm-l6-mean-int8-t%", Hex: mini}, {Pattern: "%all-MiniLM-L6-v2", Hex: mini}}
 				endpoint := ""
 				if dims > 0 {
@@ -82,7 +88,7 @@ func TestAWalksVectorsCanBeReadFromAFile(t *testing.T) {
 				}
 				l := windowsLine(prog, append([]string{"-n", "16"}, append(out, root)...))
 				t.Logf("%s: %d characters, -I %d, the longest argument %d, with the vectors in a file", name, len(l), init, longest)
-				if init > 7400 || longest > 8000 {
+				if init > 7400 && !limited || init > 7700 || longest > 8000 {
 					t.Errorf("%s: -I %d, an argument of %d", name, init, longest)
 				}
 				if len(l) > windowsMax {

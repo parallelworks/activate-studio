@@ -29,6 +29,21 @@ type Words struct {
 	// takes as one token with the text around it, so it finds no row for
 	// a word a file holds: nothing is said of what it found.
 	spaceless bool
+	// Labels is the label limit of the search (ScopeOpts.Labels): only
+	// files that carry one were looked at.
+	Labels []string
+}
+
+// WithLabels is "with the label a", or "with one of the labels a and b": a
+// label limit as the lines an answer gives say it, "" for none.
+func WithLabels(labels []string) string {
+	switch len(labels) {
+	case 0:
+		return ""
+	case 1:
+		return "with the label " + labels[0]
+	}
+	return "with one of the labels " + strings.Join(labels[:len(labels)-1], ", ") + " or " + labels[len(labels)-1]
 }
 
 // spaceless are the scripts written without spaces between words.
@@ -108,6 +123,9 @@ func MeaningNote(hits []ScopedHit, noWords []string, libs []libraries.Library, w
 	case w.most == 1:
 		held, near = "no file was found with any of the words searched", "them"
 	}
+	if in := WithLabels(w.Labels); in != "" {
+		held = strings.Replace(held, "no file ", "no file "+in+" ", 1)
+	}
 	files := "the files"
 	if several {
 		held = "In " + andList(labels) + " " + held
@@ -123,9 +141,11 @@ func MeaningNote(hits []ScopedHit, noWords []string, libs []libraries.Library, w
 // words, which no file holds whole, would have it nearly always (all 510
 // of the questions measured); then an excluded number. search_kb gives
 // the meaning line for any search.
-func PageNotes(hits []ScopedHit, noWords []string, libs []libraries.Library, q string, refine *gufi.RefineSpec) []string {
+func PageNotes(hits []ScopedHit, noWords []string, libs []libraries.Library, q string, refine *gufi.RefineSpec, labels []string) []string {
 	var out []string
-	if w := WordsOf(q, refine); w.One() {
+	w := WordsOf(q, refine)
+	w.Labels = labels
+	if w.One() {
 		if n := MeaningNote(hits, noWords, libs, w); n != "" {
 			out = append(out, n)
 		}
