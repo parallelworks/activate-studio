@@ -2166,6 +2166,24 @@ func (p *Pool) pickNow(ctx context.Context, id, site, key, sock string) (*channe
 			return take(c), nil, nil
 		}
 	}
+	if onlyOpen(ctx) {
+		// Only a session open and started, the least busy; none opened
+		// (overopen.go).
+		var best *channel
+		bestN := -1
+		for _, c := range live {
+			c.mu.Lock()
+			n, started := len(c.queue)+c.picked, c.started
+			c.mu.Unlock()
+			if started && (bestN < 0 || n < bestN) {
+				best, bestN = c, n
+			}
+		}
+		if best == nil {
+			return nil, nil, ErrNotOpen
+		}
+		return take(best), nil, nil
+	}
 	if opening != nil && len(live) == 1 {
 		return nil, opening.ready, nil
 	}
@@ -2426,6 +2444,9 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 	}
 	person := asPersonReading(ctx)
 	if !person && p.IsDirect(site, key) {
+		if onlyOpen(ctx) {
+			return Result{}, ErrNotOpen
+		}
 		if queryTool.MatchString(argv[0]) {
 			return p.RunOnce(ctx, site, key, argv, timeout, nil)
 		}

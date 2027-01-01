@@ -118,6 +118,10 @@ type sshdRig struct {
 	data      string
 }
 
+// rigExtraEnv is added to the environment the rig's pool reads (a test
+// sets it, and puts it back).
+var rigExtraEnv map[string]string
+
 // newSSHDRig is the rig, with diskConf added to Lab disk's sshd.
 func newSSHDRig(t *testing.T, diskConf ...string) *sshdRig {
 	t.Helper()
@@ -140,6 +144,9 @@ func newSSHDRig(t *testing.T, diskConf ...string) *sshdRig {
 	}
 	t.Cleanup(func() { os.RemoveAll(run) })
 	env := map[string]string{"XDG_RUNTIME_DIR": run, "HOME": os.Getenv("HOME"), "PATH": os.Getenv("PATH")}
+	for k, v := range rigExtraEnv {
+		env[k] = v
+	}
 	p := remote.New(remote.Options{IndexBase: filepath.Join(dir, "pool"), Getenv: func(k string) string { return env[k] }})
 	r.p = p
 	t.Cleanup(func() {

@@ -717,6 +717,12 @@ A library of a folder on this computer is a place to copy to only when its card 
 
 Every transfer is confirmed. The plan says what goes where, how many files and how large, what is replaced or deleted, the free space there, and how the files move. A name already at the destination stops the plan unless **Replace files that already exist at the destination** is ticked.
 
+### Files left on the destination
+
+A transfer writes into a folder named `.studio-transfer-` and its id, and removes it at the end. If the other computer did not answer then, its details say **Files left on the destination**, with the path to copy. If the folder could not be made, they say it may be there.
+
+The Studio removes that folder when it next reaches that place over a connection already open, never signing in for it. You can also remove it yourself. A folder left by an older Studio stays until you do.
+
 ### Locations
 
 - A library you may write to can be a destination. A read-only location is a source only.

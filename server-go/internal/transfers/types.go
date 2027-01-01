@@ -274,6 +274,9 @@ type Transfer struct {
 	// IndexNotes are the plan's: when a changed library's index shows it.
 	IndexNotes []string `json:"indexNotes,omitempty"`
 	Events     []Event  `json:"events,omitempty"`
+	// Left is the staging folder a finished transfer left on its
+	// destination, not removed yet (left.go); nil for none.
+	Left *Left `json:"left,omitempty"`
 }
 
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }

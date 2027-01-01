@@ -44,9 +44,10 @@ func Of(a *app.App) *Service {
 	runner := PoolRunner{pool}
 	s := New(Deps{
 		IndexBase: a.Cfg.IndexBase, Getenv: os.Getenv, Log: a.Log,
-		Runner:    runner,
-		Shell:     runner.RemoteShell,
-		Libraries: func(ctx context.Context, v Viewer) []LibraryLoc { return libraryLocs(a, runner, v) },
+		Runner:        runner,
+		Shell:         runner.RemoteShell,
+		Libraries:     func(ctx context.Context, v Viewer) []LibraryLoc { return libraryLocs(a, runner, v) },
+		LibrariesRead: func(v Viewer) bool { return libraries.Of(a).ListRead(libViewer(v)) },
 		Machine: func(site string) string {
 			if !remote.IsSSH(site) {
 				return ""

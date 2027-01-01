@@ -695,13 +695,18 @@ func (op *sftpOp) mkdirs(rel string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			if err := op.c.Mkdir(op.abs(cur)); err != nil {
 				if fi, err2 := op.c.Stat(op.abs(cur)); err2 != nil || !fi.IsDir() {
+					var st *sftp.StatusError
+					if errors.As(err, &st) && (err2 == nil || errors.Is(err2, fs.ErrNotExist)) {
+						// The server refused it, and it is not there.
+						return madeNothing{op.fail(err, cur, "could not be made")}
+					}
 					return op.fail(err, cur, "could not be made")
 				}
 			}
 		} else if err != nil {
 			return op.fail(err, cur, "could not be read")
 		} else if !fi.IsDir() && fi.Mode()&fs.ModeSymlink == 0 {
-			return op.r.named(502, cur+" could not be made: a file is there")
+			return madeNothing{op.r.named(502, cur+" could not be made: a file is there")}
 		}
 		if !op.inside(cur) {
 			return op.r.named(400, cur+" leads outside the location")

@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,7 +79,7 @@ func (r *RcloneFS) run(ctx context.Context, input []byte, args ...string) ([]byt
 		if notFound(err) {
 			status = 404
 		}
-		return out, apierr.New(status, "%s: %s", r.Remote, messageOf(err))
+		return out, rcloneFailed{apierr.New(status, "%s: %s", r.Remote, messageOf(err)), err}
 	}
 	return out, nil
 }
@@ -600,7 +601,36 @@ func (r *RcloneFS) Mkdir(ctx context.Context, rel string) error {
 		return nil
 	}
 	_, err := r.run(ctx, nil, "mkdir", "--", r.spec(rel))
+	if rcloneAnswered(err) {
+		return madeNothing{err}
+	}
 	return err
+}
+
+// rcloneFailed is rclone's failure as said to a person, with rclone's own
+// (an *rcloneError) beneath it.
+type rcloneFailed struct {
+	said  error
+	cause error
+}
+
+func (f rcloneFailed) Error() string   { return f.said.Error() }
+func (f rcloneFailed) Unwrap() []error { return []error{f.said, f.cause} }
+
+// rcloneFault is what rclone says of a connection or a time-out fault, as
+// its messages put it: the other side did not answer.
+var rcloneFault = regexp.MustCompile(`(?i)dial tcp|no such host|connection (refused|reset|timed out)|i/o timeout|timeout|deadline exceeded|network is unreachable|tls handshake|broken pipe|unexpected eof|\beof\b`)
+
+// rcloneAnswered is whether an rclone command's failure is the other
+// side's answer: rclone ran to its end with a message (access denied, no
+// quota), not a connection or time-out fault, and not its temporary
+// status 5.
+func rcloneAnswered(err error) bool {
+	var re *rcloneError
+	if !errors.As(err, &re) || re.code <= 0 || re.code == 5 || re.msg == "" {
+		return false
+	}
+	return !rcloneFault.MatchString(re.msg)
 }
 
 // landSplit finds the staging folder and the destination folder every

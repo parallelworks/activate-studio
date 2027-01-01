@@ -163,6 +163,7 @@ func (s *Service) Get(v Viewer, id string) (Transfer, error) {
 	if !ok {
 		return Transfer{}, apierr.New(404, "no transfer %q", short(id))
 	}
+	t.Left = s.leftOf(t)
 	return t, nil
 }
 
@@ -178,6 +179,9 @@ func (s *Service) List(v Viewer, q ListQuery) (Page, error) {
 	p, err := s.store.list(v.owner(), q)
 	if err != nil {
 		return p, apierr.New(400, "%s", err.Error())
+	}
+	for i := range p.Transfers {
+		p.Transfers[i].Left = s.leftOf(p.Transfers[i])
 	}
 	return p, nil
 }
@@ -277,6 +281,11 @@ func (s *Service) Stop() int {
 	s.store.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.stopped = true
+	if s.leftTimer != nil {
+		s.leftTimer.Stop()
+		s.leftTimer = nil
+	}
 	for _, h := range s.runs {
 		h.mu.Lock()
 		if h.mover != nil && h.ref != "" {
@@ -420,11 +429,19 @@ func (s *Service) execute(ctx context.Context, r *rec, h *run) {
 		r.event(s.now(), "Started with %s: %s", p.Mover, p.MoverWhy)
 	})
 	cleanup := func() {
-		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), leftWait)
 		defer cancel()
+		// Recorded before the removal is tried, as it is before the folder
+		// is made (left.go).
+		s.recordStage(r, p.dst)
 		if err := dst.RemoveStaging(c, r.Stage); err != nil {
-			s.set(r, func() { r.event(s.now(), "The staging folder %s could not be removed: %s", r.Stage, messageOf(err)) })
+			s.set(r, func() {
+				r.event(s.now(), "The staging folder %s could not be removed: %s. The Studio removes it when it next reaches %s over a connection open already.", r.Stage, messageOf(err), p.dst.Label)
+			})
+			s.armLeft()
+			return
 		}
+		s.left.drop(r.ID)
 	}
 	fail := func(why string) {
 		cleanup()
@@ -437,9 +454,18 @@ func (s *Service) execute(ctx context.Context, r *rec, h *run) {
 		stage = p.dstPath
 		cleanup = func() {}
 		fail = func(why string) { s.finish(r, StateFailed, why) }
-	} else if err := dst.Mkdir(ctx, r.Stage); err != nil {
-		s.finish(r, StateFailed, "the staging folder could not be made: "+messageOf(err))
-		return
+	} else {
+		// Recorded before it is made: a stop at any point after leaves a
+		// record, so it is removed later (left.go).
+		if err := s.recordStage(r, p.dst); err != nil {
+			s.d.Log.Warn("transfers: a staging folder could not be recorded", "transfer", r.ID, "err", err)
+		}
+		if err := dst.Mkdir(ctx, r.Stage); err != nil {
+			s.notMade(ctx, r, p.dst, err)
+			s.finish(r, StateFailed, "the staging folder could not be made: "+messageOf(err))
+			return
+		}
+		s.contactLeft(ctx, p.dst.ID)
 	}
 	job := &MoveJob{ID: r.ID, Src: p.src.fs, Dst: dst, SrcLoc: p.src, DstLoc: p.dst, Files: p.files, Items: p.items,
 		Stage: stage, Preserve: p.req.Options.preserve(), Set: p.set, Direct: p.direct, Replace: p.replaceSet}
@@ -512,7 +538,7 @@ func (s *Service) nextMover(p *planRec, tried map[string]bool) Mover {
 
 // restage empties the staging folder for another mover.
 func (s *Service) restage(ctx context.Context, r *rec, dst FS) error {
-	c, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	c, cancel := context.WithTimeout(ctx, leftWait)
 	defer cancel()
 	if err := dst.RemoveStaging(c, r.Stage); err != nil {
 		return err

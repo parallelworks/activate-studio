@@ -442,6 +442,13 @@ func runToolFor(ctx context.Context, private bool, run Runner, site, key string,
 // keeps one, and the input is a list short enough to go as arguments. A
 // command may also mark the parts of its answer with the marker.
 func runToolWith(ctx context.Context, mark string, kept bool, script string, run Runner, site, key string, timeout time.Duration, input io.Reader, cmd, root string, args ...string) (remote.Result, bool, error) {
+	res, banner, _, err := runToolMarked(ctx, mark, kept, script, run, site, key, timeout, input, cmd, root, args...)
+	return res, banner, err
+}
+
+// runToolMarked is runToolWith, saying too whether the helper's marker
+// came: the helper itself ran and answered, whatever its status.
+func runToolMarked(ctx context.Context, mark string, kept bool, script string, run Runner, site, key string, timeout time.Duration, input io.Reader, cmd, root string, args ...string) (remote.Result, bool, bool, error) {
 	argv := toolArgvOf(script, mark, cmd, root, args...)
 	var res remote.Result
 	var err error
@@ -452,16 +459,17 @@ func runToolWith(ctx context.Context, mark string, kept bool, script string, run
 		res, err = run.RunOnce(ctx, site, key, argv, timeout, input)
 	}
 	if err != nil {
-		return res, false, err
+		return res, false, false, err
 	}
 	i := bytes.Index(res.Raw, []byte(mark+"\n"))
 	banner := i > 0
-	if out, ok := afterMark(res.Raw, mark); ok {
+	out, marked := afterMark(res.Raw, mark)
+	if marked {
 		res.Raw, res.Stdout = out, string(out)
 	} else if res.Code == 0 {
-		return res, false, apierr.New(502, "%s: the host's answer could not be read", remote.SiteName(site))
+		return res, false, false, apierr.New(502, "%s: the host's answer could not be read", remote.SiteName(site))
 	}
-	return res, banner, nil
+	return res, banner, marked, nil
 }
 
 // nulInput is a helper command's list, sent on standard input separated
@@ -564,14 +572,14 @@ func (r *RemoteFS) runWith(ctx context.Context, mark string, input io.Reader, cm
 		t = 10 * time.Minute
 	}
 	script, w := r.scriptFor(ctx, cmd)
-	res, _, err := runToolWith(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
+	res, _, marked, err := runToolMarked(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
 	if err == nil && again(res.Code) && w != nil {
 		// The helper is sent again, or the folder read again, and the command
 		// with it.
 		lost(w)
 		if rewind(input) {
 			script, w = r.scriptFor(ctx, cmd)
-			res, _, err = runToolWith(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
+			res, _, marked, err = runToolMarked(ctx, mark, r.Kept, script, r.R, r.SiteID, r.KeyText, t, input, cmd, r.Dir, args...)
 		}
 		if err == nil && res.Code == ToolGone && w != nil {
 			return res, errToolGone(r.Name)
@@ -597,8 +605,22 @@ func (r *RemoteFS) runWith(ctx context.Context, mark string, input io.Reader, cm
 	if res.Code == codeGuard && w == nil {
 		msg = r.refused(ctx, msg)
 	}
+	if marked && res.Code != 255 {
+		// The helper itself said it, not ssh ending the call.
+		return res, &helperSaid{err: r.named(statusOfCode(res.Code), msg), msg: msg}
+	}
 	return res, r.named(statusOfCode(res.Code), msg)
 }
+
+// helperSaid is a failure the helper itself answered with: its command
+// ran and said msg.
+type helperSaid struct {
+	err error
+	msg string
+}
+
+func (h *helperSaid) Error() string { return h.err.Error() }
+func (h *helperSaid) Unwrap() error { return h.err }
 
 // rewind has a command's input start over; false when it cannot.
 func rewind(input io.Reader) bool {
@@ -1202,6 +1224,13 @@ func (r *RemoteFS) Mkdir(ctx context.Context, rel string) error {
 		return r.sftpMkdir(ctx, rel)
 	}
 	_, err := r.run(ctx, nil, "mkdir", rel)
+	// The helper's mkdir that answers an error has made nothing, but for
+	// "leads outside the location", which it finds once the folder is
+	// made (through a link).
+	var h *helperSaid
+	if errors.As(err, &h) && !strings.Contains(h.msg, "leads outside the location") {
+		return madeNothing{err}
+	}
 	return err
 }
 
