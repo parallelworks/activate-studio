@@ -14,16 +14,23 @@ import { useAfterUpdate } from '../afterUpdate'
 import { ReopenApp } from './ReopenApp'
 import { changeCount, UpdateDetails } from './UpdateDetails'
 import { UpdateProgress } from './UpdatesSection'
-import { share, syncIndex, type AiHealth, type KbStats } from '../statusShare'
+import { share, syncIndex, useShared, type AiHealth, type KbStats } from '../statusShare'
 import { aiOn, mainWritable, useAppConfig } from '../config'
 import { libraryLabel, LibraryLabel } from '../libraryLabel'
 import { reloadOntoNewest, useShellUpdate } from '../shellWorker'
 import { plural } from '../plural'
 import { steadyCount } from '../steady'
-import { embedded, signInHref } from '../signIn'
+import { embedded, signInClick, signInHref } from '../signIn'
+import { unsavedPath, whenSaved } from '../unsaved'
+import { forgetHash } from '../lastLocation'
+import { forgetWindowPlace } from '../windowPlace'
+import { footLine, type FootLine } from '../footLine'
+import { TerminalsEndNote } from '../terminalsEnd'
 
-/** The sync row's words: when the background sync last finished. */
-export function syncedLine(iso: string | null): string {
+/** The sync row's words: when the background sync last finished, or that
+ *  there is no index yet (indexed false), which no sync has made. */
+export function syncedLine(iso: string | null, indexed?: boolean): string {
+  if (indexed === false) return 'Not indexed yet'
   return iso ? `Synced ${ago(iso)}` : 'Sync pending'
 }
 
@@ -162,13 +169,19 @@ export const AI_LABEL: Record<AiHealth['status'], string> = {
 }
 
 /** The footer's words for the models' state; a kept ACTIVATE sign-in that
- *  stopped working asks to sign in again. */
-export const aiLabel = (status: AiHealth['status'], stopped?: boolean) =>
-  status === 'key-required' && stopped ? 'sign in again' : AI_LABEL[status]
+ *  stopped working asks to sign in again, and an endpoint that asks for a
+ *  key where none was sent (noKey) says so, not that a key was rejected. */
+export const aiLabel = (status: AiHealth['status'], stopped?: boolean, noKey?: boolean) =>
+  status === 'key-required' && stopped ? 'sign in again' : status === 'auth' && noKey ? 'model asks for a key' : AI_LABEL[status]
+
+/** The same for the foot of the one sidebar, which has room for few letters:
+ *  what is wrong comes first (footLine.ts). */
+export const aiBrief = (status: AiHealth['status'], stopped?: boolean, noKey?: boolean) =>
+  status === 'unconfigured' ? 'No models' : status === 'auth' && noKey ? 'No model key' : sentence(aiLabel(status, stopped, noKey))
 
 function AiPanel({ trigger, ai, stopped, onRecheck }: { trigger: ReactElement; ai: AiHealth; stopped?: boolean; onRecheck: () => void }) {
   const rows: [string, string][] = [
-    ['Status', aiLabel(ai.status, stopped) + (ai.status === 'ok' ? ` (${ai.models} ${ai.models === 1 ? 'model' : 'models'})` : '')],
+    ['Status', aiLabel(ai.status, stopped, ai.noKey) + (ai.status === 'ok' ? ` (${ai.models} ${ai.models === 1 ? 'model' : 'models'})` : '')],
     ['Gateway', ai.gatewayHost],
     ['Checked', new Date(ai.checkedAt).toLocaleTimeString()],
   ]
@@ -182,7 +195,7 @@ function AiPanel({ trigger, ai, stopped, onRecheck }: { trigger: ReactElement; a
           The provider locked this key, which it does on a schedule.{' '}
           <a href={ai.unlockUrl} target="_blank" rel="noopener noreferrer">Unlock your key</a>, then re-check.
         </p>
-      ) : ai.status === 'auth' ? (
+      ) : ai.status === 'auth' && !ai.noKey ? (
         <p className="identity-note">The gateway rejected the credential. Some providers lock keys on a schedule; unlock the key at your provider, then re-check.</p>
       ) : null}
       <p className="identity-note">Checked via the model listing; a key can also fail at call time, which shows under last call failure.</p>
@@ -244,6 +257,7 @@ function BuildUpdates({ flow, onDetails }: { flow: UpdateFlow; onDetails: () => 
             <PopoverClose render={<Button variant="secondary" size="sm" />} onClick={openUpdates}>Changes</PopoverClose>
             {check}
           </div>
+          {status.mode === 'app' && status.canInstall && <TerminalsEndNote className="identity-note" />}
           {status.command && (
             <CopyCodeBlock className="mcp-snippet" text={status.command} label="update commands">{status.command}</CopyCodeBlock>
           )}
@@ -330,7 +344,7 @@ interface WhoAmI {
 
 function SignInLink({ loginUrl }: { loginUrl: string }) {
   return (
-    <a className="identity-btn" href={signInHref(loginUrl)} {...(embedded() ? { target: '_blank', rel: 'noopener' } : {})}>
+    <a className="identity-btn" href={signInHref(loginUrl)} onClick={signInClick} {...(embedded() ? { target: '_blank', rel: 'noopener' } : {})}>
       <StatusDot variant="muted" size={7} />
       Sign in
     </a>
@@ -380,7 +394,7 @@ function IdentityPanel({ trigger, who }: { trigger: ReactElement; who: WhoAmI })
         <span className="muted identity-src">GET /api/whoami</span>
         <span className="identity-actions">
           {who.signIn?.logoutUrl && (
-            <form method="post" action={who.signIn.logoutUrl}>
+            <form method="post" action={who.signIn.logoutUrl} onSubmit={() => { forgetHash(); forgetWindowPlace() }}>
               <Button type="submit" variant="secondary" size="sm">Sign out</Button>
             </form>
           )}
@@ -399,7 +413,18 @@ export function countedIn(libs: { id: string; label: string; primary: boolean }[
   return l && !l.primary ? l.label : undefined
 }
 
-export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
+/** What the foot of the column makes of the footer (Column.tsx): the rows go
+ *  in the menu the person's name opens, and one line says how things are. */
+export interface FootParts {
+  rows: ReactNode
+  line: FootLine | null
+  /** The person signed in, where people sign in. */
+  user: { name: string; username: string } | null
+  /** The menu closed, and with it what a row had opened. */
+  onClosed: () => void
+}
+
+export function StatusFooter({ collapsed = false, frame }: { collapsed?: boolean; frame?: (parts: FootParts) => ReactElement }) {
   // With AI features off there is no model line.
   const cfg = useAppConfig()
   // The counts and the library they are of: a count is never shown beside
@@ -441,11 +466,32 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
     if (b?.folderPermissions === true && (e.status === 403 || e.status === 503) && typeof said === 'string' && lib === currentLibrary()) { setStats(null); setStatsWhy(said) }
     done('stats')
   })
+  // The move to sign-in, held while text in the Library is not saved:
+  // where it goes, once it is saved or discarded.
+  const signInHeld = useRef<{ to: string; off: () => void } | null>(null)
+  const [heldFor, setHeldFor] = useState<string | null>(null)
   const takeWho = (w: WhoAmI) => {
     setWho(w); share({ authEnabled: !!w.authEnabled })
     // A sign-in that ended while the page was open, on a Studio that
-    // requires one: go through sign-in again and come back here.
-    if (w.signIn?.required && w.signIn.loginUrl && !w.verified && !embedded()) location.assign(signInHref(w.signIn.loginUrl))
+    // requires one: go through sign-in again and come back here. Nobody
+    // pressed anything, so text not saved in the Library holds the move,
+    // with no question, until it is saved or discarded.
+    if (w.signIn?.required && w.signIn.loginUrl && !w.verified && !embedded()) {
+      const to = signInHref(w.signIn.loginUrl)
+      if (unsavedPath() === null) location.assign(to)
+      else if (signInHeld.current) signInHeld.current.to = to
+      else {
+        setHeldFor(unsavedPath())
+        const held = { to, off: () => {} }
+        signInHeld.current = held
+        held.off = whenSaved(() => location.assign(held.to))
+      }
+    } else if (signInHeld.current) {
+      // Signed in again (in another tab): nothing to go through any more.
+      signInHeld.current.off()
+      signInHeld.current = null
+      setHeldFor(null)
+    }
     done('whoami')
   }
   useWatch<WhoAmI>('/api/whoami', 60_000, true, takeWho, e => { if (e.body) takeWho(e.body as WhoAmI); else done('whoami') })
@@ -533,7 +579,13 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
   const busy = syncing || !!idx?.running
   // Where people sign in the main library is synced on its schedule and by
   // those who may change it; the server refuses the others.
-  const canSync = cfg.loaded && mainWritable(cfg)
+  // No index yet, and none being built: a sync has nothing to bring up to
+  // date, so none is offered, and the row says where it is built.
+  const unbuilt = idx?.indexed === false && !idx.running && !idx.job
+  const canSync = cfg.loaded && mainWritable(cfg) && !unbuilt
+  const builtWhere = useShared().authEnabled === false
+    ? 'There is no index yet. Build it under Settings, Indexing, Libraries.'
+    : 'There is no index yet. On a Studio that signs people in, the deployment builds it.'
   const summary = indexSummary(idx, stats?.files, countedIn(cfg.libraries ?? [], stats?.lib))
   // The row itself is short enough for the narrowest sidebar; which
   // libraries the count covers is in its tooltip.
@@ -554,17 +606,16 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
             <StatusDot variant={failed ? 'warning' : 'info'} pulse={installing} size={7} />
           </button>
         )}
-        <div className="status-line" title={`${summary.text}${summary.detail ? `: ${summary.detail}` : ''}, ${syncedLine(idx?.lastSweepAt ?? null).toLowerCase()}`}>
+        <div className="status-line" title={`${summary.text}${summary.detail ? `: ${summary.detail}` : ''}, ${syncedLine(idx?.lastSweepAt ?? null, idx?.indexed).toLowerCase()}`}>
           <StatusDot variant={summary.tone} pulse={summary.pulse} size={7} />
         </div>
       </div>
     )
   }
   // Hold the space so the sidebar does not shift when the rows arrive.
-  if (!ready) return <div className="sidenav-footer footer-pending"><Skeleton count={3} width="70%" height={10} className="footer-skeleton" /></div>
-  return (
-    <div className="sidenav-footer">
-      <IndexLogHost />
+  if (!ready && !frame) return <div className="sidenav-footer footer-pending"><Skeleton count={3} width="70%" height={10} className="footer-skeleton" /></div>
+  const rows = (
+    <>
       {who?.authEnabled && !who.verified && who.signIn?.loginUrl && (
         <div className="status-line" title={embedded() ? 'Sign in, in a new tab' : 'Sign in'}>
           <SignInLink loginUrl={who.signIn.loginUrl} />
@@ -594,14 +645,21 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
             trigger={
               <button className="identity-btn">
                 <StatusDot variant={ai.status === 'ok' ? 'success' : ai.status === 'unconfigured' ? 'muted' : 'warning'} size={7} />
-                <span className="identity-text">{sentence(ai.status === 'ok' ? modelsReady(ai.models) : aiLabel(ai.status, cfg.signInStopped))}</span>
+                <span className="identity-text">{sentence(ai.status === 'ok' ? modelsReady(ai.models) : aiLabel(ai.status, cfg.signInStopped, ai.noKey))}</span>
               </button>
             }
           />
         </div>
       )}
+      {heldFor && (
+        <div className="status-line" data-testid="footer-signin-held" role="status"
+          title={`Your sign-in ended. Your changes to ${heldFor.split('/').pop()} are kept on this page, which goes to sign-in once they are saved or discarded. Saving needs a sign-in: sign in again in another tab, then save here.`}>
+          <StatusDot variant="warning" size={7} />
+          <span className="identity-text">Signed out<span className="footer-long">, {heldFor.split('/').pop()} not saved</span></span>
+        </div>
+      )}
       {(updated || (shellNewer && build)) && (
-        <div className="status-line" data-testid="footer-reload" title={`Version ${(updated ?? build)?.version} was deployed while this page was open, or since this device last loaded the page`}>
+        <div className="status-line status-version" data-testid="footer-reload" title={`Version ${(updated ?? build)?.version} was deployed while this page was open, or since this device last loaded the page`}>
           <StatusDot variant="warning" size={7} />
           <span className="identity-text">Updated<span className="footer-long"> to {(updated ?? build)?.version}</span></span>
           <Button variant="ghost" size="xs" className="footer-sync" onClick={() => { void reloadOntoNewest() }}>Reload</Button>
@@ -614,7 +672,7 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
         </div>
       )}
       {build && (
-        <div className="status-line" title="Click for build details">
+        <div className="status-line status-version" title="Click for build details">
           <BuildPanel
             build={build}
             flow={flow}
@@ -682,11 +740,37 @@ export function StatusFooter({ collapsed = false }: { collapsed?: boolean }) {
       <div className="status-line muted2">
         {idx?.job
           ? <span className="identity-text">Running for {fmtDuration(elapsed(idx.job))}</span>
-          : <span className="identity-text">{syncedLine(idx?.lastSweepAt ?? null)}</span>}
+          : <span className="identity-text" title={unbuilt ? builtWhere : undefined}>{syncedLine(idx?.lastSweepAt ?? null, idx?.indexed)}</span>}
         {canSync && <Button variant="ghost" size="xs" className="footer-sync" onClick={sync} loading={syncing} disabled={busy}>
           {idx?.job ? 'Indexing…' : busy ? 'Syncing…' : 'Sync now'}
         </Button>}
       </div>
-    </div>
+    </>
+  )
+  if (!frame) return <div className="sidenav-footer"><IndexLogHost />{rows}</div>
+  const shownAi = ai && cfg.aiEnabled !== false && ai.status !== 'off' ? ai : null
+  const u = who?.authEnabled && who.verified ? who.user : null
+  return (
+    <>
+      <IndexLogHost />
+      {frame({
+        rows,
+        user: u ? { name: u.name || u.username, username: u.username } : null,
+        onClosed: () => setBuildOpen(false),
+        line: footLine({
+          ready,
+          heldFor,
+          signedOut: !!who?.authEnabled && !who.verified,
+          index: row,
+          syncPending: !!idx && !idx.lastSweepAt,
+          ai: shownAi && { status: shownAi.status, words: aiBrief(shownAi.status, cfg.signInStopped, shownAi.noKey) },
+          updateFailed: failed ? (rollbackFailed(flow) ? 'rollback' : 'update') : null,
+          reopen: !!after.reopen,
+          reload: !!(updated || (shellNewer && build)),
+          updating: installing,
+          update,
+        }),
+      })}
+    </>
   )
 }

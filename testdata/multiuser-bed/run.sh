@@ -26,6 +26,13 @@
 #   RETRY_SCALE   pw code's retry waits, as a share of its own (default 0.02)
 #   PULL          docker's --pull for rockylinux:8 (default missing)
 #   RESULTS=FILE  the scenarios' results as JSON
+#   BED_STEP_LIMIT  seconds a command of the scenarios may take (default 600):
+#                 one that does not finish fails its scenario, named
+#   BED_LIMIT     seconds the scenarios may take (default none): then they
+#                 stop, and what ran is in RESULTS
+#   BED_LOGS=DIR  where folder-permissions fails or the run is stopped, its
+#                 Studios' logs, each ending with a goroutine dump
+#   WALK_RESULTS=FILE  the walk's results as JSON
 #   ADMIN_SHELL   olivia's login shell in extdb-remote: tcsh (default) or bash
 #   CLUSTER_PROVIDER  the platform's provider of teamcluster as the workflow
 #                 passes it (aws makes it a cloud cluster, whose home is
@@ -46,6 +53,10 @@ cleanup() {
 }
 if [ "$1" = --down ]; then KEEP=0; cleanup; exit 0; fi
 trap cleanup EXIT
+# Stopped (a job cancelled): the scenarios keep their logs and results as
+# they end, and nothing runs after them.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ "$1" =~ ^v[0-9]+\.[0-9]+ ]]; then
   echo "== the Linux build of $1"

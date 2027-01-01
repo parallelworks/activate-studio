@@ -23,6 +23,48 @@ import (
 const whyLinkNumbers = "the Studio's own look at an item's identity and the inode numbers on its way, for a link that opens only where the person's account names the path itself (kb followAsPerson)"
 
 var noRequestSites = map[string]string{
+	// Libraries of a folder on this computer that the person writes in.
+	"folder kb/localfiles.go:localFiles.CreateText":      whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.Get":             whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.List":            whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.OpenText":        whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.SaveText":        whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.files":           whyLocalWrite,
+	"folder kb/localfiles.go:localFiles.partsDir":        whyLocalWrite,
+	"root kb/localfiles.go:localFiles.files":             whyLocalWrite,
+	"root agentsmd/service.go:Service.Folder":            whyLocalWrite,
+	"folder libapi/localwrite.go:Service.alsoHeld":       whyLocalWrite + "; re-indexes the main library's folders a write elsewhere touched, as its own sync would",
+	"root libapi/localwrite.go:Service.alsoHeld":         whyLocalWrite,
+	"folder libapi/localwrite.go:Service.mainFollowed":   whyLocalWrite + "; names the main folder to find the libraries inside or around it",
+	"root libapi/localwrite.go:Service.mainFollowed":     whyLocalWrite,
+	"nocontext libapi/localwrite.go:Service.localLanded": whyLocalWrite + "; reads the library's record after a transfer landed in it",
+	"root libapi/localwrite.go:Service.localFollow":      whyLocalWrite,
+	"root libapi/localwrite.go:Service.localRoots":       whyRecord,
+	"root libapi/localwrite.go:Service.setWrite":         whyRecord,
+	"root libapi/localwrite.go:Service.wireLocalWrite":   whyRecord,
+	"folder kb/localfiles.go:localFiles.keep":            whyLocalWrite,
+	"root kb/uploadparts.go:Module.startParts":           whyLooked + "; marks an upload as one into a library of a folder on this computer from the library its own request looked up (spaceOf), never the shared one",
+	"root kb/uploadparts.go:partUpload.record":           whyLocalWrite + "; keeps that library's folder, and where the upload's parts are on disk, in the Studio's own record of the upload",
+	"root kb/uploadparts.go:Module.localOf":              whyLocalWrite + "; finds the folder of the library a record from before names, at the start, and leaves the shared library out (Primary)",
+	"root kb/uploadparts.go:Module.clearLocalLeft":       whyLocalWrite + "; removes the Studio's own unfinished upload in it at the start, as clearUploads does in the main library, and leaves the shared library out (Primary)",
+	"folder libapi/localwrite.go:Service.localHolds":     "names the main folder only to refuse taking it away from a library of a folder on this computer; opens nothing",
+	"root libapi/localwrite.go:Service.localHolds":       whyRecord,
+	"folder libapi/localwrite.go:Service.overlaps":       "Add a library's check, as the rest of the check: names the main folder to say a folder is in it; opens nothing",
+	"root libapi/localwrite.go:Service.overlaps":         whyRecord,
+	"root libapi/localwrite.go:Service.withOverlap":      whyRecord + "; the card of a library of a folder on this computer says what Add a library said",
+	"root libapi/build.go:Service.rebuild":               "looks whether a library's folder on this computer is still there, to refuse a build that would fail; opens nothing in it",
+	"root libraries/localwrite.go:LocalWriteOffered":     whyRecord,
+	"root libraries/localwrite.go:Registry.writeChoice":  whyRecord,
+	"folder libraries/localwrite.go:Registry.HeldWhy":    whyHeld,
+	"root libraries/localwrite.go:Registry.HeldWhy":      whyHeld,
+	"folder libraries/localwrite.go:Registry.HeldWhyAt":  whyHeld + "; names the folder in it that is held",
+	"root libraries/localwrite.go:Registry.HeldWhyAt":    whyHeld,
+	"root kb/localfiles.go:held":                         whyHeld + "; the hook kb asks with, for the library its own request looked up",
+	"folder libraries/localwrite.go:Registry.mainGone":   whyHeld + "; asks whether the main folder was indexed before (config.MainIndexedBefore)",
+	"folder index/emptynow.go:Indexer.IndexedBefore":     "the Studio's own sync looks whether the main folder was indexed before, by its index and the mark of the folder it is of; opens nothing in the folder",
+	"folder index/heldstart.go:Indexer.LookAtStart":      "the Studio's own look as it starts, before any request: stats the main folder and the folders recorded as mounts to find its holds again, and only keeps the index then",
+	"folder index/heldstart.go:Indexer.heldAtStart":      "the Studio's own look as it starts, before any request: stats the main folder and the folders recorded as mounts to find its holds again, and only keeps the index then",
+	"folder index/emptynow.go:Indexer.holdOnFollow":      "the index's job that follows a write, run by the Studio: lists the folder the write was in to see whether it is held, and only keeps the index then; what it writes is read only through routes the gate checks",
 	// Marks.
 	"open app/seed.go:App.SeedKnowledgeBase":    "the Studio laying out its own empty library at start",
 	"open core/core.go:register":                "the Studio labeling its own personas at start",
@@ -60,6 +102,7 @@ var noRequestSites = map[string]string{
 	"folder chat/attachments.go:Module.attachmentBytes":        "ResolveShared asks the gate of the request first",
 	"folder chat/attachments.go:Module.attachmentRoutes":       "every read asks ResolveShared or Closed of the request first",
 	"folder chat/attachments.go:Module.kbRoot":                 "the accessor; its callers are listed",
+	"folder chat/gonekept.go:Module.mayReadAttachment":         "ResolveShared asks the gate of the request first",
 	"folder chat/attachments.go:Module.refFor":                 "called by the attachment routes after mayAttach, or for a file just written there",
 	"folder chat/context.go:Module.promptSig":                  "a cache key for the prompt from the conventions file's and the index's stamps; never shown",
 	"folder chat/context.go:Module.staticPrompt":               "reads the conventions file and the counts only while the setting is off",
@@ -69,6 +112,7 @@ var noRequestSites = map[string]string{
 	"folder chat/kbedit.go:Module.libraryText":                 "called only by place.text, which asks mainGate first",
 	"folder chat/kbedit.go:Module.writeLibraryFile":            "called by place.write after ResolveShared, which asks the gate",
 	"folder chat/kbedit.go:Module.writeNewLibraryFile":         "called by place.writeNew after ResolveShared, which asks the gate",
+	"folder chat/computerpath.go:Module.localRoots":            whyPathOnComputer,
 	"folder chat/kbfileops.go:Module.ensureFolder":             "ResolveShared asks the gate of the request first",
 	"folder chat/kbfileops.go:prepareKBArgs":                   "called by Prepare, which asks the gate first (gateCall), and after mainLibraryWritable",
 	"folder chat/kbtools.go:Module.headText":                   "asks mainGate of the label target's request first",
@@ -76,6 +120,7 @@ var noRequestSites = map[string]string{
 	"folder chat/module.go:New":                                "start-up and configuration: names the folder, reads nothing for a request",
 	"folder chat/place.go:place.check":                         "ResolveShared asks the gate of the request first",
 	"folder chat/place.go:place.folderAt":                      "ResolveShared asks the gate of the request first",
+	"folder chat/place.go:place.removeEmpty":                   "ResolveShared asks the gate of the request first",
 	"folder chat/place.go:place.images":                        "asks mainGate first",
 	"folder chat/place.go:place.lockKey":                       "ResolveShared asks the gate of the request first",
 	"folder chat/place.go:place.read":                          "ResolveShared asks the gate of the request first",
@@ -114,7 +159,6 @@ var noRequestSites = map[string]string{
 	"folder index/access.go:Indexer.accessAnswer":              "the setting's own route, GET and POST /api/index/access: Manages, the administrators' alone",
 	"folder index/access.go:Indexer.changeGroups":              "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/access.go:Indexer.checkAccess":               "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
-	"folder index/access.go:Indexer.checkInUse":                "the start that puts a new tree in use: the administrator who turned it on reads the index's top as themselves (SharedReadCheck), and what failed is a line on the card",
 	"folder index/access.go:Indexer.defaultTree":               "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/access.go:Indexer.forHere":                   "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/access.go:Indexer.mirrorAll":                 "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
@@ -123,6 +167,7 @@ var noRequestSites = map[string]string{
 	"folder index/access.go:Indexer.otherPlainTrees":           "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/access.go:Indexer.place":                     "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/access.go:Indexer.plainTrees":                "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
+	"folder index/access.go:Indexer.readInUse":                 "the read once a new tree is in use, at that start or with Check again: the administrator who turned it on, or the one asking, reads the index's top as themselves (SharedReadCheck), and what failed is a line on the card",
 	"folder index/access.go:Indexer.registerAccess":            "the setting's own route, GET and POST /api/index/access: Manages, the administrators' alone",
 	"folder index/access.go:Indexer.removeLeftover":            "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/access.go:Indexer.removeOther":               "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
@@ -133,6 +178,7 @@ var noRequestSites = map[string]string{
 	"folder config/indexseal.go:WriteIndexRecord":              "the setting's record and the tree's mark, read and written by the Studio at start and when the setting changes; they name the library's main folder and hold none of its files",
 	"folder index/access.go:Indexer.freeTree":                  "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/access.go:Indexer.startAccessAs":             "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
+	"folder index/buildmark.go:Indexer.countTreeTables":        "the Studio's own look, once at a start, at whether an earlier version's first build of the index ended: three counts, used only to begin that build",
 	"folder index/accessstart.go:Indexer.places":               "the setting's record and the tree's mark, read and written by the Studio at start and when the setting changes; they name the library's main folder and hold none of its files",
 	"folder index/accessstart.go:Indexer.rebuildAtStart":       "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/accessstart.go:Indexer.recordOf":             "the setting's record and the tree's mark, read and written by the Studio at start and when the setting changes; they name the library's main folder and hold none of its files",
@@ -199,10 +245,10 @@ var noRequestSites = map[string]string{
 	"folder kb/libraries.go:Libraries.primary":                 "the shared library's record; what reads it asks the gate (registry, ResolveShared, Require)",
 	"folder kb/ops.go:Files.abs":                               "every Files change asks reach(ctx) first",
 	"folder kb/ops.go:Files.change":                            "every Files change asks reach(ctx) first",
-	"folder kb/ops.go:Files.copyOne":                           "every Files change asks reach(ctx) first",
-	"folder kb/ops.go:Files.DeleteDir":                         "asks reach(ctx) first",
+	"folder kb/ops.go:Files.deleteDir":                         "asks reach(ctx) first",
 	"folder kb/ops.go:Files.linkOr":                            "every Files change asks reach(ctx) first",
-	"folder kb/ops.go:Files.moveCaches":                        "called by Move after reach(ctx)",
+	"folder kb/ops.go:Files.keeper":                            "every Files change, and the Delete folder route, asks reach(ctx) before it",
+	"folder kb/ops.go:Files.extractCache":                      "called by moveCaches, which Move calls after reach(ctx)",
 	"folder kb/overlay.go:Overlay.Adopt":                       "the labels' store, keyed by path; called by Tags, whose routes ask Require or are refused by the first line (piece 3)",
 	"folder kb/overlay.go:Overlay.atPaths":                     "the labels' store, keyed by path; called by Tags, whose routes ask Require or are refused by the first line (piece 3)",
 	"folder kb/overlay.go:Overlay.Get":                         "the labels' store, keyed by path; called by Tags, whose routes ask Require or are refused by the first line (piece 3)",
@@ -219,8 +265,11 @@ var noRequestSites = map[string]string{
 	"folder kb/tags.go:Tags.rows":                              "the labels kept for the shared library, read as the Studio for the label and search routes, which the first line refuses while the setting is on (piece 3)",
 	"folder kb/tags.go:Tags.upsertOne":                         "called only by Apply, after its Require",
 	"folder kb/upload.go:Files.TargetDir":                      "asks reach(ctx) first",
+	"folder kb/upload.go:Files.fileOnTheWay":                   "called by TargetDir after reach(ctx)",
 	"folder kb/upload.go:Files.upload":                         "called after TargetDir, which asks reach(ctx)",
 	"folder kb/uploadparts.go:Module.clearUploads":             "removes the Studio's own unfinished uploads by the sweep",
+	"folder kb/copywhole.go:Module.clearCopies":                "removes the Studio's own copies a stop cut off, at the start, as clearUploads does",
+	"folder kb/copywhole.go:Files.copyWhole":                   "every Files change asks reach(ctx) first: Copy, before copyOne calls it; the copy is made with the Studio's account, as before, under a name beside its own in the same folder, so it has the mode and inherits the ACL and group the copy has, and becomes it by a link or rename of the same file",
 	"folder kb/uploadparts.go:Module.startMainParts":           "an upload route: Changes, refused by the first line for anyone who may not change the shared library; then TargetDir asks reach(ctx)",
 	"folder libapi/asperson.go:Service.sharedReadCheck":        "the reading as the person, on its system with their own key",
 	"folder libapi/asperson.go:Service.sharedReading":          "where the shared library is read as the person; handed only to the reading itself",
@@ -235,6 +284,7 @@ var noRequestSites = map[string]string{
 	"folder platform/fromapp.go:FromApp":                       "start-up and configuration: names the folder, reads nothing for a request",
 	"folder platform/platform.go:New":                          "start-up and configuration: names the folder, reads nothing for a request",
 	"folder platform/platform.go:Platform.KBRoot":              "the accessor; its callers are listed",
+	"folder pwcode/terminal.go:Service.Terminal":               "the folder piko's list opens in when no chat is named, for the piko subcommand, which runs only on a Studio with no sign-in and as the account that owns its data (pikoWhose); reads nothing",
 	"folder search/details.go:Engine.treeStatsNow":             "an empty root means the shared library's; its callers pass a library's own root, from the registry or the reading as the person",
 	"folder search/engine.go:Engine.QueryAggregate":            "an empty root means the shared library's; its callers pass a library's own root, from the registry or the reading as the person",
 	"folder search/engine.go:Engine.QueryPerDir":               "an empty root means the shared library's; its callers pass a library's own root, from the registry or the reading as the person",
@@ -265,12 +315,15 @@ var noRequestSites = map[string]string{
 	"record chat/kbfileops.go:mainLibraryWritable":        whyGated,
 	"record fleet/wake.go:Fleet.folder":                   whyGated,
 	"root libapi/citedpaths.go:Service.citing":            whyGated,
+	"root chat/computerpath.go:Module.localRoots":         whyPathOnComputer,
+	"root chat/computerpath.go:Module.atLibraryTop":       whyTopOther,
+	"root chat/computerpath.go:placeTopHas":               whyTopOther,
 	"root chat/kbtools.go:Module.labelCandidates":         whyLooked,
 	"root chat/readtools.go:Module.indexTextForTool":      whyLooked,
 	"root chat/readtools.go:noFilesHere":                  whyLooked,
 	"root chat/searchtools.go:Module.toolListKBDir":       whyLooked,
 	"root kb/folderat.go:Module.FolderFor":                whyLooked,
-	"root kb/libraryroots.go:Module.LibraryRoots":         whyLooked,
+	"root kb/libraryroots.go:Module.libraryRootsOf":       whyLooked,
 	"root kb/links.go:Module.look":                        whyLooked,
 	"root kb/routes.go:Module.applyLibraryLabels":         whyLooked,
 	"root kb/routes.go:Module.download":                   whyLooked,
@@ -287,9 +340,11 @@ var noRequestSites = map[string]string{
 	"root libapi/originals.go:Service.ownRootOf":          whyLooked,
 	"root libapi/originals.go:Service.readOwnRemote":      whyLooked,
 	"root search/details.go:Engine.Describe":              whyLooked,
+	"root search/fileplace.go:Engine.FilePlace":           "names where a hit's file is, from the record of a library search_kb looked up for the request; gives nothing for the shared library, a library read as the person or a bucket, and opens nothing",
 	"root search/remotefiles.go:Engine.FilesAs":           whyLooked,
 	"root search/remotefiles.go:Engine.RemoteDownload":    whyLooked,
 	"root search/remotefiles.go:Engine.RemoteFile":        whyLooked,
+	"root search/nested.go:Engine.libFolders":             "compares the folders of the libraries a search or query looked up for the request (Registry.Scope, which asks Require for the shared library), to give a file two of them found once, under the closer one and only where that one found it too; follows the links in a folder's own path (EvalSymlinks) and opens nothing in it",
 	"root transfers/of.go:libraryLocs":                    whyLooked,
 	"root transfers/of.go:userFS":                         whyLooked,
 	"root kb/resolve.go:Module.sharedFor":                 whyAsPerson,
@@ -311,6 +366,7 @@ var noRequestSites = map[string]string{
 	"root libraries/users.go:Users.Target":                whyRecord,
 	"root libapi/suggest.go:Service.takenPaths":           whyRecord,
 	"root libraries/omissions.go:FailureReason":           whyRecord,
+	"root search/details.go:folderOf":                     whyRecord,
 	"record chat/savechat.go:Module.mainLabel":            whyRecord,
 	"root libconfig/check.go:earlier":                     whyConfig,
 	"root libconfig/check.go:present":                     whyConfig,
@@ -325,7 +381,7 @@ var noRequestSites = map[string]string{
 	"root libapi/build.go:builds.indexAlone":              whyBuild,
 	"root libapi/build.go:builds.indexSubtree":            whyBuild,
 	"root libapi/build.go:builds.paths":                   whyBuild,
-	"root libapi/build.go:builds.sync":                    whyBuild,
+	"root libapi/build.go:builds.syncIn":                  whyBuild,
 	"root libapi/build.go:Service.buildAdd":               whyBuild,
 	"root libapi/build.go:Service.buildCheck":             whyBuild,
 	"root libapi/build.go:sourceOf":                       whyBuild,
@@ -354,7 +410,7 @@ var noRequestSites = map[string]string{
 	"root userlibs/spaces.go:Module.addSpace":             whyOwn,
 	"root userlibs/userlibs.go:fromProbe":                 whyOwn,
 	"root userlibs/userlibs.go:Module.public":             whyOwn,
-	"root userlibs/userlibs.go:Module.recheckExisting":    whyOwn,
+	"root userlibs/userlibs.go:Module.recheckNow":         whyOwn,
 	"root userlibs/userlibs.go:Module.setSSHOptions":      whyOwn,
 	"root userlibs/workflow.go:Module.checkRun":           whyOwn,
 	"record agentsmd/service.go:Service.FolderToWrite":    "Folder, called first, asks Require; the record is read only to compare its id",
@@ -365,13 +421,25 @@ var noRequestSites = map[string]string{
 
 // Reasons shared by the places a library record's folder is reached.
 const (
-	whyGated    = "asks Require (the gate of its request) before it uses the folder"
-	whyLooked   = "acts on a library its caller looked up for the request (kb libByID or allLibs, Registry.Get, Find or Scope, namedLibrary, transfers resolve), each of which asks Require for the shared library; the person's reading of it has no SourceRoot"
-	whyAsPerson = "the shared library read as the person: its folder is on their system, reached with their own key"
-	whyRecord   = "copies, compares or shows the path in a library's record; opens nothing in the folder"
-	whyConfig   = "reads or writes the library settings (start, import check, export of the list); opens nothing in a folder"
-	whyBuild    = "builds, probes or copies a library's index as the Studio, for an administrator (Manages routes) or on the Studio's own schedule; no person's reading"
-	whyOwn      = "a person's own library (internal/userlibs), never the shared one"
+	whyGated = "asks Require (the gate of its request) before it uses the folder"
+	// whyPathOnComputer: a library tool's path on the computer, compared
+	// with the folders of the person's libraries to name it in its library
+	// (chat/computerpath.go).
+	whyPathOnComputer = "compares a path a tool call gave with the configured folders of the person's libraries (the main library's, and the others found on a request closed to the shared library), to name it as a path in its library before the gate decides on the call; follows the links in a folder's own path (EvalSymlinks) and opens nothing in it"
+	whyTopOther       = "looks whether a path a tool call gave is there, folder by folder from the top, in a library other than the shared one (the shared library is looked at through place.folderAt and place.exists, which ask the gate of the marked request); stats each folder and lists nothing"
+	whyLooked         = "acts on a library its caller looked up for the request (kb libByID or allLibs, Registry.Get, Find or Scope, namedLibrary, transfers resolve), each of which asks Require for the shared library; the person's reading of it has no SourceRoot"
+	whyAsPerson       = "the shared library read as the person: its folder is on their system, reached with their own key"
+	whyRecord         = "copies, compares or shows the path in a library's record; opens nothing in the folder"
+	whyConfig         = "reads or writes the library settings (start, import check, export of the list); opens nothing in a folder"
+	whyBuild          = "builds, probes or copies a library's index as the Studio, for an administrator (Manages routes) or on the Studio's own schedule; no person's reading"
+	// whyLocalWrite: a library of a folder on this computer that the person
+	// writes in (kb.LocalFiles), only on a Studio nobody signs in to, where
+	// the shared library follows no folder's permissions.
+	whyLocalWrite = "a library of a folder on this computer written by the one person of a Studio nobody signs in to (kb.LocalFiles, kb.LocalAllowed); never the shared library, which follows no permissions there"
+	whyOwn        = "a person's own library (internal/userlibs), never the shared one"
+	// whyHeld: the one check that refuses writes in a library whose folder
+	// is not there, or is empty and not the folder indexed.
+	whyHeld = "looks whether a library's folder is still there and reads what its last sync recorded, to refuse a write in it while it is held; opens nothing in it"
 )
 
 // noRequestMethods take a context first and reach the shared library with

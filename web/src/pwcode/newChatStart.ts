@@ -64,6 +64,9 @@ export interface ModeLimits { ceiling?: string; accepted?: readonly string[] }
  *  choosing a machine or a folder keeps it. */
 const modes = new Map<string, string>()
 const limits = new Map<string, ModeLimits>()
+/** The limits each machine last gave, kept when piko is silent at a later
+ *  listing, so that a pick held to them stays as it was shown. */
+const seen = new Map<string, ModeLimits>()
 
 /** The mode a new chat starts in where the person picked none and Settings
  *  names none: auto, held to what the machine takes (startModeWithin). */
@@ -102,15 +105,24 @@ function notify(): void {
 export function setMachineLimits(machines: readonly ({ id: string; remoteMaxPermissionMode?: string | null; permissionModes?: readonly string[] | null })[]): void {
   let changed = false
   for (const m of machines) {
+    // The Studio's own machine with neither: piko did not answer, so its
+    // limits are not known (none is guessed, and no mode is sent); another
+    // machine that names none is an older pw, held by its own rule.
+    if (m.id === STUDIO_MACHINE && !m.remoteMaxPermissionMode && !m.permissionModes?.length) {
+      if (limits.delete(m.id)) changed = true
+      continue
+    }
     const next: ModeLimits = { ceiling: m.remoteMaxPermissionMode ?? undefined, accepted: m.permissionModes ?? undefined }
     if (JSON.stringify(limits.get(m.id)) !== JSON.stringify(next)) { limits.set(m.id, next); changed = true }
+    seen.set(m.id, limits.get(m.id) ?? next)
   }
   if (changed) notify()
 }
 
-/** What the machine takes, or nothing where the composer has not listed it. */
+/** What one machine gives now, else what it gave last: Settings, piko
+ *  keeps its list of modes as it changes the limit (pikoLimit.ts). */
 export function limitsOf(machineId: string): ModeLimits | undefined {
-  return limits.get(machineId)
+  return limits.get(machineId) ?? seen.get(machineId)
 }
 
 /** The machine a chat is set to start on: another of the person's, or the
@@ -124,16 +136,34 @@ function pickedOf(conversationId: string | null | undefined): string | undefined
   return modes.get(conversationId ?? NEW_CHAT) ?? (conversationId && !starts.has(conversationId) ? modes.get(NEW_CHAT) : undefined)
 }
 
+/** Whether the chat has a pick no wider than the default, which holds
+ *  whether or not the machine's limits are known. Only bypass waits for
+ *  them. */
+function narrowPick(conversationId: string | null | undefined): boolean {
+  const p = pickedOf(conversationId)
+  return !!p && p !== 'bypass-permissions'
+}
+
+/** The limits a chat's mode is held to and its picker offers: the machine's
+ *  now, else, for a narrow pick, the ones it last gave, if any. */
+export function shownLimits(conversationId: string | null | undefined): ModeLimits | undefined {
+  const machine = machineOf(conversationId)
+  return limits.get(machine) ?? (narrowPick(conversationId) ? seen.get(machine) : undefined)
+}
+
 /** The mode the chat's session starts in: the one picked, else the one
  *  Settings names, else auto, held to what the machine takes. Bypass only
- *  where the person picked it. Until the machine's limits are known it is
- *  the default, unheld, and the first message names none: the server
- *  starts the session by the same rule (pwcodestart.go, defaultStartMode).
- *  A plan from Settings goes to no other machine, which starts read-only. */
+ *  where the person picked it. A pick no wider than the default holds
+ *  while the machine's limits are not known, held to the ones it last
+ *  gave. Otherwise, until they are known, it is the default, unheld, and
+ *  the first message names none: the server starts the session by the
+ *  same rule (pwcodestart.go, defaultStartMode). A plan goes to no other
+ *  machine, which starts read-only. */
 export function modeOf(conversationId: string | null | undefined): string {
   const machine = machineOf(conversationId)
-  const on = limits.get(machine)
-  const wanted = (on && pickedOf(conversationId)) || deployed || DEFAULT_START_MODE
+  const narrow = narrowPick(conversationId)
+  const on = shownLimits(conversationId)
+  const wanted = ((limits.has(machine) || narrow) && pickedOf(conversationId)) || deployed || DEFAULT_START_MODE
   if (wanted === 'plan' && machine !== STUDIO_MACHINE) return 'read-only'
   return on ? startModeWithin(wanted, on) : wanted
 }
@@ -192,9 +222,12 @@ export function setStart(conversationId: string | null | undefined, next: NewCha
 export function firstMessageStart(conversationId: string | null | undefined): { pwcodeMachine?: string; pwcodeFolder?: string; pwcodeMode?: string; pwcodeTools?: boolean; pwcodeLibrary?: string; pwcodePath?: string } {
   const s = startOf(conversationId)
   const mode = modeOf(conversationId)
-  // The machine's limits not known yet, or a plan from Settings: the
-  // server starts the session as Settings and the machine say.
-  const asks = limits.has(machineOf(conversationId)) && mode !== 'plan'
+  // The machine's limits not known, with no pick that holds without them,
+  // or a plan from Settings: the server starts the session as Settings and
+  // the machine say. A plan the person picked goes with the message, so
+  // the session starts as the chip says (the server refuses it in words
+  // where piko takes no plan).
+  const asks = (limits.has(machineOf(conversationId)) || narrowPick(conversationId)) && (mode !== 'plan' || pickedOf(conversationId) === 'plan')
   if (conversationId && !starts.has(conversationId) && !starts.get(NEW_CHAT)?.library) {
     if (starts.has(NEW_CHAT)) {
       starts.set(conversationId, s)
@@ -226,6 +259,7 @@ export function forgetStarts(): void {
   starts.clear()
   modes.clear()
   limits.clear()
+  seen.clear()
   deployed = ''
   notify()
 }

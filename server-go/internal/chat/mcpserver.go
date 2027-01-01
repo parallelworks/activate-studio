@@ -10,6 +10,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -78,6 +80,12 @@ func (m *Module) mcpGet(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
+	// A tool call is no act of its own: a computer that refused the
+	// sign-in is tried at most once in ten minutes, whoever calls (piko
+	// on the Studio's address, or over the relay), and told in between
+	// what the last try was told (remote.ToolCall). The built-in chat
+	// runs its tools with its message's request, so as that message.
+	r = r.WithContext(remote.ToolCall(r.Context()))
 	if !m.known() {
 		m.toNode(w, r, "the viewer is identified by Node")
 		return nil
@@ -99,7 +107,9 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		if ct.User != nil {
-			r = auth.WithUser(r, ct.User)
+			// The person is known only from here: a viewer resolved
+			// before, by the folder gate, is no one's.
+			r = platform.ForgetViewer(auth.WithUser(r, ct.User))
 		}
 		token, chatGrant = "", true
 	} else if strings.HasPrefix(token, chatTokenPrefix) {
@@ -211,6 +221,11 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 			} else {
 				tc, link = m.chatToolCtx(r, chat.Conv)
 			}
+			if why := m.fromBefore(r, m.Conv.Get(chat.Conv)); why != "" {
+				// A session of a chat from before the shared library
+				// closed to the person (leftout.go).
+				return reqbody.OK(w, rpcResult(id, reqbody.O("content", []any{reqbody.O("type", "text", "text", why)}, "isError", true)))
+			}
 			if why := m.chatToolOff(name, link); why != "" {
 				return reqbody.OK(w, rpcResult(id, reqbody.O("content", []any{reqbody.O("type", "text", "text", why)}, "isError", true)))
 			}
@@ -226,7 +241,15 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 		if person || chatGrant {
 			text = withCiteLinks(name, out)
 		}
-		return reqbody.OK(w, rpcResult(id, reqbody.O("content", []any{reqbody.O("type", "text", "text", text)}, "isError", false)))
+		// A call that did not do what was asked is an error to the client,
+		// whose row is then a failed one.
+		res := reqbody.O("content", []any{reqbody.O("type", "text", "text", text)}, "isError", out.Failed)
+		if pikoRowCaller(person, chat) {
+			if row := rowContent(name, out); row != nil {
+				_ = res.SetValue("structuredContent", row)
+			}
+		}
+		return reqbody.OK(w, rpcResult(id, res))
 	}
 	shown := "(none)"
 	if !jsonobj.IsNullish(rawMethod) {

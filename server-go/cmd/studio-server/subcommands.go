@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
+	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 )
 
 // A subcommand runs the binary as a helper process in place of the server:
@@ -20,6 +21,10 @@ type subcommand struct {
 	// Run gets the arguments after the name and returns the exit code.
 	Run     func(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 	Summary string
+	// Net is set where it calls a model endpoint, which then trusts the
+	// certificates the server does (netx.Setup): a gateway that chat
+	// reaches is reached from here too.
+	Net bool
 }
 
 var subcommands = map[string]subcommand{}
@@ -56,6 +61,9 @@ func dispatchSubcommand() (int, bool) {
 	// the Studio's memory limit (internal/memlimit) runs out.
 	if l := memlimit.Tool(); l > 0 {
 		debug.SetMemoryLimit(int64(l / 10 * 8))
+	}
+	if c.Net {
+		netx.Setup()
 	}
 	return c.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr), true
 }

@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
+import { toast } from '@parallelworks/ui'
 import { api, type LibraryStats } from './api'
+import { indexSynced } from './indexSynced'
 
 /**
  * What the sidebar footer and the chat already know, shared with the
@@ -17,8 +19,15 @@ export interface AiHealth {
   lastCallFailure: { at: string; message: string; auth: boolean } | null
   checkedAt: string
   unlockUrl?: string | null
+  /** status auth: the endpoint asks for a key and none was sent, not one
+   *  it rejected. */
+  noKey?: boolean
   /** Whether the viewer's own key reaches the platform API; null when not known. */
   platformAccess?: boolean | null
+  /** The models come from an endpoint of the viewer's own, whose key is not
+   *  a platform credential: platformAccess false then says nothing of the
+   *  ACTIVATE sign-in, which health does not try. */
+  endpoint?: boolean
 }
 
 export interface KbStats { files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[] }
@@ -63,11 +72,15 @@ export function modelLabel(m: { id: string; name?: string; provider?: string }):
 }
 
 /** Runs an index pass now and tells the views that read the index (the
- *  library drops its cached tree, the footer refreshes its counts). A
- *  failure shows in the index status, so it is not thrown. */
+ *  library drops its cached tree, the footer refreshes its counts) and
+ *  those that show a library's state (indexSynced.ts). A sync the Studio
+ *  refuses says why in a notice; it is not thrown. */
 export async function syncIndex(): Promise<void> {
   try {
     await api.sweepNow()
     window.dispatchEvent(new Event('ade-kb-changed'))
-  } catch { /* surfaced via the index status */ }
+    indexSynced()
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : String(e))
+  }
 }

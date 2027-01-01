@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 )
 
 // setPW puts a pw program at a new path for piko to find, and marks it as
@@ -188,5 +189,44 @@ func TestNotShownSaysWhyItIsNotShown(t *testing.T) {
 	studioEngine(m)
 	if m.notShownWhy() != engineStudioWhy {
 		t.Fatalf("Engine set to the Studio: %q", m.notShownWhy())
+	}
+}
+
+// Someone with an endpoint of their own and no sign-in, where piko for an
+// endpoint is off here, is told why piko cannot use their endpoint, not to
+// sign in to ACTIVATE. Without an endpoint of their own the ACTIVATE
+// sentence stays.
+func TestEndpointOffSaysWhyNotActivate(t *testing.T) {
+	f, e := &fakePW{script: helloTurn}, &fakePW{script: helloTurn, model: "inference-server/lab/coder"}
+	m, base, _, _ := endpointOnlyBed(t, f, e, "", true)
+	t.Setenv("STUDIO_PIKO_SETUP", "off")
+	m.forgetPWCodeAvailability("")
+	want := "piko cannot answer with your endpoint here: an administrator turned it off (STUDIO_PIKO_SETUP=off or STUDIO_PIKO_OFFER=off)."
+	if got := reasonOf(get(t, base+"/api/chat/engine")); got != want {
+		t.Fatalf("engine: %q", got)
+	}
+	c := m.Conv.Create(nil, "")
+	if sse := post(t, base, hello(c.ID, map[string]any{"engine": "pwcode", "model": "m"})); strings.Contains(sse, "ACTIVATE") {
+		t.Fatalf("the message asked for ACTIVATE: %.400s", sse)
+	}
+	// No endpoint of their own: as before.
+	os.WriteFile(pikoinstall.Of(m.A).ListFile(), []byte("{}"), 0o600)
+	pikoinstall.Of(m.A).StudioEndpoint = nil
+	m.forgetPWCodeAvailability("")
+	if got := reasonOf(get(t, base+"/api/chat/engine")); !strings.HasPrefix(got, "piko needs ACTIVATE") {
+		t.Fatalf("no endpoint of their own: %q", got)
+	}
+}
+
+func TestEndpointOffWhy(t *testing.T) {
+	for _, c := range []struct{ off, goos, want string }{
+		{platform.PikoOffContainer, "linux", "piko cannot answer with your endpoint here: the Studio runs in a Docker or Podman container. It does where the Studio runs as your own account, outside a container."},
+		{platform.PikoOffRoot, "linux", "piko cannot answer with your endpoint here: the Studio runs as the system's administrator (root). It does where the Studio runs as your own account, outside a container."},
+		{"", "windows", "On Windows piko does not answer with an endpoint of its own yet, so it cannot use your endpoint here."},
+		{"", "linux", ""},
+	} {
+		if got := endpointOffWhy(c.off, c.goos); got != c.want {
+			t.Errorf("%q on %s: %q", c.off, c.goos, got)
+		}
 	}
 }

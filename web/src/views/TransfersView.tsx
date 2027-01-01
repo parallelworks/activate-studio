@@ -10,8 +10,8 @@ import { KeepCopyDialog } from '../components/KeepCopyDialog'
 import { api } from '../api'
 import { useNamedLocations } from '../libraryLabel'
 import {
-  ACTION_TEXT, MOVER_TEXT, TRANSFER_SETTINGS_CHANGED, destinationWhy, sourcePaths, testText, transferApi,
-  type MoverName, type Plan, type PlanOptions, type PlanRequest, type SavedLocation, type SettingTest, type Transfer, type TransferAction, type TransferLocation,
+  ACTION_TEXT, MOVER_TEXT, TRANSFER_SETTINGS_CHANGED, destinationWhy, heardAt, placeName, sourcePaths, testText, transferApi,
+  type Heard, type MoverName, type Plan, type PlanOptions, type PlanRequest, type SavedLocation, type SettingTest, type Transfer, type TransferAction, type TransferLocation,
 } from '../transferApi'
 
 /** What the save dialog opens with for a library's files: what the server
@@ -103,12 +103,14 @@ export function TransfersView() {
   const narrow = useNarrow()
   // Which movers reach from the first location to the second, asked as
   // the locations change; a plan then gives the answer for its direction.
+  // The page's own read (AUTO_REQUEST): it tries no library computer that
+  // refused the sign-in.
   const aLoc = panes.a.locationId
   const bLoc = panes.b.locationId
   useEffect(() => {
     if (!aLoc || !bLoc || aLoc === bLoc) return
     let live = true
-    transferApi.movers(aLoc, bLoc).then(m => { if (live && m.length) setMovers(m) }, () => {})
+    transferApi.movers(aLoc, bLoc, true).then(m => { if (live && m.length) setMovers(m) }, () => {})
     return () => { live = false }
   }, [aLoc, bLoc])
   const [narrowSource, setNarrowSource] = useState<Side>('a')
@@ -127,24 +129,32 @@ export function TransfersView() {
             return usable.find(l => l.id !== a && l.writable && l.kind !== kindA)?.id
               ?? usable.find(l => l.id !== a && l.writable)?.id ?? usable.find(l => l.id !== a)?.id ?? null
           })()
+        // The page's picks (picked): their first listing is its own read.
         return {
-          a: a === p.a.locationId ? p.a : { locationId: a, path: '', selected: [] },
-          b: b === p.b.locationId ? p.b : { locationId: b, path: '', selected: [] },
+          a: a === p.a.locationId ? p.a : { locationId: a, path: '', selected: [], picked: true },
+          b: b === p.b.locationId ? p.b : { locationId: b, path: '', selected: [], picked: true },
         }
       })
     } catch (e) {
       setLocError((e as Error).message); setLocations(l => l ?? [])
     }
   }, [])
+  // New transfer pressed, or a link to it: the locations are the person's
+  // read, the one try of the press; the panes' first listings are the
+  // page's own (picked, TransferPane).
   useEffect(() => { if (mode === 'new') void loadLocations() }, [mode, loadLocations])
-  // A new transfer starts from the defaults in Settings, Transfers.
+  // A new transfer starts from the defaults in Settings, Transfers, read by
+  // the page as it opens (AUTO_REQUEST).
   useEffect(() => {
-    transferApi.settings().then(st => {
+    transferApi.settings(true).then(st => {
       setOptions(o => ({ ...o, mover: st.defaults.mover, checksum: st.defaults.checksum, preserveTimes: st.defaults.preserveTimes }))
       setCanSave(!st.managed)
     }, () => {})
   }, [])
 
+  // A location not checked yet, chosen and listed: the list shows what
+  // its computer answered.
+  const onAsked = useCallback((id: string, heard: Heard) => setLocations(ls => ls && heardAt(ls, id, heard)), [])
   const setPane = (s: Side) => (next: PaneState) => {
     setPanes(p => ({ ...p, [s]: next }))
     setPlanError('')
@@ -171,6 +181,8 @@ export function TransfersView() {
   // A library's name with its mark, as the panes show it (libraryLabel.tsx).
   const named = useNamedLocations(locations ?? [])
   const locOf = (s: Side) => named.find(l => l.id === panes[s].locationId) ?? null
+  /** Its name, told from another place's. */
+  const sideName = (s: Side) => { const l = locOf(s); return l ? placeName(l, named) : null }
   const check = (from: Side): { request: PlanRequest } | { why: string } => {
     const src = sourcePaths(action, { location: locOf(from), path: panes[from].path, selected: panes[from].selected, entries: handles[from].entries })
     if ('why' in src) return src
@@ -257,8 +269,8 @@ export function TransfersView() {
   const startButton = (from: Side, arrow: 'right' | 'left' | 'down') => {
     const c = check(from)
     const why = 'why' in c ? c.why : ''
-    const fromLabel = locOf(from)?.label ?? 'this side'
-    const toLabel = locOf(other(from))?.label ?? 'the other side'
+    const fromLabel = sideName(from) ?? 'this side'
+    const toLabel = sideName(other(from)) ?? 'the other side'
     return (
       <div className="xfer-start" key={`start-${from}`}>
         <Button variant="primary" size="sm" disabled={!!why || planning !== null} loading={planning === from}
@@ -280,7 +292,7 @@ export function TransfersView() {
     <TransferPane key={s} name={i === 0 ? 'First location' : 'Second location'} locations={locations ?? []} state={panes[s]}
       onChange={setPane(s)} onLoaded={s === 'a' ? loadedA : loadedB} refreshKey={refresh[s]}
       role={narrow ? (s === narrowSource ? 'source' : 'destination') : undefined}
-      onSaveLocation={canSave ? openSave(s) : undefined} />
+      onSaveLocation={canSave ? openSave(s) : undefined} onAsked={onAsked} />
   )
 
   return (
@@ -335,11 +347,13 @@ export function TransfersView() {
         narrow
           ? (
             <div className="xfer-stack">
-              <SegmentedControl<Side> label="Which side is the source" size="sm" fill value={narrowSource} onValueChange={setNarrowSource}
-                options={[
-                  { value: 'a', label: `From ${locOf('a')?.label ?? 'first'}` },
-                  { value: 'b', label: `From ${locOf('b')?.label ?? 'second'}` },
-                ]} />
+              <div className="xfer-sides">
+                <SegmentedControl<Side> label="Which side is the source" size="sm" fill value={narrowSource} onValueChange={setNarrowSource}
+                  options={[
+                    { value: 'a', label: `From ${sideName('a') ?? 'first'}` },
+                    { value: 'b', label: `From ${sideName('b') ?? 'second'}` },
+                  ]} />
+              </div>
               {pane(order[0], order[0] === 'a' ? 0 : 1)}
               {startButton(narrowSource, 'down')}
               {pane(order[1], order[1] === 'a' ? 0 : 1)}

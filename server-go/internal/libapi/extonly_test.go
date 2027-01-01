@@ -332,6 +332,9 @@ func TestExtdbPreviewMainLibraryKeepsItsTextInItsShardsAlone(t *testing.T) {
 	put(t, filepath.Join(f.kb, "notes", "egret.md"), "# Egret\n\nthe little egret roost count\n")
 	put(t, filepath.Join(f.kb, "plans", "budget.txt"), "the observatory budget")
 	var kinds []string
+	// The last id this start gave the test's own jobs: a start begins its
+	// ids at a place of its own, so the jobs after it are found above it.
+	last := 0
 	job := func(path string) {
 		t.Helper()
 		code, b := f.call("POST", "/api/index/job", map[string]any{"path": path})
@@ -339,6 +342,7 @@ func TestExtdbPreviewMainLibraryKeepsItsTextInItsShardsAlone(t *testing.T) {
 			t.Fatalf("index job: %d %v", code, b)
 		}
 		id := int(b["id"].(float64))
+		last = id
 		for i := 0; i < 600; i++ {
 			_, j := f.call("GET", "/api/index/job/"+strconv.Itoa(id), nil)
 			if j["finishedAt"] != nil {
@@ -376,7 +380,7 @@ func TestExtdbPreviewMainLibraryKeepsItsTextInItsShardsAlone(t *testing.T) {
 		t.Fatalf("written: %v", st)
 	}
 	n := st["files"].(float64)
-	for id := 1; id < 30; id++ {
+	for id := last + 1; id < last+30; id++ {
 		if code, j := f.call("GET", "/api/index/job/"+strconv.Itoa(id), nil); code == 200 {
 			k, _ := j["kind"].(string)
 			kinds = append(kinds, k)

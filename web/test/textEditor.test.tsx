@@ -9,7 +9,7 @@ import { api, setLibrary } from '../src/api'
 import { reloadAppConfig } from '../src/config'
 import { resetTransfersProbe } from '../src/transferApi'
 import { textIndexingForTests } from '../src/transfers'
-import { leaveUnsaved, unsavedPath } from '../src/unsaved'
+import { leavePage, leaveUnsaved, unsavedPath } from '../src/unsaved'
 
 // The pages that are not under test are stand-ins.
 const { page } = vi.hoisted(() => ({ page: (name: string) => ({ [name]: () => `${name} page` }) }))
@@ -531,6 +531,20 @@ describe('leaving an edit through the address', () => {
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Discard' }))
     await waitFor(() => expect(editor()).toBeNull())
     expect(screen.getByText('Nothing open')).toBeInTheDocument()
+  })
+
+  it('Keep editing, asked before the page goes from Settings, goes back to the text', async () => {
+    const s = await started()
+    await goTo('#view=settings')
+    expect(editor()!.closest('.view.hidden')).not.toBeNull()
+    let went: boolean | undefined
+    act(() => { void leavePage().then(g => { went = g }) })
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Save your changes?' })).getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(went).toBe(false))
+    await waitFor(() => expect(editor()!.closest('.view.hidden')).toBeNull())
+    expect(location.hash).toBe('#open=file:notes.md')
+    expect(text()).toBe('mine')
+    expect(s.puts).toHaveLength(0)
   })
 })
 

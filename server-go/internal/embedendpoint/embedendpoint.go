@@ -14,10 +14,12 @@
 package embedendpoint
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +31,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/keycookie"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // FileName is the file beside indexing.json.
@@ -90,6 +93,9 @@ type Store struct {
 	file      string
 	sealer    *keycookie.Sealer
 	mu        sync.Mutex
+	// last, under mu: the endpoint last read from the file in this run,
+	// which a file that cannot be read now answers (read).
+	last *stored
 }
 
 var (
@@ -114,16 +120,45 @@ func (s *Store) File() string { return s.file }
 
 // read returns the stored endpoint, nil when there is none or it does not
 // parse.
+//
+// A file that is there but cannot be read (Unread) answers the endpoint
+// last read from it in this run, never none: read as none, the
+// deployment's endpoint would be in force, and a pass let in on this one
+// would send text to another. The passes wait meanwhile (index/unread.go).
 func (s *Store) read() *stored {
 	b, err := os.ReadFile(s.file)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) || err == nil && len(bytes.TrimSpace(b)) == 0 {
+		s.last = nil
 		return nil
+	}
+	if err != nil {
+		return s.last
 	}
 	var v stored
 	if json.Unmarshal(b, &v) != nil || strings.TrimSpace(v.BaseURL) == "" {
+		return s.last
+	}
+	s.last = &v
+	return &v
+}
+
+// Unread is why the stored endpoint's file, there, cannot be read (its
+// mode, its owner, or what it holds); nil where it can, is empty, or is
+// not there. Read as no endpoint, the deployment's would be in force and
+// text sent where the person did not choose, so the index passes wait
+// (index/unread.go) and Save does not write over it. Clear removes it.
+func (s *Store) Unread() error {
+	if !Enabled() {
 		return nil
 	}
-	return &v
+	return s.unreadFile()
+}
+
+func (s *Store) unreadFile() error {
+	return unread.File(s.file, func(b []byte) bool {
+		var v stored
+		return json.Unmarshal(b, &v) == nil && strings.TrimSpace(v.BaseURL) != ""
+	})
 }
 
 func (s *Store) keyOf(v *stored) string {
@@ -226,6 +261,9 @@ func (s *Store) Save(baseURL, key string, models []string, maxChars int) (Summar
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.unreadFile(); err != nil {
+		return Summary{}, &unwritten{err}
+	}
 	prev := s.read()
 	key = strings.TrimSpace(key)
 	if key == "" && prev != nil && prev.BaseURL == baseURL {
@@ -260,6 +298,17 @@ func (s *Store) Save(baseURL, key string, models []string, maxChars int) (Summar
 	return s.summaryLocked(), nil
 }
 
+// unwritten is Save's refusal over a file that cannot be read.
+type unwritten struct{ err error }
+
+func (u *unwritten) Error() string {
+	return u.err.Error() + ", so it is not written over. " + unread.Fix(u.err) + ", or remove the endpoint, then try again."
+}
+
+// Unwritten reports whether err is Save's refusal over a file that cannot
+// be read.
+func Unwritten(err error) bool { var u *unwritten; return errors.As(err, &u) }
+
 // Clear removes the stored endpoint; the environment, if any, is in force
 // again.
 func (s *Store) Clear() error {
@@ -268,6 +317,7 @@ func (s *Store) Clear() error {
 	if err := os.Remove(s.file); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	s.last = nil
 	return nil
 }
 

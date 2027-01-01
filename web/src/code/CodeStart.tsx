@@ -56,6 +56,7 @@ import { useComposerImages } from '../pwcode/session/useComposerImages'
 import { type PageSession, pwCodePage, setToolsChoice, startedWell } from './api'
 import { AgentModelControls, useLastAgentModel } from './AgentModelControls'
 import { DirectoryPicker } from './DirectoryPicker'
+import { RemoteStartHere } from './RemoteStartHere'
 import { isStudioMachine, studioMachineName, studioMachineTip } from './studioMachine'
 import { addsTools, asksTools, type MachineToolsControl, ToolsChoice, ToolsMark, ToolsMarkButton } from './machineTools'
 import { HowSessionsAppear, MachineIcon, SessionMark, type Translate, useCodeGroups, useStartAccount, useStartEffort, useStartMachine, useStartMode } from './parts'
@@ -75,6 +76,10 @@ export type Machine = PwCodeStartMachine & PwCodeMachine & {
   /** Whether pw code there is signed in to ACTIVATE, where the Studio
    *  asked (pwcode/signIn.tsx). */
   signIn?: SignIn
+  /** piko on this computer is kept as not answering now (server-go pwcode
+   *  silent.go), and whether the Studio's endpoint daemon answers meanwhile. */
+  notAnswering?: boolean
+  endpointAnswers?: boolean
 }
 
 /** A session being started: where, and its first message. */
@@ -125,7 +130,10 @@ export function CodeStart({ onOpen, onStarting, onStarted, tools, top }: {
       {top && <div className="code-start-top">{top(screen.answer)}</div>}
       {screen.showComposer
         ? <Composer location={location} finding={screen.loading} permission={startMode} tools={tools} onStarting={onStarting} onStarted={onStarted} t={t} />
-        : <p data-testid="agents-start-none" className="code-start-none">No machine allows remote session start yet. In piko on a machine you use, run /settings and turn on Allow remote session start, and it is listed here.</p>}
+        : <>
+            <p data-testid="agents-start-none" className="code-start-none">No machine allows remote session start yet. In piko on a machine you use, run /settings and turn on Allow remote session start, and it is listed here.</p>
+            <RemoteStartHere />
+          </>}
       <div className="code-start-below">
         {screen.loading && <ShortlistLoading t={t} />}
         {screen.explainEmpty && <HowSessionsAppear />}
@@ -264,22 +272,26 @@ export function machineMenuEntries(location: PwCodeStartLocation<Machine>, t: Tr
   return [...lead, ...startable, menuDivider, { label: menu.downLabel, items: unavailable }, ...rest]
 }
 
-export function MachineChip({ finding, machine, pending, items, t }: {
+export function MachineChip({ finding, machine, pending, items, t, here }: {
   finding: boolean
   machine: Machine | undefined
   /** The workspace the start waits for while it starts. */
   pending?: Machine | undefined
   items: MenuEntry[]
   t: Translate
+  /** What the Studio's own machine is called where the chip reads as part
+   *  of a sentence, in place of its name. */
+  here?: string
 }) {
   const chip = machineChip(machine, t, finding, !!pending)
   const look = useMachineLook(machine ?? {})
-  const icon = machine ? <MachineIcon machine={machine} /> : chip.waiting && <Loader inline decorative size={12} />
+  // "this computer" in a sentence needs no picture of it.
+  const icon = machine ? !(here && isStudioMachine(machine)) && <MachineIcon machine={machine} /> : chip.waiting && <Loader inline decorative size={12} />
   const host = machine && look.known && look.title !== machine.name ? look.title : undefined
   const ours = studioMachineTip(machine)
   const title = ours ? [ours, host].filter(Boolean).join(' ') : host
   return (
-    <SystemChip finding={finding} label={chip.label} text={machine && !finding ? studioMachineName(machine) : chip.text} title={title} icon={icon} items={items}
+    <SystemChip finding={finding} label={chip.label} text={machine && !finding ? (here && isStudioMachine(machine) ? here : studioMachineName(machine)) : chip.text} title={title} icon={icon} items={items}
       testId="agents-machine-chip" findingTestId="agents-finding-machines" />
   )
 }
@@ -449,7 +461,7 @@ function Composer({ location, finding, permission, tools, onStarting, onStarted,
           <GroupChip start={startGroup} t={t} />
         </>
       }
-      settingsLeft={<PermissionPicker mode={permission.mode} ceiling={permission.ceiling} accepted={permission.accepted} onPick={permission.pick} />}
+      settingsLeft={<div className="chat-line"><PermissionPicker mode={permission.mode} ceiling={permission.ceiling} accepted={permission.accepted} onPick={permission.pick} /></div>}
       settingsRight={
         <AgentModelControls
           key={machine?.id}

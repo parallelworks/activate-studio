@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 
@@ -131,6 +133,20 @@ func folderArg(s string) string {
 	return s
 }
 
+// noneThere is each of paths skipped as not there when not one of them is,
+// and nil when one is or may be. A copy or move answers with it before it
+// makes the folder it names, so a call that finds nothing changes nothing.
+func noneThere(p place, paths []string) []kb.Skipped {
+	out := make([]kb.Skipped, 0, len(paths))
+	for _, rel := range paths {
+		if _, err := p.read(rel, 1); !errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		out = append(out, kb.Skipped{Path: rel, Reason: kb.NotThere(rel)})
+	}
+	return out
+}
+
 // ensureFolder makes the destination folder when it is missing.
 func (m *Module) ensureFolder(r *http.Request, dest string) error {
 	if dest == "" {
@@ -140,6 +156,9 @@ func (m *Module) ensureFolder(r *http.Request, dest string) error {
 		if kb.ExcludeDirs[part] || strings.HasPrefix(part, ".") || part == ".." {
 			return &toolError{"not writable: " + part + " is excluded"}
 		}
+	}
+	if err := kb.HeldAt(kb.PrimaryID, dest); err != nil {
+		return &toolError{err.Error()}
 	}
 	abs, err := kb.ResolveShared(reqCtx(r), m.foldersOn(), dest, m.A.Cfg.KBRoot)
 	if err != nil {
@@ -193,15 +212,15 @@ func reindexed(ctx context.Context, o *kb.Outcome) string {
 
 func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx ToolCtx) (*Outcome, error) {
 	paths := pathArgs(args["paths"])
-	p, paths, err := m.opPlace(r, tctx, args, paths)
+	p, paths, err := m.fromPlace(r, tctx, args, paths)
 	if err != nil {
-		return nil, err
-	}
-	if err := p.writable(); err != nil {
 		return nil, err
 	}
 	name := jsTrim(argString(args, "name"))
 	rawDest, hasDest := args["dest"].(string)
+	if err := m.refusal(r, p, rawDest, true); err != nil {
+		return nil, err
+	}
 	if len(paths) == 0 {
 		return &Outcome{Result: "paths is required: one or more library paths to move.", Summary: "error", Failed: true}, nil
 	}
@@ -224,6 +243,9 @@ func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx Tool
 	if p.space {
 		return m.moveInSpace(r, tctx, p, paths, name, rawDest, hasDest)
 	}
+	if err := p.onMain(); err != nil {
+		return nil, err
+	}
 	files := kb.Default.Files
 	parent := path.Dir(paths[0])
 	if parent == "." {
@@ -240,11 +262,17 @@ func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx Tool
 			return &Outcome{Result: "Could not rename " + paths[0] + ": " + err.Error(), Summary: "error", Failed: true}, nil
 		}
 		o = ren
+	} else if sk := noneThere(p, paths); sk != nil {
+		o = &kb.Outcome{Moved: []kb.Moved{}, Skipped: sk}
 	} else {
-		if err := m.ensureFolder(r, dest); err != nil {
+		undo, err := p.mkdirsUndo(dest)
+		if err != nil {
 			return nil, err
 		}
 		mv, err := files.Move(r.Context(), paths, dest, nil)
+		if err != nil || len(mv.Moved) == 0 {
+			undo()
+		}
 		if err != nil {
 			return &Outcome{Result: "Could not move: " + err.Error(), Summary: "error", Failed: true}, nil
 		}
@@ -305,14 +333,14 @@ func (m *Module) toolRenameKBFile(r *http.Request, args map[string]any, tc ToolC
 
 func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx ToolCtx) (*Outcome, error) {
 	paths := pathArgs(args["paths"])
-	p, paths, err := m.opPlace(r, tctx, args, paths)
+	p, paths, err := m.fromPlace(r, tctx, args, paths)
 	if err != nil {
 		return nil, err
 	}
-	if err := p.addable(); err != nil {
+	rawDest, _ := args["dest"].(string)
+	if err := m.refusal(r, p, rawDest, false); err != nil {
 		return nil, err
 	}
-	rawDest, _ := args["dest"].(string)
 	if jsTrim(rawDest) != "" {
 		d, err := m.destIn(r, p, rawDest)
 		if err != nil {
@@ -333,12 +361,21 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 	if p.space {
 		return m.copyInSpace(r, tctx, p, paths, dest)
 	}
-	if err := m.ensureFolder(r, dest); err != nil {
+	if err := p.onMain(); err != nil {
 		return nil, err
 	}
-	o, err := kb.Default.Files.Copy(r.Context(), paths, dest, nil)
-	if err != nil {
-		return &Outcome{Result: "Could not copy: " + err.Error(), Summary: "error", Failed: true}, nil
+	o := &kb.Outcome{Moved: []kb.Moved{}, Skipped: noneThere(p, paths)}
+	if o.Skipped == nil {
+		undo, err := p.mkdirsUndo(dest)
+		if err != nil {
+			return nil, err
+		}
+		if o, err = kb.Default.Files.Copy(r.Context(), paths, dest, nil); err != nil || len(o.Moved) == 0 {
+			undo()
+		}
+		if err != nil {
+			return &Outcome{Result: "Could not copy: " + err.Error(), Summary: "error", Failed: true}, nil
+		}
 	}
 	for _, mv := range o.Moved {
 		mainlib.ChangedTo(m.A.Log, mainlib.Account(r), "copy", mv.From, mv.To)

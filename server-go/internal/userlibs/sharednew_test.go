@@ -14,6 +14,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // sharedHarness is a Studio with sign-in whose sessions say they are the
@@ -204,6 +205,9 @@ case "$*" in *"clusters ls --status active"*) echo '[{"name":"box","user":"bob"}
 // TestASystemThatDoesNotAnswerIsNotAskedOver: it fails closed, is not asked
 // at every read, and what was known is kept while it is away.
 func TestASystemThatDoesNotAnswerIsNotAskedOver(t *testing.T) {
+	// The looks' own back-off is what is tested here: the pool's rest for a
+	// system that did not answer is remote's (unreached.go).
+	defer remote.SetUnreachedRestForTests(0)()
 	h := newSharedHarness(t)
 	h.store(Share{ID: "s1", Owner: "ada", OwnerAccount: "ada", Site: "cluster-a", Folder: h.folder("proj"), Kind: "user", Name: "bob", Access: "read"})
 	h.failing["cluster-a"] = "Connection refused"

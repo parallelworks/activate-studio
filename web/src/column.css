@@ -1,0 +1,190 @@
+/* The one-column layout (components/Column.tsx, oneColumn.ts), a feature
+   preview: every rule here is under .one-column or a class of its own, so
+   none applies with it off. .column-narrow is a window under 900px, where
+   the column opens over the page; .column-away has it out of the page,
+   narrow or folded. */
+
+.column {
+  position: relative; box-sizing: border-box; flex: none; width: var(--nav-w, 240px); min-height: 0;
+  display: flex; flex-direction: column;
+  background: var(--pw-nav-bg); color: var(--pw-text); border-right: 1px solid var(--pw-border);
+}
+/* At its default width (Settings, General, Sidebar) it grows with larger
+   text, so a chat's name keeps its length, as far as the window has room
+   for it beside the page. A width a person chose stays. */
+:where(:root[data-nav-default]) .column { width: clamp(240px, calc(16 * var(--t-ui)), min(300px, 22vw)); }
+.column:focus { outline: none; }
+.column.away { display: none; }
+.column-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 8px 0 16px; }
+.column-brand { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.column-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-weight: 600; }
+
+/* The menu and the chats scroll as one under New chat and Search, which
+   stay, so More opened never leaves the chats a strip of their own. */
+.column-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; --row: 34px; scroll-padding-top: calc(2 * var(--row) + 4px); }
+.column-scroll[hidden] { display: none; }
+.column-pages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.column-top { position: sticky; top: 0; z-index: 2; padding-bottom: 1px; background: var(--pw-nav-bg); }
+.column-row { position: relative; display: flex; }
+/* A window too low for that (a phone on its side, a page zoomed to twice its
+   size): they scroll with the rest, and lower still so do the head and the
+   foot. */
+@media (max-height: 480px) {
+  .column-top { position: static; }
+  .column-scroll { scroll-padding-top: 0; }
+}
+@media (max-height: 260px) {
+  .column { overflow-y: auto; }
+  .column > :is(.column-scroll, .column-takeover) { flex: none; overflow: visible; }
+}
+.column-item {
+  all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+  min-height: 32px; padding: 4px 8px; border-radius: 6px; cursor: pointer;
+  font-size: var(--t-ui); line-height: 1.4; color: var(--pw-nav-text);
+}
+/* Not on a touch screen, where the row last tapped would stay shaded. */
+:where(:root:not([data-touch])) .column-item:hover { background: var(--pw-nav-hover); color: var(--pw-text); }
+.column-item.active { background: var(--pw-nav-active); color: var(--pw-text); font-weight: 500; }
+.column-item:focus-visible, .column-person:focus-visible { outline: 2px solid var(--theme-focus); outline-offset: -2px; }
+.column-item > svg { flex: none; width: 16px; height: 16px; }
+.column-item > svg:not(.column-chevron) { stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.column-item > .column-chevron { width: 14px; height: 14px; color: var(--pw-muted); }
+.column-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.column-key { font: inherit; font-size: var(--t-meta); color: var(--pw-muted); }
+.column-sub > .column-item { padding-left: 34px; }
+.column-sub > .column-item > svg { display: none; }
+.column-marks { display: inline-flex; align-items: center; gap: 6px; }
+/* A page's menu comes with the pointer or the focus; a finger opens it by
+   holding the row, and finds the button there too. */
+.column-row-menu { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); opacity: 0; background: var(--pw-nav-hover); }
+.column-row:hover > .column-row-menu, .column-row-menu:focus-visible, .column-row-menu[aria-expanded='true'] { opacity: 1; }
+.column-row:has(> .column-row-menu):is(:hover, :focus-within) > .column-item { padding-right: 36px; }
+
+/* The chats: the package's list, which lies in the column's own scroll and
+   takes its color. */
+.column-chats { margin-top: 8px; }
+.column-chats aside { height: auto; overflow: visible; background: none; }
+.column-chats aside > [data-chat-list-top] + div { flex: none; overflow: visible; padding: 0; }
+/* The list's own foot has only its fold button, and the column has one. */
+.column-chats aside > [data-chat-list-top] + div + div { display: none; }
+.column-chats aside > [data-chat-list-top] + div > :first-child h4 { margin-top: 2px; }
+/* The row's title is what tells one chat from another: its date is as short
+   as its group allows, whole beside the row on hover and focus, and with a
+   finger the title has the room. Hidden with the row's menu over it, it is
+   still read out. */
+.column-chats .chat-row-end > .sr-only { visibility: visible; }
+:root[data-touch] .column-chats .chat-row-when { display: none; }
+:root[data-touch] .column-chats span:has(> .chat-row-end) { min-width: 0; }
+.column-chats-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 8px; }
+.column-chats-head h2 { margin: 0; font-size: var(--t-ui); font-weight: 600; color: var(--pw-text); }
+
+/* Settings and Help have it with their sections. */
+.column-takeover { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 0 8px; }
+.column-back { flex: none; margin-bottom: 6px; color: var(--pw-text); }
+.column-sections { flex: 1; min-height: 0; display: flex; }
+.column-sections > .help-nav { flex: 1; width: auto; min-width: 0; padding: 6px 0 8px; flex-direction: column; gap: 1px; border: 0; background: none; overflow: hidden auto; }
+.column-sections .help-nav-head { display: flex; padding: 0 8px 6px; }
+.column-sections .help-nav button { flex: none; padding: 6px 8px; border-radius: 6px; white-space: normal; }
+.column-sections .help-nav-group { flex-direction: column; align-items: stretch; }
+.column-sections .help-nav-group-pages { flex-direction: column; margin-left: 12px; padding-left: 8px; }
+
+/* The foot: who is here and how the Studio is. */
+.column-foot { flex: none; padding: 6px 8px; border-top: 1px solid var(--pw-border); }
+.column-person { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.column-person[aria-expanded='true'] { background: var(--pw-nav-hover); }
+:where(:root:not([data-touch])) .column-person:hover { background: var(--pw-nav-hover); }
+.column-person > * { flex: none; }
+.column-person > .column-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.column-who-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-ui); font-weight: 500; line-height: 1.35; }
+.column-line { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--t-meta); line-height: 1.35; color: var(--pw-muted); }
+.column-line > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.column-gear { width: 28px; display: grid; place-items: center; color: var(--pw-nav-text); }
+.column-gear > svg { width: 18px; height: 18px; }
+.column-updown { color: var(--pw-muted); }
+/* In em too: with larger text the version and Check for updates still fit
+   on one line. */
+.column-menu.column-menu { width: var(--anchor-width); min-width: min(max(15rem, 15.5em), 100vw - 16px); max-width: calc(100vw - 16px); }
+.column-menu:focus-visible { outline: none; }
+.column-menu-rows { display: flex; flex-direction: column; gap: 1px; }
+.column-status.column-status { display: block; margin-top: 8px; padding: 8px 8px 0; border-top: 1px solid var(--pw-border); }
+/* The menu has room for the actions' whole words, which a narrow sidebar
+   cuts (.footer-long). */
+.column-status .footer-long { display: inline; }
+
+/* Every page's header: the column's button first, the terminal's and the
+   Status panel's last. */
+.one-column .page-head { padding: 0 12px 0 16px; min-height: 52px; }
+.head-buttons { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.page-head > .head-buttons { margin-left: auto; }
+.page-head > .page-head-actions:not(:empty) + .head-buttons { margin-left: 0; }
+.column-button-wrap { position: relative; flex: none; display: inline-flex; margin-left: -6px; }
+.column-button-dot { position: absolute; top: 3px; right: 3px; display: flex; pointer-events: none; }
+.chat-head > .column-button-wrap + .chat-head-title { margin-left: 0; }
+
+/* The Terminal page's bar is its header, in the terminal's own colors. */
+.one-column .terminal-panel.as-page .terminal-panel-head :is(.column-button, .panel-toggle) { color: inherit; }
+/* More than one shell are listed beside the panes, and the bar has no tabs
+   to hold its buttons to the right. */
+.one-column .terminal-panel.as-page .terminal-panel-actions { margin-left: auto; }
+
+/* The shell's inset title bar: the column's head is its row, past the
+   window's controls, and with the column away the page's header is. */
+html.shell-inset .app.one-column:not(:has(> .cls-banner)) .column-head { min-height: max(52px, var(--shell-top)); padding-left: var(--shell-controls, 16px); }
+html.shell-inset .app.one-column:not(:has(> .cls-banner)) .column-brand > .brand-icon { display: none; }
+html.shell-inset .app.one-column.column-away:not(:has(> .cls-banner)) .content :is(.page-head, .chat-head) { padding-left: var(--shell-controls, 16px); }
+
+html.shell-inset .app.one-column.column-away:not(:has(> .cls-banner)) .terminal-panel.as-page .terminal-panel-head { min-height: var(--shell-top); padding-left: var(--shell-controls, 16px); }
+
+/* Under 900px: over the page, which it dims. */
+.column-narrow .column {
+  position: absolute; inset: 0 auto 0 0; z-index: 60; width: min(20rem, 85%); display: flex;
+  padding-bottom: env(safe-area-inset-bottom); padding-left: env(safe-area-inset-left);
+  box-shadow: 0 0 32px rgb(0 0 0 / 0.24); transition: transform 0.22s ease, visibility 0s;
+}
+.column-narrow .column.away { transform: translateX(-100%); visibility: hidden; box-shadow: none; transition: transform 0.22s ease, visibility 0s 0.22s; }
+.column-backdrop { position: absolute; inset: 0; z-index: 59; background: var(--theme-backdrop); animation: column-dim 0.22s ease; }
+@keyframes column-dim { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .column-narrow .column, .column-narrow .column.away { transition: none; }
+  .column-backdrop { animation: none; }
+}
+.column-narrow .content { padding-bottom: env(safe-area-inset-bottom); }
+/* The Library has its tree and a file in turn, as on a phone. */
+.column-narrow :is(.library, .library-card) { flex-direction: column; }
+.column-narrow .library-rail { width: 100% !important; flex: 1 1 auto; }
+.column-narrow .library .divider { display: none; }
+.column-narrow .library:not(.has-open) .library-main, .column-narrow .library.has-open .library-rail { display: none; }
+.column-narrow .library-back { display: flex; align-items: center; flex-shrink: 0; padding: 6px 8px; border-bottom: 1px solid var(--pw-border); background: var(--pw-rail-bg); }
+
+/* The Search box over the page. */
+.find-box { overflow: hidden; }
+.find-box-field { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--pw-border); }
+.find-box-field > svg { flex: none; width: 16px; height: 16px; color: var(--pw-muted); }
+.find-box-field > input { all: unset; flex: 1; min-width: 0; font-size: var(--t-read); line-height: 1.5; color: var(--pw-text); }
+.find-box-field > input::placeholder { color: var(--pw-muted); }
+.find-box-list { max-height: min(60vh, 30rem); overflow-y: auto; padding: 4px 8px 8px; }
+.find-box-head { padding: 10px 8px 4px; font-size: var(--t-meta); font-weight: 500; color: var(--pw-muted); }
+.find-box-row { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 4px 8px; border-radius: 6px; font-size: var(--t-ui); cursor: pointer; }
+.find-box-row[aria-selected='true'] { background: var(--theme-hover); }
+.find-box-row > svg { flex: none; width: 16px; height: 16px; color: var(--pw-muted); }
+.find-box-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-box-note { flex: 1 1 0; min-width: 4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta); color: var(--pw-muted); }
+.find-box-none { margin: 0; padding: 12px 8px; font-size: var(--t-ui); }
+.find-box-omitted {
+  all: unset; box-sizing: border-box; display: block; width: 100%; padding: 8px 16px; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-meta);
+  color: var(--theme-warning-text); background: var(--theme-warning-muted); border-top: 1px solid var(--pw-border);
+}
+.find-box-omitted:hover { text-decoration: underline; }
+.find-box-omitted:focus-visible { outline: 2px solid var(--theme-warning); outline-offset: -2px; }
+:root[data-touch] .find-box-omitted { min-height: 44px; padding-block: 12px; }
+
+/* The page's header says Library. */
+.one-column .rail-title { visibility: hidden; }
+
+/* A finger's rows, and no key to press. */
+:root[data-touch] .column-key { display: none; }
+:root[data-touch] .column-scroll { --row: 46px; }
+:root[data-touch] :is(.column-item, .find-box-row, .column-sections .help-nav button) { min-height: 44px; }
+:root[data-touch] .column-row-menu { opacity: 1; background: none; }
+:root[data-touch] .column-row:has(> .column-row-menu) > .column-item { padding-right: 48px; }

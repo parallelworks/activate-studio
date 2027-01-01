@@ -42,9 +42,17 @@ var Tools = map[string]Entry{
 	"delegate":               {Reach: Changes, Target: Shared, Piece: 9, What: "delegate"},
 	"start_agent":            {Reach: Changes, Target: Shared, Piece: 9, What: "start_agent"},
 	"agent_status":           {Reach: Reads, Target: Shared, Piece: 9, What: "agent_status"},
-	// The platform, agents elsewhere and the Studio's own documents: none.
-	"agent_approve": {}, "agent_goal": {}, "agent_sessions": {}, "agent_sites": {},
-	"agent_steer": {}, "agent_stop": {}, "task_status": {},
+	// Sessions and tasks delegated before may work in the library's folders
+	// as the Studio's account: their lists hold folder names, requests and
+	// results, and a steer, a goal or an approval has them read on.
+	"agent_sessions": {Reach: Reads, Target: Shared, Piece: 9, What: "agent_sessions"},
+	"agent_steer":    {Reach: Reads, Target: Shared, Piece: 9, What: "agent_steer"},
+	"agent_goal":     {Reach: Reads, Target: Shared, Piece: 9, What: "agent_goal"},
+	"agent_approve":  {Reach: Reads, Target: Shared, Piece: 9, What: "agent_approve"},
+	"task_status":    {Reach: Reads, Target: Shared, Piece: 9, What: "task_status"},
+	// The platform, agents elsewhere and the Studio's own documents: none
+	// (TestEveryToolWithoutAnEntrySaysWhy says why for each).
+	"agent_sites": {}, "agent_stop": {},
 	"start_agent_daemon": {}, "launch_status_monitor": {},
 	"list_sessions": {}, "list_storage": {}, "run_workflow": {},
 	"pw_help": {}, "list_workflows": {}, "workflow_runs": {}, "list_clusters": {},

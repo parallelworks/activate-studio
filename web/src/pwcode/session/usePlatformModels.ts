@@ -1,6 +1,6 @@
 import type { PwCodePlatformModelList } from '@parallelworks/piko'
 import { useChat } from '@parallelworks/ui/ai'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { heldModels, useHeldModelCount } from '../ownModel'
 
 /** Model sources that are not ACTIVATE: their models are not ones pw code can run. */
@@ -25,11 +25,41 @@ function readModelSource(): Promise<string | null> {
   return modelSource.read
 }
 
-/** Forgets where the models come from, for the next person. */
+// ACTIVATE's own list for piko (GET /api/chat/models?for=piko), where the
+// Studio's models come from elsewhere: read with the viewer's ACTIVATE
+// sign-in at ACTIVATE's gateway, never with the endpoint's key; empty
+// with none.
+type ActivateList = { models: PwCodePlatformModelList['models']; providerIssues: PwCodePlatformModelList['providerIssues']; error: unknown; isLoading: boolean; at: number }
+const NOT_READ: ActivateList = { models: EMPTY, providerIssues: [], error: null, isLoading: true, at: 0 }
+let activateList: ActivateList = NOT_READ
+let activateRead: Promise<void> | null = null
+const activateHeard = new Set<() => void>()
+const onActivateList = (f: () => void) => { activateHeard.add(f); return () => { activateHeard.delete(f) } }
+function setActivateList(next: ActivateList) { activateList = next; for (const f of activateHeard) f() }
+
+function readActivateList(refresh = false): Promise<void> {
+  if (activateRead && !refresh) return activateRead
+  if (!refresh && activateList.at && Date.now() - activateList.at < SOURCE_KEPT_MS) return Promise.resolve()
+  setActivateList({ ...activateList, isLoading: true })
+  const read: Promise<void> = fetch(`/api/chat/models?for=piko${refresh ? '&refresh=1' : ''}`)
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error(`ACTIVATE's models could not be read (${r.status}).`))))
+    .then((d: { models?: PwCodePlatformModelList['models']; providerIssues?: PwCodePlatformModelList['providerIssues']; error?: string | null }) => {
+      if (activateRead !== read) return
+      setActivateList({ models: d.models ?? EMPTY, providerIssues: d.providerIssues ?? [], error: d.error ? { message: d.error } : null, isLoading: false, at: Date.now() })
+    })
+    .catch((e: unknown) => { if (activateRead === read) setActivateList({ models: EMPTY, providerIssues: [], error: e, isLoading: false, at: Date.now() }) })
+    .finally(() => { if (activateRead === read) activateRead = null })
+  activateRead = read
+  return read
+}
+
+/** Forgets where the models come from, and ACTIVATE's list, for the next person. */
 export function forgetModelSource(): void {
   modelSource.value = null
   modelSource.at = 0
   modelSource.read = null
+  activateRead = null
+  setActivateList(NOT_READ)
 }
 
 /** The one model a new chat held for want of one can choose, '' where there
@@ -48,12 +78,16 @@ export function useOnlyHeldModel(): string {
 
 /**
  * The platform models a pw code session can run: the chat's own models
- * (useChat) while they come from ACTIVATE, and none while the Studio takes
- * its models from an OpenAI-compatible endpoint or a local model server,
- * whose models pw code cannot reach. While the source is unknown (the
- * access status has not answered, or failed) the chat's models stand.
+ * (useChat) while they come from ACTIVATE; ACTIVATE's own list, read for
+ * piko, while the Studio takes its models from an OpenAI-compatible
+ * endpoint or a local model server, whose models pw code cannot reach
+ * (none where the viewer is not signed in to ACTIVATE). While the source
+ * is unknown (the access status has not answered, or failed) the chat's
+ * models stand. activateWhy (EngineInfo.activateWhy, #1521): piko for the
+ * ACTIVATE account does not answer now, so the group is that one line
+ * and asks nothing; once it clears, the list is read again.
  */
-export function usePlatformModels(): PwCodePlatformModelList {
+export function usePlatformModels(activateWhy?: string | null): PwCodePlatformModelList {
   const { models, providerIssues, refreshModels, isLoadingModels, modelsError } = useChat()
   const [source, setSource] = useState<string | null>(() => modelSource.value)
   useEffect(() => {
@@ -62,11 +96,21 @@ export function usePlatformModels(): PwCodePlatformModelList {
     return () => { gone = true }
   }, [])
   const offList = source !== null && NOT_ACTIVATE.has(source)
-  return useMemo(() => ({
-    models: offList ? EMPTY : heldModels() ?? models,
-    providerIssues: offList ? [] : providerIssues,
-    isLoading: isLoadingModels,
-    error: offList ? null : modelsError,
-    refresh: refreshModels,
-  }), [offList, models, providerIssues, isLoadingModels, modelsError, refreshModels])
+  const down = activateWhy || ''
+  const own = useSyncExternalStore(onActivateList, () => activateList)
+  // ACTIVATE's list is read where it is the one shown, and read again on
+  // the way back from down, as the chat's is then.
+  const wasDown = useRef(false)
+  useEffect(() => {
+    const back = wasDown.current && !down
+    wasDown.current = !!down
+    if (down) return
+    if (offList) void readActivateList(back)
+    else if (back) refreshModels?.()
+  }, [down, offList, refreshModels])
+  return useMemo(() => {
+    if (down) return { models: EMPTY, providerIssues: [], isLoading: false, error: { message: down }, refresh: refreshModels }
+    if (offList) return { models: own.models, providerIssues: own.providerIssues, isLoading: own.isLoading, error: own.error, refresh: () => { void readActivateList(true) } }
+    return { models: heldModels() ?? models, providerIssues, isLoading: isLoadingModels, error: modelsError, refresh: refreshModels }
+  }, [down, offList, own, models, providerIssues, isLoadingModels, modelsError, refreshModels])
 }

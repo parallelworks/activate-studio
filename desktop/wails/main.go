@@ -65,6 +65,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/desktop/wails/reopenplace"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/logger"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -97,20 +98,31 @@ func windowMaxSize(goos string) (w, h int) {
 	return 0, 0
 }
 
+// programName is the Linux windows' name and class (WM_CLASS
+// activate-studio, Activate-studio), which the desktop entry's
+// StartupWMClass names; the small window sets it too (closing_linux.go).
+const programName = "activate-studio"
+
 // version is set at build time (-ldflags "-X main.version=...").
 var version = "dev"
 
 func main() {
+	// Before Wails or GTK change it: the environment Open in a terminal
+	// gives the terminal (pikoterminal.go).
+	startEnviron = os.Environ()
 	// Linux: the server's guard (pdeathsig_linux.go) is this executable.
 	if maybeRunGuard() {
 		return
 	}
 	// Started again by a window that is closing (reopen.go): let it end first.
 	if v := os.Getenv("STUDIO_WAIT_PID"); v != "" {
+		data := os.Getenv("STUDIO_WAIT_DATA")
 		os.Unsetenv("STUDIO_WAIT_PID")
-		waitForPID(v)
+		os.Unsetenv("STUDIO_WAIT_DATA")
+		waitForPID(v, data)
 	}
-	// macOS: the launcher's flags (--install, --stop, --uninstall, --help).
+	// macOS: the launcher's flags (--install, --stop, --uninstall, --help)
+	// and piko.
 	if code, ok := maybePassThrough(); ok {
 		os.Exit(code)
 	}
@@ -143,6 +155,8 @@ func main() {
 	// for the app to be reopened has had it (macOS: launcher.sh does the
 	// same). Without this, Settings kept offering Reopen now.
 	clearReopenMark(cfg.DataDir)
+	// The first window takes the place a reopened one left, used or not.
+	app.place = reopenplace.Take(cfg.DataDir)
 
 	// Before Run: the window's allowed origins name this port.
 	if err := app.listenLocal(); err != nil {
@@ -185,8 +199,10 @@ func main() {
 		},
 		OnStartup:  app.startup,
 		OnShutdown: app.shutdown,
-		// Windows: the window's place, kept for the next launch; nil
-		// elsewhere, where Wails then quits at once rather than after it.
+		// Windows: the window's place, kept for the next launch. Linux: a
+		// person's close asks the page first where a program runs in a
+		// terminal (closeask.go). nil on macOS, where Wails then quits at
+		// once rather than after it.
 		OnBeforeClose: app.closeHook(),
 		Bind:          []interface{}{app.bridge},
 		// The Studio page on the proxy's port may call the bound methods.
@@ -204,7 +220,7 @@ func main() {
 		LogLevel:           logger.INFO,
 		LogLevelProduction: logger.WARNING,
 		Linux: &linux.Options{
-			ProgramName:      "activate-studio",
+			ProgramName:      programName,
 			WebviewGpuPolicy: linux.WebviewGpuPolicyOnDemand,
 		},
 		// macOS: the Swift window's menus and About panel (launcher_darwin.go);

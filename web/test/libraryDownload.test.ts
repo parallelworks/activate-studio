@@ -73,10 +73,10 @@ describe('Download from the right-click menu', () => {
   })
 
   it('says why a folder cannot be zipped, and saves nothing', async () => {
-    answer(413, { error: 'this folder is over 50000 files or 8 GB, too large to download as a zip; download the folders inside it one at a time' })
+    answer(413, { error: 'this folder is over 50,000 files or 8 GB, too large to download as a zip; download the folders inside it one at a time' })
     await downloadPath('archive', true)
     expect(clicked).toEqual([])
-    expect(error).toHaveBeenCalledWith('Could not download archive: this folder is over 50000 files or 8 GB, too large to download as a zip; download the folders inside it one at a time')
+    expect(error).toHaveBeenCalledWith('Could not download archive: this folder is over 50,000 files or 8 GB, too large to download as a zip; download the folders inside it one at a time')
   })
 
   it('says when a folder has nothing to download', async () => {
@@ -166,18 +166,18 @@ describe('Download of what is picked in the Library', () => {
   })
 
   it('says plainly when the items are too large together, and offers Transfers', async () => {
-    answer(413, { error: 'these items are over 50000 files or 8 GB together, too large to download as one zip; copy them with Transfers, or download fewer at a time' })
+    answer(413, { error: 'these items are over 50,000 files or 8 GB together, too large to download as one zip; copy them with Transfers, or download fewer at a time' })
     const copy = vi.fn()
     await downloadItems(['a', 'b'], shown, { copyWithTransfers: copy })
     expect(clicked).toEqual([])
     const [text, options] = error.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }]
-    expect(text).toBe('Could not download 2 items: these items are over 50000 files or 8 GB together, too large to download as one zip; copy them with Transfers, or download fewer at a time')
+    expect(text).toBe('Could not download 2 items: these items are over 50,000 files or 8 GB together, too large to download as one zip; copy them with Transfers, or download fewer at a time')
     options.action.onClick()
     expect(copy).toHaveBeenCalledTimes(1)
   })
 
   it('offers Transfers for a folder too large to zip', async () => {
-    answer(413, { error: 'this folder is over 50000 files or 8 GB, too large to download as a zip' })
+    answer(413, { error: 'this folder is over 50,000 files or 8 GB, too large to download as a zip' })
     const copy = vi.fn()
     await downloadPath('archive', true, 'archive', { copyWithTransfers: copy })
     const [, options] = error.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }]

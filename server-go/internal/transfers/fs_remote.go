@@ -68,6 +68,14 @@ R=$(cd -P -- "$root" 2>/dev/null && pwd -P) || fail 3 "cannot open $root"
 cd -- "$R" || fail 3 "cannot open $root"
 Rp=${R%/}/
 inside() { local d; d=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1; case "$d/" in "$Rp"*) return 0;; esac; return 1; }
+# noentry: a folder, not a link, in a folder inside the location, that
+# this account cannot enter, ends with that said. Anything else returns,
+# for "leads outside": where it cannot be told, it is that.
+noentry() { [ ! -L "$1" ] && inside "$(dirof "$1")" && ! (cd -- "$1") 2>/dev/null && fail 18 "$1: the account there may not open this folder"; return 1; }
+# unseen: a path that is not there to this account. Below a folder it
+# cannot enter, that folder is said of as a listing of it says it
+# (noentry, or "leads outside"); else it is no such folder.
+unseen() { local a; a=$(dirof "$1"); while [ "$a" != . ] && [ ! -e "$a" ] && [ ! -L "$a" ]; do a=$(dirof "$a"); done; if [ -d "$a" ] && ! (cd -- "$a") 2>/dev/null; then noentry "$a" || fail 6 "$1 leads outside the location"; fi; fail 4 "$1: no such folder"; }
 # dirof is the folder of a path. One whose name ends in a line break is
 # given with /. after it, the same folder, since $(...) drops a trailing one;
 # the folder of that is the one above it.
@@ -100,9 +108,10 @@ one() { if [ $G = 1 ]; then find -- "$1" -maxdepth 0 -printf "$F"; else stat -f 
 case "$cmd" in
 list)
   p=${1:-.}
-  [ -e "$p" ] || [ -L "$p" ] || fail 4 "$p: no such folder"
+  [ -e "$p" ] || [ -L "$p" ] || unseen "$p"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
-  inside "$p" || fail 6 "$p leads outside the location"
+  inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
+  [ -r "$p" ] || { [ "$p" = . ] && p=$root; fail 18 "$p: the account there may not open this folder"; }
   if [ $G = 1 ]; then find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -printf "$F"
   else bsd "$p"; find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -exec stat -f "$SF" {} + | tr '\n' '\0'; fi ;;
 list2)
@@ -111,9 +120,10 @@ list2)
   # entries of the others, at most $2, then the marker again once all of
   # them were read. Only where find and head know -printf and -z.
   p=${1:-.}
-  [ -e "$p" ] || [ -L "$p" ] || fail 4 "$p: no such folder"
+  [ -e "$p" ] || [ -L "$p" ] || unseen "$p"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
-  inside "$p" || fail 6 "$p leads outside the location"
+  inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
+  [ -r "$p" ] || { [ "$p" = . ] && p=$root; fail 18 "$p: the account there may not open this folder"; }
   # Without its trailing slashes, so every find below names entries the same
   # way ("a/" and "a//" as "a/x"), and the pattern for what is below a hidden
   # folder is built from it ("/" gives "/.*").
@@ -973,10 +983,15 @@ func (r *RemoteFS) Read(ctx context.Context, rel string) (io.ReadCloser, error) 
 		}
 		if rerr != nil || len(head) > maxPreamble {
 			cmd.Kill()
-			if werr := cmd.Wait(); w != nil && exitOf(werr) == ToolGone {
+			code := exitOf(cmd.Wait())
+			if w != nil && code == ToolGone {
 				lost(w)
 				return nil, errToolGone(r.Name)
 			}
+			// It ended before the file began: ssh may have refused the
+			// sign-in, which the pool's gate keeps (where ssh ended it, or
+			// over pw ssh where nothing came at all).
+			noteSaid(r.R, r.SiteID, r.KeyText, stderr.String(), code == 255, len(head) > 0)
 			msg := lastLine(remote.QuietStderr(stderr.String()))
 			if msg == "" {
 				msg = "the host did not start sending the file"
@@ -1030,40 +1045,101 @@ func (r *RemoteFS) Write(ctx context.Context, rel string, src io.Reader, mtime i
 	if err := cmd.Start(); err != nil {
 		return 0, r.named(502, err.Error())
 	}
-	n, cerr := io.Copy(in, src)
+	// A Stop, or the request's end, stops the command, which also ends a
+	// write to it that waits on a computer that stopped answering.
+	stop := context.AfterFunc(ctx, cmd.Kill)
+	defer stop()
+	from := &failing{r: src}
+	n, cerr := io.Copy(in, from)
 	in.Close()
+	if cerr != nil && from.err == nil && ctx.Err() != nil {
+		cmd.Wait()
+		return n, ctx.Err()
+	}
 	if cerr != nil {
-		cmd.Kill()
-		err := cmd.Wait()
-		// A helper that refused stopped reading: what it said is why.
-		msg := lastLine(remote.QuietStderr(stderr.String()))
+		var err error
+		if from.err != nil {
+			// The file did not arrive whole: the command is stopped.
+			cmd.Kill()
+			err = cmd.Wait()
+		} else {
+			// The command stopped reading. It is given a while to end by
+			// itself, so that how it ended, and what it said, is not lost to
+			// the kill.
+			err = waitOrKill(cmd, endGrace)
+		}
 		code := exitOf(err)
 		if again(code) {
 			lost(w)
 		}
-		if w != nil && code > 0 && msg != "" {
-			return n, r.named(statusOfCode(code), msg)
+		if from.err != nil {
+			return n, cerr
 		}
-		return n, cerr
+		return n, r.ended(ctx, w, code, err, stderr.String())
 	}
 	if err := cmd.Wait(); err != nil {
 		code := exitOf(err)
 		if again(code) {
 			lost(w)
 		}
-		if w != nil && code == ToolGone {
-			return n, errToolGone(r.Name)
-		}
-		msg := lastLine(remote.QuietStderr(stderr.String()))
-		if msg == "" {
-			msg = err.Error()
-		}
-		if code == codeGuard && w == nil {
-			msg = r.refused(ctx, msg)
-		}
-		return n, r.named(statusOfCode(code), msg)
+		return n, r.ended(ctx, w, code, err, stderr.String())
 	}
 	return n, nil
+}
+
+// endGrace is how long a command that stopped reading what is written to
+// it has to end by itself before it is stopped.
+const endGrace = 2 * time.Second
+
+// waitOrKill waits for cmd to end, and stops it after d.
+func waitOrKill(cmd Cmd, d time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C:
+		cmd.Kill()
+		return <-done
+	}
+}
+
+// ended is what a write the command did not finish answers, from how it
+// ended (code, err) and what it said: the 503 to try again where the
+// helper was not there, what it said with the status of its code, or, with
+// nothing said and no code the helper gives, that the connection ended.
+func (r *RemoteFS) ended(ctx context.Context, w *WriteTool, code int, err error, stderr string) error {
+	// ssh refusing the sign-in, or not reaching the system, is kept in the
+	// pool's gate, as a refusal its own calls see is: over ssh only where
+	// ssh itself ended the command, so a write helper's own "Connection
+	// timed out" is not taken for it.
+	noteSaid(r.R, r.SiteID, r.KeyText, stderr, code == 255, false)
+	if w != nil && code == ToolGone {
+		return errToolGone(r.Name)
+	}
+	msg := lastLine(remote.QuietStderr(stderr))
+	if msg == "" {
+		if statusOfCode(code) == 502 || err == nil {
+			return r.endedEarly()
+		}
+		msg = err.Error()
+	}
+	if code == codeGuard && w == nil {
+		msg = r.refused(ctx, msg)
+	}
+	return r.named(statusOfCode(code), msg)
+}
+
+// endedEarly is a write whose connection to the machine ended before the
+// file was written, with nothing said of why.
+func (r *RemoteFS) endedEarly() error {
+	where := r.Name
+	if where == "" {
+		where = "the machine"
+	}
+	return apierr.New(502, "The connection to %s ended before the file was written.", where)
 }
 
 // exitOf is how a command ended: its exit status, 0 for none.

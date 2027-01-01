@@ -328,11 +328,13 @@ jobs:
       # The server's own Windows code, which the install job then uses through
       # the window: the terminal's pseudo console, Explorer for Show in
       # Explorer, LibreOffice where its installer puts it, and the update's
-      # swap helper with no window open and when its swap fails; and a
-      # setting saved while another reader has the settings file open.
+      # swap helper with no window open and when its swap fails; a
+      # setting saved while another reader has the settings file open; and
+      # the server's stop when the shell's pipe ends, never without the
+      # shell's variable, and its place last in the sign-out order.
       - name: the server's Windows parts
         working-directory: server-go
-        run: go test -count=1 -run 'TestConPTY|TestEnvBlock|TestExplorerSelect|TestInstalledSoffice|TestInstallCommandOnWindows|TestSwapScript|TestSaveLauncherSettingWhileOpen' ./internal/terminal ./internal/index ./internal/kb ./internal/updates ./internal/app
+        run: go test -count=1 -run 'TestConPTY|TestEnvBlock|TestExplorerSelect|TestInstalledSoffice|TestInstallCommandOnWindows|TestSwapScript|TestSaveLauncherSettingWhileOpen|TestTheServerStopsWhenItsStdinEnds|TestAServerStartedByHandDoesNotStopWhenItsStdinEnds|TestTheServerIsEndedLastAtSignOut' ./internal/terminal ./internal/index ./internal/kb ./internal/updates ./internal/app ./cmd/studio-server
       # pw code as ci.yml's macOS job checks it: the daemon's sockets by the
       # hardware's key and the hostname's, reading a process, a request to a
       # socket a daemon left behind or to none at all read as not sent, and
@@ -363,6 +365,43 @@ jobs:
         env:
           PIKO_REAL_PLATFORM: activate.parallel.works
         run: go test -count=1 -v -run '^TestRealDaemonNoSignIn$' ./internal/pwcode
+
+  # A search on Windows itself with the GUFI built above, which Windows
+  # starts through CreateProcess with a command line of at most 32,767
+  # characters: a library here searched with an endpoint model beside it
+  # (a stand-in endpoint, a made-up vector) runs whole and finds by name.
+  search:
+    if: github.event_name != 'push'
+    needs: native
+    runs-on: windows-2025
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server-go/go.mod
+          cache: false
+      - name: go modules
+        shell: bash
+        run: bash .github/scripts/go-mod-download.sh server-go
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-gufi
+          path: ${{ runner.temp }}/gufi-zip
+      - name: GUFI unpacked
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive -LiteralPath "$env:RUNNER_TEMP\gufi-zip\gufi-windows-x64.zip" -DestinationPath "$env:RUNNER_TEMP\gufi-x64"
+      - name: a search with an endpoint model
+        working-directory: server-go
+        env:
+          STUDIO_GUFI_BIN: ${{ runner.temp }}\gufi-x64\gufi\bin
+        run: go test -count=1 -v -run '^TestASearchWithAnEndpointModelRunsWhole$' ./internal/search
 
   # The app: the Go server, the web app and the window built here, with the
   # archives above, put together and checked (check_app.sh), for x64 and for
@@ -686,7 +725,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >

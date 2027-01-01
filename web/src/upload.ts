@@ -34,6 +34,14 @@ export interface UploadProgress {
   reindexing?: boolean
   /** Stopped part way; the files already sent are still there. */
   cancelled?: boolean
+  /** The Studio restarted while the job ran: its jobs are kept only in
+   *  memory, so whether it finished is to be seen in `lookIn`, the folder
+   *  it worked in. Neither done nor failed. */
+  restarted?: boolean
+  lookIn?: string
+  /** The Studio restarted while the files were indexed; synced: its
+   *  background sync indexes them, where it runs. */
+  indexRestarted?: { synced: boolean }
 }
 
 /**
@@ -307,7 +315,9 @@ export async function uploadBatched(
         onProgress({ ...p })
       }
     } catch (e) {
-      p.indexError = String((e as Error).message ?? e)
+      const r = e as { restarted?: boolean; synced?: boolean }
+      if (r.restarted) p.indexRestarted = { synced: r.synced === true }
+      else p.indexError = String((e as Error).message ?? e)
     }
   }
 

@@ -31,6 +31,8 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 		Log:         func(m string) { a.Log.Info(m) },
 		Restart:     a.RequestRestart,
 		Busy:        a.Busy,
+		BusyWith:    a.BusyWith,
+		Terminals:   a.Terminals,
 		Administers: func(r *http.Request) bool {
 			p := mainlib.Of(a, r)
 			p.AuthEnabled = true // asked only where people sign in
@@ -50,13 +52,16 @@ func Register(mux *http.ServeMux, a *app.App) *Updater {
 			return err != nil || c.On && c.Root == config.RootOf(a.Cfg.KBRoot)
 		},
 	})
+	// A desktop app first started from a Preview build begins on Preview,
+	// before anything reads the policy (firstchannel.go).
+	u.FirstStart(a.FirstStart)
 	// While Node still answers chats and indexes, an automatic update also
 	// waits on Node's own busy check (main.ts), which it reports with the
 	// index status when it runs behind Go (STUDIO_BEHIND_GO); streams
 	// through the proxy count in a.Busy. Node is attached after Register,
 	// so its handler is looked up at each check; without Node it answers
 	// 501 and nothing is busy there.
-	a.AddBusy(func() bool { return nodeBusy(a.Node()) })
+	a.AddBusyAs("a chat reply or indexing", func() bool { return nodeBusy(a.Node()) })
 	// The Node this server spawns leaves the update check to Go.
 	nodeEnvOnce.Do(func() {
 		bridge.RegisterNodeEnv("updates", func(string) map[string]string {
@@ -139,11 +144,41 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 		return nil
 	}))
 
+	// The open terminals, everyone's on this server, which a restart ends:
+	// asked by the page before a button that restarts the Studio, only by
+	// someone who may update it. A number only: not whose, where or what
+	// runs in them.
+	mux.HandleFunc("GET /api/updates/terminals", h(func(w http.ResponseWriter, r *http.Request) error {
+		if err := refuse(r); err != nil {
+			return err
+		}
+		open, inUse, unseen := u.o.Terminals()
+		apierr.JSON(w, 200, map[string]int{"open": open, "inUse": inUse, "unseen": unseen})
+		return nil
+	}))
+
 	// Every mode, hosted included: What's new reads it.
 	mux.HandleFunc("GET /api/changelog", h(func(w http.ResponseWriter, r *http.Request) error {
 		apierr.JSON(w, 200, u.Changelog(r.URL.Query().Get("after")))
 		return nil
 	}))
+
+	// The app window's page on Windows holds text not saved, or no longer
+	// does: an install waits before it replaces the app (held.go). Only on
+	// a Studio of one person, whose own window it is; the page sends no
+	// file name.
+	held := func(on bool) http.HandlerFunc {
+		return h(func(w http.ResponseWriter, r *http.Request) error {
+			if u.o.AuthEnabled {
+				return apierr.New(409, "Only a Studio of one person waits to install for text not saved in its window.")
+			}
+			u.Hold(on)
+			apierr.JSON(w, 200, map[string]bool{"held": on})
+			return nil
+		})
+	}
+	mux.HandleFunc("PUT /api/updates/held", held(true))
+	mux.HandleFunc("DELETE /api/updates/held", held(false))
 
 	mux.HandleFunc("POST /api/updates/check", h(func(w http.ResponseWriter, r *http.Request) error {
 		if err := refuse(r); err != nil {
@@ -171,6 +206,11 @@ func Routes(u *Updater, mux *http.ServeMux, log *slog.Logger) {
 				return apierr.New(400, "version must be a release version")
 			}
 			u.mu.Lock()
+			if c := u.op; u.st.State == "checking" && c != nil {
+				u.mu.Unlock()
+				<-c
+				u.mu.Lock()
+			}
 			defer u.mu.Unlock()
 			if u.op != nil || u.inProgress() {
 				return apierr.New(409, "An update is %s; wait for it to finish.", u.st.State)

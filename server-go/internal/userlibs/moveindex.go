@@ -115,7 +115,11 @@ func (m *Module) planMove(ctx context.Context, w who, owner string, d *libraries
 	}
 	to.Index = kv["to"]
 	if to.Folder != "" {
-		for _, s := range m.loadShares() {
+		shares, err := m.sharesForChange()
+		if err != nil {
+			to.Why = err.Error()
+		}
+		for _, s := range shares {
 			if s.Owner == owner && s.Space == d.ID {
 				to.Why = "It is shared with others, who would be left with the folder it is in now. Stop sharing it, move it, then share it again."
 				break

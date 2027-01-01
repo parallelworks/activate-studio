@@ -12,7 +12,7 @@ import { askedEngine, forgetEngines, newConversation, readEngine } from '../src/
 // pikostall_test.go): a chat of piko's stays with it, and the chat bar
 // asks again by itself until piko answers, while the page is shown.
 
-const STALL = 'piko on this computer is not answering now. It may be busy, or the computer may have just woken up. Try again in a moment; if it still does not answer after a few minutes, restart the computer.'
+const STALL = 'piko on this computer is not answering now. It may be busy, or the computer may have just woken up. Try again in a moment.'
 
 let visibility: DocumentVisibilityState = 'visible'
 beforeEach(() => {

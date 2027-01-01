@@ -701,7 +701,7 @@ func (b *builds) startDue(d libraries.Def, now time.Time) {
 		}
 		return
 	}
-	if _, err := b.start(d.ID); err != nil {
+	if _, err := b.start(context.Background(), d.ID); err != nil {
 		b.libLog(d.ID, "listing it again did not start", err)
 	}
 }

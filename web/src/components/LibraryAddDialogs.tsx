@@ -7,6 +7,7 @@ import type { ListCheck } from '../libraryLists'
 import { AddLibrary, type AddOptions } from './AddLibrary'
 import { LibraryImport } from './LibraryImport'
 import { json, type SetupStatus } from './PrimaryFolder'
+import { REVEAL_FOLDER } from '../nav'
 
 /** What GET /api/user-libraries says this viewer may add of their own. */
 export interface UserOffer { available: boolean; ssh: boolean; pwOffered: boolean; workflow: boolean; space?: boolean; home?: string }
@@ -86,7 +87,7 @@ export function useLibraryAddOffer(): LibraryAddOffer {
       json<SetupStatus>('/api/setup/status').then(s => !!s?.standalone, () => false),
       // A folder of one's own is offered where one can be made, or where
       // the form can say what is missing (the Studio knows its cluster).
-      api.spaceStatus().then(s => ({ space: !!(s?.available || s?.cluster), home: s?.cluster ?? '' }), () => ({ space: false, home: '' })),
+      api.spaceStatus(true).then(s => ({ space: !!(s?.available || s?.cluster), home: s?.cluster ?? '' }), () => ({ space: false, home: '' })),
     ]).then(([b, u, s, sp]) => {
       if (!live) return
       setHere(b); setUser(u && { ...u, ...sp }); setBrowse(s); setLoaded(true)
@@ -113,6 +114,18 @@ export function AddLibraryDialog({ open, onClose, offer, onAdded }: {
   /** A library was added or its build started. */
   onAdded?: () => void
 }) {
+  // Add a library's Open in, for a folder in another library already,
+  // leaves for the Library page.
+  useEffect(() => {
+    if (!open) return
+    window.addEventListener(REVEAL_FOLDER, onClose)
+    return () => window.removeEventListener(REVEAL_FOLDER, onClose)
+  }, [open, onClose])
+  // Once something is typed or chosen, Escape and a press outside no
+  // longer close the dialog; its close button still does.
+  const [kept, setKept] = useState(false)
+  useEffect(() => { if (!open) setKept(false) }, [open])
+  const keep = useCallback(() => setKept(true), [])
   const done = (message: string) => {
     toast.success(message)
     // A build that finishes later joins the switcher then, though Settings
@@ -125,9 +138,9 @@ export function AddLibraryDialog({ open, onClose, offer, onAdded }: {
     // One size whatever the choice shows, so switching Where or How, or a
     // check's results appearing, never resizes the dialog: the form
     // scrolls inside it.
-    <Modal open={open} onClose={onClose} size="lg" align="center" className="lib-add-modal" title="Add a library" closeButton>
+    <Modal open={open} onClose={onClose} dismissible={!kept} size="lg" align="center" className="lib-add-modal" title="Add a library" closeButton>
       {open && (
-        <AddLibrary options={offer.options} browse={offer.browse}
+        <AddLibrary options={offer.options} browse={offer.browse} onEdit={keep}
           onAdded={(lib, started, here, count) => done(addedMessage(lib, started, here, count))}
           onStarted={() => done(CLUSTER_STARTED)} />
       )}

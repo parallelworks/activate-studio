@@ -25,3 +25,17 @@ export function breakable(children: ReactNode, key = 'b'): ReactNode {
     return c
   })
 }
+
+/** A path that breaks after a folder, or a - or _ in a name, before it does
+ *  inside a word, and never in a file's ending or just before it. A short one
+ *  fits on a line everywhere and stays one piece of text. */
+export function PathText({ path }: { path: string }) {
+  if (path.length <= 24) return <>{path}</>
+  const parts = path.split(/(?<=[/_-])(?=[^/_-])/)
+  const last = parts.pop() ?? ''
+  const end = /[^.]{0,3}(?:\.[A-Za-z0-9]{1,6}){1,2}$/.exec(last)?.[0] ?? ''
+  return <>
+    {parts.map((p, i) => <Fragment key={i}>{p}<wbr /></Fragment>)}
+    {last.slice(0, last.length - end.length)}{end && <span className="path-end">{end}</span>}
+  </>
+}

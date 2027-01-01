@@ -20,6 +20,24 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 )
 
+// The two passes that call an embeddings endpoint set the Studio's
+// certificates up first; with a proxy set, that also names this host in
+// NO_PROXY (netx.Setup), which is what shows here that it ran.
+func TestThePassesThatReachOutSetTheirCertificatesUp(t *testing.T) {
+	for _, name := range []string{"embed", "extdb"} {
+		t.Setenv("HTTPS_PROXY", "http://proxy.example:3128")
+		t.Setenv("NO_PROXY", "")
+		t.Setenv("no_proxy", "")
+		var out bytes.Buffer
+		if code := run([]string{name}, &out, &out); code == 0 {
+			t.Fatalf("%s with no arguments ran", name)
+		}
+		if !strings.Contains(os.Getenv("NO_PROXY"), "127.0.0.1") {
+			t.Errorf("%s did not set the certificates up", name)
+		}
+	}
+}
+
 func TestVerify(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "a"), []byte("abc"), 0o644)

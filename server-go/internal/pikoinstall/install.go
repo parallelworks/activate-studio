@@ -306,6 +306,18 @@ func download(ctx context.Context, s *Source, name string, b Binary, f *os.File,
 	stalled := errors.New("the download stalled: nothing arrived for a minute")
 	watch := time.AfterFunc(StallAfter, func() { stop(stalled) })
 	defer watch.Stop()
+	// ended is why the download was ended here, nil where it was not. It is
+	// asked of an answer too: one that came as the connection closed is
+	// empty or cut, and says nothing of the platform or the file.
+	ended := func() error {
+		if errors.Is(context.Cause(ctx), stalled) {
+			return stalled
+		}
+		if ctx.Err() != nil {
+			return errors.New("the install was stopped")
+		}
+		return nil
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Base+"/"+name, nil)
 	if err != nil {
 		return err
@@ -313,15 +325,15 @@ func download(ctx context.Context, s *Source, name string, b Binary, f *os.File,
 	req.Header.Set("Accept-Encoding", "gzip")
 	resp, err := s.Client.Do(req)
 	if err != nil {
-		if errors.Is(context.Cause(ctx), stalled) {
-			return stalled
-		}
-		if ctx.Err() != nil {
-			return errors.New("the install was stopped")
+		if e := ended(); e != nil {
+			return e
 		}
 		return fmt.Errorf("the download did not start: %w", plainNetError(s.host(), err))
 	}
 	defer resp.Body.Close()
+	if e := ended(); e != nil {
+		return e
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("the platform answered %s for %s", resp.Status, name)
 	}
@@ -335,6 +347,9 @@ func download(ctx context.Context, s *Source, name string, b Binary, f *os.File,
 	var body io.Reader = wire
 	if gz {
 		z, err := gzip.NewReader(wire)
+		if e := ended(); e != nil {
+			return e
+		}
 		if err != nil {
 			return fmt.Errorf("the download is not what the platform said it was: %w", err)
 		}
@@ -343,13 +358,10 @@ func download(ctx context.Context, s *Source, name string, b Binary, f *os.File,
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, b.Size+1))
+	if e := ended(); e != nil {
+		return e
+	}
 	if err != nil {
-		if errors.Is(context.Cause(ctx), stalled) {
-			return stalled
-		}
-		if ctx.Err() != nil {
-			return errors.New("the install was stopped")
-		}
 		return fmt.Errorf("the download stopped half way: %w", err)
 	}
 	report(Progress{Phase: PhaseVerify})

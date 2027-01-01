@@ -14,13 +14,14 @@ import { transfersPresent } from '../transferApi'
 import { SectionStrip } from '../components/SectionStrip'
 import { ExtdbPreview } from '../components/ExtdbPreview'
 import { UrsaPreview } from '../components/UrsaPreview'
+import { OneColumnPreview } from '../components/OneColumnPreview'
 import { VoicePreview } from '../components/VoicePreview'
 import { EmbedEndpointPreview } from '../components/EmbedEndpointPreview'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { okJSON, unmarkedModelId } from '../api'
 import {
   ActionMenu, Autocomplete, Button, Callout, type CalloutTone, Checkbox, CopyButton, CopyCodeBlock,
-  DescriptionList, DescriptionListItem, DisclosurePanel, EmptyState, Field, Input, Loader, NumberInput,
+  DescriptionList, DescriptionListItem, DisclosurePanel, EmptyState, Field, Input, Loader,
   RefreshButton, SegmentedControl, Select, type SelectItem, StatusLabel, Switch, Table, TabPanel, Tabs, Textarea, cx, fieldBox, formatBytes,
 } from '@parallelworks/ui'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
@@ -32,10 +33,15 @@ import { UpdatesSection } from '../components/UpdatesSection'
 import { PikoSection } from '../components/PikoSection'
 import { usePikoOffer } from '../pwcode/pikoOffer'
 import { NAV_WIDTHS, aiOn as aiOnIn, reloadAppConfig, saveNavWidth, saveAiEnabled, saveSections, saveSettings, useAppConfig } from '../config'
+import { TEXT_SIZE_OPTIONS, type TextSize, setTextSize, textSizeChoice } from '../textSize'
 import { type ThemeChoice, currentThemeChoice, setThemeChoice } from '../theme'
 import { useUpdateFlow } from '../updateFlow'
 import { SidebarSwitches, THEME_OPTIONS, saveThemeChoice } from './SetupWizard'
 import { bannerInk } from '../components/ClassificationBanner'
+import { leavePage } from '../unsaved'
+import { useStudioAddress } from '../studioAddress'
+import { NumberEntry, unreadableLine, useUnreadableNumbers } from '../numberEntry'
+import { AddressCopy, CommandCopy } from '../components/StudioAddress'
 
 interface Effective {
   appName: string
@@ -340,8 +346,15 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const cfg = useAppConfig()
   const main = libraryNames(cfg).main
   const [form, setForm] = useState<Effective | null>(null)
+  // Number fields holding text they can't read: kept as typed and marked,
+  // and Save settings waits for them (numberEntry.ts).
+  const unreadable = useUnreadableNumbers()
   // Whether piko is offered for this computer: its section shows then.
   const pikoOffer = usePikoOffer()
+  // The Studio's address for other programs (studioAddress.ts): in the
+  // app's window its own port, never the window's. Only the lines that
+  // show it wait for it.
+  const ownAddress = useStudioAddress()
   // The GUFI preview as saved: its library list shows only once it is on.
   const [savedExtdb, setSavedExtdb] = useState(false)
   const [savedEmbedPreview, setSavedEmbedPreview] = useState(false)
@@ -354,6 +367,8 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   /** Why this person may not change the Studio's settings (GET
    *  /api/settings): on a Studio with sign-in, all but its administrators. */
   const [locked, setLocked] = useState<string | undefined>()
+  // The settings file could not be read: why, for its administrators.
+  const [unreadNote, setUnreadNote] = useState<string | undefined>()
   const [toolsApproved, setToolsApproved] = useState(true)
   // STUDIO_CUSTOM_TOOLS=0: no custom tool runs, and none can be added or changed.
   const [toolsOff, setToolsOff] = useState(false)
@@ -423,6 +438,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   const updatesFlow = useUpdateFlow()
   const tabs = GENERAL_TABS.filter(t => t.value !== 'updates' || !updatesFlow.none)
   const [theme, setTheme] = useState<ThemeChoice | null>(null)
+  const [textSize, setSize] = useState<TextSize>(textSizeChoice)
   // #view=settings:setup (the macOS app's Run Setup…, or any link) opens the
   // setup wizard over General, where setup runs.
   const [setupAsked, setSetupAsked] = useState(() => /^#view=settings:setup$/.test(location.hash))
@@ -497,9 +513,10 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   // what the wizard changed.
   const loadForm = () => {
     setTheme(null)
+    unreadable.clear()
     fetch('/api/settings').then(r => r.json())
       .then(d => { setSavedUrsa(d.effective.ursaPreview ? d.effective.ursaDashboard ?? '' : null); return d })
-      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedEmbedPreview(!!d.effective.embedEndpointPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
+      .then(d => { setForm(d.effective); setSavedExtdb(!!d.effective.extdbPreview); setSavedEmbedPreview(!!d.effective.embedEndpointPreview); setSavedVoice(!!d.effective.voicePreview && !!d.effective.voiceService); setIconProblems(d.iconProblems ?? {}); setDeploymentCred(d.deploymentCredential ?? null); setGufiLogFile(d.gufiLogFile ?? null); setClaudeCode(d.claudeCode ?? null); setLocked(d.locked || undefined); setUnreadNote(d.unread || undefined); setToolsApproved(d.customToolsApproved !== false); setToolsOff(d.customToolsOff === true) })
       .catch(() => setNote('Could not load settings.'))
     fetch('/api/setup/status').then(r => r.json()).then(d => { setSetupAvailable(!!d?.standalone); setBranding(d?.branding ?? null) })
       .catch(() => {}).finally(() => setSetupKnown(true))
@@ -589,16 +606,31 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   }
   const save = async (where: string, reload = true) => {
     if (!form) return
+    // A number field holding text it can't read: nothing is saved, and the
+    // line says which.
+    if (unreadable.names.size) {
+      setSavedAt(where)
+      setNote(unreadableLine(unreadable.names))
+      return
+    }
+    // The reload after it takes the page away: text not saved in the
+    // Library is asked about first, and keeping it saves nothing.
+    if (reload && !(await leavePage())) return
     setBusy(true)
     setSavedAt(where)
     setNote('')
     try {
+      // A form loaded while the settings file was not read holds what the
+      // Studio showed then, not the file: it says so, and the server saves
+      // none of it. Refused, the form loads again from the file.
+      const marked = !!unreadNote
       const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify(marked ? { ...form, loadedWhileUnread: true } : form),
       })
       const data = await res.json()
+      if (!res.ok && marked && res.status === 409) loadForm()
       if (!res.ok) throw new Error(data.error ?? `${res.status}`)
       if (reload) {
         setNote('Saved. Reloading…')
@@ -626,14 +658,16 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
 
   const sections = settingsSections({ authEnabled: !!me?.authEnabled, platform: !!cfg.platform, single: !!me?.single, aiEnabled, transfers: hasTransfers, piko: !!pikoOffer && ['missing', 'endpoint', 'no-model', 'ready'].includes(pikoOffer.state) })
 
-  const mcpJson = JSON.stringify({ mcpServers: { 'studio-kb': { type: 'http', url: `${location.origin}/api/mcp`, ...(me?.authEnabled ? { headers: { Authorization: 'Bearer <platform token>' } } : {}) } } }, null, 2)
+  const mcpJson = (base: string) => JSON.stringify({ mcpServers: { 'studio-kb': { type: 'http', url: `${base}/api/mcp`, ...(me?.authEnabled ? { headers: { Authorization: 'Bearer <platform token>' } } : {}) } } }, null, 2)
   // Each row reports its own save; the others wait while one runs.
   const saveRow = (where: string, reload = true) => {
     const mine = savedAt === where
+    // A "Saved." from before is not left beside a box marked red since.
+    const shown = unreadable.names.size && note.startsWith('Saved.') ? '' : note
     return (
       <div className="query-actions">
         <Button variant="primary" onClick={() => void save(where, reload)} loading={busy && mine} disabled={busy && !mine}>{busy && mine ? 'Saving…' : 'Save settings'}</Button>
-        {note && mine && <span className="muted" role="status">{note}</span>}
+        {shown && mine && <span className="muted" role="status">{shown}</span>}
       </div>
     )
   }
@@ -644,7 +678,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
   return (
     <div className="settings-view">
       <div className="help-docs card">
-        <SectionStrip navRef={navRef}>
+        <SectionStrip navRef={navRef} shown={active} label="Settings">
           <div className="help-nav-head"><span>Settings</span></div>
           {/* Grouped like the user guide's rail: a group opens when it holds
               the section being edited, and a header click opens or closes it. */}
@@ -682,15 +716,18 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                     onClick={() => window.dispatchEvent(new Event('ade:setup-open'))}>Run setup again</Button>
                 )}
               </div>
-              {!setupAvailable && (
+              {/* For whoever administers the Studio; Locked says the rest to others. */}
+              {!setupAvailable && !locked && (
                 <p className="muted view-sub">
                   Saved settings override the deployment's environment defaults and live beside the index, not in the
-                  repository. Model credentials stay in the environment (see docs/CUSTOMIZATION.md).
+                  repository. Model credentials stay in the environment (see docs/DEPLOY.md).
                 </p>
               )}
+              {unreadNote && <Callout tone="warning">{unreadNote}</Callout>}
               <Tabs label="General settings" items={[...tabs]} value={tab} onValueChange={v => goSection(v)} className="settings-tabs">
                 <TabPanel value="appearance">
                   <p className="muted view-sub">Saved as you change them, apart from the classification banner, which has its own Save.</p>
+                  <div className="settings-stack">
                   <Field group label={setupAvailable ? 'Theme' : 'Theme in this browser'}
                     description={setupAvailable
                       ? "System follows this computer's light or dark setting. The sidebar's theme button switches it too."
@@ -703,6 +740,11 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                       } else setThemeChoice(t)
                     }} />
                   </Field>
+                  <Field group label="Text size"
+                    description="For this browser: another device can have its own. The terminal has a font size of its own, in its settings.">
+                    <SegmentedControl options={TEXT_SIZE_OPTIONS} value={textSize} onValueChange={v => { setSize(v); setTextSize(v) }} />
+                  </Field>
+                  </div>
                   <Locked why={locked}>
                   <div className="settings-grid">
                     {!setupAvailable && (
@@ -912,7 +954,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <Tabs label="Indexing settings" items={INDEXING_TABS.filter(t => t.value !== 'embedding' || savedEmbedPreview)}
                 value={tab === 'embedding' && !savedEmbedPreview ? INDEXING_TABS[0].value : tab} onValueChange={v => goSection(v)} className="settings-tabs">
                 <TabPanel value="libraries">
-                  <LibrariesSection heading={false}
+                  <LibrariesSection heading={false} active={active}
                     mainFiles={me?.authEnabled && !locked ? { value: mainLibraryAccess(form), save: saveMainFiles } : undefined} />
                   {me?.authEnabled && !locked && <div className="ix-cards"><LibraryLinks main={main} /></div>}
                   {me?.authEnabled && (
@@ -952,8 +994,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   </IndexGroup>
                   <IndexGroup title="Sync and history" help="How often the background sync looks for changes, and how often the corpus history records a point.">
                     <Field label="Background sync interval (seconds, 0 pauses)">
-                      <NumberInput min={0} max={86400} value={form.sweepIntervalSec}
-                        onValueChange={v => setForm({ ...form, sweepIntervalSec: v ?? 0 })} />
+                      <NumberEntry min={0} max={86400} entry={unreadable} name="Background sync interval" value={form.sweepIntervalSec} set={n => setForm({ ...form, sweepIntervalSec: n ?? 0 })} />
                     </Field>
                     <Field label="Corpus history snapshot (seconds between points)"
                       description={<>
@@ -961,8 +1002,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                         every index pass, which is a churn log on a busy corpus. Days with no change are recorded as a
                         check either way.
                       </>}>
-                      <NumberInput min={0} max={2592000} step={3600} value={form.historyIntervalSec}
-                        onValueChange={v => setForm({ ...form, historyIntervalSec: v ?? 0 })} />
+                      <NumberEntry min={0} max={2592000} step={3600} entry={unreadable} name="Corpus history snapshot" value={form.historyIntervalSec} set={n => setForm({ ...form, historyIntervalSec: n ?? 0 })} />
                     </Field>
                   </IndexGroup>
                   </div>
@@ -1008,7 +1048,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
 
           {section === 'accounts' && <AccountsSection aiEnabled={aiEnabled} />}
           {section === 'access' && <ModelAccessSection requirePersonalKey={form.requirePersonalKey} />}
-          {section === 'piko' && <PikoSection />}
+          {section === 'piko' && <PikoSection startMode={form?.pwcodePermissionMode ?? ''} locked={locked} onStartMode={v => setForm(f => f && { ...f, pwcodePermissionMode: v as Effective['pwcodePermissionMode'] })} />}
 
           {section === 'tools' && (
             <>
@@ -1020,8 +1060,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <div className="settings-grid">
                 <Field label="Most tool rounds per reply"
                   description="Each round is one model call and the tools it asks for. At the limit the assistant answers from what it has and says it stopped.">
-                  <NumberInput min={5} max={200} value={form.maxToolRounds}
-                    onValueChange={v => setForm({ ...form, maxToolRounds: v ?? 0 })} />
+                  <NumberEntry min={5} max={200} entry={unreadable} name="Most tool rounds per reply" value={form.maxToolRounds} set={n => setForm({ ...form, maxToolRounds: n ?? 0 })} />
                 </Field>
               </div>
               </Locked>
@@ -1125,7 +1164,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               )}
               <div className="tool-group">Knowledge tools over MCP (your model, our tools)</div>
               <p className="muted view-sub">
-                <code>{location.origin}/api/mcp</code><CopyButton text={`${location.origin}/api/mcp`} label="MCP address" /> serves
+                <AddressCopy base={ownAddress} path="/api/mcp" label="MCP address" /> serves
                 this knowledge base over the Model Context Protocol: the client brings its own model and calls the corpus tools
                 directly (search, read, list, query, labels, docs). Read-only; adding material, labels, and platform actions stay
                 with {aiEnabled ? 'this assistant' : 'the Studio'}. {me?.authEnabled
@@ -1137,9 +1176,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 <span>Serve MCP at /api/mcp.{aiEnabled && ' Individual tools can be disabled under Assistant tools.'}</span>
               </div>
               <p className="field-label">piko</p>
-              <CopyCodeBlock className="mcp-snippet" text={`pw code mcp add --transport http studio-kb ${location.origin}/api/mcp`} label="piko command">
-                pw code mcp add --transport http studio-kb {location.origin}/api/mcp
-              </CopyCodeBlock>
+              <CommandCopy className="mcp-snippet" base={ownAddress} text={b => `pw code mcp add --transport http studio-kb ${b}/api/mcp`} label="piko command" />
               <p className="muted key-note">piko signs its platform requests with your existing CLI login, so no token goes in the command.</p>
               {aiEnabled && <>
               {/* pw code needs ACTIVATE: a Studio run on its own answers with the
@@ -1163,9 +1200,13 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                 <Field label="piko model" description="The model a person's new piko chats start with until they choose another. Empty uses the piko default.">
                   <Input value={form.pwcodeModel ?? ''} placeholder="piko default" onChange={e => setForm({ ...form, pwcodeModel: e.target.value })} />
                 </Field>
-                <Field label="piko permissions" description="What new piko chats may do without asking. Studio tools that only read never ask.">
-                  <Select items={PWCODE_MODES} value={form.pwcodePermissionMode ?? ''} onValueChange={v => setForm({ ...form, pwcodePermissionMode: v ?? '' })} />
-                </Field>
+                {/* Where Settings has a piko part, the mode new chats start in is
+                    there, beside piko's own limit (PikoPermissions). */}
+                {!sections.some(x => x.id === 'piko') && (
+                  <Field label="piko permissions" description="What new piko chats may do without asking. Studio tools that only read never ask.">
+                    <Select items={PWCODE_MODES} value={form.pwcodePermissionMode ?? ''} onValueChange={v => setForm({ ...form, pwcodePermissionMode: v ?? '' })} />
+                  </Field>
+                )}
                 <Field label="Claude Code accounts"
                   description={<>
                     Whether piko may run on Anthropic's models through Claude Code accounts here. Automatic is on for a
@@ -1234,7 +1275,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               </>}
 
               <p className="field-label">Other MCP clients (settings JSON)</p>
-              <CopyCodeBlock className="mcp-snippet" text={mcpJson} label="MCP settings">{mcpJson}</CopyCodeBlock>
+              <CommandCopy className="mcp-snippet" base={ownAddress} text={mcpJson} label="MCP settings" />
               {saveRow('mcp-clients', false)}
 
               {aiEnabled && <>
@@ -1253,7 +1294,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               {form.ragProxyEnabled && (<>
               <p className="muted view-sub">
                 The endpoint at{' '}
-                <code>{location.origin}/v1</code><CopyButton text={`${location.origin}/v1`} label="endpoint address" /> lets
+                <AddressCopy base={ownAddress} path="/v1" label="endpoint address" /> lets
                 any OpenAI-speaking client (piko, SDKs, other agents) use the knowledge base as a grounded model.
                 Callers authenticate with their own gateway API key as the bearer token; the endpoint holds no credentials of its own.
               </p>
@@ -1278,8 +1319,7 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
                   />
                 </Field>
                 <Field label="Retrieved context blocks (top K)">
-                  <NumberInput min={1} max={20} value={form.ragTopK}
-                    onValueChange={v => setForm({ ...form, ragTopK: v ?? 0 })} />
+                  <NumberEntry min={1} max={20} entry={unreadable} name="Retrieved context blocks" value={form.ragTopK} set={n => setForm({ ...form, ragTopK: n ?? 0 })} />
                 </Field>
               </div>
               <label className="key-persist">
@@ -1404,8 +1444,9 @@ export function SettingsView({ active = true }: { active?: boolean } = {}) {
               <p className="muted view-sub">
                 Capabilities that work end to end but are still being shaped. Each is off until switched on here.
               </p>
+              <OneColumnPreview />
               {locked
-                ? <p className="muted" data-testid="previews-admins">Feature previews are set by this Studio's administrators.</p>
+                ? <p className="muted" data-testid="previews-admins">The other feature previews are set by this Studio's administrators.</p>
                 : <>
                     <ExtdbPreview checked={!!form.extdbPreview} saved={!!savedExtdb} onChange={v => setForm({ ...form, extdbPreview: v })} />
                     <EmbedEndpointPreview checked={!!form.embedEndpointPreview} onChange={v => setForm({ ...form, embedEndpointPreview: v })} />

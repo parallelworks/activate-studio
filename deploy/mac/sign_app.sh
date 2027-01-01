@@ -43,6 +43,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENT="$HERE/entitlements"
+# shellcheck source=codesign_retry.sh
+. "$HERE/codesign_retry.sh"
 
 fail() { echo "sign_app: $*" >&2; exit 1; }
 
@@ -77,19 +79,13 @@ entitlements_for() {
   esac
 }
 
-# Tried three times, since the timestamp server fails now and then.
+# Tried again where Apple's timestamp service did not answer, which happens
+# now and then (codesign_retry.sh); any other failure stops the signing.
 sign() {
-  local f="$1" e out n
+  local f="$1" e
   e="$(entitlements_for "$f")"
-  for n in 1 2 3; do
-    if out="$(codesign --force --sign "$IDENTITY" ${KEYCHAIN:+--keychain "$KEYCHAIN"} --options runtime "$TS" \
-      ${e:+--entitlements "$e"} "$f" 2>&1)"; then
-      return 0
-    fi
-    sleep "$((n * 5))"
-  done
-  printf '%s\n' "$out" >&2
-  fail "codesign could not sign ${f#"$APP"/}"
+  codesign_retry --force --sign "$IDENTITY" ${KEYCHAIN:+--keychain "$KEYCHAIN"} --options runtime "$TS" \
+    ${e:+--entitlements "$e"} "$f" || fail "codesign could not sign ${f#"$APP"/}"
 }
 
 # Links that lead nowhere fail the bundle's signature check (build_app.sh

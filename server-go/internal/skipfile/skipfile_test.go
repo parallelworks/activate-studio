@@ -237,3 +237,44 @@ func TestCleanAndMatchTypes(t *testing.T) {
 		t.Fatalf("hand edited: %q", got)
 	}
 }
+
+// A list that cannot be read answers what was last read of it in this run,
+// and is never written; one not there any more is forgotten.
+func TestAListThatCannotBeReadAnswersWhatWasLastRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("an account that permissions apply to")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, DirsFile)
+	if err := os.WriteFile(file, []byte(".git\nprivate-notes\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := Dirs(file); !slices.Equal(got, []string{".git", "private-notes"}) {
+		t.Fatal(got)
+	}
+	own := filepath.Join(dir, "lib", DirsFile)
+	Reset(own, []string{".git", "private-notes"})
+	if got, _ := Follow(own, []string{".git", "private-notes"}, nil); !slices.Equal(got, []string{".git", "private-notes"}) {
+		t.Fatal(got)
+	}
+	os.Chmod(file, 0)
+	os.Chmod(own, 0)
+	defer os.Chmod(file, 0o644)
+	defer os.Chmod(own, 0o644)
+	if got := Dirs(file); !slices.Equal(got, []string{".git", "private-notes"}) {
+		t.Errorf("the list for all: %v", got)
+	}
+	if got, isOwn := Follow(own, Default, Earlier); !slices.Equal(got, []string{".git", "private-notes"}) || !isOwn {
+		t.Errorf("a library's: %v %v", got, isOwn)
+	}
+	os.Chmod(own, 0o644)
+	if b, _ := os.ReadFile(own); string(b) != ".git\nprivate-notes\n" {
+		t.Errorf("a library's list was written: %q", b)
+	}
+	os.Chmod(file, 0o644)
+	os.Remove(file)
+	Read(file)
+	if _, ok := Last(file); ok {
+		t.Error("a list not there any more is not forgotten")
+	}
+}

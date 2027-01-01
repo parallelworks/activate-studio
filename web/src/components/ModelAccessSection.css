@@ -8,7 +8,7 @@
 .model-access .cli-contexts td { vertical-align: top; }
 .model-access .cli-contexts tr.in-use td { background: var(--pw-active-pill); }
 .model-access .ctx-badge { margin-left: 6px; }
-.model-access .ctx-error { font-size: 12px; margin-top: 2px; }
+.model-access .ctx-error { font-size: var(--t-meta); margin-top: 2px; }
 .model-access .access-uses { margin: 12px 0 4px; max-width: var(--settings-measure); }
 .model-access .access-uses-wrap { overflow-x: auto; }
 .model-access .access-uses-table td { vertical-align: top; }
@@ -26,14 +26,14 @@
   .model-access .provider-select { min-width: 0; }
 }
 /* Each source's one-line description, above its details. */
-.model-access .access-lead { margin: 0 0 4px; font-size: 13px; line-height: 1.5; }
+.model-access .access-lead { margin: 0 0 4px; font-size: var(--t-ui); line-height: 1.5; }
 .model-access .key-as-endpoint { margin: 8px 0 0; }
 .model-access .key-as-endpoint code { overflow-wrap: anywhere; }
 .model-access .endpoint-advanced { margin: 10px 0 0; max-width: var(--settings-measure); }
-.model-access .endpoint-advanced-summary { color: var(--pw-muted); font-size: 13px; user-select: none; }
+.model-access .endpoint-advanced-summary { color: var(--pw-muted); font-size: var(--t-ui); user-select: none; }
 .model-access .endpoint-advanced-body { display: flex; flex-direction: column; gap: 8px; padding: 8px 0 4px 2px; }
 .model-access .endpoint-advanced-body > .pw-button, .model-access .endpoint-advanced-body > button { align-self: flex-start; }
-.model-access .advanced-label { font-size: 13px; font-weight: 500; margin-top: 4px; }
+.model-access .advanced-label { font-size: var(--t-ui); font-weight: 500; margin-top: 4px; }
 .model-access .header-row .header-name { flex: 0 1 200px; min-width: 140px; }
 .model-access .endpoint-advanced-body .key-note { margin: 0; }
 /* The sources, one described choice each, in one bordered list. */

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Changelog, UpdateRelease, UpdatesStatus } from '../src/api'
 import { SEEN_KEY } from '../src/afterUpdate'
@@ -116,6 +117,20 @@ function appWindow(answer: (message: { action: string }) => Promise<unknown>) {
 const REOPEN_KEY = 'ade-reopen-after-update'
 
 describe('a newer version, in the footer', () => {
+  it('never cuts the version: the action goes under it where both do not fit', async () => {
+    stubServer(server({ version: 'v1.238.13' }))
+    render(<StatusFooter />)
+    const version = await screen.findByText('v1.238.13')
+    // jsdom lays nothing out: the page's own rules, on the elements they name.
+    const css = document.createElement('style')
+    css.textContent = readFileSync('src/styles.css', 'utf8').split('\n').filter(l => /^\.(identity-text|status-version|status-line)\b/.test(l)).join('\n')
+    document.head.append(css)
+    expect(getComputedStyle(version).whiteSpace).toBe('normal')
+    expect(getComputedStyle(version.closest('button')!).flexShrink).toBe('0')
+    expect(getComputedStyle(version.closest('.status-line')!).flexWrap).toBe('wrap')
+    css.remove()
+  })
+
   it('in the app: "update available" beside the version, and the Build panel\'s What\'s new opens every newer version\'s changes, newest first, each opening to its description', async () => {
     stubServer(server())
     render(<StatusFooter />)
@@ -470,7 +485,7 @@ describe('after an update that changed the app\'s window', () => {
     stubServer(server({ version: 'v1.142', updates: updated() }))
     const post = appWindow(async () => true)
     render(<StatusFooter />)
-    await waitFor(() => expect(post).toHaveBeenCalledWith({ action: 'relaunch' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ action: 'relaunch' })))
     await screen.findByText('v1.142')
     await settle()
     expect(line()).toBeNull()
@@ -492,7 +507,7 @@ describe('after an update that changed the app\'s window', () => {
     expect(localStorage.getItem(SEEN_KEY)).toBe('v1.142')
     fireEvent.click(within(reopen).getByRole('button', { name: 'Reopen now' }))
     await waitFor(() => expect(within(reopen).queryByRole('button', { name: 'Reopen now' })).toBeNull())
-    expect(post).toHaveBeenCalledWith({ action: 'relaunch' })
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ action: 'relaunch' }))
     expect(reopen.textContent).toBe('Reopen to update')
     expect(reopen.title).toContain('Quit and reopen the app to finish.')
   })
@@ -556,7 +571,7 @@ describe('after an update that changed the app\'s window', () => {
 
     render(<StatusFooter />)
     fireEvent.click(within(await screen.findByTestId('footer-reopen')).getByRole('button', { name: 'Reopen now' }))
-    await waitFor(() => expect(post).toHaveBeenCalledWith({ action: 'relaunch' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ action: 'relaunch' })))
   })
 
   it('a release that waits for the app to reopen has the line, and no "updating…"', async () => {
@@ -585,7 +600,7 @@ describe('after an update that changed the app\'s window', () => {
     const post = appWindow(async () => true)
     render(<UpdatesSection />)
     fireEvent.click(await screen.findByRole('button', { name: 'Reopen now' }))
-    await waitFor(() => expect(post).toHaveBeenCalledWith({ action: 'relaunch' }))
+    await waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ action: 'relaunch' })))
     expect(screen.queryByText('Quit and reopen ACTIVATE Studio to finish.')).toBeNull()
   })
 })

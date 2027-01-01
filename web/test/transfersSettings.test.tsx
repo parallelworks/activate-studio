@@ -170,6 +170,30 @@ describe('Settings, Transfers', () => {
     expect(screen.queryByText('/home/user/Gone', { selector: 'code' })).toBeNull()
   })
 
+  it('offers the computers a library\'s files are on, and says one with only its index is not one', async () => {
+    serve()
+    render(<TransfersSettingsSection />)
+    await screen.findByRole('table', { name: 'Saved locations' })
+    expect(screen.getByText("Offer the home folder of each computer a library's files are on")).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Offer archive-host' })).toBeInTheDocument()
+    expect(screen.getByText("A computer that holds only a library's index is not listed.")).toBeInTheDocument()
+  })
+
+  it('shows a library host as it was added, the address ssh reaches in its title and kept as its key', async () => {
+    const st = mockSettings()
+    serve({ settings: { ...st, detected: { ...st.detected, libraryHosts: ['me@10.0.0.5', 'storage-host'], libraryHostShown: { 'me@10.0.0.5': 'lab:2222' } } } })
+    render(<TransfersSettingsSection />)
+    await screen.findByRole('table', { name: 'Saved locations' })
+    const lab = screen.getByText('lab:2222', { selector: 'code' })
+    expect(lab).toHaveAttribute('title', 'me@10.0.0.5')
+    expect(screen.queryByText('me@10.0.0.5', { selector: 'code' })).toBeNull()
+    expect(screen.getByText('storage-host', { selector: 'code' })).not.toHaveAttribute('title')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Offer lab:2222' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved()).toHaveLength(1))
+    expect(saved()[0].hostLocations).toEqual({ enabled: true, hidden: ['storage-host', 'me@10.0.0.5'] })
+  })
+
   it('marks Save fields as unsaved and saves them with Save', async () => {
     serve()
     render(<TransfersSettingsSection />)
@@ -182,6 +206,30 @@ describe('Settings, Transfers', () => {
     expect(saved()[0].revision).toBe('r1')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled())
     expect(screen.queryByText('Unsaved changes')).toBeNull()
+  })
+
+  // Text the number field can't read ("12,5" in English) stays in the box,
+  // marked invalid: Save saves nothing and says so, never 12 (read before
+  // the comma) or the default of 4.
+  it('Files at once keeps text it can\'t read, and Save waits for it', async () => {
+    serve()
+    render(<TransfersSettingsSection />)
+    await screen.findByRole('table', { name: 'Saved locations' })
+    const box = screen.getByRole('textbox', { name: 'Files at once' })
+    fireEvent.change(box, { target: { value: '8' } })
+    fireEvent.blur(box)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved()).toHaveLength(1))
+    expect(saved()[0].defaults.parallel).toBe(8)
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box, { target: { value: text } })
+    fireEvent.blur(box)
+    expect(box).toHaveValue('12,5')
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    // Said in the Save row, where it is seen, not below the section.
+    const why = await screen.findByText('Files at once is not a number as typed, so nothing was saved.')
+    expect(why.closest('.xfer-settings-save')).not.toBeNull()
+    expect(saved()).toHaveLength(1)
   })
 
   it('keeps a long folder path inside the section, whole in its title, with Remove beside it', async () => {
@@ -502,6 +550,38 @@ describe('Settings, Transfers: rclone', () => {
     const box = screen.getByText('Ready to use').closest('.xfer-ready') as HTMLElement
     await waitFor(() => expect(within(box).getByText(/2 rclone remotes/)).toBeInTheDocument())
     expect(screen.getByText(/never changes them/)).toBeInTheDocument()
+  })
+
+  it('says which place is meant where two have one name', async () => {
+    const place = (id: string, kind: string, label: string, over: object = {}) => ({ id, kind, label, detail: '', writable: true, indexed: false, browsable: true, available: true, ...over }) as NonNullable<MockOptions['locations']>[number]
+    serve({ locations: [
+      place('library:copy', 'library', 'Lab seals', { detail: '/home/ada/copies/seals' }),
+      place('saved:a', 'saved', 'Lab seals', { detail: 'ada@storage-lab1, /home/ada/seals', available: false, why: 'ada@storage-lab1: Permission denied (publickey).' }),
+      place('saved:b', 'saved', 'Lab results', { detail: 'ada@storage-lab1, /home/ada/results', available: false, why: 'ada@storage-lab1: Permission denied (publickey).' }),
+    ] })
+    render(<TransfersSettingsSection />)
+    const box = (await screen.findByText('Ready to use')).closest('.xfer-ready') as HTMLElement
+    await waitFor(() => expect(box).toHaveTextContent('Not usable now: Lab seals (saved location on ada@storage-lab1), Lab results.'))
+  })
+
+  it('names the places that cannot be used now, with why, beside what is ready', async () => {
+    const why = 'ada@storage-lab1: Permission denied (publickey).'
+    const lab = { detail: 'ada@storage-lab1, /home/ada' }
+    const place = (id: string, kind: string, label: string, over: object = {}) => ({ id, kind, label, detail: '', writable: true, indexed: false, browsable: true, available: true, ...over }) as NonNullable<MockOptions['locations']>[number]
+    serve({ locations: [
+      place('library:kb', 'library', 'Projects'), place('library:u-lab', 'library', 'Lab index', lab), place('library:old', 'library', 'Old index', { available: false, why: 'its files are not reachable' }),
+      place('saved:a', 'saved', 'Lab results', { ...lab, available: false, why }), place('host:lab', 'host', 'Lab home', { detail: 'ada@lab, ada@storage-lab1, /home/ada' }),
+      place('saved:b', 'saved', 'Archive', { detail: 'ada@archive, /data', available: false, why: 'ada@archive did not answer' }),
+    ] })
+    const base = fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn(async (u: string, i?: RequestInit) => (u === '/api/user-libraries/known'
+      ? new Response(JSON.stringify({ gone: [{ id: 'u-lab', folderGone: false, indexGone: false, unreached: 'sign-in', line: 'Press Check.' }], unasked: [] })) : base(u, i))))
+    render(<TransfersSettingsSection />)
+    const box = (await screen.findByText('Ready to use')).closest('.xfer-ready') as HTMLElement
+    await waitFor(() => expect(box).toHaveTextContent("Not usable now: Lab index, Lab results, Lab home. ada@storage-lab1 refused the sign-in. Check on its library's card in Settings, Indexing asks it again."))
+    expect(box).toHaveTextContent('Not usable now: Archive. ada@archive did not answer')
+    expect(box).toHaveTextContent('1 place ready')
+    expect(box).not.toHaveTextContent('Old index')
   })
 
   it('says plainly when rclone is missing or has no remotes', async () => {

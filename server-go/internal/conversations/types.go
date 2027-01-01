@@ -44,10 +44,19 @@ type Hit struct {
 	Library string   `json:"library,omitempty"` // absent for the main folder
 	Kinds   []string `json:"kinds,omitempty"`   // what matched: name, path, text, meaning
 	Snippet string   `json:"snippet,omitempty"`
+	// Passages are the file's passages after the snippet, where the search
+	// was asked for several of each file (search_kb's passages).
+	Passages []string `json:"passages,omitempty"`
 }
 
 // HitSnippetMax is the most characters of a hit's snippet the row keeps.
 const HitSnippetMax = 300
+
+// HitPassageMax is the most characters the row keeps of each passage of a
+// file the search gave several of (its snippet too): more than a passage
+// the model is given (a quote of up to 320 characters), so the row shows
+// each whole.
+const HitPassageMax = 400
 
 type fileFields File
 
@@ -315,8 +324,9 @@ type Message struct {
 	// again at the end of the chat, which stays where it was as history.
 	NotSent bool
 	// Refused is why the Studio refused the turn an Unsent message began,
-	// before it kept it: what the page was told then, which it says again
-	// on read (WithUnanswered). RefusedInstall: the way on is Install
+	// before it kept it, or why its reply failed before any of it was
+	// said: what the page was told then, which it says again on read
+	// (WithUnanswered). RefusedInstall: the way on is Install
 	// piko (it is not installed here, or gone from this computer).
 	Refused        string
 	RefusedInstall bool
@@ -502,11 +512,17 @@ func refusedIf(unsent bool, why string) string {
 
 // Conversation is StoredConversation.
 type Conversation struct {
-	ID             string    `json:"id"`
-	Title          *string   `json:"title"`
-	Owner          *string   `json:"owner"`
-	CreatedAt      string    `json:"createdAt"`
-	UpdatedAt      string    `json:"updatedAt"`
+	ID        string  `json:"id"`
+	Title     *string `json:"title"`
+	Owner     *string `json:"owner"`
+	CreatedAt string  `json:"createdAt"`
+	UpdatedAt string  `json:"updatedAt"`
+	// LastTurnAt is when the chat's last turn was kept: a message of the
+	// person's sent or a reply kept, or a message its piko session took
+	// elsewhere, seen on its page (PikoTurnSeen). A rename or a note does not move it,
+	// as they move UpdatedAt. "" for a chat with no turn since it was
+	// kept (LastTurn).
+	LastTurnAt     string    `json:"lastTurnAt,omitempty"`
 	ActiveBranchID *string   `json:"activeBranchId"`
 	Messages       []Message `json:"messages"`
 	// PWCode is the pw code session this conversation runs in, when its
@@ -659,6 +675,10 @@ type PWCodeLink struct {
 	// first: while that message is still the chat's last, the chat lacks
 	// nothing the history has (PikoFilled).
 	Filled string `json:"filled,omitempty"`
+	// RepliesRead is the session and the chat's last message, as a read of
+	// the session found no reply for a message of the chat's that lacks
+	// one (LacksPikoReply): not read for it again before another.
+	RepliesRead string `json:"repliesRead,omitempty"`
 }
 
 // MarkFilled marks the chat filled from its session as of tip, the chat's
@@ -709,7 +729,7 @@ type PWCodeOwed struct {
 
 type conversationFields Conversation
 
-var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "activeBranchId", "messages", "pwcode", "harness", "engine", "sessionName")
+var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "lastTurnAt", "activeBranchId", "messages", "pwcode", "harness", "engine", "sessionName")
 
 // MarshalJSON writes the fields in their declared order over the stored object.
 func (c Conversation) MarshalJSON() ([]byte, error) {

@@ -12,6 +12,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // A person's own bucket libraries on a Studio where people sign in
@@ -38,6 +39,12 @@ type ownedList struct {
 	owner string
 	stamp string
 	defs  []Def
+	// err is what the read of buckets.json, or of the owner file beside
+	// it (errFile, errKind), found wrong: a list made from that read is
+	// saved only once that file has made way (internal/unread's MakeWay).
+	err     error
+	errFile string
+	errKind func([]byte) bool
 }
 
 func (r *Registry) ownedFile(hash string) string {
@@ -52,15 +59,24 @@ func (r *Registry) ownedLocked(hash string) ownedList {
 		return l
 	}
 	l := ownedList{stamp: st}
-	if b, err := os.ReadFile(f); err == nil {
+	b, err := unread.Read(r.o.IndexBase, f, false, unread.Array)
+	errFile, errKind := f, unread.Array
+	var o []byte
+	if err == nil && b != nil {
+		errFile, errKind = filepath.Join(filepath.Dir(f), "owner"), nil
+		o, err = unread.Read(r.o.IndexBase, errFile, false, nil)
+	}
+	switch {
+	case err != nil:
+		// Read again at the next use: a mode put right leaves the stamp.
+		l = ownedList{err: err, errFile: errFile, errKind: errKind}
+	case b != nil:
 		for _, d := range parseDefs(b) {
 			if ownedRe.MatchString(d.ID) && d.Bucket != nil {
 				l.defs = append(l.defs, d)
 			}
 		}
-		if o, err := os.ReadFile(filepath.Join(filepath.Dir(f), "owner")); err == nil {
-			l.owner = string(o)
-		}
+		l.owner = string(o)
 		// A folder that is not its owner's is nobody's.
 		if ownerHash(l.owner) != hash {
 			l = ownedList{stamp: st}
@@ -104,7 +120,14 @@ func (r *Registry) hashOfLocked(id string) string {
 	return r.ownedHash[id]
 }
 
+// saveOwnedLocked saves defs, made from ownedLocked under the same hold of
+// mu: where that read found fault, only once the file has made way.
 func (r *Registry) saveOwnedLocked(hash string, defs []Def) error {
+	if l, ok := r.owned[hash]; ok {
+		if err := unread.MakeWay(r.o.IndexBase, l.errFile, l.errKind, l.err); err != nil {
+			return err
+		}
+	}
 	if defs == nil {
 		defs = []Def{}
 	}

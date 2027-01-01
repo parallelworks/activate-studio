@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -57,7 +56,7 @@ func (m *Module) StudioSession(ctx context.Context, c pwcode.Client, owner *auth
 		kind = folderInLibrary
 	}
 	prompt := m.pwcodePrompt(tools, kind, true)
-	var tried []string
+	var tried []reachTry
 	// c is this host's daemon: the Studio is reached as a daemon here reaches it.
 	for _, url := range m.mcpURLs(false) {
 		agents := jsonv.NewObject("studio", jsonv.NewObject(
@@ -87,13 +86,13 @@ func (m *Module) StudioSession(ctx context.Context, c pwcode.Client, owner *auth
 			return "", errors.New("piko made no session")
 		}
 		if ck := ensureStudioMCP(ctx, c, id, want); !ck.OK {
-			tried = append(tried, url+" ("+shortMCPError(ck.Detail)+")")
+			tried = append(tried, reachTry{url, shortMCPError(ck.Detail)})
 			_, _ = pwcode.ArchiveSession(ctx, c, id)
 			continue
 		}
 		return id, nil
 	}
-	return "", errors.New("the session could not reach this Studio's tools: " + strings.Join(tried, "; "))
+	return "", errors.New("the session could not reach this Studio's tools: " + saidTries(tried, "; "))
 }
 
 // TokenTTL is how long a Studio session's MCP token lasts.

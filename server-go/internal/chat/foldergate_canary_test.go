@@ -50,9 +50,10 @@ func folderSnapshot(t *testing.T, root string) map[string]string {
 // own), and in half the runs a library of the person's own. With the
 // setting on and where it is not known, a person who administers nothing
 // calls every tool that reaches a library, and prepares every one that
-// asks first, with the chat's scope on Desktop or on nothing, the library
-// named every way review 3 lists or not at all, and a path that names
-// Desktop or no library. For each, a file of the shared library and a name
+// asks first, with the chat's scope on Desktop, on nothing, or on no
+// library at all (a closed chat's, leftout.go), the library named every
+// way review 3 lists or not at all, and a path that names Desktop or no
+// library. For each, a file of the shared library and a name
 // that is not there are asked in turn: the answers are the same, none
 // holds the shared library's text, and the shared folder is as it was,
 // by content and times.
@@ -118,7 +119,9 @@ func toolCanary(t *testing.T, own bool) {
 	}
 	sort.Strings(names)
 	libs := []any{nil, "desktop", "Desktop", "kb", "KB", " kb", "kb ", "\tkb", "\u00a0kb", "\ufeffkb", "", []any{}, []any{"desktop", "kb"}, []any{"kb", "desktop"}, "desktop,kb", 7}
-	scopes := [][]string{nil, {"desktop"}}
+	// The chat's scope: none named, Desktop, and a chat closed to the
+	// shared library with no other library left (leftout.go).
+	scopes := [][]string{nil, {"desktop"}, {noLibrary}}
 	before := folderSnapshot(t, kb)
 	tells, shows, changed := map[string]int{}, map[string]int{}, map[string]int{}
 	report := func(m map[string]int, key, format string, args ...any) {

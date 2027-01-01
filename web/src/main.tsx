@@ -1,18 +1,24 @@
 // First: the install event can fire before React renders.
 import './install'
+// Before anything reads what a person typed: it is read as theirs (keptByPerson.ts).
+import './keptByPerson'
 import { installRandomUUID } from './randomId'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { UIProvider, preloadMarkdown } from '@parallelworks/ui'
 import { useRunFile } from './runFile'
 import App from './App'
-import { rememberHashChanges, restoreLastHash } from './lastLocation'
+import { rememberHashChanges, restoreLastHash, takeReopenPlace } from './lastLocation'
+import { tellWindowPlaceChanges } from './windowPlace'
 import { applyRememberedFavicon, applyRememberedNavWidth } from './config'
 import { fitToVisualViewport, keepShellInPlace, settleAfterKeyboard } from './shellScroll'
 import { installClipboardFallback, installPastedPictures } from './clipboard'
 import { installDownloadNotices } from './downloadNotice'
 import { guardApiLinks } from './libraryDownload'
 import { guardDrops } from './dropGuard'
+import { followEdges } from './edgeTouch'
+import { markThreadBars } from './threadBars'
+import { followDevice, isTouchDevice } from './textSize'
 import { registerShellWorker } from './shellWorker'
 import { catchPartLoads } from './partLoad'
 import { PartBoundary } from './components/PartBoundary'
@@ -25,10 +31,16 @@ import '@parallelworks/ui/styles.css'
 import '@parallelworks/ui/theme.css'
 import '@parallelworks/ui/logviewer.css'
 import './styles.css'
+import './column.css'
 
 // Before anything sends: a page at a plain http address has no
 // crypto.randomUUID, which the chat names each message with.
 installRandomUUID()
+// The text size and the touch sizes, after the first frame.
+followDevice()
+followEdges(isTouchDevice)
+// The Linux app's scrollbars in a chat stay under the message box.
+markThreadBars()
 keepShellInPlace()
 settleAfterKeyboard()
 // The app keeps to what is visible above an on-screen keyboard.
@@ -48,8 +60,11 @@ registerShellWorker()
 catchPartLoads()
 
 // Before the first render: components read the hash while initializing.
+takeReopenPlace()
 restoreLastHash()
 rememberHashChanges()
+// On Windows the app's window is told where the page is (windowPlace.ts).
+tellWindowPlaceChanges()
 applyRememberedFavicon()
 applyRememberedNavWidth()
 

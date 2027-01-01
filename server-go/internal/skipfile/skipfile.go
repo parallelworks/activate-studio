@@ -60,13 +60,37 @@ func Parse(b []byte) []string {
 	return names
 }
 
-// Read is the names file lists.
+// Read is the names file lists. What it last read of each file in this
+// run is kept (Last); a file not there any more is forgotten.
 func Read(file string) ([]string, error) {
 	b, err := os.ReadFile(file)
+	lastMu.Lock()
+	defer lastMu.Unlock()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		delete(last, file)
+	case err == nil:
+		last[file] = Parse(b)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return Parse(b), nil
+}
+
+var (
+	lastMu sync.Mutex
+	last   = map[string][]string{}
+)
+
+// Last is what Read last read of file in this run, and whether it read
+// it: what a list that cannot be read now answers, so that a pass let in
+// on a list it read goes on with that list, never with the defaults.
+func Last(file string) ([]string, bool) {
+	lastMu.Lock()
+	defer lastMu.Unlock()
+	names, ok := last[file]
+	return slices.Clone(names), ok
 }
 
 // writing is held while a new file is written, so two callers never both
@@ -75,13 +99,18 @@ var writing sync.Mutex
 
 // Ensure is the names file lists. Where there is no file yet it is written
 // first, listing seed's names; a file that exists is never written. One
-// that cannot be read answers seed's names.
+// that cannot be read answers what was last read of it in this run (Last),
+// else seed's names; nothing indexes while it cannot be read
+// (index/unread.go).
 func Ensure(file string, seed func() []string) []string {
 	names, err := Read(file)
 	if err == nil {
 		return names
 	}
 	if !errors.Is(err, fs.ErrNotExist) {
+		if names, ok := Last(file); ok {
+			return names
+		}
 		return seed()
 	}
 	// Outside the lock: seed may read another skip file through Ensure.
@@ -175,6 +204,11 @@ func Follow(file string, all []string, earlier [][]string) (names []string, own 
 		return slices.Clone(all), false
 	}
 	if err != nil {
+		// Never written while it cannot be read: what was last read of
+		// it, else the list for all.
+		if names, ok := Last(file); ok {
+			return names, !slices.Equal(names, all)
+		}
 		return all, false
 	}
 	seed, serr := Read(seedOf(file))

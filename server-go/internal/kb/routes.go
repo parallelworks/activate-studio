@@ -1,12 +1,14 @@
 package kb
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -48,6 +50,8 @@ type Module struct {
 
 	stats statsCache
 	up    uploads
+	// wr is the writes under way, which the stop waits for (stopwrites.go).
+	wr writes
 
 	// own is which AGENTS.md files of spaces are the Studio's (ownInSpace).
 	ownMu sync.Mutex
@@ -94,7 +98,8 @@ func New(a *app.App) *Module {
 	m.Previews = &Previews{Roots: roots}
 	m.Links, m.Audit = links.New(roots.IndexBase), links.NewAudit(roots.IndexBase)
 	m.Links.Warn = func(msg string, args ...any) { a.Log.Warn(msg, args...) }
-	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: ix, Links: m.Links, FoldersOn: a.FolderGateOn}
+	m.Files = &Files{Roots: roots, Previews: m.Previews, Indexer: followingIndexer{ix}, Links: m.Links, FoldersOn: a.FolderGateOn}
+	LocalFiles = localFiles{m}
 	m.lookups()
 	runner := a.Gufi
 	if runner == nil {
@@ -119,10 +124,12 @@ func Register(mux *http.ServeMux, a *app.App) {
 		_, err := m.Tags.Apply(ctx, paths, add, remove)
 		return err
 	}
-	a.AddBusy(m.Jobs.Running)
-	a.AddBusy(m.up.active)
+	a.AddBusyAs("a file move, delete or indexing in a library", m.Jobs.Running)
+	a.AddBusyAs("an upload", m.up.active)
 	a.OnStopWait("files: end uploads", func() int { m.cutUploads(); return 0 }, m.waitUploads)
+	a.OnStopWait("files: writes under way", m.wr.stop, m.waitWrites)
 	a.OnIndexWork("files: clear ended uploads", func(context.Context) { m.clearUploads() })
+	a.OnIndexWork("files: clear cut copies", func(context.Context) { m.clearCopies() })
 	// An empty overlay beside an index that still carries labels is a lost
 	// overlay; recover once the index is up. With Node behind the Go
 	// server, Node's own timer does it (tags.ts).
@@ -133,11 +140,24 @@ func Register(mux *http.ServeMux, a *app.App) {
 		case <-time.After(20 * time.Second):
 		}
 		if a.NodeFree() && m.Tags.Overlay.Empty() {
-			if n := m.Tags.Recover(ctx); n > 0 {
-				a.Log.Warn("label overlay was empty; entries recovered from the index", "adopted", n)
-			}
+			m.recoverOverlay(ctx)
 		}
 	})
+}
+
+// recoverOverlay fills an empty overlay from the index's labels, and says so:
+// as a warning where the file was there before (Overlay.Lost), else as the
+// first run it is.
+func (m *Module) recoverOverlay(ctx context.Context) {
+	lost := m.Tags.Overlay.Lost()
+	n := m.Tags.Recover(ctx)
+	switch {
+	case n == 0:
+	case lost != "":
+		m.A.Log.Warn("the label file "+lost+"; labels taken from the index", "file", m.Tags.Overlay.file(), "labels", n)
+	default:
+		m.A.Log.Info("labels noted from the index in the label file", "labels", n)
+	}
 }
 
 // Routes registers the handlers.
@@ -149,7 +169,7 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	h("GET /api/kb/file", m.file)
 	h("GET /api/kb/stat", m.stat)
 	h("GET /api/kb/text", m.openText)
-	h("PUT /api/kb/text", m.saveText)
+	h("PUT /api/kb/text", m.writing("saved", m.saveText))
 	h("GET /api/kb/download", m.download)
 	h("POST /api/kb/download-items", m.downloadItems)
 	h("GET /api/kb/download-items/{id}", m.downloadSelection)
@@ -164,22 +184,22 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	h("GET /api/kb/office-media", m.officeMedia)
 	h("GET /api/kb/dirs", m.dirs)
 	h("GET /api/kb/stats", m.statsRoute)
-	h("POST /api/kb/move", m.spaceAware("move", m.move))
-	h("POST /api/kb/copy", added(m.spaceAware("copy", m.copy)))
-	h("POST /api/kb/rename", m.spaceAware("rename", m.rename))
-	h("POST /api/kb/delete", m.spaceAware("delete", m.bulkDelete))
-	h("DELETE /api/kb/dir", m.spaceAware("dir", m.deleteDir))
-	h("DELETE /api/kb/file", m.spaceAware("file", m.deleteFile))
-	h("POST /api/kb/mkdir", m.spaceAware("mkdir", m.mkdir))
-	h("POST /api/kb/upload", added(m.spaceAware("upload", m.upload)))
-	h("POST /api/kb/upload-parts", m.startParts)
+	h("POST /api/kb/move", m.writing("moved", m.spaceAware("move", m.move)))
+	h("POST /api/kb/copy", m.writing("copied", added(m.spaceAware("copy", m.copy))))
+	h("POST /api/kb/rename", m.writing("renamed", m.spaceAware("rename", m.rename)))
+	h("POST /api/kb/delete", m.writing("deleted", m.spaceAware("delete", m.bulkDelete)))
+	h("DELETE /api/kb/dir", m.writing("deleted", m.spaceAware("dir", m.deleteDir)))
+	h("DELETE /api/kb/file", m.writing("deleted", m.spaceAware("file", m.deleteFile)))
+	h("POST /api/kb/mkdir", m.writing("made", m.spaceAware("mkdir", m.mkdir)))
+	h("POST /api/kb/upload", m.writing("added", added(m.spaceAware("upload", m.upload))))
+	h("POST /api/kb/upload-parts", m.writing("added", m.startParts))
 	h("PUT /api/kb/upload-parts/{id}/{n}", m.putPart)
-	h("POST /api/kb/upload-parts/{id}/finish", added(m.finishParts))
+	h("POST /api/kb/upload-parts/{id}/finish", m.writing("added", added(m.finishParts)))
 	h("DELETE /api/kb/upload-parts/{id}", m.dropParts)
-	h("POST /api/kb/upload-url", added(m.spaceAware("upload-url", m.uploadURL)))
+	h("POST /api/kb/upload-url", m.writing("added", added(m.spaceAware("upload-url", m.uploadURL))))
 	h("GET /api/tags", m.vocabulary)
 	h("GET /api/kb/tags", m.getTags)
-	h("POST /api/kb/tags", m.postTags)
+	h("POST /api/kb/tags", m.writing("labelled", m.postTags))
 	h("POST /api/kb/tags/recover", m.recoverTags)
 	h("GET /api/jobs/{id}", m.job)
 	h("POST /api/links", m.makeLink)
@@ -376,7 +396,7 @@ func (m *Module) treeBody(w http.ResponseWriter, r *http.Request) error {
 			for _, l := range libs {
 				name := l.Label
 				if l.Site != "" {
-					name = l.Label + " (on " + remote.ShortName(l.Site) + ")"
+					name = l.Label + " (on " + remote.ShortName(cmp.Or(l.SSHSite, l.Site)) + ")"
 				}
 				entries = append(entries, Entry{Name: name, Path: l.ID, Type: "dir", Kind: "dir"})
 			}
@@ -1028,8 +1048,13 @@ func (m *Module) move(w http.ResponseWriter, r *http.Request) error {
 		paths := capPaths(b.list("paths"))
 		dest, _ := b.str("dest")
 		if b.truthy("async") {
+			// The stop waits for the files to be moved, as for the request.
+			m.wr.also()
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "move", len(paths), nil, func(ctx context.Context, h *JobHandle) (any, error) {
+				held := sync.OnceFunc(m.wr.end)
+				defer held()
 				o, err := m.Files.Move(ctx, paths, dest, func(done int, cur string) { h.Progress("moving", done, cur) })
+				held()
 				if err != nil {
 					return nil, err
 				}
@@ -1067,8 +1092,13 @@ func (m *Module) copy(w http.ResponseWriter, r *http.Request) error {
 		paths := capPaths(b.list("paths"))
 		dest, _ := b.str("dest")
 		if b.truthy("async") {
+			// The stop waits for the files to be copied, as for the request.
+			m.wr.also()
 			job := m.Jobs.Start(context.WithoutCancel(r.Context()), "move", len(paths), nil, func(ctx context.Context, h *JobHandle) (any, error) {
+				held := sync.OnceFunc(m.wr.end)
+				defer held()
 				o, err := m.Files.Copy(ctx, paths, dest, func(done int, cur string) { h.Progress("copying", done, cur) })
+				held()
 				if err != nil {
 					return nil, err
 				}
@@ -1178,15 +1208,23 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 	}
 	st, err := reach.Stat(m.Roots.KBRoot, abs)
 	if err != nil {
-		return Error(404, "not found")
+		return notThere(cleaned)
 	}
 	if !st.IsDir() {
 		return Error(400, "not a directory; use the file delete")
 	}
+	// Refused at once, not in the job: another library's folder. Asked
+	// here alone.
+	if err := m.Files.reach(r.Context()); err != nil {
+		return err
+	}
+	if err := m.Files.Keep(r.Context(), cleaned); err != nil {
+		return err
+	}
 	if qs(r, "async") == "1" {
 		first := func(h *JobHandle) { h.Phase("deleting", cleaned) }
 		job := m.Jobs.Start(context.WithoutCancel(r.Context()), "delete", 1, first, func(ctx context.Context, h *JobHandle) (any, error) {
-			if err := m.Files.DeleteDir(ctx, cleaned, abs); err != nil {
+			if err := m.Files.deleteDir(ctx, cleaned, abs, nil); err != nil {
 				return nil, err
 			}
 			m.changed(r, "delete", cleaned)
@@ -1195,7 +1233,7 @@ func (m *Module) deleteDir(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, job)
 		return nil
 	}
-	if err := m.Files.DeleteDir(r.Context(), cleaned, abs); err != nil {
+	if err := m.Files.deleteDir(r.Context(), cleaned, abs, nil); err != nil {
 		return err
 	}
 	m.changed(r, "delete", cleaned)
@@ -1239,7 +1277,7 @@ func (m *Module) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	}
 	st, err := os.Stat(abs)
 	if err != nil && !linked {
-		return Error(404, "not found")
+		return notThere(rel)
 	}
 	if !linked && !st.Mode().IsRegular() {
 		return Error(400, "only files can be deleted")
@@ -1353,17 +1391,17 @@ func (m *Module) labelLib(r *http.Request, b body, rel string) (Library, string,
 func (m *Module) labelLibNamed(r *http.Request, want, rel string) (Library, string, error) {
 	cleaned := trimSlashes(rel)
 	if want == All {
-		libs, err := m.allLibs(r)
+		// The one library the path names, so that another the person may
+		// not read stops none of this.
+		id, rest, _ := strings.Cut(cleaned, "/")
+		if id == "" {
+			return Library{}, "", Error(404, "no library named %s", id)
+		}
+		lib, err := m.libByID(r, id)
 		if err != nil {
 			return Library{}, "", err
 		}
-		parts := strings.Split(cleaned, "/")
-		for _, l := range libs {
-			if l.ID == parts[0] {
-				return l, strings.Join(parts[1:], "/"), nil
-			}
-		}
-		return Library{}, "", Error(404, "no library named %s", parts[0])
+		return lib, rest, nil
 	}
 	lib, err := m.libByID(r, want)
 	if err != nil {
@@ -1575,17 +1613,32 @@ func (m *Module) job(w http.ResponseWriter, r *http.Request) error {
 			writeJSON(w, 404, map[string]string{"error": "no such job"})
 			return nil
 		}
-		if j := m.Jobs.GetFor(int(n), viewer); j != nil {
+		j, earlier := m.Jobs.Lookup(int(n), viewer)
+		if j != nil {
 			writeJSON(w, 200, j)
+			return nil
+		}
+		if earlier {
+			writeJSON(w, 404, restartedJob())
 			return nil
 		}
 		writeJSON(w, 404, map[string]string{"error": "no such job"})
 		return nil
 	}
-	// Every route that starts a job runs here, so Node has none to show.
+	// Every route that starts a job runs here, so Node has none to show:
+	// an id below JobIDBase is from an earlier start too.
+	if n >= 0 && n == math.Trunc(n) {
+		writeJSON(w, 404, restartedJob())
+		return nil
+	}
 	writeJSON(w, 404, map[string]string{"error": "no such job"})
 	return nil
 }
+
+// restartedJob answers a job this start did not give out: the Studio
+// restarted since it began, and its jobs are kept only in memory, so
+// whether it finished is to be seen in its folder.
+func restartedJob() map[string]any { return map[string]any{"error": "no such job", "restarted": true} }
 
 // sharedJob reports whether job n is one any viewer may read: a job of
 // no one's space, in the shared library or a library of the deployment.

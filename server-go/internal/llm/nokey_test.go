@@ -22,9 +22,16 @@ func TestAnEndpointThatAsksForAKeyWhenNoneWasSent(t *testing.T) {
 	if want := host + " asks for a key, and none was sent. Type its key and save again."; h.Status != "auth" || h.Message == nil || *h.Message != want {
 		t.Fatalf("no key sent: %+v %q\nwant %q", h, deref(h.Message), want)
 	}
+	// The status words say so too (noKey), not that a key was rejected.
+	if !h.NoKey || string(h.Object().Get("noKey")) != "true" {
+		t.Fatalf("no key sent, not marked: %+v", h)
+	}
 	h = c.Health(t.Context(), "sk-wrong-1234", ep.URL+"/v1", false, nil)
 	if h.Message == nil || !strings.HasPrefix(*h.Message, host+" rejected this credential (401).") {
 		t.Fatalf("a key refused: %q", deref(h.Message))
+	}
+	if h.NoKey || h.Object().Has("noKey") {
+		t.Fatalf("a key refused, marked as none sent: %+v", h)
 	}
 }
 

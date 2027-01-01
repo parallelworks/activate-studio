@@ -149,7 +149,7 @@ func (m *Module) toolTransferLocations(r *http.Request, _ map[string]any, tc Too
 	if len(locs) == 0 {
 		return &Outcome{Result: "No transfer locations are available.", Summary: "no locations"}, nil
 	}
-	lines := []string{"Transfer locations (id, kind: label, where; writable, indexed, reachable):"}
+	lines := []string{"Transfer locations (id, kind: label, where; writable, indexed, reachable or not checked yet):"}
 	usable := 0
 	for _, l := range locs {
 		line := l.ID + ", " + l.Kind + ": " + l.Label
@@ -163,6 +163,8 @@ func (m *Module) toolTransferLocations(r *http.Request, _ map[string]any, tc Too
 		if l.Available {
 			usable++
 			line += ", reachable"
+		} else if l.Unasked {
+			line += ", not checked yet (browse_location or a transfer asks its computer)"
 		} else {
 			line += ", not reachable"
 			if l.Why != "" {
@@ -515,7 +517,7 @@ func (m *Module) prepareTransfer(r *http.Request, name, raw string) *Prepared {
 	}
 	plan, err := s.Plan(r.Context(), v, q)
 	if err != nil {
-		return &Prepared{Problem: "The transfer was not planned: " + errText(err) + ". Nothing was asked and nothing ran."}
+		return &Prepared{Problem: "The transfer was not planned: " + strings.TrimSuffix(errText(err), ".") + ". Nothing was asked and nothing ran."}
 	}
 	kept["plan"] = plan.ID
 	card, _ := json.Marshal(map[string]any{"plan": plan})

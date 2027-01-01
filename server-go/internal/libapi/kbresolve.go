@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
@@ -17,12 +19,19 @@ import (
 // system or read through another host.
 type kbResolver struct{ s *Service }
 
-// ToKB is a registry library as internal/kb takes it.
+// ToKB is a registry library as internal/kb takes it. A folder a sync
+// holds gives its reason as the library's ReadOnlyWhy, as kb's own do
+// (kb.LocalHooks.Held), so every write refused there says it.
 func ToKB(l libraries.Library) kb.Library {
+	why := l.ReadOnlyWhy
+	if l.HeldWhy != "" {
+		why = l.HeldWhy
+	}
 	return kb.Library{
 		ID: l.ID, Label: l.Label, IndexRoot: l.IndexRoot, SourceRoot: l.SourceRoot, CacheRoot: l.CacheRoot,
 		Writable: l.Writable, Primary: l.Primary, Pinned: l.Pinned, Indexed: l.Caps.Index,
-		ReadThrough: l.ReadThrough != nil, Site: l.Site, Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, Bucket: l.Bucket != nil, ReadOnlyWhy: l.ReadOnlyWhy,
+		ReadThrough: l.ReadThrough != nil, Site: l.Site, SSHSite: l.SSHSite, Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, Bucket: l.Bucket != nil, ReadOnlyWhy: why, Local: l.Local,
+		Held: l.HeldWhy != "",
 	}
 }
 
@@ -72,12 +81,24 @@ func (k kbResolver) Tree(r *http.Request, lib kb.Library, rel string) ([]kb.Entr
 	if lib.Bucket {
 		return k.s.Engine.LocalTree(r.Context(), lib.IndexRoot, rel)
 	}
-	return k.s.Engine.RemoteTree(r.Context(), lib.IndexRoot, rel)
+	es, err := k.s.Engine.RemoteTree(r.Context(), lib.IndexRoot, rel)
+	// Its computer refused the sign-in or did not answer: the tree says
+	// so as the library's card does.
+	if err != nil && remote.UnreachedText(err.Error()) {
+		if l, _, e := k.full(r, lib); e == nil {
+			return nil, apierr.New(502, "%s", strings.Replace(libraries.FailureReason(l, err), " on "+libraries.Possessive(l.Label)+" card", " on its card", 1))
+		}
+	}
+	return es, err
 }
 
 func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, error) {
 	if lib.AsPerson {
 		o, err := k.s.Engine.RemoteFile(r.Context(), lib.IndexRoot, rel)
+		if search.NoSourceRoot(err) {
+			// The shared library: whoever runs the Studio names its folder.
+			return o, folderUnknownFor(err, lib.ID, false, false)
+		}
 		return o, k.s.asPersonErr(r, lib, err)
 	}
 	l, viewer, err := k.full(r, lib)
@@ -102,12 +123,16 @@ func (k kbResolver) File(r *http.Request, lib kb.Library, rel string) (*kb.Obj, 
 	if l.Site == "" {
 		return nil, apierr.New(409, "%s has no files on this host; it can be searched and described but not opened", l.Label)
 	}
-	return k.s.Engine.RemoteFile(r.Context(), l.IndexRoot, rel)
+	o, err := k.s.Engine.RemoteFile(r.Context(), l.IndexRoot, rel)
+	return o, k.s.folderUnknown(err, l, viewer)
 }
 
 func (k kbResolver) Download(r *http.Request, lib kb.Library, rel string) (string, []byte, error) {
 	if lib.AsPerson {
 		name, b, err := k.s.Engine.RemoteDownload(r.Context(), lib.IndexRoot, rel)
+		if search.NoSourceRoot(err) {
+			return name, b, folderUnknownFor(err, lib.ID, false, false)
+		}
 		return name, b, k.s.asPersonErr(r, lib, err)
 	}
 	l, viewer, err := k.full(r, lib)
@@ -123,7 +148,8 @@ func (k kbResolver) Download(r *http.Request, lib kb.Library, rel string) (strin
 	if l.ReadThrough != nil {
 		return k.s.DownloadOriginal(r.Context(), l, rel, viewer)
 	}
-	return k.s.Engine.RemoteDownload(r.Context(), l.IndexRoot, rel)
+	name, b, err := k.s.Engine.RemoteDownload(r.Context(), l.IndexRoot, rel)
+	return name, b, k.s.folderUnknown(err, l, viewer)
 }
 
 // Stat is a file's size and time on the system a viewer's own library is

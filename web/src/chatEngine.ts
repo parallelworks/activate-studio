@@ -57,6 +57,11 @@ export interface EngineInfo {
    *  here), answering or not: the menu keeps it, greyed with the reason
    *  where it does not answer now. */
   onEndpoint?: boolean
+  /** Only the Studio's own endpoint answers now, as piko for the ACTIVATE
+   *  account does not (a Studio of one signed in): the one line that says
+   *  why ACTIVATE's models are missing. The page asks again by itself
+   *  until it goes. */
+  activateWhy?: string | null
   /** Where the reason is that pw code runs on another ACTIVATE platform. */
   platform?: PWCodePlatform | null
   toolsDown?: string | null
@@ -118,7 +123,9 @@ export function useHarnessAgent(harness: string, conversationId: string | null):
 }
 
 /** The engine last chosen in this browser, for new chats. The server keeps
- *  each conversation's own, so a chat answers the same from any browser. */
+ *  each conversation's own, so a chat answers the same from any browser;
+ *  on a Studio of one it keeps the last chosen too, in place of this
+ *  (PUT /api/chat/engine), so every window starts new chats with it. */
 export function getLastEngine(): Engine {
   try { return validEngine(localStorage.getItem(ENGINE_LAST)) } catch { return '' }
 }
@@ -150,11 +157,14 @@ function put(key: string, next: EngineEntry): void {
  * asked: a person's press (the piko menu opened), which the Studio answers
  * afresh where piko failed, never from what it kept.
  */
-export function readEngine(conversationId: string | null, asked = false): Promise<EngineInfo | null> {
+export function readEngine(conversationId: string | null, asked = false, check = false): Promise<EngineInfo | null> {
   const key = conversationId ?? ''
   const q = new URLSearchParams()
   if (conversationId) q.set('conversation', conversationId)
   if (asked) q.set('ask', '1')
+  // check: a model list opened, which the Studio answers with whether piko
+  // answers now, not with what it kept of that.
+  if (check) q.set('check', '1')
   const last = getLastEngine()
   if (last) q.set('last', last)
   const url = `/api/chat/engine?${q}`
@@ -276,6 +286,13 @@ export async function switchEngine(value: Exclude<Engine, ''>, conversationId?: 
   try { localStorage.setItem(ENGINE_LAST, value) } catch { /* storage unavailable: the choice lasts until reload */ }
   if (conversationId) knowEngine(conversationId, value)
   else {
+    // Kept by the Studio before it is read again, which goes by it. A
+    // Studio without the route (older) has this browser's choice only.
+    const res = await fetch('/api/chat/engine', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: value }) })
+    if (!res.ok && res.status !== 404) {
+      const d = (await res.json().catch(() => ({}))) as { error?: string }
+      throw new Error(d.error ?? `${res.status}`)
+    }
     // A chat started from the Library keeps its own choice.
     setNewChatEngine(startOf(null).library ? value : '')
     await readEngine(null)

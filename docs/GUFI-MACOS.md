@@ -43,17 +43,18 @@ The build takes about eight minutes on a GitHub `macos-15` runner and writes the
 
 | Variable | Default | |
 |---|---|---|
-| `GUFI_REF` | `f2292ea5…` | GUFI branch, tag or commit to clone |
+| `GUFI_REF` | `GUFI_COMMIT` in `deploy/common/pins.sh` (`f2292ea5…`) | GUFI branch, tag or commit to clone |
 | `GUFI_SRC` | | an existing GUFI checkout, built as it is |
 | `MACOSX_DEPLOYMENT_TARGET` | `14.0` | the oldest macOS the tree runs on |
 | `OUT_DIR`, `CACHE_DIR` | `deploy/mac/out`, `deploy/mac/.cache` | outputs, and downloads kept between builds |
 | `JOBS` | the number of CPUs | parallel build jobs |
+| `GUFI_LEMBED` | `1` | `0` for the lean build, sqlite-vec without sqlite-lembed and llama.cpp (`deploy/common/gufi-no-lembed.patch`); its archive is `gufi-vec-macos-<arch>.tar.gz` |
 
 Homebrew must not have `jemalloc` installed: GUFI links one that pkg-config finds instead of building its own, and Homebrew's targets a newer macOS. The build stops if it finds one.
 
 ## What the build does
 
-1. *Build tools:* GUFI's `contrib/CI/macos.sh` list from Homebrew (CMake, pkgconf, LLVM, the autotools, gettext, and the GNU coreutils, findutils, sed, patch, grep, diffutils and flock, first on `PATH` for the build). Nothing the tree loads comes from Homebrew.
+1. *Build tools:* GUFI's `contrib/CI/macos.sh` list from Homebrew, less PCRE2 and libomp, which are built here (CMake, pkgconf, LLVM on Apple silicon, the autotools, gettext, and the GNU coreutils, findutils, sed, patch, grep, diffutils and flock, first on `PATH` for the build). Homebrew has no Intel bottle of LLVM, so on Intel the compiler is the Command Line Tools' clang. Only what is missing is installed, with up to three tries. Nothing the tree loads comes from Homebrew.
 2. *The deployment target* goes into the environment as `MACOSX_DEPLOYMENT_TARGET`, which clang and CMake both read, so it reaches the nested configure and CMake runs GUFI uses for its bundled dependencies. A flag given to GUFI's own CMake does not reach those.
 3. *LLVM OpenMP and PCRE2* are built from their release sources, pinned by SHA-256, for the same target: Homebrew's bottles of both need a newer macOS. PCRE2 is built shared and static, with JIT: GUFI 0.8.0 links the static library into its tools and into `gufi_vt`, and the bundled `libsqlite3-pcre` loads the shared one, which the tree carries.
 4. *A compiler wrapper.* The llama.cpp that sqlite-lembed vendors uses `errno`, `EXIT_FAILURE`, `std::fill` and `std::hardware_destructive_interference_size` without including their headers, which libc++ in LLVM 23 no longer pulls in through others. GUFI's dependency build sets its own flags for that project, so `CXXFLAGS` does not reach it; the C++ compiler is a wrapper that includes the common standard headers in every compile.
@@ -70,8 +71,8 @@ Homebrew must not have `jemalloc` installed: GUFI links one that pkg-config find
 
 ## CI and publishing
 
-The `gufi-macos` workflow builds for Apple silicon on a `macos-15` runner and for Intel on a `macos-15-intel` runner, runs `check_gufi.sh` there, and runs it again on clean runners that did not build it, one of each by default. The build targets macOS 14, but GitHub no longer runs `macos-14` runners (November 2026), so no hosted runner checks the deployment target itself. Run by hand from the Actions tab, it takes a GUFI ref, a deployment target and the test runners, and keeps the archives as workflow artifacts for 30 days. Pushing a tag named `gufi-*` builds with the defaults and attaches both archives to that tag's release, as a prerelease that is never marked latest, so the app's installer and update check keep finding the app's own releases.
+The `gufi-macos` workflow builds for Apple silicon on a `macos-15` runner and for Intel on a `macos-15-intel` runner, runs `check_gufi.sh` there, and runs it again on clean runners that did not build it, one of each by default. The build targets macOS 14, but GitHub no longer runs `macos-14` runners (November 2026), so no hosted runner checks the deployment target itself. Run by hand from the Actions tab, it takes a GUFI ref, a deployment target and the test runners, and keeps the archives as workflow artifacts for 30 days. Pushing a tag named `gufi-*-macos*` builds with the defaults and attaches both archives to that tag's release, as a prerelease that is never marked latest, so the app's installer and update check keep finding the app's own releases.
 
-The Apple silicon archive is the full build, with sqlite-lembed and llama.cpp. The Intel archive, `gufi-macos-x86_64.tar.gz`, is the lean one (`GUFI_LEMBED=0`): llama.cpp is compiled for the processor of the machine that builds it, and the runner's has instructions older Intel Macs lack. The app uses neither library. The `mac-app` workflow's Intel job takes that archive from the run or release it is given, and where there is none it builds the same tree on its own runner, which takes most of an hour when Homebrew has to build the tools from source.
+The Apple silicon archive is the full build, with sqlite-lembed and llama.cpp. The Intel archive, `gufi-macos-x86_64.tar.gz`, is the lean one (`GUFI_LEMBED=0`): llama.cpp is compiled for the processor of the machine that builds it, and the runner's has instructions older Intel Macs lack. The app uses neither library. The `mac-app` workflow's Intel job takes that archive from the run or release it is given, and fails where there is none.
 
-To move the app to a newer GUFI: run the workflow with the new `gufi_ref` and check its archive in an app build (the `mac-app` workflow's `gufi_run` input); change `GUFI_REF` in `build_gufi.sh` to that commit; push a tag such as `gufi-<commit>-macos14`; and set `GUFI_RELEASE` in `.github/workflows/mac-app.yml` to the tag.
+To move the app to a newer GUFI: run the workflow with the new `gufi_ref` and check its archive in an app build (the `mac-app` workflow's `gufi_run` input); change `GUFI_COMMIT` in `deploy/common/pins.sh` to that commit (`build_gufi.sh` takes it as the default `GUFI_REF`; the Windows build, `deploy/windows/build_gufi.sh`, reads the same pin); push a tag such as `gufi-<commit>-macos14`; and set `GUFI_RELEASE` in `.github/workflows/mac-app.yml` to the tag.

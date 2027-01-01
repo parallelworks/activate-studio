@@ -50,11 +50,14 @@ require_ci() { # COMMIT
   [ "${CI_GATE:-1}" = 1 ] || { echo "warning: CI_GATE=0, the required checks on ${1:0:7} were not looked at" >&2; return 0; }
   local commit="$1" tree heads deadline via state h
   tree="$(git rev-parse "$commit^{tree}")"
-  heads="$(gh api "repos/$REPO/commits/$commit/pulls" -q '.[].head.sha' 2>/dev/null || true)"
+  heads=
   deadline=$(( $(date +%s) + 45 * 60 ))
   while :; do
     via=; state="$(ci_state "$commit")"
     if [ "$state" != ok ]; then
+      # Seconds after a merge GitHub names no pull request for the commit
+      # yet, so it is asked again each time round until it names one.
+      [ -n "$heads" ] || heads="$(gh api "repos/$REPO/commits/$commit/pulls" -q '.[].head.sha' 2>/dev/null || true)"
       for h in $heads; do
         [ "$(gh api "repos/$REPO/git/commits/$h" -q .tree.sha 2>/dev/null)" = "$tree" ] || continue
         [ "$(ci_state "$h")" = ok ] && { state=ok; via=" (on the pull request's head ${h:0:7}, the same tree)"; break; }

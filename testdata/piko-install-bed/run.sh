@@ -9,9 +9,10 @@
 #            activate-studio-linux-x86_64.tar.gz
 #   RELEASE  a release's tag (v1.235.1): its Linux build, downloaded with gh
 #            and checked against its .sha256
-#   CASE     install-endpoint, install-no-endpoint, pw-there, update-remove,
+#   CASE     install-endpoint, install-settings, install-no-endpoint,
+#            pw-there, update-remove,
 #            endpoints, shared, offer-off, broken-platform, release-key,
-#            looks (default
+#            looks, signed-endpoint-after (default
 #            all); pw-there:3b runs one variant
 # Environment:
 #   PW_CACHE=DIR   a folder for each release the platform served,
@@ -142,7 +143,7 @@ if [ -n "${TRUST_X:-}" ]; then
 fi
 
 # The cases: CASE[:VARIANT], each in every engine.
-all="install-endpoint install-no-endpoint pw-there:3a pw-there:3b pw-there:3c pw-there:3d update-remove endpoints shared offer-off:7a offer-off:7b offer-off:7c broken-platform broken-platform:8p release-key looks other-site login-files:profile login-files:bash_login other-shell:tcsh other-shell:ksh other-shell:zdotdir ticks:pathfail ticks:otherpiko new-release too-old stall"
+all="install-endpoint install-settings install-no-endpoint pw-there:3a pw-there:3b pw-there:3c pw-there:3d update-remove endpoints shared offer-off:7a offer-off:7b offer-off:7c broken-platform broken-platform:8p release-key looks other-site login-files:profile login-files:bash_login other-shell:tcsh other-shell:ksh other-shell:zdotdir ticks:pathfail ticks:otherpiko new-release too-old stall signed-endpoint-after"
 [ $# -gt 0 ] || set -- $all
 units=()
 for c in "$@"; do
@@ -179,6 +180,7 @@ unit() {  # case variant engine
     -v "$payload:/opt/studio:ro" -v "$server:/opt/studio/app/bin/studio-server:ro" "${web_mount[@]}" "${web_env[@]}" \
     -v "$work/bed:/opt/bed:ro" -v "$cache/pw-linux-amd64:/opt/pw-real:ro" -v "$work/releases:/opt/releases:ro" -v "$d:/run/bed" \
     -e ACCOUNTS="$accounts" -e RUNNER="$runner" -e SHARED="$shared" -e PROXY="$proxy" \
+    -e PW_BASE="$PW_BASE" -e PW_NEXT="$PW_NEXT" -e PW_AFTER="$PW_AFTER" -e PW_OLD="$PW_OLD" \
     --entrypoint /opt/bed/start piko-bed:1 >/dev/null 2>"$d/docker.err" || {
       echo "FAIL [$case${variant:+-$variant}/$engine] [main] the container started  ($(tr '\n' ' ' < "$d/docker.err" | cut -c1-300))" | tee "$d/out.txt"
       echo "{\"where\":\"$case/$engine\",\"name\":\"the container started\",\"kind\":\"main\",\"ok\":false}" >> "$d/results.jsonl"

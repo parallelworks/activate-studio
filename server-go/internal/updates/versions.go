@@ -59,10 +59,10 @@ const LastNodeRelease = "v1.188"
 // setting of the shared library's index (its folders' permissions). A
 // version before it uses the plain index whatever the setting says: the
 // whole library opens to everyone who signs in, and the index with the
-// permissions is left unsynced. "" until a release carries the setting:
-// until then every version older than the one running is taken not to
-// know it.
-const FirstFolderPermissionsRelease = ""
+// permissions is left unsynced. The launch's check has the same version
+// (deploy/workflow.yaml, FIRST). Were it "", every version older than the
+// one running would be taken not to know the setting.
+const FirstFolderPermissionsRelease = "v1.237.1"
 
 // losesFolderPermissions: installing tag would drop the folders'
 // permissions that are on here, or not known.

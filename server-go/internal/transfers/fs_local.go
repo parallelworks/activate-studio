@@ -21,6 +21,20 @@ import (
 // LocalFS is a folder on this computer.
 type LocalFS struct {
 	Dir string // absolute
+	// Refuse is why nothing is written or removed at an absolute path in
+	// Dir (an app's own store, appstore.Store); nil, and all may be. Set
+	// for a library built here that is written here.
+	Refuse func(abs string) string
+}
+
+// refused is Refuse's answer for p as an error, nil where it may be.
+func (l *LocalFS) refused(p string) error {
+	if l.Refuse != nil {
+		if why := l.Refuse(p); why != "" {
+			return apierr.New(403, "%s", why)
+		}
+	}
+	return nil
 }
 
 func (l *LocalFS) Where() string { return "this computer" }
@@ -33,7 +47,7 @@ func (l *LocalFS) change(p string, fn func(p string) error) error { return reach
 func unixTime(s int64) time.Time { return time.Unix(s, 0) }
 
 func errTooMany(limit int) error {
-	return apierr.New(400, "more than %d files: transfer fewer at a time", limit)
+	return apierr.New(400, "more than %s files: transfer fewer at a time", apierr.Count(limit))
 }
 
 // realRoot is the root's real path; a missing root is a 502, since the
@@ -278,6 +292,9 @@ func (l *LocalFS) Write(ctx context.Context, rel string, r io.Reader, mtime int6
 	if err != nil {
 		return 0, err
 	}
+	if err := l.refused(p); err != nil {
+		return 0, err
+	}
 	perm := os.FileMode(0o644)
 	if mode&0o100 != 0 {
 		perm = 0o755
@@ -314,6 +331,9 @@ func (l *LocalFS) Mkdir(ctx context.Context, rel string) error {
 	cur := root
 	for _, seg := range strings.Split(rel, "/") {
 		next := filepath.Join(cur, seg)
+		if err := l.refused(next); err != nil {
+			return err
+		}
 		fi, err := reach.Lstat(l.Dir, next)
 		switch {
 		case err == nil && fi.IsDir():
@@ -343,6 +363,9 @@ func (l *LocalFS) Land(ctx context.Context, pairs []LandPair) ([]string, error) 
 		}
 		to, err := l.abs(p.Final)
 		if err != nil {
+			return done, err
+		}
+		if err := l.refused(to); err != nil {
 			return done, err
 		}
 		if err := l.change(from, func(from string) error {
@@ -397,13 +420,16 @@ func (l *LocalFS) Remove(ctx context.Context, files, dirs []string) ([]string, e
 		if !fi.Mode().IsRegular() {
 			continue
 		}
+		if err := l.refused(p); err != nil {
+			return removed, err
+		}
 		if err := l.change(p, os.Remove); err != nil {
 			return removed, apierr.New(502, "%s: %s", f, reason(err))
 		}
 		removed = append(removed, f)
 	}
 	for _, d := range deepestFirst(dirs) {
-		if p, err := l.abs(d); err == nil && d != "" {
+		if p, err := l.abs(d); err == nil && d != "" && l.refused(p) == nil {
 			l.change(p, os.Remove) // only when empty
 		}
 	}

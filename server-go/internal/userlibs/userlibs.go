@@ -82,10 +82,15 @@ type Module struct {
 	digests   map[string][2]string
 	sending   map[string]*sync.Mutex
 	followers map[string]*follower
-	sent      int
-	pinned    pinsFile
-	counts    bgCounts
-	eng       *search.Engine
+	// seen is each person as their last request came, by owner: whose
+	// libraries a computer reached again is asked of (reachedAgain).
+	seen map[string]who
+	// told is called as SetKnown says.
+	told   func()
+	sent   int
+	pinned pinsFile
+	counts bgCounts
+	eng    *search.Engine
 	// offline, in tests, stands in for the downloads here.
 	offline func(platform string) string
 	// ortHere, in tests, stands in for embed.FindLibrary.
@@ -126,7 +131,7 @@ func Of(a *app.App) *Module {
 	}
 	p := platform.Of(a)
 	pool, runners := remote.Shared(a, func() remote.Options {
-		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase, Context: p.StudioContext}
+		return remote.Options{IndexBase: a.Cfg.IndexBase, PwCLI: p.CLI, GatewayBase: p.GatewayBase, Context: p.NoKeyContext}
 	})
 	m := New(p, pool, runners, a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Log)
 	// The libraries track's one registry keeps the same stores, so both
@@ -220,7 +225,7 @@ func New(p *platform.Platform, pool *remote.Pool, runners *remote.Runners, index
 		Settings:  libraries.NewFileIndexSettings(indexBase),
 		PollEvery: 3 * time.Second,
 		passed:    map[string]passedProbe{}, digests: map[string][2]string{}, sending: map[string]*sync.Mutex{},
-		followers: map[string]*follower{},
+		followers: map[string]*follower{}, seen: map[string]who{},
 	}
 	m.Jobs = m.ownJobs
 	// What earlier versions kept for each person under the index base
@@ -259,6 +264,18 @@ type who struct {
 	Auth bool
 	// Own is the viewer's own platform key, "" for none.
 	Own string
+	// acts is what the request may try on a system that refused the
+	// sign-in or did not answer (remote.Carry), nil for none.
+	acts context.Context
+}
+
+// carry is ctx with what w's request may try (remote.Carry): a job a
+// press starts on a context of its own tries as the press would.
+func (w who) carry(ctx context.Context) context.Context {
+	if w.acts == nil {
+		return ctx
+	}
+	return remote.Carry(ctx, w.acts)
 }
 
 func (m *Module) whoOf(r *http.Request) (who, error) {
@@ -275,13 +292,14 @@ func (m *Module) whoOf(r *http.Request) (who, error) {
 		}
 		return who{}, err
 	}
-	w := who{ID: v.UserID(), Auth: v.AuthEnabled, Own: v.PlatformKey()}
+	w := who{ID: v.UserID(), Auth: v.AuthEnabled, Own: v.PlatformKey(), acts: remote.Carry(context.Background(), r.Context())}
 	// keyOf(owner): the key store's, after rehydrating the session from its
 	// cookie as main.ts does on every request, so a build followed later
 	// finds the same key.
 	if m.OwnerKey != nil && w.ID != "" {
 		w.Own, _ = m.OwnerKey(w.ID, r.Header.Get("Cookie"))
 	}
+	m.saw(w)
 	return w, nil
 }
 
@@ -310,10 +328,11 @@ func (w who) owner() string {
 	return single
 }
 
-// keyOf is the key an owner acts with: their own; the deployment's only on
-// a one-person Studio.
+// keyOf is the key an owner acts with: their own (on a one-person Studio
+// the ACTIVATE key saved under Settings, Accounts), then the deployment's
+// only on a one-person Studio: platform.KeyFor's order.
 func (m *Module) keyOf(w who, owner string) string {
-	if owner != single && w.Own != "" {
+	if w.Own != "" {
 		return w.Own
 	}
 	if w.Auth {
@@ -398,7 +417,7 @@ func (m *Module) pwKey(w who) (owner, key string, err error) {
 	key = m.keyOf(w, owner)
 	if key == "" {
 		if owner == single {
-			return "", "", apierr.New(409, "The pw CLI on this computer is not signed in. Run pw auth, then test again.")
+			return "", "", apierr.New(409, "The pw CLI on this computer is not signed in. Run pw auth, or add your ACTIVATE API key under Settings, Accounts, then test again.")
 		}
 		return "", "", apierr.New(409, "Indexes on your clusters are read with your own platform key: add your ACTIVATE API key under Settings, Accounts.")
 	}
@@ -568,6 +587,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 
 // Routes registers the fifteen /api/user-libraries routes.
 func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
+	m.Pool.OnReached(m.reachedAgain)
 	h := func(read bool, fn func(r *http.Request, w who, body *jsonv.Object) (any, error)) http.HandlerFunc {
 		return platform.Handler(log, func(rw http.ResponseWriter, r *http.Request) (any, error) {
 			// Fastify parses a body on every route, so a malformed one fails
@@ -731,6 +751,8 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 	mux.HandleFunc("GET "+base+"/space/folder", h(false, m.spaceDefault))
 	mux.HandleFunc("GET "+base+"/cloud-home", h(false, m.cloudHome))
 	mux.HandleFunc("GET "+base+"/there", h(false, m.there))
+	mux.HandleFunc("GET "+base+"/known", h(false, m.known))
+	mux.HandleFunc("POST "+base+"/{id}/check", h(true, m.check))
 	mux.HandleFunc("GET "+base+"/{id}/move", h(false, m.movePlace))
 	mux.HandleFunc("POST "+base+"/{id}/move", h(true, m.moveLibrary))
 	mux.HandleFunc("POST "+base+"/{id}/old-folder", h(true, m.forgetOldFolder))
@@ -842,9 +864,10 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	if built {
 		meaning, depth = m.Settings.Meaning(settingsKey(owner, d.ID)), m.Settings.Depth(settingsKey(owner, d.ID))
 	}
-	var reached any
+	var reached, shown any
 	machine := d.Site
 	if site := sshSiteOf(d); site != "" {
+		shown = remote.SiteName(site)
 		if r := m.Pool.ReachedKnown(site); r != nil {
 			reached, machine = r.Label, r.Label
 		}
@@ -898,7 +921,7 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 		gaps = append(gaps, g)
 	}
 	o := jsonv.NewObject("id", d.ID, "label", m.userLabel(owner, d), "transport", transport, "existing", !built && (d.IsSSH() || (d.Existing != nil && *d.Existing)),
-		"meaning", meaning, "depth", depth, "site", d.Site, "machine", machine, "destination", optional(d.Destination), "reached", reached,
+		"meaning", meaning, "depth", depth, "site", d.Site, "machine", machine, "shown", shown, "destination", optional(d.Destination), "reached", reached,
 		"port", intPtr(d.Port), "sshOptions", sshOptions, "jump", jump, "gufiVersion", optional(d.GufiVersion),
 		"sourceDir", d.SourceDir, "sourceRoot", optional(d.SourceRoot), "indexRoot", optional(d.IndexRoot), "state", d.State,
 		"run", run, "error", optional(d.Error), "builtAt", optional(d.BuiltAt),
@@ -911,6 +934,12 @@ func (m *Module) public(owner string, d *libraries.UserDef, job int) *jsonv.Obje
 	writable := d.WritableBy(owner, m.Users.AuthEnabled)
 	if d.Mine() && writable {
 		o.Set("mine", true)
+	}
+	// What its last search was told, where it was refused or left part out.
+	if m.eng != nil && m.eng.Reg != nil {
+		if s := m.eng.Reg.LastSearch(libraries.RemoteRootOf(owner, d.ID)); s != nil {
+			o.Set("lastSearch", jsonv.NewObject("at", s.At, "reason", s.Reason, "partial", s.Partial))
+		}
 	}
 	// Its whole index is still being counted (countLater).
 	if d.ExtFound.Counting() {
@@ -1172,6 +1201,7 @@ func (m *Module) addFromPw(ctx context.Context, w who, b *jsonv.Object) (*librar
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.searchWorks(owner, d.ID)
 	m.countLater(owner, &d, key, true)
 	return &d, nil
 }
@@ -1217,6 +1247,7 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 	if err := m.appendDef(owner, d); err != nil {
 		return nil, err
 	}
+	m.searchWorks(owner, d.ID)
 	m.countLater(owner, &d, "", true)
 	return &d, nil
 }
@@ -1224,7 +1255,14 @@ func (m *Module) addFromSSH(ctx context.Context, w who, b *jsonv.Object) (*libra
 // recheckExisting is Refresh for an index that was there already: the
 // connection test runs again and the counts and index time are brought up
 // to date.
-func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+func (m *Module) recheckExisting(req context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+	return onItsOwn(req, func(ctx context.Context) (*libraries.UserDef, error) {
+		return m.recheckNow(ctx, w, owner, d)
+	})
+}
+
+func (m *Module) recheckNow(ctx context.Context, w who, owner string, d *libraries.UserDef) (*libraries.UserDef, error) {
+	defer m.checkBegins(owner, d.ID)()
 	var p *probe
 	key := ""
 	if d.IsSSH() {
@@ -1299,6 +1337,14 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 	if next == nil {
 		return nil, apierr.New(404, "no such library")
 	}
+	if failed == nil {
+		m.searchWorks(owner, d.ID)
+		// The computer answers: so do the others there, where it was why
+		// their last search failed.
+		if site, key, err := m.sessionOf(w, owner, d); err == nil {
+			m.computerWorks(owner, m.onSameComputer(w, owner, d, site, key))
+		}
+	}
 	// Its walk ran long again: the rest is counted in the background.
 	m.countLater(owner, next, key, true)
 	// The index there was made again since the last test.
@@ -1306,6 +1352,14 @@ func (m *Module) recheckExisting(ctx context.Context, w who, owner string, d *li
 		m.tellBuilt(owner, d.ID)
 	}
 	return next, nil
+}
+
+// searchWorks clears what the last search of a library was told, once a
+// Check or a build of it went through.
+func (m *Module) searchWorks(owner, id string) {
+	if m.eng != nil && m.eng.Reg != nil {
+		m.eng.Reg.SearchWorks(libraries.RemoteRootOf(owner, id))
+	}
 }
 
 func (m *Module) remove(w who, id string) error {
@@ -1324,6 +1378,13 @@ func (m *Module) remove(w who, id string) error {
 		}
 	}
 	// A space's shares end with it; a library made from a share leaves it.
+	// Neither where the registry of shares cannot be read: a share left
+	// open with its space gone would be open with nobody to see it.
+	if gone != nil && (gone.Shareable() != nil || gone.Shared != nil) {
+		if _, err := m.sharesForChange(); err != nil {
+			return err
+		}
+	}
 	if gone != nil && gone.Shareable() != nil {
 		m.endShares(w, owner, gone)
 	}
@@ -1349,6 +1410,9 @@ func (m *Module) remove(w who, id string) error {
 		os.RemoveAll(home)
 	}
 	m.forgetKept(owner, id)
+	if m.eng != nil && m.eng.Reg != nil {
+		m.eng.Reg.ForgetSearch(root)
+	}
 	m.Users.TellRemoved(root)
 	m.Notify("removed", root)
 	return nil
@@ -1398,13 +1462,15 @@ func (m *Module) setSSHOptions(ctx context.Context, w who, id string, text any) 
 	if next == nil {
 		return nil, apierr.New(404, "no such library")
 	}
+	m.searchWorks(owner, id)
 	return next, nil
 }
 
 // warm opens the shared ssh connection to each host the viewer's
 // libraries are on, and the session kept open with their own key to each
-// cluster they reach with pw ssh, without waiting for either, and puts back
-// a GUFI of the Studio's lost there (gufiBack). A session to
+// cluster they reach with pw ssh, without waiting for either, looks once
+// over each whether the libraries' folders and indexes are there (lookOnce),
+// and puts back a GUFI of the Studio's lost there (gufiBack). A session to
 // a cluster takes about a second to start, which the first click in the
 // Library would otherwise wait for.
 func (m *Module) warm(w who) int {
@@ -1435,7 +1501,9 @@ func (m *Module) warm(w who) int {
 	for site := range sites {
 		wait := m.Pool.Warm(site)
 		go func() {
-			wait()
+			if up := wait(); up == "open" || up == "opened" || m.Pool.Live(site, "") {
+				m.lookOnce(w, owner, site, "")
+			}
 			ctx, cancel := context.WithTimeout(m.Background(), 5*time.Minute)
 			defer cancel()
 			m.gufiBack(ctx, owner, site, "")
@@ -1455,6 +1523,9 @@ func (m *Module) warm(w who) int {
 				m.sameAccount(ctx, site, key, uid)
 			} else {
 				m.Pool.Run(ctx, site, key, []string{"true"}, 60*time.Second)
+			}
+			if m.Pool.Live(site, key) {
+				m.lookOnce(w, owner, site, key)
 			}
 			back, done := context.WithTimeout(m.Background(), 5*time.Minute)
 			defer done()
@@ -1513,5 +1584,10 @@ func dirExists(p string) bool {
 }
 
 // stopWait is how long the Studio's stop waits for the ssh warm-ups under
-// way: past it the index lock is released all the same.
-const stopWait = 20 * time.Second
+// way: 3 s, past which the index lock is released all the same. A warm-up
+// still connecting then (its ssh -N -f may take 30 s) is not waited for:
+// its ssh ends with the server's process group where the desktop shell
+// ends that, and a shared connection it opened otherwise closes itself
+// once idle for STUDIO_SSH_PERSIST (600 s by default), or is used by the
+// next start.
+const stopWait = 3 * time.Second

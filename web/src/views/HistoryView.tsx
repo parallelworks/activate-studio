@@ -168,7 +168,7 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
       </p>
 
       <StatTileGroup className="hist-tiles">
-        <StatTile value={snaps.length} label={`snapshots · ${bytes(stored)} on disk`} />
+        <StatTile value={snaps.length} label={`${snaps.length === 1 ? 'snapshot' : 'snapshots'} · ${bytes(stored)} on disk`} />
         <StatTile value={current!.files} label="files at this point" />
         <StatTile value={bytes(current!.bytes)} label="corpus size then" />
         <StatTile value={idx === 0 ? '—' : diff?.counts ? changed : '…'} label="changes in this pass" />
@@ -266,7 +266,7 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
             snapshot are informative; older ones are implied by it. */}
         {checks.filter(c => c.at > (snaps[snaps.length - 1]?.takenAt ?? 0)).reverse().map(c => (
           <span key={c.at} className="hist-check" title="The index was examined and nothing had changed.">
-            <span className="hist-tick-label">{when(c.at)}</span> · checked, no change
+            <span className="hist-tick-label">{when(c.at)} ·</span> <span className="hist-check-said">checked, no change</span>
           </span>
         ))}
         {[...snaps].reverse().map((s) => {
@@ -279,7 +279,7 @@ export function HistoryView({ onOpen }: { onOpen: (path: string) => void }) {
               title={`${when(s.takenAt, true)} · ${plural(s.files, 'file')}`}
             >
               <span className="hist-tick-label">{when(s.takenAt)}</span>
-              {i === snaps.length - 1 && <span className="hist-now"> now</span>}
+              {i === snaps.length - 1 && <> <span className="hist-now">now</span></>}
             </button>
             <IconButton className="hist-tick-del" icon={<CloseIcon />} label={`Delete this snapshot (${bytes(s.disk)})`} onClick={() => remove(s.id)} />
           </div>

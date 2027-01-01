@@ -8,6 +8,6 @@ func fileHash(string) string         { return "" }
 func (a *App) shellChanged() bool    { return false }
 func (a *App) relaunchAsked() bool   { return false }
 func (a *App) reopen(*instance) bool { return false }
-func waitForPID(string)              {}
+func waitForPID(string, string)      {}
 
 var _ = time.Second

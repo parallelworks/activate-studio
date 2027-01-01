@@ -3,8 +3,10 @@ import { Button, Callout, type CalloutTone, EmptyState, Input, Loader, ProgressB
 import type { IndexJob as ApiIndexJob, PublicLibrary } from '../api'
 import { chooseFolderNatively, hasNativeFolderChooser } from '../nativeShell'
 import { kickIndexStatus } from '../indexActivity'
+import { leavePage } from '../unsaved'
 import { IndexJobView, jobOutcome } from './IndexActivity'
 import { UnreadFiles, notIndexedLine } from './BuildNotes'
+import { askTerminalsEnd, TerminalsEndNote } from '../terminalsEnd'
 
 /**
  * The primary folder on a single-user install, shared by the setup wizard
@@ -196,8 +198,12 @@ export function FolderPicker({ current, start, disabled = false, pollMs = 1000, 
   }
 
   const choose = async (chosen: string) => {
-    setBusy(true)
     setNote(null)
+    // Another folder restarts the Studio on it: text not saved in the
+    // Library is asked about first, and keeping it changes nothing.
+    if (!(await leavePage()) || !alive.current) return
+    if (!(await askTerminalsEnd('Another folder', 'Change the folder')) || !alive.current) return
+    setBusy(true)
     try {
       const before = await json<{ startedAt?: string }>('/api/version').then(v => v.startedAt ?? '').catch(() => '')
       const r = await post<{ saved: boolean; restarting: boolean; note?: string }>('/api/setup/primary-folder', { path: chosen })
@@ -238,6 +244,7 @@ export function FolderPicker({ current, start, disabled = false, pollMs = 1000, 
             </Button>
           </div>
           {note && <Callout tone={note.tone} live>{note.text}</Callout>}
+          <TerminalsEndNote />
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -251,6 +258,7 @@ export function FolderPicker({ current, start, disabled = false, pollMs = 1000, 
             {listing && !listing.writable && <span className="muted">This folder is not writable.</span>}
           </div>
           {note && <Callout tone={note.tone} live>{note.text}</Callout>}
+          <TerminalsEndNote />
         </div>
       )}
     </>

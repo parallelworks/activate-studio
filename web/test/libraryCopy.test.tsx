@@ -5,6 +5,7 @@ import { setLibrary } from '../src/api'
 import { resetTransfersProbe } from '../src/transferApi'
 import { defaultDestination } from '../src/components/ResultsTransfer'
 import { MOCK_LOCATIONS, createTransfersMock } from './transfersMock'
+import { toast } from '@parallelworks/ui'
 
 // A checkbox forwards its press to its hidden input as a PointerEvent, which
 // jsdom lacks.
@@ -139,6 +140,76 @@ describe('dragging between libraries (All libraries)', () => {
     fireEvent.drop(row('kb/notes'), { dataTransfer: dt })
     const dialog = await screen.findByRole('dialog', { name: 'Copy 1 item to another library' })
     expect(await within(dialog).findByText('To Projects: notes')).toBeInTheDocument()
+  })
+
+  // What a refused drop said once let go: a notice over the page, one at a
+  // time, with nothing put in the page that would move the rows.
+  const said = () => vi.mocked(toast.info).mock.calls.map(c => c[0])
+  const noticed = () => vi.mocked(toast.info).mock.calls.map(c => c[1]?.id)
+  const above = () => [...(document.querySelector('.explorer')?.parentElement?.children ?? [])].map(e => e.className).join('|')
+
+  it('says why a read-only folder does not take a drop, while over it and once let go there', async () => {
+    vi.spyOn(toast, 'info').mockImplementation(() => '')
+    await openAll()
+    const before = above()
+    const dt = transfer()
+    fireEvent.dragStart(row('kb/reports'), { dataTransfer: dt })
+    await waitFor(() => expect(row('reference/docs').className).toContain('drop-refused'))
+    fireEvent.dragOver(row('reference/docs'), { dataTransfer: dt })
+    expect(dt.dropEffect).toBe('none')
+    expect(row('reference/docs').className).toContain('drop-why-over')
+    expect(within(row('reference/docs')).getByRole('status').textContent).toBe('Reference is read only')
+    // The browser fires no drop on a folder that refused it, and WebKit no
+    // dragleave either; the drag ends.
+    fireEvent.dragEnd(row('kb/reports'), { dataTransfer: dt })
+    await waitFor(() => expect(said()).toEqual(['Reference is read only.']))
+    expect(noticed()).toEqual(['library-drop-refused'])
+    expect(above()).toBe(before)
+    expect(row('reference/docs').className).not.toContain('drop-why-over')
+    expect(kbPosts).toHaveLength(0)
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('says nothing for a drag that left the read-only folder before it ended', async () => {
+    vi.spyOn(toast, 'info').mockImplementation(() => '')
+    await openAll()
+    const dt = transfer()
+    fireEvent.dragStart(row('kb/reports'), { dataTransfer: dt })
+    await waitFor(() => expect(row('reference/docs').className).toContain('drop-refused'))
+    fireEvent.dragOver(row('reference/docs'), { dataTransfer: dt })
+    fireEvent.dragLeave(row('reference/docs'), { dataTransfer: dt })
+    expect(row('reference/docs').className).not.toContain('drop-why-over')
+    fireEvent.dragOver(document.querySelector('.library-card')!, { dataTransfer: dt })
+    fireEvent.dragEnd(row('kb/reports'), { dataTransfer: dt })
+    await new Promise(r => setTimeout(r, 20))
+    expect(said()).toEqual([])
+  })
+
+  it('says nothing for a drag that was over the read-only folder and was dropped where it is taken', async () => {
+    vi.spyOn(toast, 'info').mockImplementation(() => '')
+    await openAll()
+    const dt = transfer()
+    fireEvent.dragStart(row('kb/reports'), { dataTransfer: dt })
+    await waitFor(() => expect(row('reference/docs').className).toContain('drop-refused'))
+    fireEvent.dragOver(row('reference/docs'), { dataTransfer: dt })
+    // A drop the page takes elsewhere (WebKit's dragend says what was
+    // allowed, not what was done).
+    fireEvent.drop(document.querySelector('.library-card')!, { dataTransfer: dt })
+    dt.dropEffect = 'copyMove'
+    fireEvent.dragEnd(row('kb/reports'), { dataTransfer: dt })
+    await new Promise(r => setTimeout(r, 20))
+    expect(said().join(' ')).not.toContain('Reference')
+  })
+
+  it('says why files from the desktop are not added to a read-only folder', async () => {
+    vi.spyOn(toast, 'info').mockImplementation(() => '')
+    await openAll()
+    const dt = transfer()
+    fireEvent.dragOver(row('reference/docs'), { dataTransfer: dt })
+    expect(within(row('reference/docs')).getByRole('status').textContent).toBe('Reference is read only')
+    fireEvent.drop(row('reference/docs'), { dataTransfer: dt })
+    await waitFor(() => expect(said()).toEqual(['Reference is read only.']))
+    expect(kbPosts).toHaveLength(0)
   })
 
   it('pastes a cut across libraries as a copy through Transfers', async () => {

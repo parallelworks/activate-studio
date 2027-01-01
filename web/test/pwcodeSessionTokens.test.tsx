@@ -1,9 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { loadPwCodeMessages, type PwCodeMessages } from '@parallelworks/piko'
+import type { ComponentProps } from 'react'
+import { IntlProvider } from 'use-intl'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppConfig } from '../src/config'
 import { reloadPanelState, setPanelView, setSideShown } from '../src/panelState'
 import { StatusPanel, resetStatusPanelForTests } from '../src/components/StatusPanel'
-import { SessionTokensChip } from '../src/pwcode/session/SessionTokens'
+import { ContextFull as Full } from '../src/pwcode/session/SessionTokens'
 import {
   hideSessionTokens, parseContextLine, resetShownSessionTokens, sessionTokens, showSessionTokens,
 } from '../src/pwcode/session/tokenCounts'
@@ -142,19 +145,33 @@ describe("the status panel's Tokens card", () => {
   })
 })
 
-describe("the phone's tokens chip", () => {
-  it('names the context in use and opens the same counts', async () => {
-    render(<SessionTokensChip tokens={sessionTokens({ live, subagents: listed })} />)
-    const chip = screen.getByTestId('pwcode-tokens-chip')
-    expect(chip).toHaveTextContent('15% ctx')
-    expect(chip).toHaveAccessibleName('Tokens: 15% of context')
-    fireEvent.click(chip)
+describe('how full the conversation is, under the box', () => {
+  let messages: PwCodeMessages
+  beforeAll(async () => { messages = await loadPwCodeMessages('en') })
+  const ContextFull = (props: ComponentProps<typeof Full>) => <IntlProvider locale="en" messages={messages} timeZone="UTC"><Full {...props} /></IntlProvider>
+  const at = (used: string) => sessionTokens({ live: { ...live, usageStatusLine: `${used}/200.0K ctx` }, subagents: listed })
+
+  it('says nothing until it matters, then the share, which opens the counts', async () => {
+    const { rerender } = render(<ContextFull usage={undefined} tokens={at('130.0K')} />)
+    expect(screen.queryByTestId('pwcode-context-full')).toBeNull()
+    rerender(<ContextFull usage={undefined} tokens={at('164.0K')} />)
+    const said = screen.getByTestId('pwcode-context-full')
+    expect(said).toHaveTextContent('82% full')
+    fireEvent.click(said)
     await waitFor(() => expect(screen.getByTestId('pwcode-tokens')).toBeInTheDocument())
     expect(screen.getByText('28,690')).toBeInTheDocument()
   })
 
-  it('names the tokens spent before the context is known', () => {
-    render(<SessionTokensChip tokens={sessionTokens({ stored: [{ inputTokens: 1_234_567, outputTokens: 45_678 }] })} />)
-    expect(screen.getByTestId('pwcode-tokens-chip')).toHaveTextContent('1.3M tokens')
+  // piko warns by where it compacts the conversation, which can come well
+  // before 70% of the model's window. The share said is the window's, as
+  // the Tokens card has it.
+  it("takes piko's own warning over the window's share", () => {
+    render(<ContextFull usage={{ tokens: 100_000, limit: 200_000, compactAt: 110_000 }} tokens={at('100.0K')} />)
+    expect(screen.getByTestId('pwcode-context-full')).toHaveTextContent('50% full')
+  })
+
+  it('says nothing before the context is known', () => {
+    render(<ContextFull usage={undefined} tokens={sessionTokens({ stored: [{ inputTokens: 1_234_567, outputTokens: 45_678 }] })} />)
+    expect(screen.queryByTestId('pwcode-context-full')).toBeNull()
   })
 })

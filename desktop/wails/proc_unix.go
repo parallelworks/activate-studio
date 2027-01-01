@@ -22,30 +22,34 @@ type serverProcess struct {
 	cmd  *exec.Cmd
 	pgid int
 	done chan struct{}
+	// stage is the file the server says its stop in (stopstage.go), and
+	// since when the process was started.
+	stage string
+	since time.Time
 }
 
-func startServerProcess(cmd *exec.Cmd) (*serverProcess, error) {
+func startServerProcess(cmd *exec.Cmd, stage string) (*serverProcess, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	setParentDeathSignal(cmd.SysProcAttr)
 	guardCommand(cmd)
+	since := time.Now()
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	// setsid makes the child the leader of a new group, whose id is its pid.
-	return &serverProcess{cmd: cmd, pgid: cmd.Process.Pid, done: make(chan struct{})}, nil
+	return &serverProcess{cmd: cmd, pgid: cmd.Process.Pid, done: make(chan struct{}), stage: stage, since: since}, nil
 }
 
 // exited is called by the supervisor once Wait returns.
 func (p *serverProcess) exited() { close(p.done) }
 
 // stop asks the group to end (TERM: the server drains and stops), then
-// kills what is left after the timeout.
-func (p *serverProcess) stop(timeout time.Duration) {
+// kills what is left: after stopNoStage where the server wrote no stage by
+// then, else after stopStaged (waitStopped).
+func (p *serverProcess) stop() {
+	term := time.Now()
 	_ = syscall.Kill(-p.pgid, syscall.SIGTERM)
-	select {
-	case <-p.done:
-	case <-time.After(timeout):
-	}
+	waitStopped(p.done, p.stage, p.since, term)
 	p.killTree()
 }
 

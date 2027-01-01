@@ -79,7 +79,7 @@ func TestAnotherPersonsChatIsAnsweredAsNone(t *testing.T) {
 						body = stream(id)
 					}
 					code, out := do(who, c.method, strings.ReplaceAll(c.path, "ID", id), body)
-					return code, strings.ReplaceAll(out, id, "ID")
+					return code, keptInAs(strings.ReplaceAll(out, id, "ID"))
 				}
 				code, got := ask(id)
 				wantCode, want := ask(none)
@@ -90,6 +90,10 @@ func TestAnotherPersonsChatIsAnsweredAsNone(t *testing.T) {
 					t.Errorf("%q %s %s: %s", who, c.method, c.path, got)
 				}
 			}
+		}
+		// Their messages are kept in new chats of their own (gonekept.go).
+		if who != "" {
+			forgetKept(t, m, who, "hi")
 		}
 		if _, out := do(who, "GET", "/api/chat/conversations", ""); out != "[]" {
 			t.Errorf("%q lists %s", who, out)

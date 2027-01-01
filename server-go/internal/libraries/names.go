@@ -3,7 +3,6 @@ package libraries
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,6 +10,8 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Library names (docs/LIBRARIES.md, Names). A library's name is a label
@@ -80,7 +81,12 @@ func (r *Registry) readNames(file string) map[string]string {
 		return f.m
 	}
 	m := map[string]string{}
-	if b, err := os.ReadFile(file); err == nil {
+	b, err := unread.Read(r.o.IndexBase, file, false, unread.Object)
+	if err != nil {
+		// Read again at the next use: a mode put right leaves the stamp.
+		st = ""
+	}
+	if b != nil {
 		var raw map[string]any
 		if json.Unmarshal(b, &raw) == nil {
 			for k, v := range raw {
@@ -97,20 +103,28 @@ func (r *Registry) readNames(file string) map[string]string {
 	return m
 }
 
-// writeName sets key's name in file, or removes it for "".
+// writeName sets key's name in file, or removes it for "": never over a
+// file that cannot be read (internal/unread).
 func (r *Registry) writeName(file, key, name string, private bool) error {
 	r.names.mu.Lock()
 	defer r.names.mu.Unlock()
 	m := map[string]any{}
-	if b, err := os.ReadFile(file); err == nil {
+	b, err := unread.ForChange(r.o.IndexBase, file, unread.Object)
+	if err != nil {
+		return err
+	}
+	if b != nil {
 		json.Unmarshal(b, &m)
+	}
+	if m == nil {
+		m = map[string]any{}
 	}
 	if name == "" {
 		delete(m, key)
 	} else {
 		m[key] = name
 	}
-	b, err := marshalJS(m, "  ")
+	b, err = marshalJS(m, "  ")
 	if err != nil {
 		return err
 	}
@@ -252,6 +266,64 @@ func (r *Registry) applyNames(libs []Library, viewer Viewer, primaryDefault stri
 	}
 }
 
+// ShownName is the name the library whose files are kept under key (its
+// StateKey) is shown by now, after any rename: the main library's
+// primaryLabel (its default where ""); one of the Studio's, as everyone
+// sees it; a person's own, as that person sees it. "" where no library has
+// key. It reads no index, for the Notices page.
+func (r *Registry) ShownName(key, primaryLabel string) string {
+	if key == PrimaryID {
+		if primaryLabel == "" {
+			primaryLabel = r.mainDefault()
+		}
+		return primaryLabel
+	}
+	if id, hash, ok := strings.Cut(key, "@"); ok {
+		owner, d, err := r.o.Users.FindRoot(RemotePrefix + hash + ":" + id)
+		if err != nil || d == nil {
+			return ""
+		}
+		return r.UserLabel(owner, d)
+	}
+	if n := r.readNames(r.deploymentNamesFile())[key]; n != "" {
+		return n
+	}
+	r.mu.Lock()
+	added := r.loadAddedLocked()
+	r.mu.Unlock()
+	for _, d := range append(r.pinnedDefs(), added...) {
+		if d.ID == key {
+			return r.fromDefLabel(d)
+		}
+	}
+	if d := r.BuiltDef(key); d != nil && d.Owner != "" {
+		if n := r.readNames(r.personNamesFile(d.Owner))[d.ID]; n != "" {
+			return n
+		}
+		return r.fromDefLabel(*d)
+	}
+	if !r.o.AuthEnabled {
+		owner := r.o.Users.OwnerOf("")
+		for _, d := range r.o.Users.Load(owner) {
+			if d.ID == key {
+				return r.UserLabel(owner, &d)
+			}
+		}
+	}
+	return ""
+}
+
+// fromDefLabel is the label fromDef gives d.
+func (r *Registry) fromDefLabel(d Def) string {
+	if d.Label != "" {
+		return d.Label
+	}
+	if b := filepath.Base(abs(d.IndexRoot)); b != "" && b != "/" {
+		return b
+	}
+	return d.ID
+}
+
 // NamesFor names libs, listed for the deployment (ProbeAll), as viewer sees
 // them.
 func (r *Registry) NamesFor(libs []Library, viewer Viewer) {
@@ -260,6 +332,15 @@ func (r *Registry) NamesFor(libs []Library, viewer Viewer) {
 
 // StateKey is the library's kb.StateKey.
 func (l Library) StateKey() string { return kb.StateKey(l.ID, l.IndexRoot) }
+
+// Host is the host a library is on as a person reads it: over plain ssh as
+// it was added, with its port, where Site is the address ssh reaches.
+func (l Library) Host() string {
+	if l.SSHSite != "" {
+		return remote.SiteName(l.SSHSite)
+	}
+	return l.Site
+}
 
 // theirs: the library is the viewer's own (a library on one of their
 // systems that is not someone else's folder, or a bucket of theirs).
@@ -309,13 +390,18 @@ type NameTarget struct {
 // Anyone else's is their own, as is every name for a library of theirs or
 // one shared with them.
 func (r *Registry) NameTargetOf(ctx context.Context, id, primaryLabel string, viewer Viewer, admin bool) (NameTarget, error) {
-	l, err := r.Get(ctx, id, primaryLabel, viewer)
-	if err != nil {
-		return NameTarget{}, err
-	}
 	owner := ""
 	if viewer != nil {
 		owner = r.o.Users.OwnerOf(*viewer)
+	}
+	l, err := r.Get(ctx, id, primaryLabel, viewer)
+	if err != nil {
+		// Not listed while the person's own list cannot be read: refused
+		// as the other changes are, not "no library".
+		if fault := r.o.Users.Fault(owner); fault != nil {
+			return NameTarget{}, fault
+		}
+		return NameTarget{}, err
 	}
 	ownedByStudio := !l.Remote() && l.Owner == ""
 	t := NameTarget{Library: l, SeenBy: l.NameSeenBy, Baseline: l.NameBase}

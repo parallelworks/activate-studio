@@ -1,6 +1,9 @@
 package conversations
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 // FillPikoTurn keeps the messages of the person's that a piko turn took
 // after the one it began with (first): steered into it while its reply was
@@ -122,6 +125,7 @@ func fillPikoTurn(c *Conversation, now string, f PikoFill) (string, bool, bool) 
 			}
 		}
 		c.Messages = slices.Insert(c.Messages, at(cur)+1, a)
+		c.turned(a.Timestamp)
 		if c.ActiveBranchID != nil && *c.ActiveBranchID == cur {
 			c.ActiveBranchID = strp(a.ID)
 		}
@@ -169,4 +173,75 @@ func (s *Store) MarkPikoTurn(conversationID, msgID string, mark PikoMark) {
 		return
 	}
 	s.persist()
+}
+
+// PikoTurnSeen moves the chat's last turn to now, where the chat is still
+// on session: its session took a message the chat does not keep (typed
+// into piko in a terminal or on the web), seen on the feed of the session
+// that the chat's page follows. The page shows that turn, so the list says
+// it too. Nothing else of the chat changes, and a later last turn stays.
+// It answers the last turn the chat had and the one it has now, "" for
+// the second where nothing moved.
+func (s *Store) PikoTurnSeen(conversationID, session string) (was, now string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil || c.PWCode == nil || session == "" || c.PWCode.Session != session {
+		return "", ""
+	}
+	was = c.LastTurnAt
+	c.turned(iso(s.now()))
+	if c.LastTurnAt == was {
+		return was, ""
+	}
+	s.persist()
+	return was, c.LastTurnAt
+}
+
+// PikoTurnBack takes back a last turn PikoTurnSeen gave (seen) for a
+// message the feed replayed, whose turn had ended before it was seen: the
+// chat's last turn becomes the later of the one it had before (was) and
+// when that turn ended. Where the chat's last turn is no longer seen, it
+// is left as it is.
+func (s *Store) PikoTurnBack(conversationID, session, seen, was string, ended time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil || c.PWCode == nil || session == "" || c.PWCode.Session != session || seen == "" || c.LastTurnAt != seen {
+		return false
+	}
+	c.LastTurnAt = was
+	if !ended.IsZero() {
+		if now := s.now(); ended.After(now) {
+			ended = now
+		}
+		c.turned(iso(ended))
+	}
+	s.persist()
+	return true
+}
+
+// PikoTurnAt moves the chat's last turn to at, where the chat is still on
+// session and at is later than the last turn it has: a turn of its session
+// that ended then, which the chat does not keep (one typed into piko in a
+// terminal while the Studio was closed), as a read of the session says it.
+// A time to come (another machine's clock ahead of this one's) is taken as
+// now. Nothing else of the chat changes.
+func (s *Store) PikoTurnAt(conversationID, session string, at time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.find(conversationID)
+	if c == nil || c.PWCode == nil || session == "" || c.PWCode.Session != session || at.IsZero() {
+		return false
+	}
+	if now := s.now(); at.After(now) {
+		at = now
+	}
+	was := c.LastTurnAt
+	c.turned(iso(at))
+	if c.LastTurnAt == was {
+		return false
+	}
+	s.persist()
+	return true
 }

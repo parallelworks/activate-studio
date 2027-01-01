@@ -18,6 +18,8 @@ export type Source = 'endpoint' | 'key' | 'signin' | 'shared' | 'env' | 'cli' | 
 export type CliSource = 'env' | 'chosen' | 'path' | 'common' | 'none'
 export interface SourceInfo {
   source: Source; host: string | null; context: string | null; baseUrl?: string | null; last4?: string | null; kind?: string | null
+  /** For source env, the variable the key is in: PW_API_KEY, or OPENAI_API_KEY beside a platform's gateway. */
+  variable?: string | null
   /** An endpoint saved with no key (NO_KEY), as a server on this computer is. */
   noKey?: boolean
 }
@@ -39,11 +41,16 @@ export interface AccessStatus {
   signInOffered?: boolean
   /** Why the person's kept ACTIVATE sign-in stopped working, or null. */
   signInStopped?: string | null
+  /** pw signed in only to other platforms: where, and what this Studio
+   *  uses (a Studio of one), or null. */
+  signedInElsewhere?: string | null
   cli: {
     available: boolean; version: string | null
     /** Where the Studio found the CLI, and how. */
     path: string | null; source: CliSource; chosenPath: string | null; commonDirs: string[]
     contexts: CliContext[]; chosen: string | null; active: string | null; used: string | null; gatewayFromEnv: boolean; envKey: boolean
+    /** The variable the environment's key is in, by name. */
+    envKeyName?: string | null
     /** OPENAI_API_KEY in the environment is a model endpoint's key, not ACTIVATE's. */
     envModelKey?: boolean
     /** Stop using the pw CLI: the Studio reads none of the computer's ACTIVATE credentials. */
@@ -96,7 +103,8 @@ export const PRESETS: { value: string; label: string; url: string }[] = [
   { value: 'other', label: 'Other, such as a site AI portal', url: '' },
 ]
 /** A server on this computer takes no key; anything else needs one. */
-export const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(url.trim())
+/** An address on this computer: localhost, any of 127.0.0.0/8, or ::1. */
+export const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])(:\d+)?(\/|$)/i.test(url.trim())
 export const presetOf = (url: string | null | undefined) => PRESETS.find(p => p.url && p.url === String(url ?? '').replace(/\/+$/, ''))?.value ?? 'other'
 /** Anthropic's own API, which a new endpoint's protocol follows until it is
  *  chosen. */
@@ -205,7 +213,7 @@ export function describeSource(s: SourceInfo, single: boolean): string {
     case 'key': return `your ${s.kind === 'token' ? 'token' : 'key'}${s.last4 ? ` ending ${s.last4}` : ''}${at}`
     case 'endpoint': return `the endpoint ${s.baseUrl ?? s.host ?? ''}`
     case 'shared': return `the key${s.last4 ? ` ending ${s.last4}` : ''} shared with everyone here${at}`
-    case 'env': return `${single ? 'PW_API_KEY in the Studio\'s environment' : 'the deployment credential'}${at}`
+    case 'env': return `${single ? `${s.variable ?? 'PW_API_KEY'} in the Studio's environment` : 'the deployment credential'}${at}`
     case 'sidecar': return 'the model served beside this Studio'
     case 'env-endpoint': return `the model endpoint in the Studio's environment${s.baseUrl ? ` (${s.baseUrl})` : at}`
     case 'admin-endpoint': return `the endpoint the administrator set${s.baseUrl ? ` (${s.baseUrl})` : at}`

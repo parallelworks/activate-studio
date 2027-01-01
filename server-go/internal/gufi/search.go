@@ -3,6 +3,7 @@ package gufi
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -190,12 +191,22 @@ func ParseSearchQuery(raw string) ParsedQuery {
 
 func ftsQuote(t string) string { return `"` + strings.ReplaceAll(t, `"`, "") + `"` }
 
-// FtsExprFor is the fts5 MATCH expression for a parsed query, or "".
+// hasToken says whether fts5 finds a word in t: a letter or a digit. A
+// symbol on its own ("&", "-", "/") is no word of any file's, and joined
+// to other words with AND it makes the whole expression match nothing.
+func hasToken(t string) bool { return strings.IndexFunc(t, wordRune) >= 0 }
+
+// FtsExprFor is the fts5 MATCH expression for a parsed query, or "". A
+// term with no letter or digit is left out: "supply & demand" finds the
+// files with both words.
 func FtsExprFor(p ParsedQuery) string {
 	var parts []string
 	for _, g := range p.Groups {
 		var pos []string
 		for _, i := range g.Items {
+			if !hasToken(i.fts()) {
+				continue
+			}
 			e := ftsQuote(i.fts())
 			if i.Prefix {
 				e += "*"
@@ -221,6 +232,74 @@ func FtsExprFor(p ParsedQuery) string {
 		return parts[0]
 	}
 	return ""
+}
+
+// togetherTokens is how near the words searched stand to one another in a
+// file for NearExprFor: about a sentence. A group holds at most eight
+// (ParseSearchQuery).
+const togetherTokens = 30
+
+// NearExprFor is the fts5 MATCH expression of the files in which the
+// words of a group of the query stand together: all of them within
+// togetherTokens tokens, or a phrase of two words or more. "" where no
+// group has two words: one word in a long file says nothing of a place.
+// A term with no letter or digit is left out, as FtsExprFor leaves it.
+func NearExprFor(p ParsedQuery) string {
+	var parts []string
+	for _, g := range p.Groups {
+		var pos []string
+		var one QueryItem
+		for _, i := range g.Items {
+			if !hasToken(i.fts()) {
+				continue
+			}
+			e := ftsQuote(i.fts())
+			if i.Prefix {
+				e += "*"
+			}
+			pos, one = append(pos, e), i
+		}
+		var e string
+		switch {
+		case len(pos) > 1:
+			e = fmt.Sprintf("NEAR(%s, %d)", strings.Join(pos, " "), togetherTokens)
+		case len(pos) == 1 && one.Phrase && len(strings.Fields(one.fts())) > 1:
+			e = pos[0]
+		default:
+			continue
+		}
+		for _, n := range g.Negatives {
+			e = "(" + e + " NOT " + ftsQuote(n.fts()) + ")"
+		}
+		parts = append(parts, e)
+	}
+	return strings.Join(parts, " OR ")
+}
+
+// OneWordSearch says whether each group of the query that searches words
+// searches one, other than the very common ones (stopwords, which a group
+// keeps only where it has nothing else): the searches NearExprFor gives
+// "" for that still have words. "the compressor" is one, as "the" is
+// dropped; "pump OR fan" is one; "pump OR seal leakage" is not.
+func OneWordSearch(p ParsedQuery) bool {
+	n := 0
+	for _, g := range p.Groups {
+		var pos []QueryItem
+		for _, i := range g.Items {
+			if hasToken(i.fts()) {
+				pos = append(pos, i)
+			}
+		}
+		if len(pos) == 0 {
+			continue
+		}
+		one := pos[0]
+		if len(pos) > 1 || one.Phrase && len(strings.Fields(one.fts())) > 1 || stopwords[strings.ToLower(one.Text)] {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
 
 var bareWord = regexp.MustCompile(`^[\p{L}\p{N}_]+$`)
@@ -302,6 +381,32 @@ var chunkSnippet = func() string {
 	flat := `replace(replace(g.ctext, char(10), ' '), char(13), ' ')`
 	return fmt.Sprintf(`CASE WHEN g.seq > 0 AND instr(%[1]s, ' ') > 0 THEN substr(%[1]s, instr(%[1]s, ' ') + 1, %[2]d) ELSE substr(%[1]s, 1, %[2]d) END`, flat, PassageChars)
 }()
+
+// filePath is an entry's path as the walk's rows give it; foundHere is
+// whether the walk found that file in this folder so far, by any kind.
+const (
+	filePath  = "rpath(e.sname, e.sroll)||'/'||e.name"
+	foundHere = filePath + " IN (SELECT p FROM t WHERE k <> 'w')"
+)
+
+// filePassages is the passages rows (kind 'w', WalkLimits.Passages) of
+// files: of measured, one row per chunk with its distance d, path p,
+// name n, passage x, file f and order o, each file's nearest twice
+// passages, and with each row the count of the file's chunks measured (s)
+// and the model's tag (m), so the last statement tells a file all of whose
+// chunks were sent.
+func filePassages(measured string, tag, passages int) string {
+	return filePassagesCounted(measured, "count(*) OVER (PARTITION BY f)", tag, passages)
+}
+
+// filePassagesCounted is filePassages with the count of each file's chunks
+// measured as count gives it.
+func filePassagesCounted(measured, count string, tag, passages int) string {
+	return fmt.Sprintf("INSERT INTO t SELECT 'w', d, p, n, c, %d, x FROM (SELECT d, p, n, x, %s AS c, row_number() OVER (PARTITION BY f ORDER BY d, o) AS rn FROM (%s)) WHERE rn <= %d;", tag, count, measured, 2*passages)
+}
+
+// knnMax is the most rows vec0 gives a nearest search (its k).
+const knnMax = 4096
 
 // PassageSnippet ends a passage cut at its full width at its last whole
 // word, marked as continuing.
@@ -690,6 +795,20 @@ type WalkLimits struct {
 	// so the walk sends nothing for the Studio's earlier one
 	// (ext_bm25_by_file, ext_vectors_by_file).
 	CommonOnly bool `json:"commonOnly,omitempty"`
+	// KnownOnly: the walk does not mark the files whose meaning is not
+	// known (unknown.go), for a command line that is too long with it.
+	KnownOnly bool `json:"knownOnly,omitempty"`
+	// Passages: above 1, the walk also sends what the Studio chooses up
+	// to that many quotes of each kept file from (quotesql.go): its
+	// nearest chunks by meaning, the stretches of its text with the words
+	// searched, and what is known of its text, as rows of kind 'q'
+	// (KindPassage) that rank nothing. Each folder reads them for each
+	// file it found (rows of kind 'w', in the walk alone). The files found
+	// and their order are as without. 0 or 1: the walk is as it was.
+	Passages int `json:"passages,omitempty"`
+	// PassageFiles: with Passages, only the files this many places from
+	// the top by the walk's fused score bring passages; 0 is all.
+	PassageFiles int `json:"passageFiles,omitempty"`
 }
 
 // GuardedTables are the tests an --internal-copy statement of a guarded
@@ -744,7 +863,21 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	parsed := ParseSearchQuery(queryText)
 	relDir := relDirSQL(roots, "")
 	var nWhere, pWhere, expr, rank string
+	// near: where the words searched stand together in a file whose
+	// meaning is not known (unknown.go); "" for a refined search. every:
+	// a search of single words (OneWordSearch), whose files found by
+	// words are all marked.
+	var near string
+	var every bool
+	// anyExpr and terms: what the passages' stretches find and are
+	// weighed by (quotesql.go).
+	var anyExpr string
+	terms := StretchTerms(queryText)
 	var filter func(pre string) string
+	// x: what an excluded word leaves out (exclude.go); nil for a
+	// refined search, which has its own filter, or one without.
+	var x *exclusion
+	var signed []string
 	if refine != nil {
 		groups := ParseNameFilter(refine.Name)
 		text := JSTrim(refine.Text)
@@ -757,8 +890,9 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			pWhere = nameFilterSQL(groups, roots, "", "either", "list")
 		}
 		if lim.Words > 0 {
-			expr = text
+			expr, anyExpr = text, text
 		}
+		terms = StretchTerms(text)
 		var ws []string
 		if len(groups) > 0 {
 			for _, t := range groups[0] {
@@ -783,9 +917,14 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			pWhere = whereOver(relDir, parsed)
 		}
 		if lim.Words > 0 {
-			expr = FtsExprFor(parsed)
+			expr, anyExpr, near = FtsExprFor(parsed), AnyWordsExpr(parsed), NearExprFor(parsed)
+			signed = signedNumbers(parsed)
+			every = near == "" && OneWordSearch(parsed)
 		}
 		rank = NameRank(parsed)
+		if x = excludedOf(parsed); x != nil {
+			filter = x.filter
+		}
 	}
 	and := func(pre string) string {
 		if filter == nil {
@@ -813,33 +952,103 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	if nWhere == "0" && pWhere == "0" && !studioWords && !studioVecs && !studioModels && external == "" {
 		return nil
 	}
+	// studioU and extU: the walk marks the files found by words whose
+	// meaning is not known, or for a search of one word all of them
+	// (unknown.go), in the Studio's tables and in GUFI's common ones;
+	// perDir is the most passages of a folder the meaning side reads
+	// there.
+	if lim.KnownOnly {
+		near, every = "", false
+	}
+	mk := mark{near, every}
+	studioU := mk.on() && studioWords && (studioVecs || studioModels)
+	extU := mk.on() && external != "" && expr != "" && len(vecs) > 0
+	perDir := func(shared bool) int {
+		n := 0
+		if shared {
+			n = lim.VectorsPerDir
+		}
+		for _, m := range per {
+			if n == 0 || m.k < n {
+				n = m.k
+			}
+		}
+		return n
+	}
+	unk := studioU || extU
 	const cols = "k TEXT, r REAL, p TEXT, n TEXT, s INT64, m INT64, x TEXT"
 	const rp = "rpath(sname, sroll)||'/'||name"
 	entries := "vrpentries"
 	if lim.DirectEntries {
 		entries = walkFiles
 	}
-	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3, heldCases(per), lim.Vectors*3)
+	vh := lim.Vectors * 3
+	held := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END", lim.Names, lim.Paths, lim.Words, vh, heldCases(per), vh)
 	if len(per) == 0 {
 		// No per-model ranks: keep the plan exactly as before.
-		held = fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors*3)
+		held = fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, vh)
 	}
 	// Trimming in every folder costs a big tree more than the rows it drops,
 	// so the trim waits until t holds 4x what is kept (a LIMIT of 0 skips
 	// its subquery), which still bounds t.
-	keep := lim.Names + lim.Paths + lim.Words + lim.Vectors*3
+	keep := lim.Names + lim.Paths + lim.Words + vh
 	for _, m := range per {
 		keep += m.k * 3
 	}
-	E := []string{fmt.Sprintf("DELETE FROM t WHERE rowid IN (SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > %s LIMIT CASE WHEN (SELECT count(*) FROM t) > %d THEN -1 ELSE 0 END);", held, 4*keep)}
+	trimmed := fmt.Sprintf("SELECT rowid FROM (SELECT rowid, k, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t) WHERE rn > %s", held)
+	if unk {
+		// A file's mark (kind 'u') stays as long as a row of it that
+		// ranks does.
+		ranks := "(SELECT rowid, k, p, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t WHERE k <> 'u')"
+		trimmed = fmt.Sprintf("SELECT rowid FROM %[1]s WHERE rn > %[2]s UNION ALL SELECT rowid FROM t WHERE k = 'u' AND p NOT IN (SELECT p FROM %[1]s WHERE rn <= %[2]s)", ranks, held)
+	}
+	// wh is the passages rows (kind 'w', Passages) a thread may hold: twice
+	// the passages of each row held. A file's passages stay as long as a
+	// row of it that ranks does, whatever their distance, so a file the
+	// walk keeps keeps them all.
+	wh := 0
+	if lim.Passages > 1 && (studioVecs || studioModels || studioWords || (lim.External != nil && *lim.External != "" && (len(vecs) > 0 || expr != ""))) {
+		wh = 2 * lim.Passages * keep
+		ranks := "(SELECT rowid, k, p, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t WHERE k <> 'w')"
+		trimmed = fmt.Sprintf("SELECT rowid FROM %[1]s WHERE rn > %[2]s UNION ALL SELECT rowid FROM t WHERE k = 'w' AND p NOT IN (SELECT p FROM %[1]s WHERE rn <= %[2]s)", ranks, held)
+		if unk {
+			ranks = "(SELECT rowid, k, p, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM t WHERE k NOT IN ('w', 'u'))"
+			trimmed = fmt.Sprintf("SELECT rowid FROM %[1]s WHERE rn > %[2]s UNION ALL SELECT rowid FROM t WHERE k IN ('w', 'u') AND p NOT IN (SELECT p FROM %[1]s WHERE rn <= %[2]s)", ranks, held)
+		}
+	}
+	E := []string{fmt.Sprintf("DELETE FROM t WHERE rowid IN (%s LIMIT CASE WHEN (SELECT count(*) FROM t) > %d THEN -1 ELSE 0 END);", trimmed, 4*(keep+wh))}
+	// perVec is a model's query vector in a statement, read from the table
+	// qm, where it is written once: several statements measure with it, and
+	// Windows starts gufi_query with a command line of at most 32,767
+	// characters, of which a vector of 1,536 dimensions is 12,288.
+	perVec := func(m modelVector) string {
+		return "(SELECT qe FROM qm WHERE k = " + q(m.kind) + ")"
+	}
+	if x != nil {
+		// The folder's files that an excluded word leaves out: GUFI's
+		// tables give theirs in the first statement that reads each
+		// (commonExternal), this adds those left out by their names,
+		// and the Studio's words give theirs below.
+		E = append(E, x.start(entries, lim.Guard))
+	}
 	names, paths := "", ""
+	// left: the condition that leaves out the names and paths of the
+	// files an excluded word leaves out.
+	left := ""
+	if x != nil {
+		left = " AND " + x.filter("")
+	}
 	if nWhere != "0" {
-		names = fmt.Sprintf("SELECT * FROM (SELECT 'n', %s, %s, name, size, mtime, '' FROM %s WHERE %s ORDER BY 2, 3 LIMIT %d)", rank, rp, entries, nWhere, lim.Names)
+		where := nWhere
+		if left != "" {
+			where = "(" + nWhere + ")" + left
+		}
+		names = fmt.Sprintf("SELECT * FROM (SELECT 'n', %s, %s, name, size, mtime, '' FROM %s WHERE %s ORDER BY 2, 3 LIMIT %d)", rank, rp, entries, where, lim.Names)
 	}
 	if pWhere != "0" {
-		not := ""
+		not := left
 		if nWhere != "0" {
-			not = " AND NOT (" + nWhere + ")"
+			not = " AND NOT (" + nWhere + ")" + left
 		}
 		paths = fmt.Sprintf("SELECT * FROM (SELECT 'p', length(%s), %s, name, size, mtime, '' FROM %s WHERE (%s)%s ORDER BY 2, 3 LIMIT %d)", relDir, rp, entries, pWhere, not, lim.Paths)
 	}
@@ -855,6 +1064,12 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	// guarded are the --internal-copy pairs of a guarded walk: the Studio's
 	// tables are read where a folder has them.
 	var guarded []string
+	if x != nil && lim.Guard {
+		// The statements here read xt where the folder has the
+		// Studio's tables, words or not, before -E: it is made this
+		// folder's first, with its names, in every folder.
+		guarded = append(guarded, "--internal-copy", "SELECT 1;", x.head(entries))
+	}
 	own := func(test, stmt string) {
 		if lim.Guard {
 			guarded = append(guarded, "--internal-copy", test, stmt)
@@ -862,12 +1077,33 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			E = append(E, stmt)
 		}
 	}
+	if x != nil && lim.StudioText {
+		// After the names, which a folder without words keeps, as before.
+		own(HasWordsSQL, x.studioFiles(entries))
+	}
 	if studioWords {
-		own(HasWordsSQL, bestWords("words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, lim.WordsPerDir, and, entries))
+		own(HasWordsSQL, bestWords("words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, signed, lim.WordsPerDir, and, entries))
+		if wh > 0 {
+			// Passages: the facts of each file's text found here so far, and
+			// the stretches of it that hold the words searched, so its
+			// passages reach past its chunks and come from files with none
+			// (quotesql.go). Before the statements that fail in a folder
+			// with no chunks.
+			own(HasWordsSQL, "INSERT INTO t SELECT * FROM "+stretchView+";")
+		}
 	}
 	var ext []string
-	if external != "" && expr != "" && !lim.CommonOnly {
-		ext = append(ext, bestWords("extdb.ext_bm25_by_file", "ext_bm25_by_file", "ext_bm25_by_file", -1, InodeText("binode"), "CAST(bmtime AS INT64)", expr, lim.WordsPerDir, and, entries))
+	if external != "" && !lim.CommonOnly && (expr != "" || x != nil) {
+		// The earlier schema's text, a row for each file: what it
+		// leaves out, then its best files, in one argument.
+		var st []string
+		if x != nil {
+			st = append(st, x.extFiles("extdb.ext_bm25_by_file", "ext_bm25_by_file", "binode", "bmtime", entries))
+		}
+		if expr != "" {
+			st = append(st, bestWords("extdb.ext_bm25_by_file", "ext_bm25_by_file", "ext_bm25_by_file", -1, InodeText("binode"), "CAST(bmtime AS INT64)", expr, signed, lim.WordsPerDir, and, entries))
+		}
+		ext = append(ext, strings.Join(st, " "))
 	}
 	patternRestrict := ""
 	if len(per) > 0 {
@@ -886,13 +1122,17 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		// case-folding from matching another model's vectors.
 		for _, m := range per {
 			w := len(m.qv.Hex) / 2
-			ext = append(ext, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), X'%s')), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, m.qv.Hex)+
+			ext = append(ext, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), %s)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind), w, perVec(m))+
 				fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars)+
 				"FROM extdb.ext_vectors_by_file x JOIN "+entries+" e ON "+InodeJoin("x.vinode", "x.vmtime", "e.inode", "e.mtime")+" "+
 				fmt.Sprintf("WHERE x.vector_model_name = %s AND length(x.embedding) >= %d%s ORDER BY 2, 3 LIMIT %d;", q(m.qv.Pattern), w, and("e."), m.k))
 		}
 	}
-	common := commonExternal(external, expr, combined, per, lim, and, entries)
+	extMark := mark{}
+	if extU {
+		extMark = mk
+	}
+	common := commonExternal(external, expr, signed, x, extMark, perDir(len(combined) > 0), combined, per, perVec, lim, and, entries)
 	if studioVecs {
 		// A folder with no passages has no gvec, where the long statement
 		// below fails after it is parsed; this one fails there first. A
@@ -918,6 +1158,16 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 				fmt.Sprintf("FROM (SELECT cid, distance FROM gvec WHERE fp384 MATCH %s ORDER BY distance LIMIT %d) k ", qe, lim.VectorsPerDir)+
 				"JOIN gchunks g ON g.cid = k.cid JOIN "+entries+" e ON e.inode = g.tinode;")
 		}
+		if wh > 0 {
+			// Passages (WalkLimits.Passages): every file of the folder
+			// found here so far, by any kind, sends its own nearest
+			// passages, measured as vec0 measures the nearest above, as
+			// rows of kind 'w' that rank nothing. Each file's chunks are
+			// read by their ids, not searched.
+			own(HasGvecSQL, studioPassages("SELECT vec_distance_l2(v.fp384, "+qe+") AS d, "+filePath+" AS p, e.name AS n, "+studioChunkText+" AS x, g.tinode AS f, g.seq AS o "+
+				"FROM "+entries+" e CROSS JOIN gchunks g ON g.tinode = e.inode CROSS JOIN gvec v ON v.cid = g.cid "+
+				"WHERE "+qe+" IS NOT NULL AND "+foundHere, lim.StudioText, 0, lim.Passages))
+		}
 	}
 	if studioModels {
 		// The library's own endpoint-model vectors, one statement per model
@@ -931,11 +1181,41 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			w := len(m.qv.Hex) / 2
 			own(HasStudioVectorsSQL, fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * k.d), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(m.kind))+
 				chunkSnippet+" "+
-				fmt.Sprintf("FROM (SELECT s.cid, vec_distance_cosine(substr(s.v, 1, %d), X'%s') AS d ", w, m.qv.Hex)+
+				fmt.Sprintf("FROM (SELECT s.cid, vec_distance_cosine(substr(s.v, 1, %d), %s) AS d ", w, perVec(m))+
 				fmt.Sprintf("FROM studio_vectors s WHERE s.model = %s AND s.dims * 4 = %d ", q(m.qv.Pattern), w)+
 				fmt.Sprintf("AND s.cid IN (SELECT g.cid FROM gchunks g WHERE g.tinode IN (SELECT e.inode FROM %s e WHERE 1%s)) ORDER BY d, s.cid LIMIT %d) k ", entries, and("e."), m.k)+
 				fmt.Sprintf("CROSS JOIN gchunks g ON g.cid = k.cid CROSS JOIN %s e ON e.inode = g.tinode WHERE 1%s ORDER BY 2, 3 LIMIT %d;", entries, and("e."), m.k))
 		}
+		if wh > 0 {
+			// Passages: each file found here so far measures each of its
+			// chunks with each model (a chunk's nearest window), as the
+			// Studio's own passages do above.
+			for i, m := range per {
+				w := len(m.qv.Hex) / 2
+				own(HasStudioVectorsSQL, studioPassages(fmt.Sprintf("SELECT min(sqrt(2.0 * vec_distance_cosine(substr(s.v, 1, %d), %s))) AS d, ", w, perVec(m))+filePath+" AS p, e.name AS n, "+studioChunkText+" AS x, g.tinode AS f, g.seq AS o "+
+					"FROM "+entries+" e CROSS JOIN gchunks g ON g.tinode = e.inode CROSS JOIN studio_vectors s ON s.cid = g.cid "+
+					fmt.Sprintf("WHERE s.model = %s AND s.dims * 4 = %d AND ", q(m.qv.Pattern), w)+foundHere+" GROUP BY g.cid", lim.StudioText, i+1, lim.Passages))
+			}
+		}
+	}
+	if (wh > 0 || studioU) && studioWords && (studioVecs || studioModels) {
+		// After the chunks: whether each file's meaning is whole, and
+		// the stretches of a file found by meaning alone (quotesql.go);
+		// after the nearest passages, which mark the files they
+		// measured, the files whose meaning is not known (unknown.go).
+		// One argument, as they read the same tables.
+		test := HasGvecSQL
+		if !studioVecs {
+			test = HasStudioVectorsSQL
+		}
+		var st []string
+		if wh > 0 {
+			st = append(st, "INSERT INTO t SELECT * FROM "+factsView+";")
+		}
+		if studioU {
+			st = append(st, studioUnknown(entries, mk, perDir(studioVecs), wh > 0))
+		}
+		own(test, strings.Join(st, " "))
 	}
 	capSQL := fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d WHEN 'v' THEN %d%s ELSE %d END",
 		lim.Names, lim.Paths, lim.Words, lim.Vectors, capCases(per), lim.Vectors)
@@ -943,11 +1223,24 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 		capSQL = fmt.Sprintf("CASE k WHEN 'n' THEN %d WHEN 'p' THEN %d WHEN 'f' THEN %d ELSE %d END", lim.Names, lim.Paths, lim.Words, lim.Vectors)
 	}
 	I := []string{"CREATE TABLE t (" + cols + ");"}
-	if studioWords || (external != "" && expr != "") {
+	if studioWords || (external != "" && expr != "") || x != nil {
 		I = append(I, WordsInit)
+	}
+	if x != nil {
+		I = append(I, xtInit)
 	}
 	if lim.DirectEntries {
 		I = append(I, "CREATE TEMP VIEW "+walkFiles+" AS "+walkEntries+" LIMIT -1;")
+	}
+	if wh > 0 && expr != "" && (lim.StudioText || external != "") {
+		I = append(I, anyWordsInit(anyExpr, terms))
+	}
+	if wh > 0 && lim.StudioText {
+		I = append(I, studioViews(entries, expr != "", studioWords && (studioVecs || studioModels), lim.Passages))
+	}
+	if wh > 0 && external != "" {
+		I = append(I, "CREATE TABLE kn (d REAL, i TEXT, t INT64, r INTEGER, x TEXT, a TEXT, c INTEGER); CREATE INDEX kn_i ON kn (i, t);",
+			"CREATE TEMP VIEW "+extFactsView+" AS "+extStretches(entries, expr != "", lim.Passages)+";")
 	}
 	if len(combined) > 0 {
 		// Deduplicate the shared offline vector to stay under Cygwin's per-argument limit.
@@ -964,11 +1257,23 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 			I = append(I, "INSERT INTO qv SELECT column1, X'"+h+"' FROM (VALUES "+strings.Join(pats[h], ", ")+");")
 		}
 	}
-	out := []string{"-I", strings.Join(I, " "), "-K", "CREATE TABLE agg (" + cols + ");"}
-	if len(ext) > 0 {
-		out = append(out, "--external-copy", external, strings.Join(ext, " "))
+	if len(per) > 0 {
+		I = append(I, "CREATE TABLE qm (k TEXT, qe BLOB);")
+		for _, m := range per {
+			I = append(I, "INSERT INTO qm VALUES ("+q(m.kind)+", X'"+m.qv.Hex+"');")
+		}
 	}
-	for _, s := range common {
+	out := []string{"-I", strings.Join(I, " "), "-K", "CREATE TABLE agg (" + cols + ");"}
+	var extArgs []string
+	if len(ext) > 0 {
+		extArgs = append(extArgs, strings.Join(ext, " "))
+	}
+	extArgs = append(extArgs, common...)
+	if x != nil && len(extArgs) > 0 {
+		// The first list of a folder with external databases.
+		extArgs[0] = x.head(entries) + " " + extArgs[0]
+	}
+	for _, s := range extArgs {
 		out = append(out, "--external-copy", external, s)
 	}
 	// Every statement of -E reads the folder's files, and compiling them is
@@ -982,13 +1287,62 @@ func OnePassStages(queryText string, lim WalkLimits, roots []string, vectors []Q
 	}
 	out = append(out, guarded...)
 	finalSelect := "SELECT k, r, p, n, s, m, x FROM kept JOIN fused ON p = fp ORDER BY score DESC, p, k;"
+	passageFiles, best := "fused", "agg"
+	if wh > 0 {
+		best = "agg WHERE k <> 'w'"
+	}
+	fused := fmt.Sprintf("fused AS (SELECT p AS fp, sum(1.0 / (%d.0 + rn)) AS score FROM kept GROUP BY p) ", RRFK)
+	// marks: the kept files' marks (kind 'u'), sent after their rows,
+	// for the fusion across walks (FuseRows).
+	marks := ""
+	if unk {
+		// A marked file counts its words rank as its rank by each kind of
+		// meaning searched where that is better (unknown.go), as FuseRows
+		// does.
+		best = "agg WHERE k <> 'u'"
+		if wh > 0 {
+			best = "agg WHERE k NOT IN ('w', 'u')"
+		}
+		fused = fmt.Sprintf("kc AS (SELECT k, p, 1.0 / (%d.0 + rn) AS c FROM kept), ", RRFK) +
+			"fused AS (SELECT p AS fp, sum(c) AS score FROM (SELECT p, c FROM kc UNION ALL SELECT f.p, max(0.0, f.c - coalesce(v.c, 0.0)) FROM kc f JOIN (SELECT DISTINCT k FROM kc WHERE k GLOB 'v*') vk " +
+			"LEFT JOIN kc v ON v.p = f.p AND v.k = vk.k WHERE f.k = 'f' AND f.p IN (SELECT p FROM agg WHERE k = 'u')) GROUP BY p) "
+		marks = "UNION ALL SELECT 'u', 0, fp, '', 0, 0, '', score"
+		finalSelect = "SELECT k, r, p, n, s, m, x FROM (SELECT k, r, p, n, s, m, x, score FROM kept JOIN fused ON p = fp " + marks + " FROM fused WHERE fp IN (SELECT p FROM agg WHERE k = 'u')) ORDER BY score DESC, p, k;"
+		marks += ", 2 FROM fused WHERE fp IN (SELECT p FROM agg WHERE k = 'u') "
+	}
+	if lim.PassageFiles > 0 {
+		passageFiles = fmt.Sprintf("(SELECT * FROM fused ORDER BY score DESC, fp LIMIT %d)", lim.PassageFiles)
+	}
+	if wh > 0 {
+		// Each kept file's passages rows (quotesql.go), after the rows that
+		// rank: its nearest chunks by meaning, of any model, a chunk two
+		// models found once, twice as many as asked, as the Studio takes
+		// one at a place or with words another has once (Quotes) and the
+		// rest still fill the count; the stretches of its text that hold
+		// the words searched, as many as stretchesFor; and the facts of
+		// its text.
+		// A file whose chunks were all measured and sent, none dropped
+		// since (each model's rows, 'w', as many as its chunks: their s),
+		// is marked 'all' in the name column: one with fewer distinct
+		// passages than asked has no more. Else the walk may not have
+		// brought them.
+		// Both are worked out once (MATERIALIZED): asked for each row,
+		// agg was read whole for every passage.
+		finalSelect = fmt.Sprintf(", pf AS MATERIALIZED (SELECT * FROM %s), ", passageFiles) +
+			fmt.Sprintf("allf AS MATERIALIZED (SELECT p AS ap, min(c >= w AND w <= %d) AS a FROM (SELECT p, count(*) AS c, max(s) AS w FROM agg WHERE k = 'w' AND m < %d AND p IN (SELECT fp FROM pf) GROUP BY p, m) GROUP BY p) ", 2*lim.Passages, stretchTag) +
+			"SELECT k, r, p, n, s, m, x FROM (SELECT k, r, p, n, s, m, x, score AS o, 0 AS q FROM kept JOIN fused ON p = fp " + marks + "UNION ALL " +
+			"SELECT 'q', r, p, CASE WHEN (SELECT a FROM allf WHERE ap = z.p) THEN 'all' ELSE '' END, s, m, x, o, 1 FROM (SELECT r, p, s, m, x, o, g, row_number() OVER (PARTITION BY p, g ORDER BY r, x) AS rn FROM " +
+			fmt.Sprintf("(SELECT min(a.r) AS r, a.p AS p, a.s AS s, min(a.m) AS m, a.x AS x, f.score AS o, CASE WHEN min(a.m) >= %d THEN min(a.m) ELSE 0 END AS g ", stretchTag) +
+			"FROM agg a JOIN pf f ON a.p = f.fp WHERE a.k = 'w' AND a.x <> '' GROUP BY a.p, a.x)) z " +
+			fmt.Sprintf("WHERE rn <= CASE g WHEN 0 THEN %d WHEN %d THEN %d ELSE 1000 END) ORDER BY o DESC, p, q, k, r;", 2*lim.Passages, stretchTag, stretchesFor(lim.Passages))
+	}
 	return append(out,
 		"-E", strings.Join(E, " "),
 		"-J", "INSERT INTO agg SELECT * FROM t;",
-		"-G", "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM agg GROUP BY k, p), "+
+		"-G", "WITH best AS (SELECT k, min(r) AS r, p, n, s, m, x FROM "+best+" GROUP BY k, p), "+
 			"ranked AS (SELECT *, row_number() OVER (PARTITION BY k ORDER BY r, p) AS rn FROM best), "+
 			fmt.Sprintf("kept AS (SELECT * FROM ranked WHERE rn <= %s), ", capSQL)+
-			fmt.Sprintf("fused AS (SELECT p AS fp, sum(1.0 / (%d.0 + rn)) AS score FROM kept GROUP BY p) ", RRFK)+
+			fused+
 			finalSelect,
 	)
 }
@@ -1045,8 +1399,25 @@ func heldCases(per []modelVector) string {
 // bestWords is a folder's k best rows of the fts5 table from (named table)
 // for expr, matched on match, as rows of kind 'f'. inode and mtime are the
 // table's keys of a file; mtime is "" where it keeps none.
-func bestWords(from, table, match string, column int, inode, mtime, expr string, k int, and func(string) string, entries string) string {
-	return wordsBest("INSERT INTO t ", "'f', k.b, ", from, table, match, column, inode, mtime, expr, k, and("e."), entries)
+func bestWords(from, table, match string, column int, inode, mtime, expr string, signed []string, k int, and func(string) string, entries string) string {
+	return wordsBest("INSERT INTO t ", "'f', k.b, ", from, table, match, column, inode, mtime, expr, signed, k, and("e."), entries)
+}
+
+// signedNumbers are the quoted phrases of a parsed query that begin with
+// a sign and a digit, such as "-40": fts5 reads "40", which a file
+// holding "40 bar" matches as well as one holding "-40 C", so the words'
+// rank puts first the files whose text holds the phrase as written
+// (wordsBest).
+func signedNumbers(p ParsedQuery) []string {
+	var out []string
+	for _, g := range p.Groups {
+		for _, i := range g.Items {
+			if r := []rune(i.Text); i.Phrase && len(r) > 1 && (r[0] == '-' || r[0] == '+') && unicode.IsDigit(r[1]) && !slices.Contains(out, i.Text) {
+				out = append(out, i.Text)
+			}
+		}
+	}
+	return out
 }
 
 // WordsInit makes the tables wordsBest gathers a folder's matches in, each
@@ -1073,7 +1444,7 @@ const WordsInit = "CREATE TEMP TABLE wq (e TEXT); CREATE TEMP TABLE wm_t (r INTE
 // only for the rows kept, by rowid and the file's keys: a folder whose
 // words are written again between the two reads gives no snippet rather
 // than another file's.
-func wordsBest(into, sel, from, table, match string, column int, inode, mtime, expr string, k int, filter, entries string) string {
+func wordsBest(into, sel, from, table, match string, column int, inode, mtime, expr string, signed []string, k int, filter, entries string) string {
 	m, keys, cols, on, same := "wm_t", "r, i, b", inode, "m.i = e.inode", inode+" = k.i"
 	if mtime != "" {
 		// GUFI's external databases: inode is InodeText on both sides,
@@ -1081,9 +1452,27 @@ func wordsBest(into, sel, from, table, match string, column int, inode, mtime, e
 		m, keys, cols, on, same = "wm_n", "r, i, t, b", inode+", "+mtime, "m.i = "+InodeText("e.inode")+" AND m.t = e.mtime", same+" AND "+mtime+" = k.t"
 	}
 	kt := map[bool]string{true: "m.t, ", false: ""}[mtime != ""]
+	// GUFI's common ext_bm25 has a row for each chunk of a file: the k
+	// best are of k files, each with its best chunk, so a folder whose
+	// long files hold the words in many chunks does not give two files.
+	b, by, ob := "m.b", "", "m.b"
+	if table == "ext_bm25" {
+		b, by, ob = "min(m.b) AS b", " GROUP BY p", "b"
+	}
 	ex := "(SELECT e FROM wq)"
-	return fmt.Sprintf("DELETE FROM wq; INSERT INTO wq VALUES (%s); DELETE FROM %s; INSERT INTO %s (%s) SELECT rowid, %s, bm25(%s) FROM %s WHERE %s MATCH %s; ", q(expr), m, m, keys, cols, table, from, match, ex) +
-		fmt.Sprintf("%sWITH k AS (SELECT m.r, m.i, %sm.b, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM %s e CROSS JOIN %s m ON %s WHERE EXISTS (SELECT 1 FROM %s)%s ORDER BY m.b, p LIMIT %d) ", into, kt, entries, m, on, m, filter, k) +
+	// A signed number in quotes: a row whose text holds it as written
+	// ranks before those that hold the number alone (signedNumbers).
+	rank := "bm25(" + table + ")"
+	if len(signed) > 0 {
+		col := map[bool]string{true: "wordf", false: "content"}[table == "words"]
+		var has []string
+		for _, n := range signed {
+			has = append(has, "(instr("+col+", "+q(n)+") > 0)")
+		}
+		rank += " - 1000.0 * (" + strings.Join(has, " + ") + ")"
+	}
+	return fmt.Sprintf("DELETE FROM wq; INSERT INTO wq VALUES (%s); DELETE FROM %s; INSERT INTO %s (%s) SELECT rowid, %s, %s FROM %s WHERE %s MATCH %s; ", q(expr), m, m, keys, cols, rank, from, match, ex) +
+		fmt.Sprintf("%sWITH k AS (SELECT m.r, m.i, %s%s, rpath(e.sname, e.sroll)||'/'||e.name AS p, e.name AS n, e.size AS s, e.mtime AS mt FROM %s e CROSS JOIN %s m ON %s WHERE EXISTS (SELECT 1 FROM %s)%s%s ORDER BY %s, p LIMIT %d) ", into, kt, b, entries, m, on, m, filter, by, ob, k) +
 		fmt.Sprintf("SELECT %sk.p, k.n, k.s, k.mt, (SELECT replace(replace(snippet(%s, %d, '[', ']', ' … ', 12), char(10), ' '), char(13), ' ') FROM %s WHERE %s MATCH %s AND rowid = k.r AND %s) FROM k ORDER BY k.b, k.p;", sel, table, column, from, match, ex, same)
 }
 
@@ -1091,7 +1480,7 @@ func wordsBest(into, sel, from, table, match string, column int, inode, mtime, e
 // vrpentries, for the searches that build their own statements; they run
 // WordsInit first.
 func WordsBest(into, sel, expr string, k int) string {
-	return wordsBest(into, sel, "words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, k, "", "vrpentries")
+	return wordsBest(into, sel, "words", "words", "wordf", 2, "CAST(tinode AS TEXT)", "", expr, nil, k, "", "vrpentries")
 }
 
 // commonExternal is the walk's reading of GUFI's common external database
@@ -1104,13 +1493,31 @@ func WordsBest(into, sel, expr string, k int) string {
 // an --external-copy of its own: GUFI attaches the file for each, so one
 // that holds the earlier schema, or text without vectors, fails only the
 // statements whose tables it lacks.
-func commonExternal(external, expr string, combined []QueryVector, per []modelVector, lim WalkLimits, and func(string) string, entries string) []string {
+func commonExternal(external, expr string, signed []string, x *exclusion, mk mark, perDir int, combined []QueryVector, per []modelVector, perVec func(modelVector) string, lim WalkLimits, and func(string) string, entries string) []string {
 	if external == "" {
 		return nil
 	}
 	var out []string
+	// The files an excluded word leaves out, first: they share the
+	// words' argument where there is one.
+	xs := ""
+	if x != nil {
+		xs = x.extFiles("extdb.ext_bm25", "ext_bm25", "inode", "mtime", entries)
+		if expr == "" {
+			out = append(out, xs)
+		}
+	}
 	if expr != "" {
-		out = append(out, bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, InodeText("inode"), "CAST(mtime AS INT64)", expr, lim.WordsPerDir, and, entries))
+		w := bestWords("extdb.ext_bm25", "ext_bm25", "ext_bm25", -1, InodeText("inode"), "CAST(mtime AS INT64)", expr, signed, lim.WordsPerDir, and, entries)
+		if xs != "" {
+			w = xs + " " + w
+		}
+		if mk.every {
+			// Marking every file found reads no vectors: it shares the
+			// words' argument, so the file is not attached again.
+			w += " " + extUnknown(entries, "", mk, perDir)
+		}
+		out = append(out, w)
 	}
 	// The patterns of one query vector are one search; they are one vector
 	// but in tests.
@@ -1127,10 +1534,36 @@ func commonExternal(external, expr string, combined []QueryVector, per []modelVe
 		for i, p := range pats[h] {
 			like[i] = "c.vector_model_name LIKE " + q(p)
 		}
-		out = append(out, nearestExternal("v", "(SELECT qe FROM qv WHERE pat = "+q(pats[h][0])+")", "("+strings.Join(like, " OR ")+")", len(h)/2, lim.VectorsPerDir, and, entries)...)
+		out = append(out, nearestExternal("v", "(SELECT qe FROM qv WHERE pat = "+q(pats[h][0])+")", "("+strings.Join(like, " OR ")+")", len(h)/2, lim.VectorsPerDir, and, entries, lim.Passages, 100+len(out))...)
 	}
 	for _, m := range per {
-		out = append(out, nearestExternal(m.kind, "(SELECT X'"+m.qv.Hex+"' AS qe)", "c.vector_model_name = "+q(m.qv.Pattern), len(m.qv.Hex)/2, m.k, and, entries)...)
+		out = append(out, nearestExternal(m.kind, "(SELECT "+perVec(m)+" AS qe)", "c.vector_model_name = "+q(m.qv.Pattern), len(m.qv.Hex)/2, m.k, and, entries, lim.Passages, 100+len(out))...)
+	}
+	unknown := ""
+	if mk.near != "" && len(order)+len(per) > 0 {
+		// After the nearest vectors, which mark the files they measured.
+		var models []string
+		for _, h := range order {
+			for _, p := range pats[h] {
+				models = append(models, "c.vector_model_name LIKE "+q(p))
+			}
+		}
+		for _, m := range per {
+			models = append(models, "c.vector_model_name = "+q(m.qv.Pattern))
+		}
+		unknown = extUnknown(entries, "("+strings.Join(models, " OR ")+")", mk, perDir)
+	}
+	// The facts and the marks share an argument: the facts first, as
+	// the marks fail where there are no vectors.
+	var last []string
+	if lim.Passages > 1 && (len(order)+len(per) > 0 || expr != "") {
+		last = append(last, "INSERT INTO t SELECT * FROM "+extFactsView+";")
+	}
+	if unknown != "" {
+		last = append(last, unknown)
+	}
+	if len(last) > 0 {
+		out = append(out, strings.Join(last, " "))
 	}
 	return out
 }
@@ -1165,7 +1598,15 @@ const standardVectors = "EXISTS (SELECT 1 FROM extdb.sqlite_master WHERE name = 
 // each inode as text, before they are matched to their files: matched
 // straight from ext_vectors, each row's inode was read from vec0 and made
 // text again for every entry of the folder (InodeIs).
-func nearestExternal(kind, query, model string, width, k int, and func(string) string, entries string) []string {
+//
+// With passages (WalkLimits.Passages above 1), the one search keeps up to
+// knnMax of the nearest rows that count, in kn: its first k rank as
+// without, and each file the walk found in the folder takes its own
+// nearest of them as passages (filePassagesCounted), with the text kn
+// read in the search: only the k rows that rank are read again. Where kn
+// is full, no file is taken as having all its chunks
+// measured.
+func nearestExternal(kind, query, model string, width, k int, and func(string) string, entries string, passages, tag int) []string {
 	near := fmt.Sprintf("SELECT sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), v.qe)) AS d, ", width) +
 		fmt.Sprintf("replace(replace(substr(x.chunk_content, 1, %d), char(10), ' '), char(13), ' ') AS s, ", PassageChars) +
 		"CAST(" + InodeText("x.inode") + " AS TEXT) AS i, CAST(x.mtime AS INT64) AS t FROM " + query + " v CROSS JOIN extdb.ext_vectors x WHERE "
@@ -1175,6 +1616,41 @@ func nearestExternal(kind, query, model string, width, k int, and func(string) s
 		return fmt.Sprintf("INSERT INTO t SELECT %s, x.d, rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, x.s ", q(kind)) +
 			"FROM (" + near + nearest + " LIMIT -1) x CROSS JOIN " + entries + " e ON " + InodeIs("e.inode", "x.i") + " AND x.t = e.mtime " +
 			fmt.Sprintf("WHERE 1%s ORDER BY 2, 3 LIMIT %d;", and("e."), k)
+	}
+	if passages > 1 {
+		// kn keeps each row's distance as vec0 gave it in its search
+		// (the same scale: L2 between unit vectors, from cosine where the
+		// table is declared so), or as measured for a table it cannot
+		// search, and its text, read in that search: a row of vec0 read
+		// again by rowid reads its block of vectors, some 0.7 ms a row.
+		// The rows that rank are measured again as above.
+		rank := k
+		joined := " CROSS JOIN " + entries + " e ON " + InodeIs("e.inode", "x.i") + " AND x.t = e.mtime "
+		fill := func(d, nearest string) string {
+			return "INSERT INTO kn SELECT " + d + " AS d, CAST(" + InodeText("x.inode") + " AS TEXT) AS i, CAST(x.mtime AS INT64) AS t, x.rowid AS r, " +
+				flatSQL(fmt.Sprintf("substr(x.chunk_content, 1, %d)", quoteChunk)) + " AS x, x.asset_id AS a, CAST(x.chunk_id AS INTEGER) AS c FROM " + query + " v CROSS JOIN extdb.ext_vectors x WHERE " + nearest + "; "
+		}
+		cosine := "(SELECT sql FROM extdb.sqlite_master WHERE name = 'ext_vectors') LIKE '%distance_metric=cosine%'"
+		// kn is filled by one of the two searches: vec0's where the table
+		// is as GUFI declares it, else each row measured (the other gives
+		// nothing, or fails: vec0's at a size it cannot search, alone in
+		// its statement). It is read once, and kept for extStretches.
+		return []string{"DELETE FROM kn; " +
+			fill("CASE WHEN "+cosine+" THEN sqrt(2.0 * x.distance) ELSE x.distance END",
+				fmt.Sprintf("x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(%d)))) AND x.k = %d ", max(0, extVectorBytes-width), knnMax)+
+					"AND x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE "+count+")"),
+			fill(fmt.Sprintf("sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, %d), v.qe))", width),
+				"x.rowid IN (SELECT c.rowid FROM extdb.ext_vectors c WHERE NOT "+standardVectors+" AND "+count+
+					fmt.Sprintf(" ORDER BY vec_distance_cosine(substr(c.embedding, 1, %d), %s), c.rowid LIMIT %d)", width, query, knnMax)) +
+				fmt.Sprintf("INSERT INTO t SELECT %s, sqrt(2.0 * vec_distance_cosine(substr(y.embedding, 1, %d), v.qe)), rpath(e.sname, e.sroll)||'/'||e.name, e.name, e.size, e.mtime, ", q(kind), width) +
+				fmt.Sprintf("replace(replace(substr(y.chunk_content, 1, %d), char(10), ' '), char(13), ' ') ", PassageChars) +
+				fmt.Sprintf("FROM (SELECT * FROM kn ORDER BY d, r LIMIT %d) x CROSS JOIN extdb.ext_vectors y ON y.rowid = x.r CROSS JOIN %s v", rank, query) + joined +
+				fmt.Sprintf("WHERE 1%s ORDER BY 2, 3 LIMIT %d; ", and("e."), rank) +
+				// The files found are read from the folder's entries once,
+				// then matched to kn by inode (its index).
+				extPassages("SELECT x.d AS d, e.p AS p, e.n AS n, x.x AS x, x.a AS a, x.c AS ck, e.ie AS f, x.r AS o FROM (SELECT CAST(e.inode AS TEXT) AS ie, "+InodeText("e.inode")+" AS iu, e.mtime AS mt, "+filePath+" AS p, e.name AS n FROM "+entries+" e WHERE "+foundHere+" LIMIT -1) e "+
+					"CROSS JOIN kn x ON x.i IN (e.ie, e.iu) AND x.t = e.mt",
+					fmt.Sprintf("CASE WHEN (SELECT count(*) FROM kn) >= %d THEN %d ELSE count(*) OVER (PARTITION BY f) END", knnMax, knnMax), tag, passages)}
 	}
 	return []string{
 		insert(fmt.Sprintf("x.embedding MATCH vec_f32(unhex(hex(v.qe) || hex(zeroblob(%d)))) AND x.k = %d ", max(0, extVectorBytes-width), k) +

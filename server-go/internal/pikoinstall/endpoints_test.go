@@ -395,7 +395,7 @@ func TestEndpointRoutesAndTheOffer(t *testing.T) {
 	if o := offer(); o.State != StateEndpoint || o.Endpoint == nil || o.Endpoint.Host != "lab.example.org:8443" || !o.Endpoint.Carries || o.SignIn != "" {
 		t.Fatalf("before: %+v", o)
 	}
-	if w := call(mux, "POST", "/api/piko/endpoints", `{"use":"studio"}`, "Origin", "https://evil.example", "Sec-Fetch-Site", "cross-site"); w.Code != http.StatusForbidden {
+	if w := call(mux, "POST", "/api/piko/endpoints", `{"use":"studio"}`, "Origin", "https://other.example", "Sec-Fetch-Site", "cross-site"); w.Code != http.StatusForbidden {
 		t.Fatalf("another site: %d %s", w.Code, w.Body)
 	}
 	if w := call(mux, "POST", "/api/piko/endpoints", `{}`); w.Code != http.StatusBadRequest {
@@ -474,6 +474,38 @@ func TestFromCred(t *testing.T) {
 	}
 	if e := FromCred(&modelkeys.Cred{Key: "k", BaseURL: &base}, "activate.example.org"); e == nil || e.Why != "" {
 		t.Errorf("another host taken for ACTIVATE: %+v", e)
+	}
+}
+
+// ACTIVATE is its host and its port, the scheme's own where none is
+// given: an endpoint on the platform's host name at another port is an
+// endpoint of the person's, which piko can take.
+func TestFromCredPlatformPort(t *testing.T) {
+	for _, c := range []struct {
+		endpoint string
+		activate []string
+		platform bool
+	}{
+		{"https://activate.example.org/api/openai/v1", []string{"activate.example.org"}, true},
+		{"https://activate.example.org:443/api/openai/v1", []string{"activate.example.org"}, true},
+		{"https://activate.example.org/api/openai/v1", []string{"https://activate.example.org"}, true},
+		{"https://ACTIVATE.example.org/v1", []string{"activate.example.org:443"}, true},
+		{"http://127.0.0.1:7760/api/openai/v1", []string{"127.0.0.1:7760"}, true},
+		{"http://127.0.0.1:7760/v1", []string{"", "http://127.0.0.1:7760"}, true},
+		{"http://platform.lab/v1", []string{"http://platform.lab"}, true},
+		{"http://127.0.0.1:7790/v1", []string{"127.0.0.1:7760", "http://127.0.0.1:7760"}, false},
+		{"https://activate.example.org:8443/v1", []string{"activate.example.org"}, false},
+		{"http://activate.example.org/v1", []string{"activate.example.org"}, false},
+		{"https://activate.example.org/v1", []string{"http://activate.example.org"}, false},
+		{"https://lab.example.org/v1", []string{"activate.example.org"}, false},
+		{"http://[::1]:7790/v1", []string{"[::1]:7760"}, false},
+		{"http://[::1]:7760/v1", []string{"[::1]:7760"}, true},
+	} {
+		base := c.endpoint
+		e := FromCred(&modelkeys.Cred{Key: "k", BaseURL: &base}, c.activate...)
+		if e == nil || strings.Contains(e.Why, "ACTIVATE itself") != c.platform {
+			t.Errorf("%s with ACTIVATE at %q: ACTIVATE %v, want %v (%+v)", c.endpoint, c.activate, !c.platform, c.platform, e)
+		}
 	}
 }
 

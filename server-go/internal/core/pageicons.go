@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"html"
@@ -167,9 +168,27 @@ func (c *Core) PageIcons(r *http.Request, page []byte) []byte {
 	}
 	// Checked here too, so a problem is logged as the first page is served.
 	c.IconProblems(r.Context(), false)
-	touch := "/apple-touch-icon.png?v=" + c.touchVersion(r.Context())
+	touch := `<link rel="apple-touch-icon" href="` + html.EscapeString("/apple-touch-icon.png?v="+c.touchVersion(r.Context())) + `" />`
+	if homeScreenBrowser(r.UserAgent()) {
+		if b := c.touchImage(r.Context(), false); b != nil {
+			touch += "\n    " + `<link rel="apple-touch-icon" sizes="180x180" href="data:image/png;base64,` + base64.StdEncoding.EncodeToString(b) + `" />`
+		}
+	}
 	page = iconLink.ReplaceAllLiteral(page, []byte(links))
-	return touchLink.ReplaceAllLiteral(page, []byte(`<link rel="apple-touch-icon" href="`+html.EscapeString(touch)+`" />`))
+	return touchLink.ReplaceAllLiteral(page, []byte(touch))
+}
+
+// homeScreenBrowser says whether the browser is one that takes a Home
+// Screen or Dock icon from the page's apple-touch-icon: Safari, and every
+// browser on an iPhone or iPad. WebKit asks for that icon without the
+// person's cookies (IconLoader), so where a proxy in front of the Studio
+// signs people in, as ACTIVATE's does, it gets the sign-in page and the
+// Home Screen shows a letter. Those browsers are given the image in the
+// page itself as well, which WebKit takes from Safari 26 on, and takes
+// first, as the larger of the two (LinkIconCollector). An older one asks
+// for the address as before.
+func homeScreenBrowser(ua string) bool {
+	return strings.Contains(ua, "AppleWebKit/") && !strings.Contains(ua, "Chrome/") && !strings.Contains(ua, "Android")
 }
 
 // touchVersion names what /apple-touch-icon.png serves now, so the page's
@@ -248,10 +267,32 @@ func touchIcon(body []byte) []byte {
 // iPhone or iPad (and Safari's Add to Dock where the manifest has none),
 // made from the configured icon, or the Studio's mark.
 func (c *Core) appleTouchIcon(w http.ResponseWriter, r *http.Request) error {
+	b := c.touchImage(r.Context(), true)
+	if b == nil {
+		http.NotFound(w, r)
+		return nil
+	}
+	return sendIcon(w, "image/png", "no-cache", b)
+}
+
+// touchImage is what GET /apple-touch-icon.png serves, nil when there is
+// nothing to serve. With wait false an image at an address that is not
+// loaded yet is not waited for: it is asked for, for the next asker, and
+// nil says there is none yet.
+func (c *Core) touchImage(ctx context.Context, wait bool) []byte {
 	if src := c.configuredIcon(false); src != "" {
 		var body []byte
 		if isURL(src) {
-			ctx, stop := context.WithTimeout(r.Context(), manifestIconWait)
+			if !wait {
+				if _, known := c.iconProblem(ctx, src, false); !known {
+					return nil
+				}
+			}
+			limit := manifestIconWait
+			if !wait {
+				limit = 0
+			}
+			ctx, stop := context.WithTimeout(ctx, limit)
 			if got := c.fetchRemoteIcon(ctx, src); got != nil {
 				body = got.body
 			}
@@ -260,15 +301,14 @@ func (c *Core) appleTouchIcon(w http.ResponseWriter, r *http.Request) error {
 			body = b
 		}
 		if made := touchIcon(body); made != nil {
-			return sendIcon(w, "image/png", "no-cache", made)
+			return made
 		}
 	}
 	b, err := os.ReadFile(filepath.Join(c.a.Cfg.WebDist, "apple-touch-icon.png"))
 	if err != nil {
-		http.NotFound(w, r)
 		return nil
 	}
-	return sendIcon(w, "image/png", "no-cache", b)
+	return b
 }
 
 // logIconProblems checks the configured icons once as the Studio starts,

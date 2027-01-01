@@ -65,6 +65,12 @@ describe('terminal socket', () => {
     expect(ws.sent[1]![0]).toBe(0x01)
     expect(JSON.parse(new TextDecoder().decode(ws.sent[1]!.subarray(1)))).toEqual({ cols: 120, rows: 40 })
 
+    // A notice no key made (mode 2031's report) has a frame of its own,
+    // which the server drops where the shell itself is in front.
+    link.notify!('\x1b[?997;2n')
+    expect(ws.sent[2]![0]).toBe(0x06)
+    expect(new TextDecoder().decode(ws.sent[2]!.subarray(1))).toBe('\x1b[?997;2n')
+
     const output: string[] = []
     link.onData(d => output.push(typeof d === 'string' ? d : new TextDecoder().decode(d)))
     ws.message(Uint8Array.from([0x03, 0x68, 0x69]))

@@ -266,7 +266,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 								line := "\n↳ " + upperFirst(be.asked()) + " could not be read; asking it again\n"
 								if cut {
 									line = "\n↳ " + upperFirst(be.asked()) + " was cut off; asking it again in smaller parts\n"
-									p.maxTokens = m.raisedCap(p, model)
+									p.maxTokens = m.raisedCap(p, st.userBase, model)
 								}
 								*st.finalReasoning += line
 								res.event("reasoning", reqbody.O("text", line))
@@ -411,7 +411,8 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 		rec := answered.Rec
 		m.A.Log.Info("held call answered", "tool", answered.Tool, "held", rec.Tool, "allowed", rs.Allowed == true, "failed", answered.Failed)
 		*st.resumedFrom = sp(rec.MessageID)
-		res.event("tool", reqbody.O("phase", "result", "id", rec.ToolCallID, "name", answered.Tool, "summary", answered.Summary, "error", answered.Failed))
+		summary := shownSummary(answered.Summary, answered.Result, answered.Failed)
+		res.event("tool", reqbody.O("phase", "result", "id", rec.ToolCallID, "name", answered.Tool, "summary", summary, "error", answered.Failed))
 		status, answer, decision := "ok", "Declined", "denied"
 		if answered.Failed {
 			status = "error"
@@ -426,7 +427,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 		if feedback != "" {
 			d.Note = jsval.Slice(feedback, 200)
 		}
-		m.Conv.SettleHeld(rec.ConversationID, rec.MessageID, rec.ToolCallID, answered.Tool, status, answered.Summary, d, answer)
+		m.Conv.SettleHeld(rec.ConversationID, rec.MessageID, rec.ToolCallID, answered.Tool, status, summary, d, answer)
 		push(rec.Turn...)
 		push(llm.Message{Role: "tool", ToolCallID: rec.ToolCallID, Content: sp(answered.Result)})
 		for _, g := range rec.Groups {
@@ -446,7 +447,8 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 		}
 		return false
 	}
-	if foldSystem && !hasTool() {
+	// A chat that reads no library searches none first (leftout.go).
+	if foldSystem && !hasTool() && !readsNoLibrary(r) {
 		names, _ := m.Tools.Names(r, st.readerTools, st.hasReader, []string{"search_kb"})
 		if st.readerAllows("search_kb", names) {
 			q := ""
@@ -548,7 +550,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			// the turn holds; otherwise refused, and the page sends it after
 			// the reply as its own message, whole, with each steer after it.
 			added := llm.Message{Role: "user", Content: sp("I am adding this while you work; take it into account from here on: " + s.Text)}
-			if st.steerRefused || !m.steerFits(*messages, model, jsval.Len(string(sb)), added) {
+			if st.steerRefused || !m.steerFits(*messages, st.userBase, model, jsval.Len(string(sb)), added) {
 				st.steerRefused = true
 				m.Conv.RefuseSteer(st.convID, s)
 				res.event("steer_refused", reqbody.O("id", s.ID, "why", steerTooLong))
@@ -560,7 +562,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			res.event("content", reqbody.O("text", note))
 			res.event("steer", reqbody.O("id", s.ID))
 		}
-		maxTokens := m.fitWindow(*messages, model, jsval.Len(string(sb)))
+		maxTokens := m.fitWindow(*messages, st.userBase, model, jsval.Len(string(sb)))
 		modelStart := time.Now()
 		turn, err := turnWithRetry(payload{model: model, messages: *messages, tools: selected, hasTools: true, maxTokens: maxTokens, kwargs: m.templateKwargsFor(model), effort: st.effort})
 		if err != nil {
@@ -769,7 +771,8 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 						}
 					}
 				}
-				parts[i].Result = sp(o.Summary)
+				summary := shownSummary(o.Summary, o.Result, o.Failed)
+				parts[i].Result = sp(summary)
 				hasGufi := len(o.Gufi) > 0 && string(o.Gufi) != "[]" && string(o.Gufi) != "null"
 				if hasGufi {
 					parts[i].Gufi = o.Gufi
@@ -792,7 +795,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 				if (o.Listing != nil || o.Hits != nil) && st.viewer != nil {
 					parts[i].GufiViewer = st.viewer.ID
 				}
-				ev := reqbody.O("phase", "result", "id", parts[i].ID, "name", tc.Function.Name, "summary", o.Summary, "error", o.Failed)
+				ev := reqbody.O("phase", "result", "id", parts[i].ID, "name", tc.Function.Name, "summary", summary, "error", o.Failed)
 				if hasGufi {
 					ev.Set("gufi", o.Gufi)
 				}
@@ -955,7 +958,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 	var finalTurn *llm.Turn
 	for attempt := 0; attempt < 2; attempt++ {
 		*st.turnBreak = true
-		mt := m.fitWindow(finalMessages, model, 0)
+		mt := m.fitWindow(finalMessages, st.userBase, model, 0)
 		t, err := turnWithRetry(payload{model: model, messages: finalMessages, maxTokens: mt, kwargs: m.templateKwargsFor(model), effort: st.effort})
 		if err != nil {
 			return err
@@ -1206,9 +1209,9 @@ func turnNonces(messages []llm.Message, base int) []string {
 // off: twice the turn's, up to 32768 tokens, and no more than the model's
 // window leaves when that is known. A provider that refuses it is asked
 // without a limit (the token cap retry above).
-func (m *Module) raisedCap(p payload, model string) int {
+func (m *Module) raisedCap(p payload, base, model string) int {
 	up := min(max(p.maxTokens, MaxCompletionTokens)*2, 32768)
-	if w := m.windowFor(model); w > 0 {
+	if w := m.windowFor(base, model); w > 0 {
 		up = min(up, w-estimateTokens(p.messages)-512)
 	}
 	return max(up, p.maxTokens)
@@ -1549,13 +1552,13 @@ const steerTooLong = "This message is too long to add to the reply while it work
 // (fitWindow), with the tools (overheadChars) and the least a reply needs.
 // A model whose window the Studio does not know takes it, as it takes a
 // message of any length.
-func (m *Module) steerFits(messages []llm.Message, model string, overheadChars int, added llm.Message) bool {
-	window := m.windowFor(model)
+func (m *Module) steerFits(messages []llm.Message, base, model string, overheadChars int, added llm.Message) bool {
+	window := m.windowFor(base, model)
 	if window == 0 {
 		return true
 	}
 	trial := append(slices.Clone(messages), added)
-	m.fitWindow(trial, model, overheadChars)
+	m.fitWindow(trial, base, model, overheadChars)
 	overhead := int(math.Ceil(float64(overheadChars)/3)) + 512
 	return estimateTokens(trial) <= window-minCompletionTokens-overhead
 }
@@ -1565,3 +1568,23 @@ func (m *Module) steerFits(messages []llm.Message, model string, overheadChars i
 func sameSteer(text, steer string) bool {
 	return strings.TrimSpace(text) == steer
 }
+
+// shownSummary is what a call's row says of its result: a failed call
+// summed up only as "error" or "failed" says the tool's own words, the
+// first line of its result, as a piko step does, without the time and
+// level the pw CLI writes in front of its own errors.
+func shownSummary(summary, result string, failed bool) string {
+	if !failed || (summary != "error" && summary != "failed") {
+		return summary
+	}
+	words := strings.TrimPrefix(strings.TrimSpace(result), "Tool error: ")
+	words = cliLogStamp.ReplaceAllString(words, "")
+	if words := firstLine(words, 160); words != "" {
+		return words
+	}
+	return summary
+}
+
+// cliLogStamp is the time and level in front of a pw CLI log line, as in
+// "2026-12-30T10:34:45Z [ERROR] ".
+var cliLogStamp = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d) \[[A-Z]+\] `)

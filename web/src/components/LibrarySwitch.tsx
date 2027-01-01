@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Select, cx, fieldBox } from '@parallelworks/ui'
 import { ChevronDownIcon } from '@parallelworks/ui/icons'
 import { currentLibrary, onLibraryChange, setLibrary, type PublicLibrary } from '../api'
-import { libraryAccess, LibraryAccessText } from './LibraryScope'
+import { heldHint, libraryAccess, LibraryAccessText, readOnlyHint } from './LibraryScope'
 import { LibraryGlyph, libraryMachine } from './MachineLabel'
 import { leaveUnsaved } from '../unsaved'
 import { useLibraryLabel } from '../libraryLabel'
@@ -19,13 +19,13 @@ export function LibrarySwitch({ libraries }: { libraries: PublicLibrary[] }) {
   useEffect(() => onLibraryChange(setId), [])
   const known = id === ALL_LIBRARIES || libraries.some(l => l.id === id) ? id : (libraries[0]?.id ?? 'kb')
   if (libraries.length < 2) return null
-  // The access (Read/write, Read only, Shared, and the system a library is
+  // The access (Read and write, Read only, Shared, and the system a library is
   // on) is a line of its own under the name, in the list and on the button,
   // so neither is cut off in a narrow tree pane. The list also says who can
   // open each library; on the button that is its hint.
   const marked = libraries.some(l => libraryMachine(l))
   const items = [
-    ...libraries.map(l => ({ value: l.id, label: named(l, { machine: false }), description: [libraryAccess(l), l.access?.who].filter(Boolean).join('. ') as string | undefined, icon: marked ? <LibraryGlyph library={l} /> : undefined })),
+    ...libraries.map(l => ({ value: l.id, label: named(l, { machine: false }), description: [libraryAccess(l), readOnlyHint(l).replace(/\.$/, ''), l.access?.who].filter(Boolean).join('. ') as string | undefined, icon: marked ? <LibraryGlyph library={l} /> : undefined })),
     { value: ALL_LIBRARIES, label: 'All libraries', description: undefined, icon: marked ? <LibraryGlyph /> : undefined },
   ]
   const shown = items.find(i => i.value === known)
@@ -62,6 +62,15 @@ export const ALL_LIBRARIES = 'all'
  *  them and not the library (the main library on a shared Studio). */
 export function libraryReadOnlyWhy(libraries: PublicLibrary[] | undefined, id: string): string | null {
   return libraries?.find(l => l.id === id)?.readOnlyWhy || null
+}
+
+/** What the Library page says on the actions that would change library id
+ *  where it may not be changed: that its folder is held, with the hold's
+ *  sentence (heldHint), else why the viewer may not, else that it is read
+ *  only. */
+export function libraryReadOnlyText(libraries: PublicLibrary[] | undefined, id: string): string {
+  const l = libraries?.find(x => x.id === id)
+  return heldHint(l) || libraryReadOnlyWhy(libraries, id) || `${l?.label ?? 'This library'} is read only`
 }
 
 /** Whether the viewer may only add new files and folders to a library

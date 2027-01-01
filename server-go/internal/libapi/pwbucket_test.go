@@ -1084,7 +1084,7 @@ func TestPWBucketListingPanics(t *testing.T) {
 		once.Do(func() { panic("of the listing's own") })
 		return f.keys[sub]
 	}
-	if _, err := f.s.builds.start(id); err != nil {
+	if _, err := f.s.builds.start(context.Background(), id); err != nil {
 		t.Fatal(err)
 	}
 	l := f.wait("ada", id)
@@ -1094,7 +1094,7 @@ func TestPWBucketListingPanics(t *testing.T) {
 	if !strings.Contains(f.logs.String(), "panicked") {
 		t.Error("the log does not say so")
 	}
-	f.s.builds.start(id)
+	f.s.builds.start(context.Background(), id)
 	if l = f.wait("ada", id); l["bucket"].(map[string]any)["error"] != nil {
 		t.Errorf("%v", l)
 	}

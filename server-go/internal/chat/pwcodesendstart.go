@@ -85,7 +85,9 @@ func sendsWork(key string) bool {
 // waits for it: why is the words for a send not sent as piko did not start
 // ("" where it did); gone, a page that went away meanwhile.
 func (m *Module) startForSend(ctx context.Context, session string) (why string, gone bool) {
-	wctx, cancel := context.WithTimeout(ctx, sendStartWait)
+	// A message sent is a person's own: piko is asked, kept as not
+	// answering or not (pwcode.Asked).
+	wctx, cancel := context.WithTimeout(pwcode.Asked(ctx), sendStartWait)
 	defer cancel()
 	w := &startWait{cancel: cancel}
 	m.pw.startsMu.Lock()
@@ -118,6 +120,9 @@ func (m *Module) startForSend(ctx context.Context, session string) (why string, 
 	m.A.Log.Warn("piko chat: piko did not start for a message, which was not sent", "err", err.Error())
 	if _, ok := unreached(err); ok || apiMessage(err) == pwcode.UnusableReason(nil) {
 		// pw ran and its daemon did not start, or did not answer.
+		if why := m.notStartedHere(); why != "" && !m.A.Cfg.AuthEnabled() {
+			return "This was not sent. " + why, false
+		}
 		return pikoNotStartedForSend, false
 	}
 	// One that may not run here: the setting, or another platform.
@@ -242,9 +247,9 @@ func (m *Module) keepNotSent(c *conversations.Conversation, session, sendID stri
 	if cc := m.Conv.Get(c.ID); cc != nil && len(cc.Messages) > 0 {
 		after = cc.Messages[len(cc.Messages)-1].ID
 	}
-	note := "notrunning-" + sendID
+	note := conversations.NotRunningNote + sendID
 	if sendID == "" {
-		note = "notrunning-" + m.Conv.Now()
+		note = conversations.NotRunningNote + m.Conv.Now()
 	}
 	id := m.Conv.SteerUnsent(c.ID, conversations.PikoSteer{Session: session, Note: note, After: after, At: m.Conv.Now(), Text: text,
 		Pictures: len(jsonv.Arr(jsonv.Path(body, "images")))})

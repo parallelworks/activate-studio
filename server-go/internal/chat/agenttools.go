@@ -618,7 +618,7 @@ func (m *Module) runSessionsNote(r *http.Request, ctx ToolCtx, slug string) stri
 // openInTerminal is where a session on site opens in a terminal, and the command.
 func openInTerminal(site, session string) string {
 	if s := pwSites(); s != nil && site == agentsites.Local {
-		return " on the Studio's computer with " + s.Daemon.ResumeCommand(session)
+		return " on the Studio's computer with " + resumeHere(s, session)
 	}
 	return " there with pw code attach " + site + "/" + session
 }

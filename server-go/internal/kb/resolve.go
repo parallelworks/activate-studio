@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -319,6 +320,9 @@ const AsPersonTTL = 90 * time.Second
 // person, the counts are kept here only, 90 seconds, after their key is
 // found: never in remote-stats.json.
 func (m *Module) remoteCorpus(ctx context.Context, indexRoot string, args []string) (corpus, error) {
+	// The counts are the Studio's own: they try no system that could not
+	// be reached (remote.Act).
+	ctx = remote.Auto(ctx)
 	if LibraryResolver == nil {
 		return corpus{}, nil
 	}
@@ -329,29 +333,16 @@ func (m *Module) remoteCorpus(ctx context.Context, indexRoot string, args []stri
 		}
 		if person {
 			key := indexRoot + "\x00" + where
-			m.stats.mu.Lock()
-			hit, ok := m.stats.m[key]
-			m.stats.mu.Unlock()
-			if ok && time.Since(hit.at) < AsPersonTTL {
-				return hit.c, nil
+			drop := dropOf(indexRoot)
+			if at, c, ok := m.stats.get(key, indexRoot); ok && time.Since(at) < AsPersonTTL {
+				return c, nil
 			}
 			stdout, err := LibraryResolver.Aggregate(ctx, indexRoot, args)
 			if err != nil {
 				return corpus{}, err
 			}
 			c := parseCorpus(stdout)
-			m.stats.mu.Lock()
-			if m.stats.m == nil {
-				m.stats.m = map[string]struct {
-					at time.Time
-					c  corpus
-				}{}
-			}
-			m.stats.m[key] = struct {
-				at time.Time
-				c  corpus
-			}{time.Now(), c}
-			m.stats.mu.Unlock()
+			m.stats.put(key, indexRoot, drop, c)
 			return c, nil
 		}
 	}
@@ -424,7 +415,7 @@ func (m *Module) remoteTree(r *http.Request, lib Library, rel string, showHidden
 	}
 	out := []Entry{}
 	for _, e := range list {
-		if (showHidden || !HiddenName(e.Name)) && !staging.Name(e.Name) && (showHidden || !m.ownInSpace(r, lib, e)) {
+		if (showHidden || !HiddenName(e.Name)) && !staging.Name(e.Name) && !(e.Type == "file" && LockFile(e.Name)) && (showHidden || !m.ownInSpace(r, lib, e)) {
 			out = append(out, e)
 		}
 	}

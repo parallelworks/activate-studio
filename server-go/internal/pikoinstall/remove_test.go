@@ -14,10 +14,16 @@ import (
 // ~/.zshrc, the person's own lines around it.
 func installed(t *testing.T) (*Module, *http.ServeMux, *fakeDaemon) {
 	t.Helper()
+	return installedWith(t, nil)
+}
+
+// installedWith is installed with more of the environment (SHELL).
+func installedWith(t *testing.T, env map[string]string) (*Module, *http.ServeMux, *fakeDaemon) {
+	t.Helper()
 	skipWindows(t)
 	s := newStand(t, []byte("#!/bin/sh\necho 'pw version v8.3.0'\n"))
 	s.release(s.file, "v8.3.0")
-	m, mux := installing(t, s)
+	m, mux := installingWith(t, s, env)
 	m.ReceiptFile = filepath.Join(t.TempDir(), "piko-install.json")
 	quick(t)
 	d := &fakeDaemon{up: true, version: "v8.3.0", pid: 10, startAs: func() string { return versionOf(filepath.Join(m.Dir(), "pw")) }}

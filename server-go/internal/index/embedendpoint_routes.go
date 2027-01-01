@@ -42,7 +42,11 @@ func (ix *Indexer) registerEmbedEndpoint(mux *http.ServeMux, wrap func(func(http
 		}
 		summary, err := store().Save(baseURL, key, models, maxChars)
 		if err != nil {
-			return apierr.New(400, "%s", err.Error())
+			code := 400
+			if embedendpoint.Unwritten(err) {
+				code = 409
+			}
+			return apierr.New(code, "%s", err.Error())
 		}
 		ix.Settings.ReconcileEmbedModels(summary.Models)
 		changed()

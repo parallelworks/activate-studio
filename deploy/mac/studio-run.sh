@@ -27,6 +27,12 @@
 #        studio-run.sh --serve DATA_DIR start the server once, in the foreground (the
 #                                       stand-in node/bin/node runs this; see serve)
 #        studio-run.sh --system-proxy   print those variables, one KEY=VALUE a line
+#        studio-run.sh --piko DATA_DIR [piko's arguments]
+#                                       piko in the terminal on the Studio's chats, in
+#                                       place of this script (ACTIVATE Studio piko; the
+#                                       server's `piko` subcommand), in the server's
+#                                       environment; it only reads, and takes no port
+#                                       and no lock
 set -u
 
 # The system's proxy as KEY=VALUE lines, from `scutil --proxy`; PAC=<url>
@@ -57,9 +63,12 @@ if [ "${1:-}" = --system-proxy ]; then
   exit 0
 fi
 
-SERVE_ONCE=0
+SERVE_ONCE=0 PIKO=0
 if [ "${1:-}" = --serve ]; then
   SERVE_ONCE=1
+  shift
+elif [ "${1:-}" = --piko ]; then
+  PIKO=1
   shift
 fi
 
@@ -76,13 +85,102 @@ APP="${STUDIO_APP_BUNDLE:-$(cd "$RES/../.." && pwd -P)}"
 PENDING="$DATA/updates/pending.json"
 PREVIOUS="$(dirname "$APP")/.$(basename "$APP").previous"
 
+stamp() { date '+%Y-%m-%d %H:%M:%S'; }
+
+# The server's environment, as each start sets it, with nothing written:
+# the defaults, then studio.env, which may change them (everything it sets
+# is exported), the system's proxy, then what is not a setting. KB_DEFAULT
+# is 1 where the documents folder is the default one, which serve makes.
+studio_env() {
+  unset KB_ROOT
+  # Defaults that studio.env may change; everything it sets is exported.
+  export PORT=4180 INDEX_BASE="$DATA/index" PYTHON_BIN="$RES/python/bin/python3" \
+    STUDIO_GUFI_PREFIX="$RES/gufi" NODE_ENV=production
+  # The app's own command, which Continue in a terminal shows for piko.
+  local app_cmd
+  app_cmd="$(dirname "$RES")/MacOS/ACTIVATE Studio"
+  if [ -x "$app_cmd" ]; then export STUDIO_LAUNCHER="$app_cmd"; fi
+  if [ -f "$CONFIG" ]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "$CONFIG"
+    set +a
+  fi
+  # The system's proxy, read at each start since a laptop changes
+  # networks, unless studio.env names one.
+  if [ -z "${HTTPS_PROXY:-}${https_proxy:-}${HTTP_PROXY:-}${http_proxy:-}" ]; then
+    while IFS='=' read -r key value; do
+      case "$key" in
+        HTTPS_PROXY|HTTP_PROXY) export "$key=$value" ;;
+        NO_PROXY) [ -n "${NO_PROXY:-}${no_proxy:-}" ] || export "NO_PROXY=$value" ;;
+        PAC) [ "$PIKO" = 1 ] || echo "$(stamp) the system's proxy is set by an automatic configuration file ($value), which the Studio does not follow; set HTTPS_PROXY in studio.env if it cannot reach the internet" ;;
+      esac
+    done < <(system_proxy)
+  fi
+  KB_DEFAULT=0
+  if [ -n "${KB_ROOT:-}" ]; then
+    # A folder the person chose holds their own material: no starter
+    # folders are written into it.
+    [ -n "${KB_STARTER_DIRS+set}" ] || export KB_STARTER_DIRS=
+  else
+    # The default folder; on first start the server writes a README and
+    # a few starter folders into it.
+    export KB_ROOT="$DEFAULT_KB"
+    KB_DEFAULT=1
+  fi
+  # Not settings: loopback only, the launcher's restart and settings file,
+  # and where the app and its data are, for updates. Python writes no
+  # bytecode caches, which would land inside the app and break its
+  # signature's seal.
+  export HOST=127.0.0.1 STUDIO_CONFIG_FILE="$CONFIG" STUDIO_RESTARTABLE=1 \
+    STUDIO_APP_BUNDLE="$APP" STUDIO_DATA_DIR="$DATA" PYTHONDONTWRITEBYTECODE=1
+}
+
+if [ "$PIKO" = 1 ]; then
+  shift
+  # piko is given the terminal's own environment, as it was before this
+  # script and the launcher changed it: written on a pipe (descriptor 3),
+  # each KEY=VALUE ended by a NUL, before studio_env, and read by the
+  # subcommand, which keeps the server's environment for itself. Nothing
+  # goes to disk or into the arguments. What the launcher added
+  # (STUDIO_PIKO_ADDED names it), its own variables and bash's $_ are
+  # left out. env -0 has the exported functions too (as Lmod's module,
+  # BASH_FUNC_module%%); where env has no -0, compgen -e has the variables
+  # only.
+  terminal_env() {
+    local kv v skip=" ${STUDIO_PIKO_ADDED:-} STUDIO_PIKO_ADDED STUDIO_PIKO_COMMAND STUDIO_PIKO_FROM_WINDOW _ "
+    if env -0 </dev/null >/dev/null 2>&1; then
+      while IFS= read -r -d '' kv; do
+        case "$skip" in *" ${kv%%=*} "*) continue ;; esac
+        printf '%s\0' "$kv"
+      done < <(env -0)
+      return
+    fi
+    for v in $(compgen -e); do
+      case "$skip" in *" $v "*) continue ;; esac
+      printf '%s=%s\0' "$v" "${!v}"
+    done
+  }
+  exec 3< <(terminal_env)
+  unset STUDIO_PIKO_ADDED
+  export STUDIO_PIKO_TERMINAL_ENV=3
+  studio_env
+  # pw where the server looks for it too; the terminal's PATH is the
+  # person's own already.
+  export STUDIO_PROJECT_ROOT="$RES/app" PATH="${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}:/usr/local/bin:/opt/homebrew/bin:$HOME/.local/bin"
+  go_bin="${STUDIO_GO_SERVER_BIN:-$RES/app/bin/studio-server}"
+  if [ ! -x "$go_bin" ]; then
+    echo "This version of ACTIVATE Studio has no piko command: update it, then try again." >&2
+    exit 1
+  fi
+  exec "$go_bin" piko "$@"
+fi
+
 mkdir -p "$DATA/index/models" "$DATA/logs"
 
 pid=
 stopping=0
 trap 'stopping=1; [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null' TERM INT HUP
-
-stamp() { date '+%Y-%m-%d %H:%M:%S'; }
 
 # The PATH the person's login shell sets, so programs they run by name in
 # Terminal (the pw CLI above all) are found by the server too: launchd
@@ -147,43 +245,8 @@ roll_back() {
 # choice of server, then exec. The loop below runs it in a subshell; an
 # older run loop reaches it through the stand-in node/bin/node (--serve).
 serve() {
-  unset KB_ROOT
-  # Defaults that studio.env may change; everything it sets is exported.
-  export PORT=4180 INDEX_BASE="$DATA/index" PYTHON_BIN="$RES/python/bin/python3" \
-    STUDIO_GUFI_PREFIX="$RES/gufi" NODE_ENV=production
-  if [ -f "$CONFIG" ]; then
-    set -a
-    # shellcheck source=/dev/null
-    . "$CONFIG"
-    set +a
-  fi
-  # The system's proxy, read at each start since a laptop changes
-  # networks, unless studio.env names one.
-  if [ -z "${HTTPS_PROXY:-}${https_proxy:-}${HTTP_PROXY:-}${http_proxy:-}" ]; then
-    while IFS='=' read -r key value; do
-      case "$key" in
-        HTTPS_PROXY|HTTP_PROXY) export "$key=$value" ;;
-        NO_PROXY) [ -n "${NO_PROXY:-}${no_proxy:-}" ] || export "NO_PROXY=$value" ;;
-        PAC) echo "$(stamp) the system's proxy is set by an automatic configuration file ($value), which the Studio does not follow; set HTTPS_PROXY in studio.env if it cannot reach the internet" ;;
-      esac
-    done < <(system_proxy)
-  fi
-  if [ -n "${KB_ROOT:-}" ]; then
-    # A folder the person chose holds their own material: no starter
-    # folders are written into it.
-    [ -n "${KB_STARTER_DIRS+set}" ] || export KB_STARTER_DIRS=
-  else
-    # The default folder; on first start the server writes a README and
-    # a few starter folders into it.
-    export KB_ROOT="$DEFAULT_KB"
-    mkdir -p "$KB_ROOT"
-  fi
-  # Not settings: loopback only, the launcher's restart and settings file,
-  # and where the app and its data are, for updates. Python writes no
-  # bytecode caches, which would land inside the app and break its
-  # signature's seal.
-  export HOST=127.0.0.1 STUDIO_CONFIG_FILE="$CONFIG" STUDIO_RESTARTABLE=1 \
-    STUDIO_APP_BUNDLE="$APP" STUDIO_DATA_DIR="$DATA" PYTHONDONTWRITEBYTECODE=1
+  studio_env
+  [ "$KB_DEFAULT" = 1 ] && mkdir -p "$KB_ROOT"
   # The app's tesseract comes ahead of any other, with its English model
   # and configs, unless studio.env names another TESSDATA_PREFIX.
   # An older run loop that started this (--serve) has put its own

@@ -125,6 +125,16 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 			continue
 		}
 		content := msg.Text()
+		if msg.Role == "assistant" {
+			// A reply the server's stop ended goes on without its notice
+			// (stopreplies.go), and a reply with no words (its tool calls
+			// alone, which never go on) is not sent as an empty message,
+			// which some providers refuse.
+			content = withoutNotice(content)
+			if strings.TrimSpace(content) == "" {
+				continue
+			}
+		}
 		if i == last && strings.HasPrefix(jsTrim(content), "/") {
 			text, listing := m.expandSlashCommand(r, content)
 			if listing != nil {
@@ -143,6 +153,23 @@ func (t goTools) Begin(r *http.Request, in map[string]any) (*Begin, error) {
 			}
 		}
 		c := content
+		if msg.Role == "user" {
+			own := c
+			out.LastUser = &llm.Message{Role: "user", Content: &own}
+		}
+		// Two messages of the person's side by side (a reply left out
+		// above, a reply of tool calls alone) go as one, a blank line
+		// between, so the turns alternate: some open models' chat
+		// templates refuse them otherwise.
+		if n := len(out.History); n > 0 && msg.Role == "user" && out.History[n-1].Role == "user" {
+			joined := out.History[n-1].Text()
+			if joined != "" && c != "" {
+				joined += "\n\n"
+			}
+			joined += c
+			out.History[n-1] = llm.Message{Role: "user", Content: &joined}
+			continue
+		}
 		out.History = append(out.History, llm.Message{Role: msg.Role, Content: &c})
 	}
 	viewer := m.viewerOf(r)
@@ -251,6 +278,11 @@ func (t goTools) Specs(r *http.Request, tools []string, has bool, platform, chan
 		if signedIn && signedInOnlyOff[s.Name] {
 			continue
 		}
+		if readsNoLibrary(r) && libraryTool(s.Name) {
+			// A chat that reads no library is offered no tool that reads
+			// one (leftout.go).
+			continue
+		}
 		if t.m.readerAllows(s.Name, reader) && offered(s.Name, platform, changesOK, local) {
 			available = append(available, s)
 		}
@@ -273,7 +305,7 @@ func (t goTools) Names(r *http.Request, tools []string, has bool, names []string
 	reader := readerFrom(tools, has)
 	out := &Names{Allowed: map[string]bool{}, Labels: map[string]string{}, GroupOf: map[string]*string{}, AsksFirst: map[string]bool{}}
 	for _, n := range names {
-		out.Allowed[n] = t.m.readerAllows(n, reader)
+		out.Allowed[n] = t.m.readerAllows(n, reader) && !(readsNoLibrary(r) && libraryTool(n))
 		out.Labels[n] = t.m.toolOptionLabel(n)
 		if g := toolGroupOf(n); g != "" {
 			out.GroupOf[n] = &g
@@ -295,6 +327,12 @@ func (t goTools) Execute(r *http.Request, name, args string, ctx ToolCtx) (*Outc
 
 func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepared, error) {
 	m := t.m
+	// The paths as the run will take them (computerpath.go): the card
+	// lists, and the yes runs, the same files.
+	args, wrong := m.libraryPathsJSON(r, name, args, ToolCtx{})
+	if wrong != nil {
+		return &Prepared{Problem: wrong.Result + " Nothing ran."}, nil
+	}
 	// The shared library's gate before anything is looked at, so a card
 	// says nothing of it that the tool would not (foldergate). A request
 	// the chat loop marked already keeps its mark.
@@ -319,6 +357,9 @@ func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepar
 		username = account.Username
 	}
 	if name == "delete_kb_files" {
+		if why := m.deleteNamesReadOnly(r, args); why != "" {
+			return &Prepared{Problem: why + " Nothing ran."}, nil
+		}
 		if p, ok := m.prepareBucketDelete(r, args); ok {
 			return p, nil
 		}

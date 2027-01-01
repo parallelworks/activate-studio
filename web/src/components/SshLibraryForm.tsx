@@ -6,6 +6,7 @@ import { openAccounts } from '../accounts'
 import { NeedsActivate } from './NeedsActivate'
 import { postJson, StepList, type CheckStep } from './LibraryFormParts'
 import { PwSystemField } from './PwSystemField'
+import { REMOTE_INDEX } from '../libraryWords'
 
 /**
  * A library on a remote system: one reached with the user's own ssh (keys,
@@ -19,8 +20,9 @@ import { PwSystemField } from './PwSystemField'
  * The GUFI index is there already: the connection test runs first and
  * reports each step (the connection, GUFI, the index, the source
  * directory), and Add is offered once a test of the fields as they now
- * stand has passed. The server tests again before it adds. Read only. A
- * folder to index there is AddLibrary's.
+ * stand has passed. The server tests again before it adds. The Studio
+ * reads the index and changes no files there (libraryWords, REMOTE_INDEX). A folder to
+ * index there is AddLibrary's.
  */
 export interface SshLibraryAdded { id: string; label: string }
 
@@ -94,8 +96,8 @@ export function SshLibraryForm({ onAdded, compact = false, transport = 'ssh', on
       {!compact && (
         <p className="muted view-sub">
           {pw
-            ? 'An existing GUFI index on one of your remote computers, read over pw ssh with this computer\'s pw sign-in. Read only: nothing is written there.'
-            : 'An existing GUFI index on a remote computer, read over ssh with your own keys. The Studio cannot answer a password prompt, so key access is needed. Read only: nothing is written there.'}
+            ? `An existing GUFI index on one of your remote computers, read over pw ssh with this computer's pw sign-in. ${REMOTE_INDEX}`
+            : `An existing GUFI index on a remote computer, read over ssh with your own keys. The Studio cannot answer a password prompt, so key access is needed. ${REMOTE_INDEX}`}
         </p>
       )}
       {pw && systems?.error && (

@@ -118,9 +118,10 @@ var goExecutors = map[string]func(m *Module, r *http.Request, args map[string]an
 
 // studioDocs are the documents studio_docs reads, by the name the model passes.
 var studioDocs = map[string]string{
-	"help": "HELP.md", "reference": "REFERENCE.md", "deploy": "DEPLOY.md", "architecture": "ARCHITECTURE.md", "customization": "CUSTOMIZATION.md", "libraries": "LIBRARIES.md",
-	"workflows": "WORKFLOWS.md", "agents": "AGENTS.md", "multi-user": "MULTI-USER.md", "access-control": "ACCESS-CONTROL.md", "macos": "MACOS.md", "updates": "UPDATES.md", "extraction": "EXTRACTION.md",
-	"extdb-preview": "EXTDB-PREVIEW.md",
+	"help": "HELP.md", "reference": "REFERENCE.md", "deploy": "DEPLOY.md", "architecture": "ARCHITECTURE.md", "customization": "DEPLOY.md", "libraries": "LIBRARIES.md",
+	"workflows": "WORKFLOWS.md", "agents": "DELEGATION.md", "multi-user": "MULTI-USER.md", "access-control": "ACCESS-CONTROL.md", "macos": "MACOS.md", "updates": "UPDATES.md", "extraction": "EXTRACTION.md",
+	"extdb-preview": "EXTDB-PREVIEW.md", "embedding-models": "EMBEDDING-MODELS.md",
+	"reference-chat": "REFERENCE-CHAT.md", "reference-library": "REFERENCE-LIBRARY.md", "reference-accounts": "REFERENCE-ACCOUNTS.md", "reference-app": "REFERENCE-APP.md", "reference-work": "REFERENCE-WORK.md",
 }
 
 // toolError is a failure the tool reports as its result.
@@ -146,10 +147,19 @@ func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx
 		return nil, false
 	}
 	args := callArgs(argsJSON)
+	// A path in a library's folder on this computer is that library's,
+	// for the gate as for the tool (computerpath.go).
+	args, wrong := m.libraryPaths(r, name, args, ctx)
+	if wrong != nil {
+		return wrong, true
+	}
 	if refused := m.folderRefusal(r, name, args, ctx, custom != nil, remote); refused != nil {
 		return refused, true
 	}
 	r, ctx = m.folderMark(r, name, ctx, custom != nil, remote)
+	if outside := m.outsidePaths(r, name, args, ctx); outside != nil {
+		return outside, true
+	}
 	var out *Outcome
 	var err error
 	switch {
@@ -165,7 +175,16 @@ func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx
 		out, err = m.runCustomTool(r.Context(), *custom, args)
 	}
 	if err != nil {
-		return &Outcome{Result: "Tool error: " + err.Error(), Summary: "error"}, true
+		return &Outcome{Result: "Tool error: " + err.Error(), Summary: "error", Failed: true}, true
+	}
+	if out != nil && out.Summary == "error" {
+		// A result summed up as "error" did not do what was asked: its row
+		// is a failed one, as it is in a chat opened again (markNotes).
+		out.Failed = true
+	}
+	if builtin && out != nil && !out.Failed {
+		// A read of a path the computer has too (computerpath.go).
+		out.Result = withNote(out.Result, m.tieNote(r, name, args, ctx))
 	}
 	return out, true
 }
@@ -358,9 +377,16 @@ func (m *Module) gateCall(r *http.Request, name, argsJSON string, ctx ToolCtx) (
 			}
 		}
 	}
-	if refused := m.folderRefusal(r, name, callArgs(argsJSON), ctx, custom, remote); refused != nil {
+	args, wrong := m.libraryPaths(r, name, callArgs(argsJSON), ctx)
+	if wrong != nil {
+		return r, ctx, wrong
+	}
+	if refused := m.folderRefusal(r, name, args, ctx, custom, remote); refused != nil {
 		return r, ctx, refused
 	}
 	r, ctx = m.folderMark(r, name, ctx, custom, remote)
+	if outside := m.outsidePaths(r, name, args, ctx); outside != nil {
+		return r, ctx, outside
+	}
 	return r, ctx, nil
 }

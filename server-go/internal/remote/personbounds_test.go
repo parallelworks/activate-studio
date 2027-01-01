@@ -167,12 +167,14 @@ func TestEverythingButTheAnswerWaitedForIsCounted(t *testing.T) {
 			if r, err := p.Run(AsPersonReading(context.Background()), "cluster", "k", []string{"echo", "ok"}, 10*time.Second); err != nil || r.Stdout != "ok\n" {
 				t.Fatalf("first: %q %v", r.Stdout, err)
 			}
-			end := time.Now().Add(3 * time.Second)
+			// Empty lines are counted one at a time, which takes the race
+			// detector on a small runner over 3 s to reach the limit.
+			end := time.Now().Add(30 * time.Second)
 			for live(p) > 0 && time.Now().Before(end) {
 				time.Sleep(50 * time.Millisecond)
 			}
 			if n := live(p); n > 0 {
-				t.Errorf("%d sessions still read 3 s on", n)
+				t.Errorf("%d sessions still read 30 s on", n)
 			}
 		})
 	}
@@ -649,9 +651,17 @@ func TestInARestAReadingWaitsForABusyWellSession(t *testing.T) {
 			if _, err := p.Run(ctx, "cluster", "k", []string{"echo", "x"}, 5*time.Second); err != nil {
 				t.Fatal(err)
 			}
+			// Busy for well under the rest's second where the reading is to be
+			// answered there: with the rest over first, as on a slow machine,
+			// the reading would rightly log in. And for well past the moment
+			// it is ended where it ends.
+			busy := "0.5"
+			if ends {
+				busy = "2"
+			}
 			first := make(chan time.Time, 1)
 			go func() {
-				p.Run(ctx, "cluster", "k", []string{"sleep", "1"}, 5*time.Second)
+				p.Run(ctx, "cluster", "k", []string{"sleep", busy}, 5*time.Second)
 				first <- time.Now()
 			}()
 			time.Sleep(100 * time.Millisecond)

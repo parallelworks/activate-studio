@@ -10,6 +10,11 @@
 # HOME starts empty (the library and the Studio's own files are in
 # /srv/studio); the only way out is the proxy at REAL_PROXY.
 set -e
+# The Studio turns piko off in a container (platform.PikoOffContainer, from
+# /.dockerenv): a container's HOME is gone with it. The bed's container
+# stands for a person's own computer, whose HOME stays, so the mark goes
+# before the Studio starts.
+rm -f /.dockerenv
 mkdir -p /etc/bed-empty-skel
 for spec in $ACCOUNTS; do
   n=${spec%%:*}; r=${spec#*:}; uid=${r%%:*}; sh=${r#*:}
@@ -75,6 +80,20 @@ run_stand python3 -I /opt/bed/endpoint.py /run/bed/model-token /run/bed/endpoint
   redirect:8105:/run/bed/models.pem:/run/bed/models.key >> /run/bed/stand.err 2>&1 &
 run_stand python3 -I /opt/bed/proxy.py 0.0.0.0:3128 /run/bed/proxy.log platform.bed=127.0.0.1 >> /run/bed/stand.err 2>&1 &
 [ "${SHARED:-0}" = 1 ] && run_stand /opt/bed/pw-stand jwks 127.0.0.1:7701 /run/bed/jwt.pub >> /run/bed/stand.err 2>&1 &
+
+# Test copies of the real pw, one for each stand-in version, with the
+# version text changed in place, made here and gone with the container,
+# never served as a release. The stand-in runs its own copy, so a daemon it
+# starts says the stand-in's version, as the Studio's update checks.
+mkdir -p /opt/pw-test
+for v in $PW_OLD $PW_NEXT $PW_AFTER; do
+  python3 -I -c 'import sys
+src, base, v, out = sys.argv[1:]
+d = open(src, "rb").read()
+if len(base) != len(v) or base.encode() not in d:
+    sys.exit(f"no test copy for {v}: the version text {base} is not in pw, or not as long")
+open(out, "wb").write(d.replace(base.encode(), v.encode()))' /opt/pw-real "$PW_BASE" "$v" "/opt/pw-test/$v" >> /run/bed/stand.err 2>&1 && chmod 755 "/opt/pw-test/$v"
+done
 
 # The person's library, with the file the chat reads and edits.
 H=/home/$RUNNER

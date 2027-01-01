@@ -3,6 +3,7 @@ package gufi
 import (
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -48,10 +49,18 @@ const (
 	KindName   = "name"
 	KindPath   = "path"
 	KindVector = "vector"
+	// KindPassage is a kept file's passage by meaning beyond the one that
+	// ranks it (WalkLimits.Passages): it ranks nothing.
+	KindPassage = "passage"
+	// KindMeaningUnknown marks a file found by words whose meaning is not
+	// known, where its words stand together (unknown.go): it ranks
+	// nothing, and the fusion counts the file's words rank as its rank
+	// by meaning where that is better.
+	KindMeaningUnknown = "meaning-unknown"
 )
 
 var kindOrder = []string{KindFTS, KindName, KindPath, KindVector}
-var codeKind = map[string]string{"n": KindName, "p": KindPath, "f": KindFTS, "v": KindVector}
+var codeKind = map[string]string{"n": KindName, "p": KindPath, "f": KindFTS, "v": KindVector, "q": KindPassage, "u": KindMeaningUnknown}
 
 // modelKind is a per-model vector rank's kind (v1, v2, ...). The walk gives
 // each embedding model its own rank, so vectors from different models are
@@ -132,6 +141,7 @@ func WalkRows(stdout string, printed, roots []string) []WalkRow {
 			continue
 		}
 		snippet := r[6]
+		// A passages row is read whole (quotes.go).
 		if kind == KindVector || modelKind(kind) {
 			snippet = PassageSnippet(snippet)
 		}
@@ -158,6 +168,37 @@ type SearchHit struct {
 	Mode    string   `json:"mode"`
 	Kinds   []string `json:"kinds,omitempty"`
 	Rank    *float64 `json:"rank,omitempty"`
+	// Passages are the file's passages where several were asked for
+	// (WalkLimits.Passages): quotes of its text (Quotes), set by
+	// QuotePassages. Nil where they were not asked for.
+	Passages []string `json:"passages,omitempty"`
+	// PassagesAll: the whole text was looked at and every passage near
+	// the search sent, so it has no distinct passage near the search
+	// beyond them. False where the walk may not have brought them all.
+	PassagesAll bool `json:"-"`
+	// PassagesTextPart: the index holds only the first part of the
+	// file's text. PassagesMeaningPart: it has the meaning of only its
+	// first part; the rest was searched by its words.
+	PassagesTextPart    bool `json:"-"`
+	PassagesMeaningPart bool `json:"-"`
+	// PassagesLooked: the walk sent what it knew of the file's text, and
+	// the places in it with the words searched where there were words.
+	PassagesLooked bool `json:"-"`
+	// passageRows are the walk's passages rows of the file, and passagesSent
+	// whether it marked all of its chunks as sent.
+	passageRows  []WalkRow
+	passagesSent bool
+}
+
+// QuotePassages sets the hit's passages: at most n quotes of its text
+// round terms (QuoteTerms), from the walk's rows of it (Quotes). A hit
+// the walk sent no rows of is left as it is.
+func (h *SearchHit) QuotePassages(terms []string, n int) {
+	if h.passageRows == nil {
+		return
+	}
+	q := Quotes(h.passageRows, terms, n, h.passagesSent)
+	h.Passages, h.PassagesAll, h.PassagesTextPart, h.PassagesMeaningPart, h.PassagesLooked = q.Passages, q.All, q.TextPart, q.MeaningPart, q.Looked
 }
 
 // jsLess is JavaScript's < on two strings: UTF-16 code unit order.
@@ -185,7 +226,17 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 	best := map[key]int{}
 	var keys []key
 	var kept []WalkRow
+	passages := map[string][]WalkRow{}
+	unknown := map[string]bool{}
 	for _, row := range rows {
+		if row.Kind == KindPassage {
+			passages[row.Path] = append(passages[row.Path], row)
+			continue
+		}
+		if row.Kind == KindMeaningUnknown {
+			unknown[row.Path] = true
+			continue
+		}
 		k := key{row.Kind, row.Path}
 		if i, ok := best[k]; !ok {
 			best[k] = len(kept)
@@ -203,6 +254,8 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 		score float64
 		kinds []string
 		rows  map[string]WalkRow
+		// of is what each kind added to score.
+		of map[string]float64
 	}
 	files := map[string]*file{}
 	var paths []string
@@ -221,6 +274,7 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 		return n < m
 	})
 	order := append(append([]string{}, kindOrder...), models...)
+	ranked := map[string]bool{}
 	for _, kind := range order {
 		list := byKind[kind]
 		sort.SliceStable(list, func(a, b int) bool {
@@ -237,16 +291,44 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 		if ok && c < n {
 			n = max(c, 0)
 		}
+		if n > 0 {
+			ranked[kind] = true
+		}
 		for i, row := range list[:n] {
 			f := files[row.Path]
 			if f == nil {
-				f = &file{rows: map[string]WalkRow{}}
+				f = &file{rows: map[string]WalkRow{}, of: map[string]float64{}}
 				files[row.Path] = f
 				paths = append(paths, row.Path)
 			}
 			f.score += 1 / float64(RRFK+i+1)
+			f.of[kind] = 1 / float64(RRFK+i+1)
 			f.kinds = append(f.kinds, kind)
 			f.rows[kind] = row
+		}
+	}
+	// A file found by words whose meaning is not known counts its words
+	// rank as its rank by each kind of meaning searched where that is
+	// better (unknown.go): a kind of meaning that ranked some file.
+	var meaning []string
+	for _, kind := range order {
+		if IsVectorKind(kind) && ranked[kind] {
+			meaning = append(meaning, kind)
+		}
+	}
+	for p := range unknown {
+		f := files[p]
+		if f == nil {
+			continue
+		}
+		w, ok := f.of[KindFTS]
+		if !ok {
+			continue
+		}
+		for _, kind := range meaning {
+			if w > f.of[kind] {
+				f.score += w - f.of[kind]
+			}
 		}
 	}
 	hits := make([]SearchHit, 0, len(paths))
@@ -285,7 +367,13 @@ func FuseRows(rows []WalkRow, caps map[string]int, limit int) []SearchHit {
 			shown = KindVector
 		}
 		rank := main.R
-		hits = append(hits, SearchHit{Path: p, Name: main.Name, Size: sized.Size, Mtime: sized.Mtime, Snippet: snippet, Score: f.score, Mode: shown, Kinds: kinds, Rank: &rank})
+		hit := SearchHit{Path: p, Name: main.Name, Size: sized.Size, Mtime: sized.Mtime, Snippet: snippet, Score: f.score, Mode: shown, Kinds: kinds, Rank: &rank}
+		if q, ok := passages[p]; ok {
+			hit.passageRows = q
+			// The walk marks a file all of whose chunks it sent ('all').
+			hit.passagesSent = slices.ContainsFunc(q, func(r WalkRow) bool { return r.Name == "all" })
+		}
+		hits = append(hits, hit)
 	}
 	sort.SliceStable(hits, func(a, b int) bool {
 		x, y := hits[a], hits[b]
@@ -315,6 +403,16 @@ type QueryResult struct {
 func (p *Planner) StripIndexPrefix(cell string) string {
 	return strings.TrimPrefix(cell, p.rootPrefix())
 }
+
+// NamesFolders is whether plan's rows are folders, named in their first
+// column. SQL of your own names what it likes, so its rows are left alone.
+func (plan Plan) NamesFolders() bool {
+	return !plan.Raw && len(plan.Columns) > 0 && plan.Columns[0] == "directory"
+}
+
+// IsTop is whether cell, a folder relative to the index, is the index's own
+// top, which has no path within it and so is still whole.
+func (p *Planner) IsTop(cell string) bool { return cell == "" || cell == p.RootPath() }
 
 // Rows is query.ts's parse and its raw counterpart: the rows of a plan's
 // output, cells relative to the index, at most MaxRows. A raw plan's

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { type IndexJob, type IndexPhase, type IndexStatus } from './api'
+import { indexSynced } from './indexSynced'
 import { readNow, watch, type Watch } from './live'
 import { plural } from './plural'
 
@@ -20,7 +21,7 @@ const PATH = '/api/index/status'
 let state: IndexStatus | null = null
 const subs = new Set<() => void>()
 let watching: Watch | null = null
-let seen: { running: boolean; searchable: string | null; changes: number | null; scan: boolean } = { running: false, searchable: null, changes: null, scan: false }
+let seen: { running: boolean; searchable: string | null; changes: number | null; scan: boolean; read: boolean; synced: string | null } = { running: false, searchable: null, changes: null, scan: false, read: false, synced: null }
 
 let FAST_MS = 1000
 let SLOW_MS = 15_000
@@ -28,7 +29,7 @@ let SLOW_MS = 15_000
 /** Tests poll faster. */
 export function setIndexPollingForTests(fastMs: number, slowMs: number): void { FAST_MS = fastMs; SLOW_MS = slowMs }
 /** Tests start from nothing read. */
-export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null, scan: false } }
+export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null, scan: false, read: false, synced: null } }
 
 function notify(): void { for (const fn of subs) fn() }
 
@@ -42,11 +43,18 @@ function take(s: IndexStatus): void {
   // A scan begins between two readings of a page that was not told: read once
   // more now, so its first count shows, and go on at the running job's pace.
   const scanStarted = !!s.scan && !seen.scan
-  seen = { running: s.running, searchable, changes, scan: !!s.scan }
+  // A sync ended since the last reading (a timed one, or one asked for
+  // elsewhere): what it found of a library's folders shows in the lists of
+  // libraries only, so their views read them again (indexSynced.ts). Not
+  // at the first reading, which the views made as they opened.
+  const synced = s.lastSweepAt ?? null
+  const syncEnded = seen.read && !!synced && synced !== seen.synced
+  seen = { running: s.running, searchable, changes, scan: !!s.scan, read: true, synced }
   state = s
   // A scan runs before the job exists; read it at the pace of a running job.
   watching?.every(s.running || s.scan ? FAST_MS : SLOW_MS)
   if (changed) window.dispatchEvent(new Event('ade-kb-changed'))
+  if (syncEnded) indexSynced()
   if (scanStarted) void readNow<IndexStatus>(PATH).then(s2 => { if (s2) take(s2) }).catch(() => {})
   notify()
 }
@@ -87,6 +95,8 @@ export interface IndexSummary {
   pulse: boolean
   /** The short line: the footer, the status panel, a tile. */
   text: string
+  /** The same in a few letters, for the line at the foot of the one sidebar (footLine.ts). */
+  brief: string
   /** The job or condition behind it, in a sentence. */
   detail: string | null
   /** How far the job has come, 0 to 100, or null when not known. */
@@ -174,7 +184,7 @@ export function phaseLine(job: IndexJob | null | undefined): string | null {
  *  as another's. */
 export function indexSummary(s: IndexStatus | null, files?: number, of?: string): IndexSummary {
   const base = { pulse: false, detail: null, percent: null, running: false }
-  if (!s) return { ...base, tone: 'muted', text: 'Index loading' }
+  if (!s) return { ...base, tone: 'muted', text: 'Index loading', brief: 'Index loading' }
   const job = s.job ?? null
   if (job) {
     const ph = currentPhase(job)
@@ -186,20 +196,21 @@ export function indexSummary(s: IndexStatus | null, files?: number, of?: string)
     const text = ph
       ? `${what}${pct != null ? ` ${pct}%` : ''}: ${STAGE[ph.id]}`
       : `${what}${pct != null ? ` ${pct}%` : '…'}`
-    return { tone: 'info', pulse: true, text, detail: job.label ?? null, percent: pct, running: true }
+    const doing = job.kind === 'delete' ? 'Deleting index' : job.kind === 'move' ? 'Moving index' : job.kind === 'extdb' ? 'Converting index' : 'Indexing'
+    return { tone: 'info', pulse: true, text, brief: `${doing}${pct != null ? ` ${pct}%` : ''}`, detail: job.label ?? null, percent: pct, running: true }
   }
   if (s.scan) {
     const text = typeof s.scan.folders === 'number' ? `Looking for changes: ${s.scan.folders.toLocaleString()} folders checked` : 'Looking for changes'
-    return { ...base, tone: 'info', pulse: true, text, detail: 'Looking for what changed since the last sync.', running: true }
+    return { ...base, tone: 'info', pulse: true, text, brief: 'Syncing', detail: 'Looking for what changed since the last sync.', running: true }
   }
-  if (s.running || (s.queued?.length ?? 0) > 0) return { ...base, tone: 'info', pulse: true, text: 'Indexing…', running: true }
-  if (s.lastError) return { ...base, tone: 'warning', text: 'Index needs attention', detail: s.lastError }
+  if (s.running || (s.queued?.length ?? 0) > 0) return { ...base, tone: 'info', pulse: true, text: 'Indexing…', brief: 'Indexing', running: true }
+  if (s.lastError) return { ...base, tone: 'warning', text: 'Index needs attention', brief: 'Index error', detail: s.lastError }
   if (s.incomplete) {
-    return { ...base, tone: 'warning', text: 'Index incomplete',
+    return { ...base, tone: 'warning', text: 'Index incomplete', brief: 'Index incomplete',
       detail: s.lastBuild?.state === 'cancelled' ? 'The last build was stopped before it finished. Update the index to finish it.' : 'The last build did not finish. Update the index to finish it.' }
   }
-  if (s.indexed === false) return { ...base, tone: 'muted', text: 'Not indexed', detail: 'Build the index under Settings, Indexing, Libraries.' }
-  return { ...base, tone: 'success', text: files != null ? `${plural(files, 'file')} indexed${of ? ` in ${of}` : ''}` : 'Indexed' }
+  if (s.indexed === false) return { ...base, tone: 'muted', text: 'Not indexed', brief: 'Not indexed', detail: 'Build the index under Settings, Indexing, Libraries.' }
+  return { ...base, tone: 'success', text: files != null ? `${plural(files, 'file')} indexed${of ? ` in ${of}` : ''}` : 'Indexed', brief: 'Indexed' }
 }
 
 /** A duration as people read it: 850 ms, 12 s, 4 min 12 s, 1 h 3 min. */

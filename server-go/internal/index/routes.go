@@ -8,6 +8,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -42,12 +43,19 @@ func Register(mux *http.ServeMux, a *app.App) {
 		// (a library's build) from 1: Go's start above them, and a job id
 		// below that is Node's.
 		ix.mu.Lock()
+		if ix.seq == ix.jobsBefore {
+			// No job given yet: this start's random place, above Node's.
+			ix.seq += NodeJobIDs
+			ix.jobsBefore = ix.seq
+		}
 		ix.seq = max(ix.seq, NodeJobIDs)
 		ix.mu.Unlock()
 	}
 	ix.Hooks.RequireWritable = ix.defaultRequireWritable
 	ix.Hooks.RequireAddable = ix.defaultRequireAddable
 	ix.History = newHistory(ix)
+	// Before the server listens, so no write is taken into a folder held.
+	ix.LookAtStart()
 	ix.register(mux)
 	a.Providers.StartBuild = func(r *http.Request) (json.RawMessage, error) {
 		j, err := ix.StartBuild()
@@ -96,7 +104,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	ix.Hooks.InvalidateContext = func() { a.Providers.Changed(context.Background(), "context") }
 	ix.OnChange(func(string) { a.Providers.Changed(context.Background(), "dbList", "context") })
 	registerOverlay(a, ix)
-	a.AddBusy(ix.Running)
+	a.AddBusyAs("indexing", ix.Running)
 	a.OnIndexWork("index sync", func(ctx context.Context) {
 		ix.Start(ctx, func(ctx context.Context, log func(string)) {
 			if snap, err := ix.History.CaptureIfStale(ctx); err == nil && snap != nil {
@@ -110,6 +118,15 @@ func Register(mux *http.ServeMux, a *app.App) {
 
 // NodeJobIDs is where Go's index job ids start while Node runs beside it.
 const NodeJobIDs = 1 << 21
+
+// jobIDRoom is how far a start's index job ids may begin above where they
+// start (1, or NodeJobIDs with Node beside). Each start begins at a random
+// place in it, so an id a page holds from before a restart is not given to
+// another job, and stays far below 2^53.
+const jobIDRoom = 1 << 30
+
+// jobIDStart is where a start's ids begin in jobIDRoom (a test puts its own).
+var jobIDStart = func() int { return rand.IntN(jobIDRoom) }
 
 func writeOK(w http.ResponseWriter, v any) error {
 	b, err := marshal(v)
@@ -226,6 +243,7 @@ func (ix *Indexer) requireAccess(r *http.Request, library string, adding bool) e
 			Writable    bool   `json:"writable"`
 			ReadOnlyWhy string `json:"readOnlyWhy"`
 			AddOnly     bool   `json:"addOnly"`
+			HeldWhy     string `json:"heldWhy"`
 		}
 		if json.Unmarshal(raw, &l) != nil || l.ID != want {
 			continue
@@ -235,6 +253,11 @@ func (ix *Indexer) requireAccess(r *http.Request, library string, adding bool) e
 		}
 		if l.ReadOnlyWhy != "" {
 			return apierr.New(403, "%s", l.ReadOnlyWhy)
+		}
+		// A library a sync holds (its folder empty and not the one indexed,
+		// or the main folder not there) says so, as its card does.
+		if !l.Writable && l.HeldWhy != "" {
+			return apierr.New(403, "%s", l.HeldWhy)
 		}
 		if !l.Writable {
 			return apierr.New(403, "%s is read only", l.Label)
@@ -479,6 +502,14 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			if nodeJob(w, r) {
 				return nil
 			}
+			if ix.EarlierJob(jobID(r)) {
+				// The Studio restarted since the job began: its jobs are
+				// kept only in memory. A folder pass cut off then writes no
+				// sync record, so the background sync takes it up, where it
+				// runs (synced); elsewhere only Sync now does.
+				apierr.JSON(w, 404, map[string]any{"error": "no such job", "restarted": true, "synced": ix.SyncsByItself()})
+				return nil
+			}
 			return notFound(w)
 		}
 		return writeOK(w, j)
@@ -598,7 +629,7 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 			eff := ix.App.Settings.Effective()
 			aiOn, vm = eff.AiEnabled, eff.VisionModel
 		}
-		return writeOK(w, ordered{
+		out := ordered{
 			{"settings", ix.Settings.Get("kb")},
 			{"defaults", Defaults()},
 			{"single", !ix.authEnabled()},
@@ -613,7 +644,14 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 				// Under home on a cloud cluster, which can lose it.
 				{"cloudHome", cloudhome.StudioNote(ix.P.IndexBase, ix.P.KBRoot)},
 			}.Map()},
-		}.Map())
+		}
+		// unread: a file of what is indexed that cannot be read, so the
+		// settings shown are the defaults, a save is refused, and nothing
+		// is indexed until it can be read (unread.go).
+		if err := ix.UnreadFiles(); err != nil {
+			out = append(out, ordered{{"unread", UnreadWait(err)}}...)
+		}
+		return writeOK(w, out.Map())
 	}))
 
 	mux.HandleFunc("PUT /api/index/settings", wrap(func(w http.ResponseWriter, r *http.Request) error {
@@ -650,7 +688,16 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 	// folder's index uses them, and each library the Studio builds follows
 	// them until its own lists are changed.
 	skipAnswer := func(w http.ResponseWriter) error {
-		return writeOK(w, ordered{{"dirs", ix.SkipDirs()}, {"types", ix.SkipTypes()}, {"default", skipfile.Default}}.Map())
+		out := ordered{{"dirs", ix.SkipDirs()}, {"types", ix.SkipTypes()}, {"default", skipfile.Default}}
+		// unread: a list that cannot be read, whose place the defaults take
+		// here and which a save does not write over.
+		for _, f := range []string{ix.P.SkipFile, ix.P.SkipTypesFile} {
+			if err := UnreadFile(f, nil); err != nil {
+				out = append(out, ordered{{"unread", UnreadWait(err)}}...)
+				break
+			}
+		}
+		return writeOK(w, out.Map())
 	}
 	mux.HandleFunc("GET /api/index/skip", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		return skipAnswer(w)
@@ -691,6 +738,18 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		}
 		if !hasDirs && !hasTypes {
 			return apierr.New(400, "dirs or types: a list of names")
+		}
+		// A list that cannot be read is not written over: the page shows
+		// the defaults for it (unread.go).
+		if hasDirs {
+			if err := UnreadSkip(ix.P.SkipFile); err != nil {
+				return err
+			}
+		}
+		if hasTypes {
+			if err := UnreadSkip(ix.P.SkipTypesFile); err != nil {
+				return err
+			}
 		}
 		if hasDirs {
 			if err := skipfile.Write(ix.P.SkipFile, skipfile.CleanDirs(dirs)); err != nil {

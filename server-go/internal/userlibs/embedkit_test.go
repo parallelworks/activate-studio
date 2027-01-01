@@ -162,7 +162,7 @@ func TestASendingThatEndedLeavesNoMark(t *testing.T) {
 	mark := filepath.Join(home, ".activate-studio", "embed", "v.sending")
 	for i := 0; i < 20; i++ {
 		write(t, mark, "")
-		h.m.send("ssh://me@box", "", "embed/v", func(context.Context) ([]sendFile, error) {
+		h.m.send(context.Background(), "ssh://me@box", "", "embed/v", func(context.Context) ([]sendFile, error) {
 			time.Sleep(time.Duration(20+i) * time.Millisecond)
 			return nil, errors.New("no network")
 		}, "the kit")

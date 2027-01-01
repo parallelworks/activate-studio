@@ -4,6 +4,7 @@ import { useAppConfig } from '../config'
 import { ConnectActivate } from './ConnectActivate'
 import { endVoiceMode, clearVoiceMode, startVoiceMode, useVoiceMode } from '../voice/mode'
 import type { VoicePhase, VoiceSession, VoiceView } from '../voice/session'
+import { dockedComposers } from '../chat/composerBox'
 
 /**
  * Voice mode, a feature preview: the person talks in the open chat in place
@@ -60,7 +61,7 @@ function useDock(canvas: RefObject<HTMLElement | null>) {
       raf = window.setTimeout(place, 300) as unknown as number
       const c = canvas.current
       if (!c) return
-      const box = [...c.querySelectorAll<HTMLElement>('.chat-composer')].find(el => el.offsetParent !== null)
+      const box = dockedComposers(c).find(el => el.offsetParent !== null)
       if (!box) { if (last) { last = ''; setDock(null) } return }
       const a = c.getBoundingClientRect(), b = box.getBoundingClientRect()
       const next = { left: Math.round(b.left - a.left), width: Math.round(b.width), bottom: Math.round(a.bottom - b.top + 8) }

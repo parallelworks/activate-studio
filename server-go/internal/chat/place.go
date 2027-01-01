@@ -86,8 +86,13 @@ func (p place) unkey(k string) string {
 	return strings.TrimPrefix(k, p.keyTop())
 }
 
-// writable is nil when the person may change this library.
+// writable is nil when the person may change this library. One whose
+// folder a sync holds (kb.Library.Held) is refused with the hold's
+// sentence alone, as the main library is: it is not read only.
 func (p place) writable() error {
+	if p.lib.Held && p.lib.ReadOnlyWhy != "" {
+		return &toolError{p.lib.ReadOnlyWhy}
+	}
 	if p.space {
 		if kb.FilesOf(p.lib) == nil {
 			return &toolError{p.label() + " is read only here."}
@@ -107,10 +112,21 @@ func (p place) writable() error {
 // library: writable, or the main library where they may only add to it
 // (kb.RequireAddable); a copy writes over nothing.
 func (p place) addable() error {
-	if p.space {
+	if p.space || !p.lib.Primary {
 		return p.writable()
 	}
 	return mainLibraryAddable(p.r)
+}
+
+// onMain refuses, with writable's reason, an action on the main library's
+// folder for a place that is another library the Studio does not write
+// through (a Read only folder library): a tool that forgot to ask
+// writable or addable fails here, and nothing lands in the main library.
+func (p place) onMain() error {
+	if !p.space && !p.lib.Primary {
+		return p.writable()
+	}
+	return nil
 }
 
 // check refuses a path that leaves the library or names a hidden or
@@ -189,7 +205,13 @@ func (p place) exists(rel string) bool {
 
 // write puts data at rel whole, making its folder.
 func (p place) write(rel string, data []byte) error {
+	if err := p.onMain(); err != nil {
+		return err
+	}
 	if !p.space {
+		if err := kb.HeldAt(kb.PrimaryID, rel); err != nil {
+			return err
+		}
 		abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
 		if err != nil {
 			return err
@@ -217,6 +239,12 @@ func (p place) writeNew(rel string, data []byte) error {
 	if p.space {
 		return p.write(rel, data)
 	}
+	if err := p.onMain(); err != nil {
+		return err
+	}
+	if err := kb.HeldAt(kb.PrimaryID, rel); err != nil {
+		return err
+	}
 	abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
 	if err != nil {
 		return err
@@ -228,22 +256,89 @@ func (p place) writeNew(rel string, data []byte) error {
 	return nil
 }
 
-// mkdirs makes dir and the folders above it in a space; an error from a
-// folder already there is not one.
+// mkdirs makes dir and the folders above it in the library.
 func (p place) mkdirs(dir string) error {
+	if err := p.onMain(); err != nil {
+		return err
+	}
 	if dir == "" {
 		return nil
 	}
 	if !p.space {
 		return p.m.ensureFolder(p.r, dir)
 	}
-	// A bucket's folders are the start of its objects' names.
-	if p.lib.Bucket {
+	return mkdirsIn(p.r, p.lib, dir)
+}
+
+// mkdirsUndo is mkdirs, and answers how to take away again the folders it
+// made, deepest first, each only while it is empty: a move or a copy that
+// puts nothing there leaves no folder it made, nor any above it. A folder
+// that was there before stays, empty or not.
+func (p place) mkdirsUndo(dir string) (func(), error) {
+	none := func() {}
+	if err := p.onMain(); err != nil {
+		return none, err
+	}
+	if dir == "" || (p.space && p.lib.Bucket) {
+		return none, nil
+	}
+	parts := strings.Split(dir, "/")
+	first := len(parts)
+	for i := range parts {
+		if !p.folderAt(strings.Join(parts[:i+1], "/")) {
+			first = i
+			break
+		}
+	}
+	if err := p.mkdirs(dir); err != nil {
+		return none, err
+	}
+	return func() {
+		for i := len(parts) - 1; i >= first; i-- {
+			if !p.removeEmpty(strings.Join(parts[:i+1], "/")) {
+				return
+			}
+		}
+	}, nil
+}
+
+// removeEmpty takes away the folder rel while nothing is in it, and says
+// whether it did.
+func (p place) removeEmpty(rel string) bool {
+	if p.space {
+		fs := kb.FilesOf(p.lib)
+		if entries, err := fs.List(p.r, p.lib, rel); err != nil || len(entries) > 0 {
+			return false
+		}
+		_, skipped, err := fs.Delete(p.r, p.lib, []string{rel})
+		return err == nil && len(skipped) == 0
+	}
+	abs, err := kb.ResolveShared(reqCtx(p.r), p.m.foldersOn(), rel, p.m.A.Cfg.KBRoot)
+	if err != nil {
+		return false
+	}
+	return reach.Change(p.m.A.Cfg.KBRoot, abs, func(q string) error { return os.Remove(q) }) == nil
+}
+
+// mkdirsIn makes dir and the folders above it in lib, through the
+// library's own store (kb.FilesOf: a space, a folder library built here,
+// one on another system). A bucket's folders are the start of its objects'
+// names, so none is made there. A folder already there is not an error;
+// any other is.
+func mkdirsIn(r *http.Request, lib kb.Library, dir string) error {
+	if dir == "" || lib.Bucket {
 		return nil
+	}
+	fs := kb.FilesOf(lib)
+	if fs == nil {
+		return &toolError{lib.Label + " is read only here."}
 	}
 	parts := strings.Split(dir, "/")
 	for i := range parts {
-		_ = kb.SpaceFiles.Mkdir(p.r, p.lib, strings.Join(parts[:i+1], "/"))
+		d := strings.Join(parts[:i+1], "/")
+		if err := fs.Mkdir(r, lib, d); err != nil && !isFolderIn(r, lib, d) {
+			return err
+		}
 	}
 	return nil
 }
@@ -253,6 +348,9 @@ func (p place) mkdirs(dir string) error {
 func (p place) reindex(ctx context.Context, rels ...string) int64 {
 	if p.space {
 		kb.FilesOf(p.lib).Changed(p.r, p.lib, rels)
+		return 0
+	}
+	if p.onMain() != nil {
 		return 0
 	}
 	var ms int64
@@ -418,8 +516,11 @@ func (p place) folderAt(rel string) bool {
 	return p.isFolder(rel)
 }
 
-func (p place) isFolder(rel string) bool {
-	entries, err := kb.FilesOf(p.lib).List(p.r, p.lib, parentOf(rel))
+func (p place) isFolder(rel string) bool { return isFolderIn(p.r, p.lib, rel) }
+
+// isFolderIn says whether rel is a folder in lib, by its folder's listing.
+func isFolderIn(r *http.Request, lib kb.Library, rel string) bool {
+	entries, err := kb.FilesOf(lib).List(r, lib, parentOf(rel))
 	if err != nil {
 		return false
 	}

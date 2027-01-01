@@ -73,6 +73,9 @@ func (s *Store) RecordSent(conversationID, ownID, ownContent string, parentID *s
 	defer func() {
 		if len(kept) > 0 || dropped {
 			c.UpdatedAt = now
+			if len(kept) > 0 {
+				c.turned(now)
+			}
 			s.persist()
 		}
 	}()

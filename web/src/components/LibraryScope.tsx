@@ -12,16 +12,64 @@ import { useAppConfig } from '../config'
  *  read only. */
 /** A library as the switcher names it: where it is, a remote system's or the
  *  cluster the Studio runs beside, else whether it is read only. */
-type Named = Pick<PublicLibrary, 'label' | 'site' | 'host' | 'writable'> & Partial<Pick<PublicLibrary, 'access' | 'sharedFrom' | 'primary' | 'fromBucket'>>
+type Named = Pick<PublicLibrary, 'label' | 'site' | 'host' | 'writable'> & Partial<Pick<PublicLibrary, 'access' | 'sharedFrom' | 'primary' | 'fromBucket' | 'missing' | 'heldWhy'>>
 
-/** What the viewer may do in a library and where it is: Read/write, Read
- *  only or Shared, then "(on <system>)" for one on a cluster or host. */
+/** What the viewer may do in a library and where it is: Read and write,
+ *  Read only or Shared, then "(on <system>)" for one on a cluster or host.
+ *  One whose folder is held says what it is in place of Read only: Folder
+ *  not found, or Folder empty (PublicLibrary.heldWhy). */
 export const libraryAccess = (l: Named) => {
   const a = l.access
-  const kind = (a?.sharedFrom ?? l.sharedFrom) ? 'Shared' : (a?.write ?? l.writable) ? 'Read/write' : 'Read only'
+  const held = l.missing ? 'Folder not found' : l.heldWhy ? 'Folder empty' : ''
+  const kind = (a?.sharedFrom ?? l.sharedFrom) ? 'Shared' : (a?.write ?? l.writable) ? 'Read and write' : held || 'Read only'
   const on = a?.where === 'system' ? (a.system || l.site) : a?.where === 'bucket' ? null : (l.site || l.host)
   return `${kind}${on ? ` (on ${on})` : ''}`
 }
+
+/** What the card, Details, Status and the switcher say of a library whose
+ *  folder on this computer is not there any more (PublicLibrary.missing). */
+export const missingFolderText = (folder: string, other = 'remove the library') =>
+  `Its folder, ${folder}, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or ${other}.`
+
+/** missingFolderText's way out for the main library, whose folder is changed, not removed. */
+export const MAIN_FOLDER_OTHER = 'choose another with Change folder'
+
+
+/** What the card and Status say of a library whose folder the last sync
+ *  found with nothing at all in it (PublicLibrary.empty); rebuild names the
+ *  button that empties the index. */
+export const emptyFolderText = (folder: string, rebuild = 'Rebuild', signIn = false) =>
+  signIn ? `Its folder, ${folder}, is empty now. If it is on a drive that is not connected, connect it, or ${ASK_ADMIN}. The index is kept as it was.`
+    : `Its folder, ${folder}, is empty now. If it is on a drive that is not connected, connect it. The index is kept as it was; ${rebuild} empties it.`
+
+/** The way out where people sign in, and only an administrator rebuilds an
+ *  index (libraries.NotTheFolderIndexed says the same). */
+export const ASK_ADMIN = 'ask an administrator to rebuild its index to use the folder as it is'
+
+/** What the card says of the folders in a library that the last sync kept
+ *  as the last pass indexed them (PublicLibrary.heldFolders): the first by
+ *  its path, and how many more. rebuild names the button that builds the
+ *  index of the folder as it is. */
+export const heldFoldersText = (folders: string[], rebuild = 'Rebuild', signIn = false) => {
+  const more = folders.length - 1
+  const way = signIn ? ASK_ADMIN : `press ${rebuild} to use the folder as it is`
+  return more > 0
+    ? `Folders in it, ${folders[0]} and ${more} more, are empty now. If they are on drives that are not connected, connect them, or ${way}. Their part of the index is kept as it was.`
+    : `A folder in it, ${folders[0]}, is empty now. If it is on a drive that is not connected, connect it, or ${way}. Its part of the index is kept as it was.`
+}
+
+/** Why a library of a folder on this computer is read only, where it could
+ *  be written (PublicLibrary.writeChoice): that its folder is not there, the
+ *  folder's reason, or where to make it Read and write. '' for any other
+ *  library. */
+export const readOnlyHint = (l: Pick<PublicLibrary, 'writable' | 'writeChoice' | 'missing'> & Partial<Pick<PublicLibrary, 'primary' | 'heldWhy'>> | undefined): string =>
+  heldHint(l) || (l?.writeChoice && !l.writable ? l.writeChoice.why ?? 'Its card in Settings, Libraries can make it Read and write.' : '')
+
+/** Why nothing is written in a library whose folder a sync holds: that its
+ *  folder is not there, with what to do, or the hold's sentence
+ *  (PublicLibrary.heldWhy). '' for any other library. */
+export const heldHint = (l: Partial<Pick<PublicLibrary, 'missing' | 'primary' | 'heldWhy'>> | undefined): string =>
+  l?.missing ? missingFolderText(l.missing, l.primary ? MAIN_FOLDER_OTHER : undefined) : l?.heldWhy ?? ''
 
 /** What libraryAccess says of a library, with its machine as a label. */
 export function LibraryAccessText({ library }: { library: Named }) {

@@ -17,6 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/llm"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // approvals.ts: a call to a tool that changes something waits here until
@@ -58,6 +59,11 @@ type heldStore struct {
 	read bool
 	// now is the clock holds, answers and expiry read (a test sets it).
 	now func() time.Time
+	// kept: the file's last read. One that cannot be read is read again at
+	// the next look, and not written over (unread.Kept): a call held
+	// meanwhile is kept in memory, and those of the file join it once it
+	// reads. Its calls cannot be answered until then, so none runs twice.
+	kept unread.Kept
 }
 
 func newHeldStore(indexBase string) *heldStore {
@@ -65,20 +71,38 @@ func newHeldStore(indexBase string) *heldStore {
 }
 
 func (s *heldStore) load() {
-	if s.read {
+	if !s.read {
+		s.read = true
+		s.kept.IndexBase, s.kept.File, s.kept.Kind = filepath.Dir(s.file), s.file, heldKind
+		s.take(s.kept.Load())
 		return
 	}
-	s.read = true
-	b, err := os.ReadFile(s.file)
-	if err != nil {
-		return
+	// One not read is looked at again; once it reads, its calls can be
+	// answered, and those held meanwhile are written into it.
+	if b, ok := s.kept.Again(); ok {
+		s.take(b)
+		if s.kept.Owed() {
+			s.persist()
+		}
 	}
+}
+
+// take takes into memory the calls of a file read that memory does not
+// hold.
+func (s *heldStore) take(b []byte) {
 	var recs []*HeldCall
-	if json.Unmarshal(b, &recs) == nil {
-		for _, r := range recs {
+	_ = json.Unmarshal(b, &recs)
+	for _, r := range recs {
+		if r != nil && s.find(r.ConversationID, r.ToolCallID) < 0 {
 			s.put(r)
 		}
 	}
+}
+
+// heldKind is what held-tool-calls.json holds.
+func heldKind(b []byte) bool {
+	var v []*HeldCall
+	return json.Unmarshal(b, &v) == nil
 }
 
 func (s *heldStore) find(conv, call string) int {
@@ -99,8 +123,14 @@ func (s *heldStore) put(r *HeldCall) {
 	s.recs = append(s.recs, r)
 }
 
-// persist writes the store whole, dropping expired records.
+// persist writes the store whole, dropping expired records; not while the
+// file cannot be read (load).
 func (s *heldStore) persist() {
+	was, err := s.kept.Before()
+	if err != nil {
+		return
+	}
+	s.take(was)
 	now := s.now()
 	kept := s.recs[:0]
 	for _, r := range s.recs {

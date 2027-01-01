@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -210,6 +211,17 @@ func (m *Module) inAnothersChat(session string) error {
 	return nil
 }
 
+// personsOwn is r marked as a person's own action where it is one: a
+// request of a session's or a machine's that is not a GET (a message, a
+// stop, an answer). What it asks of piko on this computer is asked even
+// where piko is kept as not answering (pwcode.Asked), reads included.
+func personsOwn(r *http.Request) *http.Request {
+	if r.Method == http.MethodGet {
+		return r
+	}
+	return r.WithContext(pwcode.Asked(r.Context()))
+}
+
 func (m *Module) pwcodeProxyRoutes(h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
 	for _, method := range []string{"GET", "POST", "PATCH", "DELETE"} {
 		h(method+" /api/code/machines/{machine}/sessions/{id}", m.codeProxy)
@@ -219,11 +231,13 @@ func (m *Module) pwcodeProxyRoutes(h func(pattern string, fn func(http.ResponseW
 	h("GET /api/chat/pwcode/{id}/machine", m.codeMachine)
 	h("GET /api/chat/pwcode/starting", m.pikoStarting)
 	h("POST /api/chat/pwcode/starting/end", m.endSendWait)
+	h("GET /api/chat/pwcode/{id}/sends", m.sendsKept)
 	h("GET /api/code/sessions", m.codeListing)
 	h("POST /api/chat/pwcode/{id}/follow", m.codeFollow)
 	h("POST /api/chat/pwcode/names", m.codeNames)
 	// Followed by an open page (internal/live), which reads with GET.
 	h("GET /api/chat/pwcode/names", m.codeNames)
+	h("GET /api/chat/pwcode/kept", m.endpointKept)
 	for _, method := range []string{"GET", "POST", "DELETE"} {
 		h(method+" /api/code/machines/{machine}/claude-code/{rest...}", m.codeAccounts)
 	}
@@ -249,6 +263,7 @@ func (m *Module) machineTarget(r *http.Request, machine string) (pwcode.Client, 
 // pw code on the machine: its Claude Code accounts, their models, signing
 // one in, removing one and moving its sessions. A change is logged.
 func (m *Module) codeAccounts(w http.ResponseWriter, r *http.Request) error {
+	r = personsOwn(r)
 	suffix := "/" + r.PathValue("rest")
 	key := pwcode.MachineRoute(r.Method, suffix)
 	if key == "" {
@@ -357,8 +372,12 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 	// session, read past this answer.
 	m.fillOnTranscript(c, t.client)
 	m.settleLostOnOpen(r.Context(), c, t.client)
+	// The chat's last turn is read from the transcript on its way.
+	turns := m.transcriptTurnEnd(c)
+	defer turns.Close()
 	writeStreamed(w, r, func(out io.Writer, flush func()) {
 		buf := make([]byte, 32<<10)
+		reading := true
 		for {
 			n, rerr := s.Body.Read(buf)
 			if n > 0 {
@@ -366,6 +385,10 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 					return
 				}
 				flush()
+				if reading {
+					_, terr := turns.Write(buf[:n])
+					reading = terr == nil
+				}
 			}
 			if rerr != nil {
 				// The status is sent: a transcript cut short is not JSON,
@@ -399,6 +422,7 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 		return writeProblem(w, http.StatusBadGateway, "The session's machine did not answer with a transcript.")
 	}
 	// The chat opened is filled from what was read for it.
+	m.keepTurnEnd(c, v)
 	m.fillOnOpen(c, v)
 	m.settleLost(c.ID, v, readAt)
 	m.settleSteers(c.ID, v, readAt)
@@ -552,6 +576,7 @@ func (m *Module) codeFollow(w http.ResponseWriter, r *http.Request) error {
 
 // codeProxy sends one of the view's requests on to the session.
 func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
+	r = personsOwn(r)
 	suffix := ""
 	if rest := r.PathValue("rest"); rest != "" {
 		suffix = "/" + rest
@@ -559,6 +584,11 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	key := pwcode.ProxyRoute(r.Method, suffix)
 	if key == "" {
 		return writeProblem(w, http.StatusNotFound, "The Studio does not send this to a piko session; do it in piko on the web or where the session runs.")
+	}
+	// A chat the page names that is not there for the person: held to the
+	// stream's rule before anything reaches piko (pwcodegonechat.go).
+	if done, err := m.goneChatSession(w, r, key); done {
+		return err
 	}
 	c, t, err := m.proxiedSession(r)
 	if err != nil {
@@ -672,6 +702,11 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if err := m.checkCommand(r, c, t, body); err != nil {
 			return m.writeErr(w, err)
 		}
+	case "POST /plan":
+		// Plan mode is a mode too: a limit of Read only leaves it out.
+		if _, err := m.limitNow(ctx, r, t, pwcode.PlanMode); err != nil {
+			return m.writeErr(w, err)
+		}
 	case "POST /direction", "POST /subagents/{sub}/messages", "POST /subagents/{sub}/direction":
 		if err := m.refusedLine(jsonv.String(jsonv.Path(body, "text"))); err != nil {
 			return m.writeErr(w, err)
@@ -769,6 +804,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			o.Set("machineId", directMachine)
 		}
 		m.sessionNamed(c, v)
+		m.keepTurnEnd(c, v)
 		m.fillOnOpen(c, v)
 		m.settleLost(c.ID, v, readAt)
 		m.settleSteers(c.ID, v, readAt)
@@ -779,6 +815,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 		if tail == nil {
 			tail = v
 		}
+		m.keepTurnEnd(c, tail)
 		m.settleLost(c.ID, tail, readAt)
 		m.settleSteers(c.ID, tail, readAt)
 	case "PATCH /settings":
@@ -825,7 +862,9 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 				}
 			})
 		}
-		if told && c.PWCode.LastMessage == "" {
+		// The chat's earlier turns owed to a session that took it over go
+		// with this message too.
+		if (told || owed != "") && c.PWCode.LastMessage == "" {
 			m.nameTold(r, c, t, sentText)
 		}
 		m.recordSent(r, c, t, sentText, sendID, lastSeq, v)
@@ -895,8 +934,10 @@ func (m *Module) checkSettings(r *http.Request, c *conversations.Conversation, t
 	return m.checkMode(r, c, t, jsonv.String(jsonv.Path(o, "permissionMode")))
 }
 
-// checkMode refuses a permission mode the Studio does not know, or, for a
-// relayed session, one above what the machine takes from ACTIVATE. It
+// checkMode refuses a permission mode the Studio does not know; for a
+// session on this computer, one above piko's limit as piko gives it now
+// (limitNow); for a relayed session, one above what the machine takes from
+// ACTIVATE. For a relayed session it
 // fails closed: when the platform's listing cannot be read, or names a
 // ceiling the Studio does not rank, the machine is taken to allow
 // read-only, and the refusal says why.
@@ -905,7 +946,8 @@ func (m *Module) checkMode(r *http.Request, c *conversations.Conversation, t *pw
 		return pwErr(400, "Not a permission mode: "+mode+".")
 	}
 	if !t.relay {
-		return nil
+		_, err := m.limitNow(r.Context(), r, t, mode)
+		return err
 	}
 	name := firstNonEmpty(c.PWCode.MachineName, c.PWCode.Machine)
 	mach, err := codesessions.PlatformMachine(r, m.pf, c.PWCode.Machine)
@@ -922,7 +964,8 @@ func (m *Module) checkMode(r *http.Request, c *conversations.Conversation, t *pw
 }
 
 // checkCommand holds a slash command to the chat's rules: /permissions with
-// a mode is a mode change, held to the same check as the picker's (and
+// a mode is a mode change (one without a mode it knows is pointed to the
+// picker), held to the same check as the picker's (and
 // logged once it succeeds); one that manages the session is refused.
 func (m *Module) checkCommand(r *http.Request, c *conversations.Conversation, t *pwTarget, body any) error {
 	o := jsonv.Obj(body)
@@ -950,7 +993,7 @@ func (m *Module) checkCommand(r *http.Request, c *conversations.Conversation, t 
 		return nil
 	}
 	if _, ok := modeRank[args]; !ok {
-		return pwErr(400, "Change the session's mode with the permission picker, or /permissions and one mode: read-only, accept-edits, auto or bypass-permissions.")
+		return pwErr(400, "Change the session's mode with the permission picker under the message box.")
 	}
 	return m.checkMode(r, c, t, args)
 }
@@ -1052,14 +1095,9 @@ func (m *Module) writeMachine(w http.ResponseWriter, r *http.Request, l *convers
 		}
 		return reqbody.OK(w, codesessions.ClaudeCodeShown(r, mach))
 	}
-	name := l.MachineName
-	var st any
-	if h, err := m.pwcodeHereCached(r.Context(), r); err == nil && h != nil {
-		st = h.status
-		if name == "" {
-			name = h.hostname
-		}
-	}
+	// Its limits from the daemon the chat runs in (pwcodeownlimits.go).
+	st, host := m.ownStatus(r, l.Endpoint != "")
+	name := firstNonEmpty(l.MachineName, host)
 	if name == "" {
 		name, _ = os.Hostname()
 	}
@@ -1081,7 +1119,7 @@ func (m *Module) ownMachine(r *http.Request, name string, st any) *jsonv.Object 
 	// What the session view offers follows what the daemon allows, as the
 	// platform's machine record carries it: signing an account in, removing
 	// one, and the Claude Code integration itself.
-	for _, k := range directFacts {
+	for _, k := range slices.Concat(directFacts, pageFacts) {
 		if v := jsonv.Path(st, k); v != nil {
 			rec.Set(k, v)
 		}
@@ -1096,7 +1134,20 @@ func (m *Module) ownMachine(r *http.Request, name string, st any) *jsonv.Object 
 			rec.Set("hostname", host)
 		}
 	}
+	// piko on this computer is kept as not answering: its row says so, and
+	// whether the endpoint daemon answers meanwhile.
+	if m.accountSilent() {
+		rec.Set("notAnswering", true)
+		rec.Set("endpointAnswers", m.endpointStatus(r) != nil)
+	}
 	return codesessions.ClaudeCodeShown(r, rec)
+}
+
+// accountSilent reports whether piko on this computer is kept as not
+// answering (pwcode silent.go), on a Studio of one. It asks nothing.
+func (m *Module) accountSilent() bool {
+	s := pwSites()
+	return s != nil && s.Daemon != nil && !m.A.Cfg.AuthEnabled() && s.Daemon.Silent(s.Daemon.Local())
 }
 
 // directFacts are the daemon's status fields the machine record passes on.
@@ -1104,6 +1155,11 @@ func (m *Module) ownMachine(r *http.Request, name string, st any) *jsonv.Object 
 // offers its older list, which has no auto. sendIds is whether it answers
 // a send repeated under its name as it did the first (pwcodesendid.go).
 var directFacts = []string{"claudeCodeAllowed", "claudeInstalled", "claudeLogin", "claudeAccountRemove", "remoteStart", "remoteMaxPermissionMode", "permissionModes", "sessionImages", "sendIds", "version"}
+
+// pageFacts are the daemon's status fields the Code page asks of a machine
+// for what it sends on (pwcode.PageRoute): Move to group (sessionGroups),
+// and Fork while a turn runs (forkMidTurn).
+var pageFacts = []string{"sessionGroups", "forkMidTurn"}
 
 // feedHeartbeat is the frame the platform sends a feed that asked for a
 // heartbeat; seq 0 keeps it out of the reader's cursor.
@@ -1148,11 +1204,15 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer up.Close()
 	timed := pwcode.Heartbeats(t.client)
+	// A turn of the session, from the page or typed into piko in a
+	// terminal, moves the chat's last turn, as the page shows that turn
+	// (feedTurns).
+	took := newFeedTurns(m, c.ID, c.PWCode.Session).frame
 	srv := websocket.Server{
 		// The origin was checked above, against the host the page was sent from.
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
 		Handler: func(ws *websocket.Conn) {
-			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed, first)
+			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed, first, took)
 		},
 	}
 	srv.ServeHTTP(hijacker{w}, r)
@@ -1172,7 +1232,9 @@ func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // up that says nothing for three of its heartbeats is taken as lost, so the
 // view reconnects. What first gives, where not "", is sent unless one of
 // up's frames was sent before it (then the daemon holds the session).
-func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string) {
+// took, where not nil, is given each of up's frames before it is passed
+// on, from one goroutine.
+func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string, took func(frame string)) {
 	ws.PayloadType = websocket.TextFrame
 	up.MaxPayloadBytes = 32 << 20
 	ws.MaxPayloadBytes = 4 << 10
@@ -1238,6 +1300,9 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 					continue
 				}
 			}
+			if took != nil {
+				took(s)
+			}
 			if sendUp(s) != nil {
 				return
 			}
@@ -1276,6 +1341,10 @@ func apiStatus(err error) int {
 // Studio's machine not reached is said in the words a chat says it in
 // (unreachedWords), never by the socket's error, which goes to the log.
 func (m *Module) writeErr(w http.ResponseWriter, err error) error {
+	// No piko started on this computer, and why: refused, not unanswered.
+	if why := pwcode.NotStartedWhy(err); why != "" {
+		return writeProblem(w, http.StatusConflict, why)
+	}
 	if site, ok := unreached(err); ok && site == "" && pwssh.Of(err) == nil {
 		m.A.Log.Warn("piko: piko did not answer", "err", err.Error())
 		return writeProblem(w, http.StatusBadGateway, m.unreachedWords("", err))
@@ -1291,6 +1360,11 @@ func writeErr(w http.ResponseWriter, err error) error {
 	}
 	if mv := pwcode.EndpointMoved(err); mv != nil {
 		return writeProblemWith(w, http.StatusConflict, mv.Error(), "endpoint", mv.JSON())
+	}
+	// A mode refused at piko's limit on this computer: the page narrows its
+	// list to the limit at once (web pwcode/pikoLimit.ts).
+	if lr := limitRefusalOf(err); lr != nil {
+		return writeProblemWith(w, status, msg, "pikoLimit", lr.ceiling)
 	}
 	if pwcode.IsGone(err) {
 		// The chat says it in its own line, with Install piko, and asks
@@ -1339,7 +1413,9 @@ func (m *Module) codeNames(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	return reqbody.OK(w, reqbody.O("changed", changed))
+	// turned: how many times a read moved a chat's last turn, which the
+	// page reads its chats again for when it changes (pwcodelook.go).
+	return reqbody.OK(w, reqbody.O("changed", changed, "turned", m.turnedFor(m.viewerTurnKey(r))))
 }
 
 // ownListing is the viewer's own machines and sessions codeListing answers;
@@ -1349,11 +1425,19 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	ctx := r.Context()
 	own := m.ownChats(r)
 	machines, rows = []any{}, []any{}
+	// direct: a chat of the viewer's runs in the account's daemon (or the
+	// Studio's own beside it); a chat on an endpoint is the endpoint
+	// daemon's, which is read on its own below, so with only those the
+	// account's daemon is not asked. ours is such a chat's link.
 	relayed, direct := map[string]bool{}, false
+	var ours *conversations.PWCodeLink
 	for _, c := range own {
-		if c.PWCode.Relay {
+		switch {
+		case c.PWCode.Relay:
 			relayed[c.PWCode.Machine] = true
-		} else {
+		case onEndpoint(c):
+			ours = c.PWCode
+		default:
 			direct = true
 		}
 	}
@@ -1361,6 +1445,9 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	if openID != "" && openMachine != directMachine {
 		relayed[openMachine] = true
 	}
+	// A session of this computer's the Code page has open is read where
+	// it was before: beside a chat on an endpoint.
+	direct = direct || ours != nil && openID != "" && openMachine == directMachine
 	// shown is whether the row of a session on machine is listed: a chat of
 	// the viewer's holds it there, or the Code page has it open.
 	shown := func(s *jsonv.Object, relay bool, machine string) bool {
@@ -1376,6 +1463,10 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	// the answer on it.
 	farReq, machineReq, rowsReq := r.WithContext(ctx), r.WithContext(ctx), r.WithContext(ctx)
 	var farMachines, farRows, nearMachines, nearRows []any
+	// The rows of chats' sessions each daemon listed, which are looked at
+	// for turns that went on elsewhere (pwcodelook.go).
+	var nearClient pwcode.Client
+	var nearLook []*jsonv.Object
 	if len(relayed) > 0 {
 		wg.Go(func() {
 			ms, ss, err := codesessions.PlatformListing(farReq, m.pf)
@@ -1397,15 +1488,24 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	// The Studio's own machine is listed whenever pw code is offered to
 	// the person, chats or not: a new pw code chat's composer offers its
 	// models before the first message makes a session there.
-	if direct || (ownMachine && m.pwcodeUnavailable(ctx, r) == "") {
+	direct = direct || ownMachine && m.pwcodeUnavailable(ctx, r) == ""
+	if direct || ours != nil {
+		// The machine, from the daemon its chats run in: the endpoint
+		// daemon's where they are all on an endpoint.
+		link := &conversations.PWCodeLink{}
+		if !direct {
+			link.Endpoint = ours.Endpoint
+		}
 		wg.Go(func() {
 			rec := &bodyRecorder{header: http.Header{}}
-			if m.writeMachine(rec, machineReq, &conversations.PWCodeLink{}) == nil && rec.status < 400 {
+			if m.writeMachine(rec, machineReq, link) == nil && rec.status < 400 {
 				if v, err := jsonv.Decode(rec.body); err == nil && jsonv.Obj(v) != nil {
 					nearMachines = append(nearMachines, v)
 				}
 			}
 		})
+	}
+	if direct {
 		wg.Go(func() {
 			client, _, err := m.pwcodeDaemon(rowsReq)
 			if err != nil {
@@ -1419,8 +1519,10 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 				if o := jsonv.Obj(s); o != nil && shown(o, false, directMachine) && !onEndpoint(own[jsonv.String(jsonv.Path(o, "id"))]) {
 					o.Set("machineId", directMachine)
 					nearRows = append(nearRows, o)
+					nearLook = append(nearLook, o)
 				}
 			}
+			nearClient = client
 		})
 	}
 	// The sessions of chats on an endpoint, from the endpoint daemon
@@ -1436,6 +1538,10 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 		wg.Go(func() { endpointRead = endpointRows(ctx, onEndpoints) })
 	}
 	wg.Wait()
+	m.lookAtSessions(own, nearClient, nearLook)
+	if s := pwSites(); s != nil && len(endpointRead) > 0 {
+		m.lookAtSessions(own, s.Daemon.Endpoint(), endpointRead)
+	}
 	machines = append(append(machines, farMachines...), nearMachines...)
 	rows = append(append(rows, farRows...), nearRows...)
 	for _, o := range endpointRead {
@@ -1443,6 +1549,21 @@ func (m *Module) ownListing(r *http.Request, ownMachine bool) (machines, rows []
 	}
 	for _, s := range rows {
 		m.sessionNamed(own[jsonv.String(jsonv.Path(s, "id"))], s)
+	}
+	// A session on this computer opens in a terminal here with the command
+	// of the daemon it is in (pwcoderesume.go).
+	if sites := pwSites(); sites != nil {
+		for _, s := range rows {
+			if o := jsonv.Obj(s); o != nil && jsonv.String(jsonv.Path(o, "machineId")) == directMachine {
+				id := jsonv.String(jsonv.Path(o, "id"))
+				o.Set("resumeCommand", resumeHere(sites, id))
+				// The launcher's command, on a Studio of one only: it
+				// refuses a Studio people sign in to.
+				if open := openHere(sites, id); open != "" && !m.A.Cfg.AuthEnabled() {
+					o.Set("openCommand", open)
+				}
+			}
+		}
 	}
 	return machines, rows
 }

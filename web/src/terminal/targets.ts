@@ -5,11 +5,16 @@ import type { TerminalTarget } from './socket'
  *  and its folder there. */
 export interface TerminalLibrary { id: string; label: string; where: string; folder: string }
 
-export async function terminalLibraries(): Promise<TerminalLibrary[]> {
+/** The libraries, and whether piko opens in the terminal here: the server
+ *  says it, since the page does not know the system (piko is not on
+ *  Windows yet). */
+export interface TerminalPlaces { libraries: TerminalLibrary[]; piko: boolean }
+
+export async function terminalLibraries(): Promise<TerminalPlaces> {
   const res = await fetch('/api/terminal/libraries', { cache: 'no-store' })
-  if (!res.ok) return []
-  const body = await res.json().catch(() => null) as { libraries?: TerminalLibrary[] } | null
-  return body?.libraries ?? []
+  if (!res.ok) return { libraries: [], piko: false }
+  const body = await res.json().catch(() => null) as { libraries?: TerminalLibrary[]; piko?: boolean } | null
+  return { libraries: body?.libraries ?? [], piko: body?.piko === true }
 }
 
 /** A shell in each library's folder, on the system that holds it. */
@@ -20,6 +25,18 @@ export function libraryPicks(libraries: TerminalLibrary[]): TerminalPick[] {
     detail: `${l.where}, ${l.folder}`,
     target: { kind: 'library', library: l.id },
   }))
+}
+
+/** A shell on this computer, as the Studio's user. */
+export const LOCAL_PICK: TerminalPick = { key: 'local', label: 'This computer', detail: 'A shell as the Studio user', target: { kind: 'local' } }
+
+/** piko's list of chats on this computer, from the + arrow's menu, as
+ *  `activate-studio piko` opens it. */
+export const PIKO_LIST_PICK: TerminalPick = { key: 'piko:', label: 'piko', detail: "piko's list of chats on this computer", target: { kind: 'piko' } }
+
+/** piko on one chat's session, in a tab named after the chat. */
+export function pikoPick(session: string, label: string): TerminalPick {
+  return { key: `piko:${session}`, label, detail: 'piko on this chat', target: { kind: 'piko', session } }
 }
 
 /** A shell the terminal panel offers to open. */
@@ -54,9 +71,7 @@ export function terminalTargets(libraries: UserLibrary[] | null, systems: PwSyst
     out.push(pick)
   }
 
-  if (!signedIn) {
-    add({ key: 'local', label: 'This computer', detail: 'A shell as the Studio user', target: { kind: 'local' } })
-  }
+  if (!signedIn) add(LOCAL_PICK)
   // The viewer's ACTIVATE workspace, with their own key. Signed in it is
   // what + opens, never a shell on this computer as the Studio's user;
   // otherwise it is offered beside the clusters.
@@ -123,5 +138,6 @@ export function targetKey(t: TerminalTarget): string {
     case 'pw': return `pw:${t.site}`
     case 'ssh': return `ssh:${t.destination}`
     case 'library': return `lib:${t.library}`
+    case 'piko': return `piko:${t.session ?? ''}`
   }
 }

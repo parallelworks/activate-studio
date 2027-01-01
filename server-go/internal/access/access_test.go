@@ -129,7 +129,7 @@ func TestAccessSourcesAndChoice(t *testing.T) {
 	if !strings.HasPrefix(raw, `{"single":true,"authEnabled":false,"models":{"source":"endpoint","host":"127.0.0.1:11434","context":null,"baseUrl":"http://127.0.0.1:11434/v1","last4":"ocal","kind":"api-key"},"platform":{"source":"cli","host":"platform-a.example.com","context":"work"},"deployment":{"source":"cli","host":"platform-a.example.com","context":"work"},"gatewayHost":"platform-a.example.com","platformOrigin":"https://platform-a.example.com","signInOffered":false,"signInStopped":null,"cli":{"available":true,"version":"v7.1.0","path":"`+cli+`","source":"env","chosenPath":null,"commonDirs":[`) {
 		t.Fatal(raw)
 	}
-	if !strings.HasSuffix(raw, `"chosen":null,"active":"work","used":"work","gatewayFromEnv":false,"envKey":false,"envModelKey":false,"stopped":false},"login":null}`) || strings.Contains(raw, "work-api-key") {
+	if !strings.HasSuffix(raw, `"chosen":null,"active":"work","used":"work","gatewayFromEnv":false,"envKey":false,"envKeyName":null,"envModelKey":false,"stopped":false},"login":null,"signedInElsewhere":null}`) || strings.Contains(raw, "work-api-key") {
 		t.Fatal(raw)
 	}
 	_ = body
@@ -217,8 +217,12 @@ func TestCLIPathRoute(t *testing.T) {
 	if st, body, _ = s.do("PUT", "/api/access/cli/path", map[string]any{"path": other}); st != 400 || body["error"] != other+" did not answer --version as the pw CLI does, so it was not kept." {
 		t.Fatal(st, body)
 	}
-	if s.p.ChosenCLI() != "" {
-		t.Fatal("a refused program is not kept, and the earlier choice is forgotten as in Node")
+	// A refused program is not kept, and the choice made before it stays.
+	if s.p.ChosenCLI() != cli {
+		t.Fatalf("the earlier choice went: %q", s.p.ChosenCLI())
+	}
+	if _, body, _ := s.do("GET", "/api/access?fresh=1", nil); body["cli"].(map[string]any)["path"] != cli {
+		t.Fatal(body["cli"])
 	}
 	_, _, raw = s.do("PUT", "/api/access/cli/path", map[string]any{"path": nil})
 	if raw != `{"cli":{"available":true,"version":"v7.1.0","path":"`+onPath+`","source":"path"}}` {
@@ -509,11 +513,11 @@ func TestAModelKeyInTheEnvironmentIsNoActivateSignIn(t *testing.T) {
 			`{"source":"cli","host":"platform-a.example.com","context":"work"}`,
 			`{"source":"env-endpoint","host":"models.example.org","context":null,"baseUrl":"https://models.example.org/v1"}`, false, true},
 		{"a platform's gateway", map[string]string{"OPENAI_BASE_URL": "https://platform-a.example.com/api/openai/v1", "OPENAI_API_KEY": "sk-example-1234"},
-			`{"source":"env","host":"platform-a.example.com","context":null}`, `{"source":"env","host":"platform-a.example.com","context":null}`,
-			`{"source":"env","host":"platform-a.example.com","context":null}`, true, false},
+			`{"source":"env","host":"platform-a.example.com","context":null,"variable":"OPENAI_API_KEY"}`, `{"source":"env","host":"platform-a.example.com","context":null,"variable":"OPENAI_API_KEY"}`,
+			`{"source":"env","host":"platform-a.example.com","context":null,"variable":"OPENAI_API_KEY"}`, true, false},
 		{"PW_API_KEY", map[string]string{"PW_API_KEY": "pwt_example-1234"},
-			`{"source":"env","host":"platform-a.example.com","context":null}`, `{"source":"env","host":"platform-a.example.com","context":null}`,
-			`{"source":"env","host":"platform-a.example.com","context":null}`, true, false},
+			`{"source":"env","host":"platform-a.example.com","context":null,"variable":"PW_API_KEY"}`, `{"source":"env","host":"platform-a.example.com","context":null,"variable":"PW_API_KEY"}`,
+			`{"source":"env","host":"platform-a.example.com","context":null,"variable":"PW_API_KEY"}`, true, false},
 		{"neither", map[string]string{"PW_GATEWAY_URL": "https://platform-a.example.com/api/openai/v1"},
 			`{"source":"none","host":"platform-a.example.com","context":null}`, `{"source":"none","host":"platform-a.example.com","context":null}`,
 			`{"source":"none","host":"platform-a.example.com","context":null}`, false, false},
@@ -544,6 +548,17 @@ func TestAModelKeyInTheEnvironmentIsNoActivateSignIn(t *testing.T) {
 			cli := body["cli"].(map[string]any)
 			if cli["envKey"] != c.envKey || cli["envModelKey"] != c.envModel {
 				t.Fatal(cli["envKey"], cli["envModelKey"])
+			}
+			// The page names the variable the key is in.
+			var name any
+			if c.env["OPENAI_API_KEY"] != "" {
+				name = "OPENAI_API_KEY"
+			}
+			if c.env["PW_API_KEY"] != "" {
+				name = "PW_API_KEY"
+			}
+			if cli["envKeyName"] != name {
+				t.Fatal("envKeyName", cli["envKeyName"])
 			}
 			if s.p.HasActivate() != !strings.Contains(c.plat, `"none"`) {
 				t.Fatal("HasActivate", s.p.HasActivate())

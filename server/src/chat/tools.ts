@@ -85,8 +85,8 @@ export const TOOL_CALLS: Record<string, string> = {
 
 /** The documents studio_docs can read, by the name the model passes. */
 const STUDIO_DOCS: Record<string, string> = {
-  help: 'HELP.md', reference: 'REFERENCE.md', deploy: 'DEPLOY.md', architecture: 'ARCHITECTURE.md', customization: 'CUSTOMIZATION.md', libraries: 'LIBRARIES.md',
-  workflows: 'WORKFLOWS.md', agents: 'AGENTS.md', 'multi-user': 'MULTI-USER.md', macos: 'MACOS.md', updates: 'UPDATES.md', extraction: 'EXTRACTION.md',
+  help: 'HELP.md', reference: 'REFERENCE.md', deploy: 'DEPLOY.md', architecture: 'ARCHITECTURE.md', customization: 'DEPLOY.md', libraries: 'LIBRARIES.md',
+  workflows: 'WORKFLOWS.md', agents: 'DELEGATION.md', 'multi-user': 'MULTI-USER.md', macos: 'MACOS.md', updates: 'UPDATES.md', extraction: 'EXTRACTION.md',
   'extdb-preview': 'EXTDB-PREVIEW.md',
 }
 
@@ -100,7 +100,7 @@ export const TOOL_SPECS: ToolSpec[] = [
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Search terms (plain words, no operators); leave empty when name or text is given' },
+          query: { type: 'string', description: 'Search terms: plain words, and -word to leave out the files holding it (write "-40" in quotes to search for the number); leave empty when name or text is given' },
           name: { type: 'string', description: 'Refined search: words or patterns for file and folder names, such as "budget *.xlsx"' },
           text: { type: 'string', description: 'Refined search: the words in files, in fts5 syntax (AND, OR, NOT, "phrase", prefix*); also searched by meaning without its operators' },
           match: { type: 'string', enum: ['any', 'all'], description: 'Refined search: "any" lists matches of either kind (default); "all" looks for text only in files whose name or path matches' },

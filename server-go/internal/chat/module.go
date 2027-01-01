@@ -55,16 +55,27 @@ func init() {
 
 // Module is the track's state.
 type Module struct {
+	// startedAt is when this Studio started (app.StartedAt, which
+	// internal/index writes as the folder permissions' InUse), the line
+	// for closedSince where that is not known.
+	startedAt time.Time
 	// where is what each chat worked with and the place its person chose
 	// for its writes (where.go).
 	whereOnce sync.Once
 	where     *chatTouches
-	A         *app.App
-	Keys      *modelkeys.Store
-	LLM       *llm.Client
-	Conv      *conversations.Store
-	Tools     Tools
-	Convs     *conversations.Routes
+	// windows is the context size an endpoint gives each model in its list
+	// (llm.ReportedWindow), by windowKey (the endpoint's address and the
+	// model id), as the last listing of that endpoint read it.
+	windows sync.Map
+	// endpointSizes is the sizes the Studio's own endpoint gives its
+	// models, for piko's entry of it (pikoendpoint.go).
+	endpointSizes endpointWindows
+	A             *app.App
+	Keys          *modelkeys.Store
+	LLM           *llm.Client
+	Conv          *conversations.Store
+	Tools         Tools
+	Convs         *conversations.Routes
 	// Ext is the deployment's extensions (skills, agents, custom tools).
 	Ext *extensions.Set
 	// MCP is the client for the attached MCP servers.
@@ -75,6 +86,9 @@ type Module struct {
 	held *heldStore
 	// made is which documents were made from which library file.
 	made *renderStore
+	// gone is the new chat each chat no longer there was kept in
+	// (gonekept.go).
+	gone goneKept
 	// writeMu orders a write to a library file and a read of one as the
 	// source of a document: tool calls of one round run side by side.
 	writeMu sync.Mutex
@@ -111,8 +125,11 @@ type Module struct {
 	noCap    *noTokenCap
 	rag      *ragState
 
+	// pikoLists: ACTIVATE's models for piko's pickers (pikoactivatemodels.go).
+	pikoLists pikoListings
+
 	monitorMu sync.Mutex
-	monitor   monitorCache
+	monitors  map[string]monitorCache // by viewerID
 	// siteDefaults' answers per system, ten minutes each (tools.ts siteCache)
 	siteMu    sync.Mutex
 	siteCache map[string]siteCacheEntry
@@ -149,7 +166,10 @@ var Default *Module
 
 // New builds the module over a's configuration.
 func New(a *app.App) *Module {
-	m := &Module{A: a}
+	m := &Module{A: a, startedAt: a.StartedAt()}
+	if m.startedAt.IsZero() {
+		m.startedAt = time.Now().Truncate(time.Millisecond)
+	}
 	m.Tools = goTools{m: m}
 	m.access = *envAccess()
 	m.Ext = extensions.New(a.Cfg.IndexBase, a.Cfg.ProjectRoot, a.Cfg.KBRoot)
@@ -172,7 +192,19 @@ func New(a *app.App) *Module {
 	a.Providers.CredentialChanged = func(owner string) {
 		m.forgetPWCodeAvailability(owner)
 		if owner == modelkeys.SingleOwner {
+			// Without sign-in the one person's answer is kept under "".
+			m.forgetPWCodeAvailability("")
 			m.followPikoEndpoint()
+			// The Studio's own piko, started with the key saved under
+			// Accounts or without it, stops once none of its turns runs,
+			// to start again as the key now is (pwcode/accountskey.go).
+			if s := pwSites(); s != nil && s.Daemon != nil {
+				m.pw.bg.Go(func() {
+					ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+					defer cancel()
+					s.Daemon.SettleOwnKey(ctx)
+				})
+			}
 		}
 		if prev != nil {
 			prev(owner)
@@ -182,6 +214,7 @@ func New(a *app.App) *Module {
 	m.made = newRenderStore(a.Cfg.IndexBase)
 	m.Keys = modelkeys.New(a.Cfg.IndexBase, a.Cfg.AuthEnabled)
 	pikoinstall.Of(a).StudioEndpoint = m.studioEndpointForPiko
+	pikoinstall.Of(a).EndpointWindows = m.endpointWindowsForPiko
 	pikoinstall.Of(a).StartEndpoint = func(ctx context.Context) error {
 		s := pwSites()
 		if s == nil || !s.Daemon.EndpointsOn() {
@@ -410,10 +443,13 @@ func Register(mux *http.ServeMux, a *app.App) {
 	m.Convs.Register(mux, h)
 	m.chatSaveRoutes(h)
 	m.liveRoutes(h)
+	// The replies still running are stored at the stop (stopreplies.go).
+	m.A.OnStopWait("chat replies", m.cutReplies, m.waitReplies)
 	m.pwcodeRoutes(h)
 	m.harnessRoutes(h)
 	m.pwcodeContinueRoutes(h)
 	m.pwcodeEndpointRoutes(h)
+	m.policyRoutes(h)
 	m.pwcodeProxyRoutes(h)
 	m.pwcodeStartRoutes(h)
 	m.pwcodeSignInRoutes(h)
@@ -448,6 +484,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	a.Providers.Accounts = func(*http.Request) bool { return !m.Keys.Disabled() }
 	// Work on the platform for a person runs with their ACTIVATE key,
 	// never their endpoint's.
+	a.Providers.OnOwnKey = m.Keys.OnKey
 	a.Providers.PersonalCred = func(sub, cookieHeader string) (string, string, bool) {
 		if sub != "" && cookieHeader != "" {
 			m.Keys.Hydrate(sub, cookieHeader)
@@ -459,10 +496,14 @@ func Register(mux *http.ServeMux, a *app.App) {
 		return c.Key, "", true
 	}
 	platform.Of(a).ClearOwnKey = func(owner string) {
+		var still error
 		if m.Keys.ResolveKey(owner) != nil && m.Keys.ResolveEndpoint(owner) != nil {
-			m.Keys.ClearOne(owner, false)
+			still = m.Keys.ClearOne(owner, false)
 		} else {
-			m.Keys.Clear(owner)
+			still = m.Keys.Clear(owner)
+		}
+		if still != nil {
+			m.A.Log.Warn("a key removed at sign out is still saved", "owner", owner, "err", still.Error())
 		}
 		m.A.Providers.ForgetCredential(owner)
 	}
@@ -496,6 +537,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		return out
 	})
+	a.Providers.PikoChatAt = m.pikoChatAt
 	a.Providers.ConversationNote = m.Conv.AppendNote
 	changed := a.Providers.Changed
 	a.Providers.Changed = func(ctx context.Context, what ...string) {
@@ -511,7 +553,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 			changed(ctx, what...)
 		}
 	}
-	a.AddBusy(func() bool { return a.StreamsInFlight() > 0 })
+	a.AddBusyAs("a chat reply", func() bool { return a.StreamsInFlight() > 0 })
 
 	// Node reads the viewer's key from Go while routes that use it remain
 	// there; only where the front verifies identity does Go hold sessions.
@@ -536,6 +578,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	// conversation; listen before the server starts, so one approved
 	// before a restart and ended by it is noted too.
 	m.transfers()
+	a.OnStart("chat: piko replies the chats lack", m.catchUpAtStart)
 	a.OnStart("chat: personal key vault scrub", func(context.Context) {
 		a.Log.Info("personal key vault scrub", "removed", m.Keys.ScrubPersonal())
 	})
@@ -598,6 +641,15 @@ func (m *Module) signInFirstFor(r *http.Request) string {
 func (m *Module) noCredential(r *http.Request) string {
 	if m.personalRequired(nil) {
 		return m.signInFirstFor(r)
+	}
+	// On a Studio of one whose pw is signed in only to other platforms:
+	// where, and what this Studio uses, as Settings, Accounts says it. Not
+	// after Stop using the pw CLI: the Studio then reads none of pw's.
+	if !m.A.Cfg.AuthEnabled() && !m.pf.Stopped() {
+		var elsewhere *platform.SignedInElsewhere
+		if _, err := m.pf.NoKeyContext(); errors.As(err, &elsewhere) {
+			return elsewhere.Error()
+		}
 	}
 	return noModelCredential(m.A.Cfg.AuthEnabled())
 }

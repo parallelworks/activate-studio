@@ -16,6 +16,12 @@ package main
 // version closes the connection without a word, which a launch takes as
 // shown, as before; one that neither answers nor closes it is stuck, and
 // the launch says so.
+//
+// A closing shell writes what it still waits for in run/shell-closing
+// (Stage), which a launch that waits for it logs. One that has not ended
+// within closingWait is ended by that launch (endShell), which then opens
+// its window: the window is gone from the screen as soon as it closes, so
+// a stop that hangs would otherwise leave nothing to see or to close.
 
 import (
 	"bufio"
@@ -33,14 +39,22 @@ import (
 
 // closingWait is how long a launch waits for a shell whose window is
 // closing to end: its server's stop and the page's helpers take seconds,
-// and stopping a server has limits of its own well inside this.
-var closingWait = 30 * time.Second
+// and a server that does not begin its stop is ended at stopNoStage.
+// closingStaged is that wait once the server's stage (stopstage.go) shows
+// it stopping, which the shell gives up to stopStaged.
+var (
+	closingWait   = 10 * time.Second
+	closingStaged = 35 * time.Second
+)
 
 type instance struct {
 	lock    *os.File
 	sock    net.Listener
 	sockDir string
 	pidFile string
+	// stageFile is run/shell-closing (Stage).
+	stageFile string
+	since     time.Time
 	// closing: the window is gone and the process is ending (MarkClosing).
 	closing atomic.Bool
 }
@@ -146,25 +160,68 @@ func askShow(c net.Conn) answer {
 // double click) may take the lock first: once the shell there answers that
 // it shows its window, this launch is done, as when it found one running.
 func waitClosing(f *os.File, path, runDir string, show func()) (*instance, bool, error) {
-	for end := time.Now().Add(closingWait); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		if lockFile(f) {
-			return firstInstance(f, path, runDir, show)
+	dataDir, start := filepath.Dir(runDir), time.Now()
+	shellLog(dataDir, "a launch waits for the last window's shell to end: "+closingStage(runDir))
+	staged := false
+	// After noticeAfter, a small window says what it waits for.
+	notice := newStopNotice(noticeWindowFor(), func() string {
+		s, ok := readStage(stageFile(dataDir), time.Time{})
+		return stopWords(stopClosing, s, ok)
+	})
+	defer notice.close()
+	got := false
+	gone := func() bool { got = got || lockFile(f); return got }
+	opened := func(after string) (*instance, bool, error) {
+		notice.close()
+		shellLog(dataDir, after)
+		return firstInstance(f, path, runDir, show)
+	}
+	for end := start.Add(closingWait); time.Now().Before(end); notice.wait(100 * time.Millisecond) {
+		if !staged {
+			if s, ok := readStage(stageFile(dataDir), time.Time{}); ok {
+				staged, end = true, start.Add(closingStaged)
+				shellLog(dataDir, "its server is stopping, so this launch waits up to "+closingStaged.String()+": it waits for "+stageWords(s))
+			}
+		}
+		if gone() {
+			return opened(fmt.Sprintf("the last window's shell ended after %.1f s of waiting; this launch opens the window", time.Since(start).Seconds()))
 		}
 		if c, err := net.DialTimeout("unix", path, time.Second); err == nil && askShow(c) == answerShown {
 			f.Close()
 			return nil, true, nil
 		}
+		if notice.update(gone) {
+			return opened(fmt.Sprintf("the last window's shell ended after %.1f s of waiting, as the small window opened; this launch opens the window", time.Since(start).Seconds()))
+		}
 	}
+	// It has not ended: it is ended, and this launch opens the window.
+	stage := closingStage(runDir)
+	if pid, ok := endShell(runDir); ok {
+		shellLog(dataDir, fmt.Sprintf("the last window's shell (PID %d) had not ended after %.0f s of waiting (%s); this launch ended it", pid, time.Since(start).Seconds(), stage))
+		for end := time.Now().Add(endedWait); time.Now().Before(end); notice.wait(100 * time.Millisecond) {
+			if gone() {
+				return opened("this launch opens the window")
+			}
+		}
+	}
+	shellLog(dataDir, fmt.Sprintf("the last window's shell had not ended after %.0f s of waiting (%s); this launch gives up", time.Since(start).Seconds(), stage))
 	f.Close()
 	return nil, false, errClosing
 }
+
+// noticeWindowFor is the small window a waiting launch shows; tests put
+// their own in its place.
+var noticeWindowFor = newNoticeWindow
+
+// endedWait is how long a launch waits for the lock of a shell it ended.
+var endedWait = 5 * time.Second
 
 // firstInstance listens on the socket for later launches, holding the lock f.
 // Without the socket (Windows before 10 version 1803, and Windows Server 2016,
 // have no Unix-domain sockets) the lock still keeps this the one shell; a
 // second launch then reports that this one did not answer.
 func firstInstance(f *os.File, path, runDir string, show func()) (*instance, bool, error) {
-	i := &instance{lock: f, pidFile: filepath.Join(runDir, "shell.pid")}
+	i := &instance{lock: f, pidFile: filepath.Join(runDir, "shell.pid"), stageFile: filepath.Join(runDir, "shell-closing")}
 	_ = os.WriteFile(i.pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o644)
 	_ = os.Remove(path)
 	l, err := net.Listen("unix", path)
@@ -206,6 +263,36 @@ func (i *instance) MarkClosing() {
 	}
 }
 
+// Stage records, for a launch that waits for this closing shell, what it
+// still waits for.
+func (i *instance) Stage(what string) {
+	if i == nil || i.stageFile == "" {
+		return
+	}
+	if i.since.IsZero() {
+		i.since = time.Now()
+	}
+	tmp := i.stageFile + ".tmp"
+	if os.WriteFile(tmp, []byte(fmt.Sprintf("%s\n%d\n", what, i.since.UnixMilli())), 0o644) == nil {
+		_ = os.Rename(tmp, i.stageFile)
+	}
+}
+
+// closingStage is what the closing shell in runDir last said it waits
+// for, and for how long it has been closing.
+func closingStage(runDir string) string {
+	b, err := os.ReadFile(filepath.Join(runDir, "shell-closing"))
+	what, ms, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+	if err != nil || what == "" {
+		return "it did not say what it waits for"
+	}
+	var since int64
+	if _, err := fmt.Sscan(ms, &since); err == nil && since > 0 {
+		return fmt.Sprintf("it waits for %s, closing for %.1f s", what, time.Since(time.UnixMilli(since)).Seconds())
+	}
+	return "it waits for " + what
+}
+
 // Release drops the lock, the socket and the pid file.
 func (i *instance) Release() {
 	if i == nil || i.lock == nil {
@@ -216,6 +303,9 @@ func (i *instance) Release() {
 		_ = os.Remove(i.sockDir)
 	}
 	_ = os.Remove(i.pidFile)
+	if i.stageFile != "" {
+		_ = os.Remove(i.stageFile)
+	}
 	_ = i.lock.Close()
 	i.lock = nil
 }

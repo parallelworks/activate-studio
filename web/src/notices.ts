@@ -18,11 +18,15 @@ import { watch, type Watch } from './live'
 
 export interface Notice {
   id: string
-  kind: 'chat' | 'code' | 'fleet' | 'delegated' | 'transfer' | 'library' | 'share'
+  /** unread: a file the Studio keeps that it could not read, for an
+   *  administrator with the file, why and what to do. */
+  kind: 'chat' | 'code' | 'fleet' | 'delegated' | 'transfer' | 'library' | 'share' | 'unread'
   what: 'waiting' | 'reply' | 'note' | 'finished' | 'failed' | 'shared'
   title: string
   text: string
   at: string
+  /** Where it opens; "" for one that opens nowhere (a file the Studio
+   *  could not read, other than the settings file). */
   href: string
   conversation?: string
   session?: string
@@ -59,6 +63,14 @@ export interface ChatNotice {
   working?: boolean
   waiting?: boolean
   unread?: 'reply' | 'note'
+  /** Its title, where it is working or has something new. */
+  title?: string
+}
+
+/** A standing agent in a wake-up now. */
+export interface WorkingAgent {
+  id: string
+  name: string
 }
 
 export interface Notices {
@@ -72,6 +84,8 @@ export interface Notices {
   transfers?: TransferSummary
   /** Whether a folder is shared with them is being asked now. */
   looking?: boolean
+  /** The standing agents in a wake-up now. */
+  agents?: WorkingAgent[]
   /** Read at least once. */
   loaded: boolean
 }
@@ -97,6 +111,9 @@ let front: string | null = null
 let onTransfers = false
 /** Replies being written in this page, which it knows before a read. */
 const writing = new Set<string>()
+/** Replies that ended in this page, with the last read begun before the
+ *  end: what that read said of them working is older news. */
+const endedHere = new Map<string, number>()
 let following: Watch | null = null
 let soon: ReturnType<typeof setTimeout> | null = null
 let soonAt = 0
@@ -121,8 +138,9 @@ function compute(): Notices {
   const here = inFront()
   const items = state.items.filter(i => !(here && i.conversation === here) && !(onTransfers && i.kind === 'transfer'))
   let chats = state.chats
-  if (writing.size || (here && chats[here]?.unread)) {
+  if (writing.size || endedHere.size || (here && chats[here]?.unread)) {
     chats = { ...chats }
+    for (const id of endedHere.keys()) if (chats[id]?.working) chats[id] = { ...chats[id], working: false }
     for (const id of writing) chats[id] = { ...chats[id], working: true, unread: undefined }
     if (here && chats[here]?.unread) chats[here] = { ...chats[here], unread: undefined }
   }
@@ -136,7 +154,7 @@ function changed() {
 
 function take(d: Partial<Notices> | null) {
   if (!d || !Array.isArray(d.items)) return
-  state = { items: d.items, chats: d.chats ?? {}, listed: !!d.listed, machines: d.machines ?? [], sessions: d.sessions ?? [], transfers: d.transfers, loaded: true }
+  state = { items: d.items, chats: d.chats ?? {}, listed: !!d.listed, machines: d.machines ?? [], sessions: d.sessions ?? [], transfers: d.transfers, agents: d.agents ?? [], loaded: true }
   changed()
   if (d.looking) refreshNotices({ tell: false, after: NOTICES_LOOKING_MS })
 }
@@ -151,7 +169,10 @@ async function send(path: string, body?: unknown, keepalive = false): Promise<vo
     const d = res.ok ? await res.json() as Partial<Notices> : null
     // A slower answer to an earlier request is older news.
     if (n === reads) {
-      if (d) take(d)
+      if (d) {
+        for (const [id, before] of endedHere) if (before < n) endedHere.delete(id)
+        take(d)
+      }
       else if (state.loaded && state.listed) { state = { ...state, listed: false }; changed() }
     }
   } catch { /* the next read tries again */ } finally { sending--; sentAt = Date.now() }
@@ -217,12 +238,14 @@ export function setTransfersShown(on: boolean): void {
   changed()
 }
 
-/** A reply in a chat is being written, or ended. */
+/** A reply in a chat is being written, or ended. The menu marks it at once;
+ *  a read soon after brings its title, or its new reply once it ends, and
+ *  tells the other tabs. */
 export function setReplying(conversationId: string, on: boolean): void {
   if (writing.has(conversationId) === on) return
-  if (on) writing.add(conversationId)
-  else writing.delete(conversationId)
+  if (on) { writing.add(conversationId); endedHere.delete(conversationId) } else { writing.delete(conversationId); endedHere.set(conversationId, reads) }
   changed()
+  refreshNotices()
 }
 
 const waitKey = (sessions: readonly PwCodeSession[]) => sessions
@@ -298,6 +321,7 @@ function stop() {
   channel?.close()
   channel = null
   writing.clear()
+  endedHere.clear()
   reads++
   state = NONE
   changed()
@@ -329,4 +353,49 @@ export function useNoticeMachines(): { machines: PwCodeMachine[] | null; loaded:
 /** How many notices a menu entry counts. */
 export function countFor(n: Notices, entry: string): number {
   return n.items.filter(i => i.nav.includes(entry)).length
+}
+
+/** What a menu entry's mark says: how many wait on the person, what is
+ *  working there by name, and what ended there that they have not seen. */
+export interface EntryMark {
+  waiting: number
+  running: string[]
+  /** Words for each line of what ended, as "New reply: <titles>". */
+  ended: { words: string; titles: string[] }[]
+}
+
+const sessionTitle = (s: PwCodeSession) => {
+  const o = s as unknown as { name?: string; autoName?: string; preview?: string }
+  return o.name || o.autoName || (o.preview ?? '').trim().split('\n')[0].trim() || 'piko session'
+}
+
+/** The mark of Assistant (chat), Code or Agents. Assistant: its chats being
+ *  answered, and its new replies. Code: the piko sessions running that are
+ *  not a chat's, and the end of work delegated to piko. Agents: the
+ *  standing agents in a wake-up. */
+export function entryMark(n: Notices, entry: 'chat' | 'code' | 'agents', codeWaiting = 0): EntryMark {
+  const ended: EntryMark['ended'] = []
+  const line = (words: string, titles: string[]) => { if (titles.length) ended.push({ words, titles }) }
+  if (entry === 'chat') {
+    const chats = Object.values(n.chats)
+    const of = (c: ChatNotice) => c.title || 'Untitled chat'
+    line('New reply', chats.filter(c => c.unread === 'reply' && !c.working && !c.waiting).map(of))
+    line('New note', chats.filter(c => c.unread === 'note' && !c.working && !c.waiting).map(of))
+    return { waiting: n.items.filter(i => i.what === 'waiting' && i.nav.includes('chat')).length, running: chats.filter(c => c.working && !c.waiting).map(of), ended }
+  }
+  if (entry === 'code') {
+    const chatSessions = new Set(Object.values(n.chats).map(c => c.session).filter(Boolean))
+    const running = n.sessions.filter(s => s.status === 'running' && !chatSessions.has(s.id)).map(sessionTitle)
+    const delegated = n.items.filter(i => i.kind === 'delegated')
+    line('Finished', delegated.filter(i => i.what === 'finished').map(i => i.title))
+    line('Stopped', delegated.filter(i => i.what === 'failed').map(i => i.title))
+    return { waiting: codeWaiting, running, ended }
+  }
+  return { waiting: countFor(n, 'agents'), running: (n.agents ?? []).map(a => a.name), ended }
+}
+
+/** Up to three names, then how many more: "A, B, C and 2 more". */
+export function someOf(titles: string[]): string {
+  const shown = titles.slice(0, 3).join(', ')
+  return titles.length > 3 ? `${shown} and ${titles.length - 3} more` : shown
 }

@@ -236,6 +236,15 @@ jobs:
         working-directory: desktop/wails
         run: go test -p 4 ./...
 
+      # `ACTIVATE Studio piko` through the built app's own executable: the
+      # refusal on an account never opened (one line, exit 1, no window, no
+      # file), and a stand-in pw run with the chat's id.
+      - name: piko from the app's command
+        if: matrix.arch == 'arm64'
+        env:
+          OUT_DIR: ${{ runner.temp }}/out
+        run: deploy/mac/check_piko_command.sh "$OUT_DIR/ACTIVATE Studio.app"
+
       # The Intel app gets the static checks here (check_app.sh runs only
       # what is built for this Mac); hardened and sign run it on an Intel Mac.
       - name: check it on this Mac
@@ -485,6 +494,7 @@ jobs:
           sparse-checkout: |
             deploy/mac/keychain.sh
             deploy/mac/sign_app.sh
+            deploy/mac/codesign_retry.sh
             deploy/mac/make_dmg.sh
             deploy/mac/check_app.sh
             deploy/mac/macho_check.py
@@ -591,6 +601,7 @@ jobs:
           sparse-checkout: |
             deploy/mac/keychain.sh
             deploy/mac/sign_app.sh
+            deploy/mac/codesign_retry.sh
             deploy/mac/make_dmg.sh
             deploy/mac/notarize.sh
             deploy/mac/check_app.sh
@@ -718,7 +729,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >

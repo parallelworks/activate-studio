@@ -174,6 +174,14 @@ func (m *Module) indexTextForTool(c context.Context, lib libraries.Library, rel 
 		}
 		if res.State == "unreadable" {
 			unreadable = res.Error
+			if why, ok := reachSaid(lib, res.Error); ok {
+				if lib.ReadThrough == nil {
+					// Its computer refused the sign-in or did not answer,
+					// and there is nowhere else to read the file.
+					return toolText{}, &toolError{lib.Label + " could not be read: " + why + ". Answer from the search snippets, and say that the file itself was not read."}
+				}
+				unreadable = why
+			}
 		}
 	}
 	if lib.Site == "" && lib.SourceRoot != "" {
@@ -203,6 +211,9 @@ func (m *Module) indexTextForTool(c context.Context, lib libraries.Library, rel 
 		return toolText{why: rel + " is a 3D model: " + noIndex + ", and it has no text. show_in_viewer opens it."}, nil
 	}
 	o, ou, err := m.openOriginal(c, lib, rel, ctx)
+	if why, ok := originalReachSaid(lib, ou); ok && lib.ReadThrough == nil {
+		return toolText{}, &toolError{lib.Label + " could not be read: " + why + ". Answer from the search snippets, and say that the file itself was not read."}
+	}
 	if ou != nil {
 		detail := ""
 		if unreadable != "" {
@@ -254,6 +265,9 @@ func (m *Module) originalTextForTool(c context.Context, lib libraries.Library, r
 	}
 	kind := kb.Classify(parts[len(parts)-1], false)
 	o, ou, err := m.openOriginal(c, lib, rel, ctx)
+	if why, ok := originalReachSaid(lib, ou); ok && lib.ReadThrough == nil {
+		return toolText{}, &toolError{lib.Label + " could not be read: " + why + ". Answer from the search snippets, and say that the file itself was not read."}
+	}
 	if ou != nil {
 		return toolText{}, apierr.New(ou.Err.Status, "%s", ou.Err.Message+" Answer from the search snippets or read_kb_file, and say that the file itself was not read.")
 	}
@@ -263,7 +277,7 @@ func (m *Module) originalTextForTool(c context.Context, lib libraries.Library, r
 	fc := o.File
 	where := o.Where
 	if o.Via == "read-through" {
-		site := lib.Site
+		site := lib.Host()
 		if site == "" {
 			site = "this computer"
 		}

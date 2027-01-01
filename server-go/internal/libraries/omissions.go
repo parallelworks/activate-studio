@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -41,7 +43,13 @@ func (l *Omissions) Add(o Omission) {
 		if w.ID != o.ID {
 			continue
 		}
-		if !contains(strings.Split(w.Reason, "; "), o.Reason) {
+		switch {
+		case w.Partial && !o.Partial:
+			// None of it was searched: what was said of the part that
+			// was (its words, a folder of it) no longer matters.
+			w.Reason = o.Reason
+		case o.Partial && !w.Partial:
+		case !contains(strings.Split(w.Reason, "; "), o.Reason):
 			w.Reason += "; " + o.Reason
 		}
 		w.Partial = w.Partial && o.Partial
@@ -154,11 +162,18 @@ func (r *Registry) ReadDenied(id string) *DeniedRecord {
 }
 
 // PrimaryIndexing and PrimaryBuilt say whether the main folder's index is
-// being built and was ever built (indexing.ts).
+// being built and was ever built (indexing.ts); PrimaryEmpty, that its last
+// sync found nothing at all in the folder and kept the index as it was, and
+// whether that folder was another than the one indexed
+// (index.Indexer.FolderEmpty).
 // TODO(index track): set these from internal/index.
 var (
 	PrimaryIndexing = func() bool { return false }
 	PrimaryBuilt    = func() bool { return false }
+	PrimaryEmpty    = func() (empty, other bool) { return false, false }
+	// PrimaryHeld are the folders in the main folder its last sync kept
+	// as the last pass indexed them (index.Indexer.HeldFolders).
+	PrimaryHeld = func() []index.HeldFolder { return nil }
 )
 
 func expectsWords(l Library) bool { return !l.Primary && l.Depth != "" && l.Depth != "names" }
@@ -166,10 +181,34 @@ func building(l Library) bool {
 	return l.Build != nil && (l.Build.State == "building" || l.Build.State == "updating")
 }
 
+// DeniedText is what search says of the folders the library id's last
+// pass could not read: "a folder could not be read (…)", "" for none.
+// Settings shows it on the library's card too.
+func (r *Registry) DeniedText(id string) string {
+	d := r.ReadDenied(id)
+	if d == nil || len(d.Folders) == 0 {
+		return ""
+	}
+	what := "a folder"
+	if n := len(d.Folders); n != 1 {
+		what = fmt.Sprintf("%d folders", n)
+	}
+	return what + " could not be read (" + DeniedReason(d.Folders[0]) + ")"
+}
+
 // Gap is libraryGap: what a library's state leaves out, nil for nothing.
 func (r *Registry) Gap(l Library, words, meaning bool) *Omission {
 	o := func(reason string, partial bool) *Omission {
 		return &Omission{ID: l.ID, Label: l.Label, Reason: reason, Partial: partial}
+	}
+	if l.Missing != "" {
+		if l.Caps.Index {
+			return o("its folder, "+l.Missing+", is not there now; results are from its last pass", true)
+		}
+		return o("its folder, "+l.Missing+", is not there now", false)
+	}
+	if l.Empty != "" && l.Caps.Index {
+		return o("its folder, "+l.Empty+", is empty now; results are from its last pass", true)
 	}
 	if root := l.SourceRoot; root != "" && l.Site == "" && RootDenied(root) {
 		if l.Caps.Index {
@@ -194,13 +233,8 @@ func (r *Registry) Gap(l Library, words, meaning bool) *Omission {
 		return o("index not found", false)
 	}
 	var reasons []string
-	if d := r.ReadDenied(l.ID); d != nil && len(d.Folders) > 0 {
-		n := len(d.Folders)
-		what := "a folder"
-		if n != 1 {
-			what = fmt.Sprintf("%d folders", n)
-		}
-		reasons = append(reasons, what+" could not be read ("+DeniedReason(d.Folders[0])+")")
+	if t := r.DeniedText(l.ID); t != "" && l.Site == "" {
+		reasons = append(reasons, t)
 	}
 	if g := FormatGap(l.Format); g != "" {
 		reasons = append(reasons, g)
@@ -236,6 +270,11 @@ var (
 // FailureReason is failureReason.
 func FailureReason(l Library, err error) string {
 	m := short(err.Error(), 160)
+	// A library on another computer: what was refused was refused there,
+	// by ssh or by that account's permissions, never by this computer.
+	if l.Site != "" {
+		return remoteFailure(l, err.Error(), m)
+	}
 	if IsDenied(err) {
 		root := l.SourceRoot
 		if root == "" {
@@ -253,6 +292,140 @@ func FailureReason(l Library, err error) string {
 		return f
 	}
 	return "search failed: " + m
+}
+
+// Possessive is name with an apostrophe and s, or an apostrophe alone
+// after an s: Field notes' card, Papers' card, Archive's card.
+func Possessive(name string) string {
+	if strings.HasSuffix(name, "s") || strings.HasSuffix(name, "S") {
+		return name + "'"
+	}
+	return name + "'s"
+}
+
+// SignInRefused says said is ssh refusing the sign-in (signInRefused).
+func SignInRefused(said string) bool { return signInRefused.MatchString(said) }
+
+// signInRefused is ssh refusing the sign-in: "me@host: Permission denied
+// (publickey,gssapi-with-mic)." with the methods it tried, which a key not
+// loaded, an agent gone or a ticket run out all end in, or ssh giving up
+// on the methods it had.
+// The bracket is open: a long line of methods may be cut before it
+// closes, where gufi_query's own "Permission denied (13)" has a number.
+var signInRefused = regexp.MustCompile(`(?i)Permission denied \([a-z]|Too many authentication failures|No more authentication methods`)
+
+// typedSite is the site of a library on another computer as its owner
+// typed it: a name of ~/.ssh/config and its port, where Site has the
+// address ssh reaches, which without them is another door.
+func typedSite(l Library) string {
+	if l.SSHSite != "" {
+		return l.SSHSite
+	}
+	return l.Site
+}
+
+// remoteFailure is FailureReason for a library on another computer
+// (l.Site), with said what failed, whole, and m its last line cut to be
+// shown: a refused sign-in says which host refused it and how to see why;
+// a folder of the index that the account there may not open says so, with
+// the host. The kind of failure is read from the whole of what was said,
+// so a long line cut short is not taken for another kind.
+func remoteFailure(l Library, said, m string) string {
+	site := typedSite(l)
+	host := remote.ShortName(site)
+	switch {
+	case signInRefused.MatchString(said):
+		return host + " refused the sign-in over ssh: press Check on " + Possessive(l.Label) + " card in Settings, Indexing, Libraries, or run " + strings.Join(remote.ShellFor(site), " ") + " in a terminal to see why"
+	case deniedText.MatchString(said):
+		if p := index.DeniedPaths(said); len(p) > 0 {
+			return "the account on " + host + " may not open " + p[0]
+		}
+		return "the account on " + host + " may not read its index"
+	case sshish.MatchString(said):
+		return "not reachable over ssh: " + m
+	case missing.MatchString(said):
+		return "index not found"
+	}
+	if f := FormatFailure(m, l.Format); f != "" {
+		return f
+	}
+	return "search failed: " + m
+}
+
+// RemoteDeniedReason is what a search of a library on another computer
+// says of the folders of its index (paths, under the index's own folder
+// root there) that the account it reads them with may not open, and
+// whether the rest was searched: "" for none.
+func RemoteDeniedReason(l Library, root string, paths []string) (reason string, partial bool) {
+	if len(paths) == 0 {
+		return "", false
+	}
+	on := "the account on " + remote.ShortName(typedSite(l)) + " may not open "
+	root = strings.TrimRight(root, "/")
+	var rels []string
+	for _, p := range paths {
+		p = strings.TrimRight(p, "/")
+		// A root under ~ is named there as the home folder makes it.
+		if tail, ok := strings.CutPrefix(root, "~/"); ok {
+			if i := strings.Index(p+"/", "/"+tail+"/"); i >= 0 {
+				p = "~/" + p[i+1:]
+			}
+		}
+		if p == root {
+			return on + "its index", false
+		}
+		if rel, ok := strings.CutPrefix(p, root+"/"); ok {
+			rels = append(rels, rel)
+		}
+	}
+	if len(rels) == 0 {
+		return "", false
+	}
+	what := "a folder of its index"
+	if n := len(rels); n > 1 {
+		what = fmt.Sprintf("%d folders of its index", n)
+	}
+	return on + what + ", such as " + rels[0] + "; the rest was searched", true
+}
+
+// IndexNotThere begins what a search says of a library whose whole index
+// is not there (MissingReason).
+const IndexNotThere = "its index is not there"
+
+// MissingReason is what a library whose index (at root, as the walk named
+// it) has folders that are not there was told, from the paths a walk
+// named as not there: the index itself (deleted or moved, so none of it
+// was searched), or folders of it (the rest was searched).
+func MissingReason(l Library, root string, paths []string) (reason string, partial bool) {
+	where := ""
+	if l.Site != "" {
+		where = " on " + remote.ShortName(typedSite(l))
+	}
+	root = strings.TrimRight(root, "/")
+	var rels []string
+	for _, p := range paths {
+		p = strings.TrimRight(p, "/")
+		// A root under ~ is named there as the home folder makes it.
+		if tail, ok := strings.CutPrefix(root, "~/"); ok {
+			if i := strings.Index(p+"/", "/"+tail+"/"); i >= 0 {
+				p = "~/" + p[i+1:]
+			}
+		}
+		if p == root {
+			return IndexNotThere + where + " (deleted or moved), so none of it was searched", false
+		}
+		if rel, ok := strings.CutPrefix(p, root+"/"); ok {
+			rels = append(rels, rel)
+		}
+	}
+	if len(rels) == 0 {
+		return "", false
+	}
+	what := "a folder of its index is"
+	if n := len(rels); n > 1 {
+		what = fmt.Sprintf("%d folders of its index are", n)
+	}
+	return what + " not there" + where + ", such as " + rels[0] + "; the rest was searched", true
 }
 
 // OmissionsText is omissionsText.

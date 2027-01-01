@@ -107,7 +107,7 @@ false  POST /api/kb/history/prune	2bcbcc40a35c361b42a699141e66c079173679b1ca7b0f
 false  POST /api/kb/label-suggestions	750ede2a7a6312e9ba7b5828dfbfc8df2573ca66c63039983c9a0450204d0937
 false  POST /api/kb/mkdir	39f3e60a6e59e0e87571b9ee2568bec2569c76b657a10debdacbe6e2b54f835d
 false  POST /api/kb/move	dfb0f8a77e9a4f953cad725dc8a38ba57e2432bb0944ca6e2a8d51aede162e77
-false  POST /api/kb/rename	7194bcf1af4cc3a8f69cf71f03b0554b6f4e697a00675969685ba260abe19a91
+false  POST /api/kb/rename	75b7d6e0da70018111727a30043860fbc0c98a678d767208d6c5b8d35a60b703
 false  POST /api/kb/semantic-map/refresh	a6dd17bb153c7af044ceebe6eab30be6896038dee4436d4a3bd8ec80d975c082
 false  POST /api/kb/tags	557af322eb0cbaf4ba03769781700873b24831b5e2198f56a9b6da986aabe171
 false  POST /api/kb/tags/recover	1c63550fe34c3e0be9c424603ca2dc2d26164b97bebe5709aa814a2f28828532
@@ -474,8 +474,8 @@ true  POST /api/kb/mkdir	cb0cae2e18deaabd219eb6ceeccee5be3b014ffaaee1018dabbd2e6
 true ada POST /api/kb/move	56158f87aabce6a33315c8658f4384e789cb15d8fbae2e9eb3cf32520264adf5
 true boss POST /api/kb/move	59fcc26157c963d9945cdfe29d3a4569be57367276e5d8ecd339aa018fbfea65
 true  POST /api/kb/move	f22074574ce2fbbc9b0f12426436566655e1b102464550c8fa103b597db38ffb
-true ada POST /api/kb/rename	daee596d9c7f5867a39af68c8c9743502f7df6a1f8b2dbb91bc87307b27517c5
-true boss POST /api/kb/rename	6602b7af3ca7a72239cbb54c995fb244c23abebbacdbbdab3b1f128f95537da1
+true ada POST /api/kb/rename	d1c9124fb124691b6f693dd31bd9c49f84298c5d4433906571d997961ab746ba
+true boss POST /api/kb/rename	bbf61d53acb157fe46a8f9674ebfd48300019fe63104c776676793b27d7402ad
 true  POST /api/kb/rename	bc165c85ee2b751988c07b7b1fb395a9e9585843bd87b2632e520a1f19ebff8b
 true ada POST /api/kb/semantic-map/refresh	89e9b06df9cba9c8f86d0c0f783b287359be3271f4f2d7dc8ed6a87c596196c5
 true boss POST /api/kb/semantic-map/refresh	856378384dc0fe0bc055c988a3596130ac9bf4ee8ccaf770f6cfff977767f54b

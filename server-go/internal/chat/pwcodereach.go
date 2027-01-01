@@ -38,17 +38,34 @@ func (m *Module) notAnswering(site string) string {
 }
 
 // pikoNotAnsweringHere is notAnswering on a Studio a person runs for
-// themselves, with what they can do.
-const pikoNotAnsweringHere = "piko on this computer is not answering now. It may be busy, or the computer may have just woken up. Try again in a moment; if it still does not answer after a few minutes, restart the computer."
+// themselves, with what they can do. piko took the request and has not
+// answered yet: a moment's wait is the cure, and restarting the computer
+// is not said (Restart piko comes first where the page offers it).
+const pikoNotAnsweringHere = "piko on this computer is not answering now. It may be busy, or the computer may have just woken up. Try again in a moment."
 
 // notStarted is why piko is not offered where pw ran and its daemon did
 // not start: nothing a moment's wait mends. On a Studio a person runs for
 // themselves, what they can do; elsewhere notAnswering.
 func (m *Module) notStarted() string {
 	if !m.A.Cfg.AuthEnabled() {
+		// Where the Studio starts none here, why, as the chat's box says.
+		if why := m.notStartedHere(); why != "" {
+			return why
+		}
 		return pikoNotStartedHere
 	}
 	return m.notAnswering("")
+}
+
+// notStartedHere is why the Studio starts no piko on this computer
+// (pwcode.Service.NotStarted), "" where it would.
+func (m *Module) notStartedHere() string {
+	if s := pwSites(); s != nil && s.Daemon != nil {
+		if why := s.Daemon.NotStarted(); why != nil {
+			return why.Error()
+		}
+	}
+	return ""
 }
 
 // pikoNotStartedHere is notStarted on a Studio a person runs for

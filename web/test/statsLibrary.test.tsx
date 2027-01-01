@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen } from '@testing-library/react'
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLibrary } from '../src/api'
 import { reloadAppConfig } from '../src/config'
@@ -128,5 +128,88 @@ describe('Stats where something else refuses its counts', () => {
     expect(screen.queryByText(why)).toBeNull()
     expect(screen.queryAllByText('n/a')).toEqual([])
     expect(screen.queryAllByText('Not available.')).toEqual([])
+  }, 20_000)
+})
+
+// The count tiles follow the counts' own request: a refusal of the lists
+// leaves them loading until the counts answer, and only a refusal of the
+// counts themselves shows n/a, with Storage by file type not available.
+describe('Stats tiles follow the counts alone', () => {
+  const why = 'Not available while the shared library follows its folders’ permissions (Preview): Query does not read it as you yet.'
+  let countsAnswer: ((r: Response) => void) | null = null
+  const stub = (counts: () => Promise<Response>, query: () => Response) => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const url = String(input)
+      if (url.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Projects', libraries: [lib('kb', 'Projects')] })
+      if (url.startsWith('/api/tags')) return json({ tags: [] })
+      if (url.startsWith('/api/kb/stats')) return counts()
+      if (url.startsWith('/api/query')) return query()
+      if (url.startsWith('/api/semantic-maps')) return json({ maps: [] })
+      if (url.startsWith('/api/index/status')) return json({ indexed: true, running: false, scan: null, lastSweepAt: null, sweepIntervalSec: 0 })
+      return json({})
+    }))
+  }
+  afterEach(() => { vi.unstubAllGlobals(); setLibrary('kb'); countsAnswer = null })
+
+  it('loads while the lists are refused at once and the counts come late, then shows them', async () => {
+    stub(() => new Promise<Response>(res => { countsAnswer = res }), () => json({ error: why, folderPermissions: true }, 403))
+    const { OverviewView } = await import('../src/views/OverviewView')
+    render(<OverviewView onOpen={() => {}} />)
+    await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 30)) })
+    expect(await screen.findByText(why, undefined, { timeout: 10_000 })).toBeInTheDocument()
+    const lists = ['Largest files', 'Changed in the last 7 days'].map(h => screen.getByRole('heading', { name: h }).closest('section')!)
+    for (const s of lists) expect(s.textContent).toContain('Not available.')
+    expect(screen.queryAllByText('n/a')).toEqual([])
+    const storage = screen.getByRole('heading', { name: 'Storage by file type' }).closest('section')!
+    expect(storage.textContent).not.toContain('Not available.')
+    expect(countsAnswer).not.toBeNull()
+    await act(async () => { countsAnswer!(json({ files: 1234, dirs: 56, totalBytes: 2048, byExt: [{ ext: 'md', bytes: 2048, count: 1234 }] })); await new Promise(r => setTimeout(r, 30)) })
+    expect(await screen.findByText('1,234', undefined, { timeout: 5_000 })).toBeInTheDocument()
+    expect(screen.queryAllByText('n/a')).toEqual([])
+    expect(storage.textContent).toContain('.md')
+  }, 20_000)
+
+  it('shows n/a, and Storage by file type not available, where the counts themselves are refused', async () => {
+    stub(async () => json({ error: why, folderPermissions: true }, 403), () => json({ columns: ['path', 'size', 'modified'], rows: [] }))
+    const { OverviewView } = await import('../src/views/OverviewView')
+    render(<OverviewView onOpen={() => {}} />)
+    await act(async () => { reloadAppConfig(); await new Promise(r => setTimeout(r, 30)) })
+    expect(await screen.findByText(why, undefined, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getAllByText('n/a').length).toBe(3)
+    const storage = screen.getByRole('heading', { name: 'Storage by file type' }).closest('section')!
+    expect(storage.textContent).toContain('Not available.')
+    expect(screen.queryAllByRole('status', { name: 'Loading…' })).toEqual([])
+  }, 20_000)
+})
+
+// Across libraries the same path can be in more than one: three lines read
+// alike, with the library only in their titles.
+describe('the file lists on Stats', () => {
+  afterEach(() => { vi.unstubAllGlobals(); setLibrary('kb') })
+  it('name each file\'s library across libraries, and none for one library', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }))
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/config')) return json({ appName: 'Studio', kbLabel: 'Projects', libraries: [lib('kb', 'Projects'), lib('field', 'Field')] })
+      if (url.startsWith('/api/tags')) return json({ tags: [] })
+      if (url.startsWith('/api/semantic-maps')) return json({ maps: [] })
+      if (url.startsWith('/api/query')) {
+        return json(JSON.parse(String(init?.body)).library === 'all'
+          ? { columns: ['library', 'path', 'bytes', 'modified'], rows: [['Projects', 'long/a.md', '2048', '2026-12-01'], ['Field', 'long/a.md', '2048', '2026-12-01']], rowLibraries: ['kb', 'field'] }
+          : { columns: ['path', 'bytes', 'modified'], rows: [['long/a.md', '2048', '2026-12-01']] })
+      }
+      return json({})
+    }))
+    setLibrary('all')
+    const { OverviewView } = await import('../src/views/OverviewView')
+    render(<OverviewView onOpen={() => {}} />)
+    const rows = (title: string) => [...(screen.getByText(title).closest('section') as HTMLElement).querySelectorAll('.ov-row')].map(r => [...r.children].map(c => c.textContent).join(' | '))
+    await waitFor(() => expect(rows('Largest files')).toEqual(['long/a.md | Projects | 2.0 KB', 'long/a.md | Field | 2.0 KB']), { timeout: 10_000 })
+    expect(rows('Changed in the last 7 days')).toEqual(['long/a.md | Projects | 2026-12-01', 'long/a.md | Field | 2026-12-01'])
+    act(() => setLibrary('kb'))
+    await waitFor(() => expect(rows('Largest files')).toEqual(['long/a.md | 2.0 KB']))
   }, 20_000)
 })

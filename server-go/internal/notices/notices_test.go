@@ -18,7 +18,9 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/delegation"
 	"github.com/parallelworks/activate-studio/server-go/internal/fleet"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
@@ -45,6 +47,10 @@ type studio struct {
 	srv     *httptest.Server
 	seenXfr []string
 	asked   []map[string]bool
+	// held is the files the Studio could not read; admins who
+	// administers it.
+	held   []unread.Held
+	admins map[string]bool
 }
 
 func (s *studio) of(r *http.Request) *person {
@@ -91,6 +97,14 @@ func (s *studio) start() {
 		Libraries:    func(r *http.Request) []Library { return s.of(r).libs },
 		Shares: func(r *http.Request) ([]userlibs.SharedNew, bool) {
 			return s.of(r).shares, s.of(r).looking
+		},
+		Unread: func(r *http.Request) ([]unread.Held, bool, string) {
+			u := auth.UserOf(r)
+			mine := ""
+			if u != nil {
+				mine = libraries.OwnerHash(u.ID)
+			}
+			return s.held, !s.authOn || (u != nil && s.admins[u.ID]), mine
 		},
 	})
 	svc.now = func() time.Time { return s.now }
@@ -442,5 +456,34 @@ func TestABodyThatIsNotWhatIsAskedIsA400(t *testing.T) {
 				t.Errorf("%s %s %q: %d %q", path, b[0], b[1], res.StatusCode, out.Error)
 			}
 		}
+	}
+}
+
+// The menu's marks say what is working by name: a chat's title while it is
+// answered or has something new, and the standing agents in a wake-up.
+func TestWhatIsWorkingIsNamed(t *testing.T) {
+	s := newStudio(t, false)
+	busy := chatOf("c1", "r1", at(-60))
+	title := "Plan the move\nand more"
+	busy.Title, busy.Working = title, true
+	quiet := chatOf("c2", "r1", at(-60))
+	quiet.Session = "s9"
+	p := &person{chats: []chat.ChatState{busy, quiet}, agents: []fleet.Agent{
+		{ID: "a1", Name: "Reporter", State: "working"}, {ID: "a2", State: "working"}, {ID: "a3", Name: "Idle one", State: "idle"},
+	}}
+	s.people[""] = p
+	a := s.read("")
+	if a.Chats["c1"].Title != "Plan the move" || a.Chats["c2"].Title != "" {
+		t.Errorf("titles: %+v", a.Chats)
+	}
+	if len(a.Agents) != 2 || a.Agents[0] != (Working{ID: "a1", Name: "Reporter"}) || a.Agents[1].Name != "Agent" {
+		t.Errorf("agents: %+v", a.Agents)
+	}
+	// Once written, the new reply keeps the title for its mark.
+	s.now = at(3)
+	p.chats[0] = chatOf("c1", "r2", at(2))
+	p.chats[0].Title = title
+	if a := s.read(""); a.Chats["c1"].Unread != "reply" || a.Chats["c1"].Title != "Plan the move" {
+		t.Errorf("written: %+v", a.Chats["c1"])
 	}
 }

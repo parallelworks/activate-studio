@@ -327,6 +327,13 @@ describe('in the Library\'s menu', () => {
     expect(asked.some(a => a.includes('/start/library'))).toBe(false)
   })
 
+  // A folder on this computer left Read only: piko may still work there.
+  it('offers a folder left Read only, saying the Studio does not change it', async () => {
+    libraries = [lib('kb', 'Code', { writable: false, writeChoice: { on: false } })]
+    expect(await open()).not.toHaveAttribute('aria-disabled', 'true')
+    expect(item()).toHaveTextContent("The Studio and its assistant do not change files here. piko works with your own account's rights, as its permission mode allows.")
+  })
+
   // A folder shared to read logged a refused request (403) as the menu opened.
   it('knows a folder shared to read without asking, and asks for one shared to write', async () => {
     libraries = [lib('kb', 'eve-notes (eve)', { writable: false, sharedFrom: 'eve' })]

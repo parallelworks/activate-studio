@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
+import { Popover } from '@parallelworks/ui'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SaveChatButton, againNote, readersNote, type ChatDest, type ChatSave } from '../src/components/SaveChatButton'
+import { SaveChat, againNote, readersNote, type ChatDest, type ChatSave } from '../src/components/SaveChat'
 
 // jsdom has no PointerEvent, which the radio's click reads.
 if (!('PointerEvent' in window)) {
@@ -28,13 +30,15 @@ function serve() {
   return calls
 }
 
+/** In a panel, as the chat's menu opens it. */
+const open = (body: ReactNode) => render(<Popover open title="Save this chat to a library" at={document.body}>{body}</Popover>)
+
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe('Save to library, choosing where', () => {
   it('offers My library first and chosen, says who reads each, and saves where the person chooses', async () => {
     const calls = serve()
-    render(<SaveChatButton conversationId="c1" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    open(<SaveChat conversationId="c1" />)
     const group = await screen.findByRole('radiogroup', { name: 'Save to' })
     const radios = within(group).getAllByRole('radio')
     expect(radios.map(r => r.getAttribute('aria-label'))).toEqual(['My library', 'Team library (shared)', 'Runs'])
@@ -46,7 +50,7 @@ describe('Save to library, choosing where', () => {
     fireEvent.click(radios[1])
     expect(await screen.findByText(/Saves a copy of this chat to Team library \(shared\) as/)).toBeInTheDocument()
     expect(screen.getByText(/A copy saved there before stays; only an administrator can replace it/)).toBeInTheDocument()
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText(/Saved to Team library \(shared\) as/)).toBeInTheDocument()
     expect(screen.getByText(/Everyone who uses this Studio can read it there/)).toBeInTheDocument()
     expect(calls.at(-1)).toEqual({ method: 'POST', url: '/api/chat/conversations/c1/save', body: { library: 'kb' } })
@@ -54,10 +58,9 @@ describe('Save to library, choosing where', () => {
 
   it('saves to the default without naming a library when the person keeps it', async () => {
     const calls = serve()
-    render(<SaveChatButton conversationId="c1" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    open(<SaveChat conversationId="c1" />)
     await screen.findByRole('radiogroup', { name: 'Save to' })
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save' }).at(-1)!)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText(/Saved to My library as/)).toBeInTheDocument()
     expect(calls.at(-1)?.body).toEqual({ library: 'u-space' })
   })

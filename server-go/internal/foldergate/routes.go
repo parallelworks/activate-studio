@@ -55,18 +55,18 @@ var Routes = map[string]Entry{
 	"GET /api/delegated":                         {Reach: Reads, Target: Shared, Piece: 4, What: "agents"},
 	"GET /api/extensions":                        {Reach: Reads, Target: OwnPart, Piece: 4, What: "personas"},
 	"GET /api/extensions/persona":                {Reach: Reads, Target: OwnPart, Piece: 4, What: "personas"},
-	"GET /api/mcp":                               {Reach: Reads, Target: Unknown, Piece: 4, What: "the Studio's MCP tools"},
+	"GET /api/mcp":                               {Reach: Reads, Target: Scope, Piece: 4, What: "the Studio's MCP tools", Others: true, Every: true},
 	"POST /api/chat/attachments":                 {Reach: Changes, Target: OwnPart, Piece: 4, What: "attachments"},
-	"POST /api/chat/pwcode/continue":             {Reach: Reads, Target: Scope, Piece: 4, What: "pw code"},
-	"POST /api/chat/pwcode/restart":              {Reach: Reads, Target: Scope, Piece: 4, What: "pw code"},
-	"POST /api/chat/steer":                       {Reach: Reads, Target: Scope, Piece: 4, What: "the assistant"},
-	"POST /api/chat/stream":                      {Reach: Reads, Target: Scope, Piece: 4, What: "the assistant"},
+	"POST /api/chat/pwcode/continue":             {Reach: Reads, Target: Scope, Piece: 4, What: "pw code", Others: true, Every: true},
+	"POST /api/chat/pwcode/restart":              {Reach: Reads, Target: Scope, Piece: 4, What: "pw code", Others: true, Every: true},
+	"POST /api/chat/steer":                       {Reach: Reads, Target: Scope, Piece: 4, What: "the assistant", Others: true, Every: true},
+	"POST /api/chat/stream":                      {Reach: Reads, Target: Scope, Piece: 4, What: "the assistant", Others: true, Every: true, Told: true},
 	"POST /api/extensions/persona":               {Reach: Changes, Target: OwnPart, Piece: 4, What: "personas"},
 	"POST /api/extensions/persona-icon":          {Reach: Changes, Target: OwnPart, Piece: 4, What: "personas"},
-	"POST /api/harness/{id}/v1/chat/completions": {Reach: Reads, Target: Unknown, Piece: 4, What: "the Studio's tools"},
+	"POST /api/harness/{id}/v1/chat/completions": {Reach: Reads, Target: Scope, Piece: 4, What: "the Studio's tools", Others: true, Every: true},
 	"POST /api/kb/label-suggestions":             {Reach: Reads, Target: LibParam, Piece: 4, What: "label suggestions"},
 	"POST /api/libraries/cited":                  {Reach: Reads, Target: Scope, Piece: 4, What: "the assistant", Keys: []string{"libraries"}},
-	"POST /api/mcp":                              {Reach: Reads, Target: Unknown, Piece: 4, What: "the Studio's MCP tools"},
+	"POST /api/mcp":                              {Reach: Reads, Target: Scope, Piece: 4, What: "the Studio's MCP tools", Others: true, Every: true},
 
 	// Maps (piece 6).
 	"GET /api/kb/semantic-map":                         {Reach: Reads, Target: Shared, Piece: 6, What: "the meaning map"},
@@ -196,6 +196,7 @@ var Routes = map[string]Entry{
 	"PUT /api/libraries/{id}/name":               {Reach: Manages, Target: IDPath},
 	"PUT /api/libraries/{id}/read-through":       {Reach: Manages, Target: IDPath},
 	"PUT /api/libraries/{id}/skip":               {Reach: Manages, Target: IDPath},
+	"PUT /api/libraries/{id}/write":              {Reach: Manages, Target: IDPath},
 
 	// Sign-in, the person's keys, model access and their own settings: nothing
 	// of a library.
@@ -247,6 +248,7 @@ var Routes = map[string]Entry{
 	"GET /api/settings":               {},
 	"GET /api/settings/mcp-servers":   {},
 	"GET /api/updates":                {},
+	"GET /api/updates/terminals":      {},
 	"GET /api/version":                {},
 	"GET /apple-touch-icon.png":       {},
 	"GET /healthz":                    {},
@@ -257,12 +259,14 @@ var Routes = map[string]Entry{
 	"POST /api/extensions/skill":      {},
 	"POST /api/notices/dismiss":       {},
 	"POST /api/notices/seen":          {},
+	"DELETE /api/updates/held":        {},
 	"POST /api/updates/check":         {},
 	"POST /api/updates/inspect":       {},
 	"POST /api/updates/install":       {},
 	"POST /api/updates/rollback":      {},
 	"PUT /api/embed/endpoint":         {},
 	"PUT /api/memory":                 {},
+	"PUT /api/updates/held":           {},
 	"PUT /api/settings":               {},
 
 	// People's own libraries, buckets and folder shares (internal/userlibs),
@@ -272,6 +276,7 @@ var Routes = map[string]Entry{
 	"GET /api/user-libraries":                             {},
 	"GET /api/user-libraries/cloud-home":                  {},
 	"GET /api/user-libraries/folders":                     {},
+	"GET /api/user-libraries/known":                       {},
 	"GET /api/user-libraries/pw/systems":                  {},
 	"GET /api/user-libraries/share-names":                 {},
 	"GET /api/user-libraries/shared-with-me":              {},
@@ -298,6 +303,7 @@ var Routes = map[string]Entry{
 	"POST /api/user-libraries/{id}/move":                  {},
 	"POST /api/user-libraries/{id}/old-folder":            {},
 	"POST /api/user-libraries/{id}/refresh":               {},
+	"POST /api/user-libraries/{id}/check":                 {},
 	"POST /api/user-libraries/{id}/shares":                {},
 	"PUT /api/user-libraries/{id}/ssh-options":            {},
 
@@ -373,20 +379,28 @@ var Routes = map[string]Entry{
 	// with their own sign-in, and piko's list of endpoints with its token
 	// files in the Studio's own folder, and the count of the Studio's
 	// changes to that list; nothing of a library on this host.
-	"DELETE /api/piko/endpoints/{name}": {},
-	"GET /api/piko/changes":             {},
-	"GET /api/piko/endpoints":           {},
-	"GET /api/piko/install":             {},
-	"GET /api/piko/offer":               {},
-	"POST /api/piko/endpoints":          {},
-	"POST /api/piko/install":            {},
-	"POST /api/piko/install/stop":       {},
+	"DELETE /api/piko/endpoints/{name}":    {},
+	"GET /api/piko/changes":                {},
+	"GET /api/piko/endpoints":              {},
+	"GET /api/piko/install":                {},
+	"GET /api/piko/offer":                  {},
+	"POST /api/piko/endpoints":             {},
+	"PUT /api/piko/endpoints/{name}/sizes": {},
+	"POST /api/piko/install":               {},
+	"POST /api/piko/install/stop":          {},
 	// Updating and removing the pw that piko runs, and the update's
 	// progress: the program on the machine, nothing of a library.
 	"GET /api/piko/update":       {},
 	"POST /api/piko/remove":      {},
 	"POST /api/piko/update":      {},
 	"POST /api/piko/update/stop": {},
+	// Which pw the Studio runs piko from: the programs on the machine, a
+	// check of one, the location chosen in the Studio's own folder, and a
+	// daemon started again on it; nothing of a library.
+	"GET /api/piko/program":          {},
+	"POST /api/piko/program/check":   {},
+	"POST /api/piko/program/restart": {},
+	"PUT /api/piko/program":          {},
 	// The models of piko's list, asked of its endpoints for a new chat's
 	// picker.
 	"GET /api/piko/models": {},
@@ -397,7 +411,11 @@ var Routes = map[string]Entry{
 	// past the gate there; starting the endpoint daemon again gives it an
 	// empty sign-in folder, on a Studio with no sign-in only. None reads a
 	// library.
-	"POST /api/chat/pwcode/endpoint/start-again":   {},
+	"POST /api/chat/pwcode/endpoint/start-again": {},
+	// This computer's piko limit, in piko's own settings file: no library.
+	"GET /api/chat/pwcode/policy":                  {},
+	"PATCH /api/chat/pwcode/policy":                {},
+	"POST /api/chat/pwcode/policy/start":           {},
 	"POST /api/chat/pwcode/{id}/endpoint/continue": {},
 	"POST /api/chat/pwcode/{id}/move":              {},
 
@@ -410,6 +428,7 @@ var Routes = map[string]Entry{
 	"DELETE /api/code/machines/{machine}/sessions/{id}":                {},
 	"DELETE /api/code/machines/{machine}/sessions/{id}/{rest...}":      {},
 	"GET /api/chat/pwcode/here":                                        {},
+	"GET /api/chat/pwcode/kept":                                        {},
 	"GET /api/chat/pwcode/model":                                       {},
 	"GET /api/chat/pwcode/names":                                       {},
 	"GET /api/chat/pwcode/signin":                                      {},
@@ -423,6 +442,7 @@ var Routes = map[string]Entry{
 	"GET /api/chat/pwcode/start/machines/{machine}/shortcuts":          {},
 	"GET /api/chat/pwcode/{id}":                                        {},
 	"GET /api/chat/pwcode/{id}/machine":                                {},
+	"GET /api/chat/pwcode/{id}/sends":                                  {},
 	"GET /api/code-page/feed":                                          {},
 	"GET /api/code-page/gone":                                          {},
 	"GET /api/code-page/icon":                                          {},
@@ -494,6 +514,7 @@ var Routes = map[string]Entry{
 	"POST /api/mcp/bridge/remove":                 {},
 	"POST /api/mcp/bridge/setup":                  {},
 	"PUT /api/chat/conversations/{id}/engine":     {},
+	"PUT /api/chat/engine":                        {},
 
 	// A message of the person's own chat that was not sent, put away in
 	// the chat's record.

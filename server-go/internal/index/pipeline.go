@@ -140,6 +140,11 @@ func (c *jobCtx) startTool(t tool, withStdin bool) (*running, error) {
 	}
 	r.mem = memlimit.Track(class)
 	memlimit.Prepare(cmd, class)
+	// Marked as writing in this data folder's index, so one a server that
+	// was killed left running is ended (memlimit.EndLeftIndexWriters).
+	if base := c.ix.dataFolder(); base != "" {
+		cmd.Env = append(cmd.Env, memlimit.IndexWriterEnv+"="+memlimit.IndexWriterMark(base))
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("%s: %s", t.name, err.Error())
 	}
@@ -1250,9 +1255,11 @@ func (c *jobCtx) meaningRuns(o meaningScope) bool {
 // with the embedding cache, or why the meaning phase is skipped.
 // meaningSkip is why the meaning phase will not run, known before the job
 // starts, or "": the depth, the model and gufi_sqlite3.
-func (c *jobCtx) meaningSkip() string {
-	ix := c.ix
-	if MeaningArgs(c.settings.Meaning, c.settings.MeaningSpeed) == nil {
+func (c *jobCtx) meaningSkip() string { return c.ix.meaningWhy(c.settings) }
+
+// meaningWhy is why a job at settings s does not embed, "" where it does.
+func (ix *Indexer) meaningWhy(s Settings) string {
+	if MeaningArgs(s.Meaning, s.MeaningSpeed) == nil {
 		return "the index depth stops before search by meaning"
 	}
 	if !exists(ix.P.EmbedModel) && !embed.ModelPresent(embed.ModelDir(ix.P.IndexBase)) {
@@ -1685,14 +1692,25 @@ func (ix *Indexer) cleanRel(rel string) (string, error) {
 	return cleaned, nil
 }
 
+// folderJob indexes the main folder's top folder top again, or the files at
+// its top (""), as a write's follow does; one whose folder is held when it
+// runs does nothing (holdOnFollow).
 func (ix *Indexer) folderJob(top string) (*jobRec, error) {
 	if top == "" {
-		return ix.enqueue("folder", "", "Updating the files at the top", func(c *jobCtx) error { return c.indexRootFiles() }, "folder:")
+		return ix.enqueue("folder", "", "Updating the files at the top", func(c *jobCtx) error {
+			if ix.holdOnFollow("") {
+				return nil
+			}
+			return c.indexRootFiles()
+		}, "folder:")
 	}
 	return ix.enqueue("folder", top, "Updating "+top, func(c *jobCtx) error {
 		cl, err := ix.cleanRel(top)
 		if err != nil {
 			return err
+		}
+		if ix.holdOnFollow(cl) {
+			return nil
 		}
 		return c.indexSubtree(cl)
 	}, "folder:"+top)
@@ -1707,7 +1725,12 @@ func (ix *Indexer) IndexDir(ctx context.Context, rel string) (int64, error) {
 	if cleaned == "" {
 		return 0, errors.New("use a full rebuild for the root")
 	}
-	rec, err := ix.enqueue("folder", cleaned, "Updating "+cleaned, func(c *jobCtx) error { return c.indexSubtree(cleaned) }, "folder:"+cleaned)
+	rec, err := ix.enqueue("folder", cleaned, "Updating "+cleaned, func(c *jobCtx) error {
+		if ix.holdOnFollow(cleaned) {
+			return nil
+		}
+		return c.indexSubtree(cleaned)
+	}, "folder:"+cleaned)
 	if err != nil {
 		return 0, err
 	}
@@ -1842,25 +1865,7 @@ func isCrossDevice(err error) bool {
 	return errors.As(err, &le) && strings.Contains(le.Err.Error(), "cross-device")
 }
 
-func (ix *Indexer) readMark() string {
-	for _, f := range []string{ix.P.RootMark, ix.P.OldRootMark} {
-		if b, err := os.ReadFile(f); err == nil {
-			return strings.TrimSpace(string(b))
-		}
-	}
-	return ""
-}
-
-func sameFolder(a, b string) bool {
-	x, _ := filepath.Abs(a)
-	y, _ := filepath.Abs(b)
-	if x == y {
-		return true
-	}
-	ra, e1 := filepath.EvalSymlinks(a)
-	rb, e2 := filepath.EvalSymlinks(b)
-	return e1 == nil && e2 == nil && ra == rb
-}
+func sameFolder(a, b string) bool { return config.SameFolder(a, b) }
 
 // ReconcileFolder is reconcileFolder: the index of the folder used before
 // put aside, and one put aside for this folder brought back. One at a time.
@@ -1880,7 +1885,12 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 	case config.IndexOn:
 		return ix.reconcileProtected(log)
 	}
-	was := ix.readMark()
+	// A mark that cannot be read moves and writes nothing: the index in
+	// place may be another folder's (unread.go).
+	was, err := ix.readMark()
+	if err != nil {
+		return err
+	}
 	if was != "" && sameFolder(was, p.KBRoot) {
 		if was != p.KBRoot {
 			return os.WriteFile(p.RootMark, []byte(p.KBRoot+"\n"), 0o644)
@@ -1901,6 +1911,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
 			{InoPath(p.SweepState), filepath.Join(to, "sweep-state-ino.json")},
 			{p.DepthState, filepath.Join(to, "index-depth.json")},
+			{ix.buildMarkFile(), filepath.Join(to, "index-build.json")},
 			{filepath.Join(p.IndexBase, config.IndexSealName), filepath.Join(to, config.IndexSealName)},
 		} {
 			moved, err := moveTree(m[0], m[1])
@@ -1951,6 +1962,7 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 			{filepath.Join(mine, "sweep-state-ctime.json"), CtimePath(p.SweepState)},
 			{filepath.Join(mine, "sweep-state-ino.json"), InoPath(p.SweepState)},
 			{filepath.Join(mine, "index-depth.json"), p.DepthState},
+			{filepath.Join(mine, "index-build.json"), ix.buildMarkFile()},
 			{filepath.Join(mine, config.IndexSealName), filepath.Join(p.IndexBase, config.IndexSealName)},
 		} {
 			if _, err := moveTree(m[0], m[1]); err != nil {
@@ -1986,7 +1998,10 @@ func (ix *Indexer) ReconcileFolder(log func(string)) error {
 // closed first, since its text was not chosen by the folders' permissions.
 func (ix *Indexer) reconcileProtected(log func(string)) error {
 	p := ix.P
-	was := ix.readMark()
+	was, err := ix.readMark()
+	if err != nil {
+		return err
+	}
 	if was != "" && !sameFolder(was, p.KBRoot) {
 		to := ix.stashDir(was)
 		if err := os.MkdirAll(to, posixaccess.OwnDir(0o755)); err != nil {
@@ -2039,6 +2054,7 @@ func (ix *Indexer) stashed(root, to string) [][2]string {
 		{CtimePath(p.SweepState), filepath.Join(to, "sweep-state-ctime.json")},
 		{InoPath(p.SweepState), filepath.Join(to, "sweep-state-ino.json")},
 		{p.DepthState, filepath.Join(to, "index-depth.json")},
+		{ix.buildMarkFile(), filepath.Join(to, "index-build.json")},
 		{filepath.Join(p.IndexBase, config.IndexSealName), filepath.Join(to, config.IndexSealName)},
 	}
 }
@@ -2091,13 +2107,32 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 	if err := ix.ReconcileFolder(c.log); err != nil {
 		return err
 	}
+	if ix.library == "" {
+		// Built of the folder as it is: an empty one makes an empty index,
+		// which is no folder found empty (FolderEmpty).
+		ix.mu.Lock()
+		ix.folderEmpty, ix.folderOther, ix.heldFolders = false, false, nil
+		ix.mu.Unlock()
+	}
 	snapshot, snapScan := ix.sweepSnapshot()
 	live := exists(filepath.Join(dest, "db.db"))
 	// An index that takes its source's permissions is put in place once it
 	// has them, so its names do not answer before.
 	early := !live && c.mirror == nil && !c.apart
+	if c.wholeMain && !c.apart && ix.library == "" {
+		c.mark = ix.beginBuildMark(early)
+		// Built in place, its folders answer before its words and vectors
+		// are written: no sync state may say they are synced till then.
+		// Any other is swapped in whole, and its sync state with it.
+		if early && c.mark != nil {
+			if err := ix.clearSyncStateForBuild(); err != nil {
+				return err
+			}
+		}
+	}
 	c.with(func(j *IndexJob) {
-		if live {
+		// One the start began again is the build it was.
+		if live && (c.mark == nil || !c.mark.m.First) {
 			j.Label = "Updating the index"
 		} else {
 			j.Label = "Building the index"
@@ -2211,7 +2246,21 @@ func (ix *Indexer) StartBuild() (IndexJob, error) {
 		}
 	}
 	ix.mu.Unlock()
-	rec, err := ix.enqueue("build", "", "Building the index", func(c *jobCtx) error { return c.buildWholeFolder() }, "build")
+	rec, err := ix.enqueue("build", "", "Building the index", func(c *jobCtx) error {
+		c.wholeMain = true
+		// A panic is the build's failure here too, so its record says so.
+		err := safeErr(c.buildWholeFolder)
+		if err == nil {
+			// Its sync state is written: the tree is whole.
+			if c.mark != nil {
+				c.mark.whole()
+			} else {
+				ix.setBuildMark(markWhole)
+			}
+		}
+		c.mark.end(err)
+		return err
+	}, "build")
 	if err != nil {
 		return IndexJob{}, err
 	}
@@ -2239,7 +2288,7 @@ func (ix *Indexer) StartDelete() (IndexJob, error) {
 	ix.CancelAll()
 	rec, err := ix.enqueue("delete", "", "Deleting the index", func(c *jobCtx) error {
 		p := ix.P
-		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), InoPath(p.SweepState), p.DepthState, p.RootMark, p.SemanticMapDir, kb.Roots{IndexBase: p.IndexBase}.Renderings("")} {
+		for _, d := range []string{p.GufiIndex, p.ExtractCache, p.EmbedCache, p.SweepState, CtimePath(p.SweepState), InoPath(p.SweepState), p.DepthState, ix.buildMarkFile(), p.RootMark, p.SemanticMapDir, kb.Roots{IndexBase: p.IndexBase}.Renderings("")} {
 			if err := rmTree(d); err != nil {
 				return err
 			}

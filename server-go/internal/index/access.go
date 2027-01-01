@@ -48,9 +48,20 @@ type accessState struct {
 	// gufi is why people's own accounts have no GUFI to run on the index
 	// (bringGufi), and inUse what the read as the administrator who turned
 	// it on said once the new tree was in use (checkInUse): lines on the
-	// page, never the state.
-	gufi, inUse string
+	// page, never the state. inUseWaits is the administrator that read
+	// waits for, whose own key is not back yet (readInUse), and
+	// inUseReading the one it is being read as, now that it is.
+	gufi, inUse, inUseWaits, inUseReading string
 }
+
+// dueRead is the read once the tree is in use, waiting for owner's own key.
+type dueRead struct{ owner, name string }
+
+// inUseReadTime is how long that read, run once the key is back, may take
+// (inUseReadSaid, on the card); a test shortens it.
+var inUseReadTime = 2 * time.Minute
+
+const inUseReadSaid = "two minutes"
 
 // turn is a lock whose wait ends with a context.
 type turn struct {
@@ -580,9 +591,36 @@ func (ix *Indexer) checkInUse(ctx context.Context) {
 	if ix.App == nil || ix.App.Providers.SharedReadCheck == nil || a.ByID == "" {
 		return
 	}
+	ix.readInUse(ctx, a.ByID, a.By, true)
+}
+
+// readInUse is that read as owner, named name on the card. With wait, where
+// owner has no ACTIVATE key of their own in memory yet, as at the start
+// after the restart that put the tree in use (their key comes back from
+// their browser with their next request), it waits for that key and runs
+// once it is set (Providers.OnOwnKey, ownKeyBack); the card says it waits.
+func (ix *Indexer) readInUse(ctx context.Context, owner, name string, wait bool) {
 	dir, why := ix.PeopleGufi()
-	err := ix.App.Providers.SharedReadCheck(ctx, a.ByID, dir, why, ix.P.GufiIndex)
-	if ctx.Err() != nil {
+	err := ix.App.Providers.SharedReadCheck(ctx, owner, dir, why, ix.P.GufiIndex)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// No answer in its time, as where the person's login on the
+		// cluster hangs: said, so the card has its warning and Check again.
+		err = fmt.Errorf("The cluster did not answer in %s.", inUseReadSaid)
+	} else if ctx.Err() != nil {
+		// The Studio stops: the next start looks again.
+		return
+	}
+	var noKey *app.NoOwnKey
+	if wait && errors.As(err, &noKey) && ix.App.Providers.OnOwnKey != nil {
+		ix.mu.Lock()
+		ix.access.inUse, ix.access.inUseWaits = "", name
+		ix.inUseDue = &dueRead{owner: owner, name: name}
+		hook := !ix.inUseHooked
+		ix.inUseHooked = true
+		ix.mu.Unlock()
+		if hook {
+			ix.App.Providers.OnOwnKey(ix.ownKeyBack)
+		}
 		return
 	}
 	line := ""
@@ -592,12 +630,47 @@ func (ix *Indexer) checkInUse(ctx context.Context) {
 		if errors.As(err, &ae) {
 			msg = ae.Message
 		}
-		line = fmt.Sprintf("Read as %s once this index was in use: %s Nothing was closed for it.", a.By, strings.TrimSpace(msg))
+		line = fmt.Sprintf("Read as %s once this index was in use: %s Nothing was closed for it.", name, strings.TrimSpace(msg))
 		ix.Log.Write("index: " + line)
 	}
 	ix.mu.Lock()
-	ix.access.inUse = line
+	ix.access.inUse, ix.access.inUseWaits, ix.access.inUseReading = line, "", ""
+	ix.inUseDue = nil
 	ix.mu.Unlock()
+}
+
+// ownKeyBack is Providers.OnOwnKey's: the read waiting for owner's own key
+// runs, once, now that it is set. The start that found it waiting is over
+// by then, and its context with it: the read has one of its own.
+func (ix *Indexer) ownKeyBack(owner string) {
+	ix.mu.Lock()
+	d := ix.inUseDue
+	if d == nil || d.owner != owner {
+		ix.mu.Unlock()
+		return
+	}
+	ix.inUseDue = nil
+	ix.access.inUseWaits, ix.access.inUseReading = "", d.name
+	ix.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), inUseReadTime)
+		defer cancel()
+		ix.readInUse(ctx, d.owner, d.name, false)
+	}()
+}
+
+// keyBackFor brings back the own key of the administrator asking in r from
+// their browser where the read once the tree is in use waits for it, which
+// then runs (ownKeyBack).
+func (ix *Indexer) keyBackFor(r *http.Request) {
+	u := auth.UserOf(r)
+	ix.mu.Lock()
+	d := ix.inUseDue
+	ix.mu.Unlock()
+	if u == nil || d == nil || d.owner != u.ID || ix.App.Providers.PersonalCred == nil {
+		return
+	}
+	ix.App.Providers.PersonalCred(u.ID, r.Header.Get("Cookie"))
 }
 
 func (ix *Indexer) keepReport(rep posixaccess.Report) {
@@ -662,10 +735,19 @@ func (ix *Indexer) removeLeftover() {
 		}
 		// Its copy of GUFI for everyone is made again with it.
 		ix.removeGufiCopy(a.Tree)
+		changed := false
 		// Never the tree in use here: two main folders of one name share
 		// the default place.
 		if a.Pending != "" && a.Pending != a.Tree && a.Pending != ix.P.GufiIndex && ix.removeTree(a.Pending, "an index a stop cut off") {
-			a.Pending = ""
+			a.Pending, changed = "", true
+		}
+		if in.State == config.IndexOff && a.InUse != "" {
+			// Off from this start, the library open to everyone: the
+			// folders' permissions, back with that folder, are in use
+			// from the start that puts them in use again.
+			a.InUse, changed = "", true
+		}
+		if changed {
 			if err := ix.saveAccess(a); err != nil {
 				ix.Log.Write("index: " + err.Error())
 			}
@@ -682,6 +764,16 @@ func (ix *Indexer) removeLeftover() {
 		}
 	}
 	changed := false
+	if in.State == config.IndexOn && ix.unknown == "" && a.On && ix.forHere(a) {
+		if a.InUse == "" {
+			// The first start to put it in use since it was turned on:
+			// the process's start, before any chat of it began.
+			a.InUse, changed = ix.processStart(), true
+		}
+		if ix.App != nil {
+			ix.App.SetFolderInUse(a.InUse)
+		}
+	}
 	if a.Pending != "" && a.Pending != ix.P.GufiIndex && ix.pendingGone(a.Pending) {
 		// A copy of GUFI made for it, where it was cut off before its
 		// choice was saved.
@@ -943,7 +1035,7 @@ func (ix *Indexer) mountWhy() string {
 	if !ok || m.Point == "/" {
 		return ""
 	}
-	return fmt.Sprintf("INDEX_BASE (%s) is on a disk of its own, mounted at %s. Where the Studio starts without that disk, or with another disk there, it cannot know that the setting was on, and everyone who signs in can open the library. Launched with STUDIO_FOLDER_PERMISSIONS=required, it stays closed instead.", ix.P.IndexBase, m.Point)
+	return fmt.Sprintf("INDEX_BASE (%s) is on a disk of its own, mounted at %s. A start without that disk cannot tell the setting was on, so everyone who signs in opens the whole library. Launched with STUDIO_FOLDER_PERMISSIONS=required, it stays closed instead.", ix.P.IndexBase, m.Point)
 }
 
 // place checks the folder an administrator names for the index tree, and
@@ -1038,6 +1130,15 @@ func reached(tree string) string {
 	return "Only the accounts " + at + " lets in can get to it."
 }
 
+// processStart is this process's start, as config.IndexAccess.InUse
+// says a time; now where there is no App, or one made without app.New.
+func (ix *Indexer) processStart() string {
+	if ix.App == nil || ix.App.StartedAt().IsZero() {
+		return isoNow()
+	}
+	return ix.App.StartedAt().UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
 // forHere reports whether the choice a is for this main folder.
 func (ix *Indexer) forHere(a config.IndexAccess) bool {
 	if a.Root == "" {
@@ -1067,7 +1168,7 @@ func (ix *Indexer) accessAnswer() *accessView {
 	case ix.unknown != "":
 		v.State, v.Unknown = "notKnown", ix.unknown
 		v.Closed = ix.treesOf(a)
-		v.Unread = !ix.inUse.Chosen && !ix.inUse.Lost && !ix.inUse.Required
+		v.Unread = !ix.inUse.Chosen && !ix.inUse.Lost && (!ix.inUse.Required || ix.choiceThere() != nil)
 		v.Lost, v.MovedFrom, v.PlaceMissing, v.Rebuild = ix.inUse.Lost, ix.inUse.MovedFrom, ix.inUse.PlaceMissing, ix.inUse.Rebuild
 		v.CanTurnOn = ix.onWhileNotKnown()
 	case ix.protected:
@@ -1106,8 +1207,9 @@ func (ix *Indexer) accessAnswer() *accessView {
 	}
 	ix.mu.Lock()
 	v.Report, v.Failed, v.Rereading = ix.access.report, ix.access.failed, ix.access.rereading
+	v.Changing = ix.changingTo
 	if ix.protected {
-		v.Gufi, v.InUseCheck = ix.access.gufi, ix.access.inUse
+		v.Gufi, v.InUseCheck, v.InUseWaits, v.InUseReading = ix.access.gufi, ix.access.inUse, ix.access.inUseWaits, ix.access.inUseReading
 	}
 	ix.mu.Unlock()
 	return v
@@ -1189,14 +1291,55 @@ type accessView struct {
 	// anything.
 	Gufi       string `json:"gufi,omitempty"`
 	InUseCheck string `json:"inUseCheck,omitempty"`
+	// InUseWaits: that read waits for the administrator's own key, which
+	// comes back with their next request after a restart (checkInUse); the
+	// name of the one it waits for.
+	InUseWaits string `json:"inUseWaits,omitempty"`
+	// InUseWaitsYou: the one it waits for is the administrator asking,
+	// whose request did not bring their key back. InUseReading: their key
+	// is back and the read is running, as the one named.
+	InUseWaitsYou bool   `json:"inUseWaitsYou,omitempty"`
+	InUseReading  string `json:"inUseReading,omitempty"`
+	// Changing is the choice a build under way is putting in place, "on" or
+	// "off": saved, and in use from the next start, once it is built.
+	Changing string `json:"changing,omitempty"`
 }
 
 // onWhileNotKnown: while it is not known, turning it on is allowed where
 // there is no choice to go by: the launch asks for it and it was never
 // chosen, or the choice was lost with INDEX_BASE. The tree a lost choice's
 // record names is removed once the new one is in use.
+// Never over a choice that is there: only where there is no file
+// (choiceThere).
 func (ix *Indexer) onWhileNotKnown() bool {
-	return !ix.inUse.Chosen && (ix.inUse.Required || ix.inUse.Lost)
+	return !ix.inUse.Chosen && (ix.inUse.Required || ix.inUse.Lost) && ix.choiceThere() == nil
+}
+
+// choiceThere is why turning it on would write over a choice that is
+// there (INDEX_BASE/index-access.json): nil only where there is no file.
+// One there that cannot be read, or whose presence cannot be told, is
+// never taken as none.
+func (ix *Indexer) choiceThere() error {
+	file := filepath.Join(ix.P.IndexBase, "index-access.json")
+	bare := func(err error) error {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			return pe.Err
+		}
+		return err
+	}
+	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("whether %s is there cannot be told (%v), so turning it on, which writes it, could write over a setting that is there. Make it readable by the Studio's account, then try again", file, bare(err))
+	}
+	if _, err := os.ReadFile(file); err != nil {
+		return fmt.Errorf("%s cannot be read (%v), so turning it on, which writes it, would write over the setting there. Make it readable by the Studio's account, or remove it, then try again", file, bare(err))
+	}
+	if _, err := config.ReadIndexAccess(ix.P.IndexBase); err != nil {
+		return fmt.Errorf("%v, so turning it on, which writes it, would write over the setting there. Correct or remove it, then try again", err)
+	}
+	return fmt.Errorf("%s is there and can be read now, so turning it on would write over it. Restart the Studio so it goes by it", file)
 }
 
 type otherView struct {
@@ -1211,6 +1354,9 @@ func (ix *Indexer) checkAccess(ctx context.Context, raw string, moved bool) (*ac
 		return nil, err
 	}
 	out := &accessCheck{Place: place, Tree: tree, Reached: reached(tree), Size: treeSize(ix.P.GufiIndex), FileSystem: posixaccess.FileSystemOf(filepath.Dir(place))}
+	if m, ok := mountOf(filepath.Dir(place)); ok && posixaccess.WithContainer(m.Kind) {
+		out.Goes = fmt.Sprintf("The folder is on %s, a disk that goes with the container or the machine. When it goes, the index goes with it, and only administrators can open the library until you turn it on again or off. A folder on a disk that outlives it is better.", m.Kind)
+	}
 	if sys := ix.P.GufiBin; sys != "" && !exists(gufiCopyAt(tree)) && posixaccess.RunnableByAll(sys) != "" {
 		// The copy of GUFI every account runs, made beside the tree.
 		out.GufiCopy = posixaccess.GufiCopySize(sys)
@@ -1404,6 +1550,10 @@ type accessCheck struct {
 	// FileSystem is the kind of file system the place is on, and where
 	// it is mounted.
 	FileSystem string `json:"fileSystem,omitempty"`
+	// Goes: the place is on a disk that goes with the container or the
+	// machine (posixaccess.WithContainer), and what that means. A warning;
+	// it is not refused.
+	Goes string `json:"goes,omitempty"`
 	// RecordWhy is why the record of the setting cannot be kept outside
 	// INDEX_BASE, which turning it on needs.
 	RecordWhy string `json:"recordWhy,omitempty"`
@@ -1519,7 +1669,7 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 	// One change at a time, from before its record is written to its
 	// job's end: a second, sent with the first, would write the record
 	// over the first's and, failing, remove the tree the first saved.
-	release, err := ix.claimAccessChange()
+	release, releaseLocked, err := ix.claimAccessChangeHeld()
 	if err != nil {
 		return IndexJob{}, err
 	}
@@ -1558,6 +1708,11 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 	}
 	root := config.RootOf(ix.P.KBRoot)
 	next := config.IndexAccess{On: on, Root: root, KBRoot: ix.P.KBRoot, At: isoNow(), By: by, Leftover: leftover}
+	if prev := ix.savedAccess(); on && prev.On && (moved || ix.unknown == "" && ix.forHere(prev)) {
+		// Still on, built again for the library moved: in use since as
+		// before, and closed to all but administrators meanwhile.
+		next.InUse = prev.InUse
+	}
 	label := "Building the index without the folders' permissions"
 	if on {
 		label = "Building the index with the library's permissions"
@@ -1597,7 +1752,15 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 	}
 	movedFrom := ix.inUse.MovedFrom
 	wasOff := ix.inUse.State == config.IndexOff
+	// Before the job is queued, as its end clears it (releaseLocked); a
+	// refusal clears it too.
+	ix.mu.Lock()
+	ix.changingTo = map[bool]string{true: "on", false: "off"}[on]
+	ix.mu.Unlock()
 	rec, err := ix.enqueue("build", "", label, func(c *jobCtx) (err error) {
+		// Let go as the job is marked ended, once its writes are done: a
+		// change sent as soon as it reads done is not refused.
+		c.rec.endLocked = releaseLocked
 		c.mirror, c.apart = nil, true
 		saved, madeCopy := false, false
 		if on {
@@ -1732,6 +1895,14 @@ func (ix *Indexer) startAccessAs(on bool, raw, by, byID string, moved bool) (job
 // under way, or a job of the setting's queued or running (the rebuild a
 // start began), refuses it.
 func (ix *Indexer) claimAccessChange() (func(), error) {
+	release, _, err := ix.claimAccessChangeHeld()
+	return release, err
+}
+
+// claimAccessChangeHeld is claimAccessChange, with also the release to call
+// where ix.mu is held. Either lets the claim go once: one called after the
+// other does nothing, so it never lets go a later change's claim.
+func (ix *Indexer) claimAccessChangeHeld() (release, releaseLocked func(), err error) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	busy := ix.changingAccess
@@ -1741,17 +1912,19 @@ func (ix *Indexer) claimAccessChange() (func(), error) {
 		}
 	}
 	if busy {
-		return nil, apierr.New(409, "%s", changingNow)
+		return nil, nil, apierr.New(409, "%s", changingNow)
 	}
 	ix.changingAccess = true
 	var once sync.Once
-	return func() {
-		once.Do(func() {
-			ix.mu.Lock()
-			ix.changingAccess = false
-			ix.mu.Unlock()
-		})
-	}, nil
+	releaseLocked = func() {
+		once.Do(func() { ix.changingAccess, ix.changingTo = false, "" })
+	}
+	release = func() {
+		ix.mu.Lock()
+		defer ix.mu.Unlock()
+		releaseLocked()
+	}
+	return release, releaseLocked, nil
 }
 
 // changingNow is why a change of the setting waits for the one under way.
@@ -1825,7 +1998,14 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 		if err := ix.requireAdmin(r); err != nil {
 			return err
 		}
-		return writeOK(w, ix.accessAnswer())
+		ix.keyBackFor(r)
+		v := ix.accessAnswer()
+		if u := auth.UserOf(r); u != nil && v.InUseWaits != "" {
+			ix.mu.Lock()
+			v.InUseWaitsYou = ix.inUseDue != nil && ix.inUseDue.owner == u.ID
+			ix.mu.Unlock()
+		}
+		return writeOK(w, v)
 	}))
 	// Without confirm it answers what would change, and changes nothing.
 	mux.HandleFunc("POST /api/index/access", wrap(func(w http.ResponseWriter, r *http.Request) error {
@@ -1836,6 +2016,26 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 			return err
 		}
 		body := readBody(r)
+		if body["readAgain"] == true {
+			// The read once the tree is in use, again, as the administrator
+			// asking, with the key their request brings.
+			if !ix.protected || ix.App.Providers.SharedReadCheck == nil {
+				return apierr.New(409, "The library does not follow its folders' permissions now, so there is nothing to read again.")
+			}
+			u := auth.UserOf(r)
+			if u == nil {
+				return apierr.New(401, "Sign in first.")
+			}
+			ix.keyBackFor(r)
+			name := u.Username
+			if name == "" {
+				name = u.ID
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), inUseReadTime)
+			defer cancel()
+			ix.readInUse(ctx, u.ID, name, false)
+			return writeOK(w, ix.accessAnswer())
+		}
 		if body["recheck"] == true {
 			// What a start would find now, as when the place's disk came
 			// after the Studio started: a restart uses it.
@@ -1939,6 +2139,8 @@ func (ix *Indexer) registerAccess(mux *http.ServeMux, wrap func(func(http.Respon
 			switch why := ix.accessOffered(); {
 			case why != "":
 				return apierr.New(409, "%s", why)
+			case ix.unknown != "" && !ix.inUse.Chosen && (ix.inUse.Required || ix.inUse.Lost) && ix.choiceThere() != nil:
+				return apierr.New(409, "%s.", ix.choiceThere().Error())
 			case ix.unknown != "" && !ix.onWhileNotKnown():
 				return apierr.New(409, "Whether it is on cannot be read. Turn it off first.")
 			case isOther:

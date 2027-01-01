@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // keptName is the file beside conversations.json that keeps, for each chat
@@ -37,20 +39,23 @@ func ownerOf(c *Conversation) string {
 }
 
 // readKept is the kept file's entries by conversation id; a file missing
-// or unreadable is none. Call with mu.
+// is none. One there that cannot be read, or is not JSON, is none too, and
+// keptErr says why (unread.Read, which logs it and tells administrators).
+// Call with mu.
 func (s *Store) readKept() map[string]keptEndpoint {
-	b, err := os.ReadFile(s.kept)
-	if err != nil {
+	b, err := unread.Read(filepath.Dir(s.kept), s.kept, false, isKept)
+	if s.keptErr = err; err != nil || b == nil {
 		return nil
 	}
 	var kept map[string]keptEndpoint
-	if json.Unmarshal(b, &kept) != nil {
-		if s.hooks.Log != nil {
-			s.hooks.Log("the chats' endpoints file could not be read, so nothing is taken from it: " + s.kept)
-		}
-		return nil
-	}
+	_ = json.Unmarshal(b, &kept)
 	return kept
+}
+
+// isKept is whether b is a kept file.
+func isKept(b []byte) bool {
+	var v map[string]keptEndpoint
+	return json.Unmarshal(b, &v) == nil
 }
 
 // restoreKept puts back the endpoint of each link that has none where the
@@ -59,7 +64,10 @@ func (s *Store) readKept() map[string]keptEndpoint {
 // another session, or a relayed or continued one, gets nothing. Call with
 // mu, before all is the store's.
 func (s *Store) restoreKept(all []*Conversation) {
-	kept := s.readKept()
+	restoreFrom(all, s.readKept())
+}
+
+func restoreFrom(all []*Conversation, kept map[string]keptEndpoint) {
 	if len(kept) == 0 {
 		return
 	}
@@ -79,9 +87,26 @@ func (s *Store) restoreKept(all []*Conversation) {
 // writeKept writes the kept file from the links, as conversations.json was
 // just written or read: an entry goes with its chat, and with its link's
 // endpoint (the person moved the chat to another model, or another
-// session). It is written only where it changes, through a rename, with
+// session); while a chats file is not read, the entries of chats not in
+// memory stay. It is written only where it changes, through a rename, with
 // the chats' mode. Call with mu, then writeMu, as persist takes them.
+//
+// A kept file that could not be read is never written over: it is looked
+// at again first, and once it reads its entries are put back as at a start
+// (restoreKept). One not JSON is kept aside first (unread.MakeWay).
 func (s *Store) writeKept() {
+	if s.keptErr != nil {
+		kept := s.readKept()
+		switch {
+		case s.keptErr == nil:
+			restoreFrom(s.all, kept)
+		case unread.Refuses(s.keptErr):
+			return
+		case unread.MakeWay(filepath.Dir(s.kept), s.kept, isKept, s.keptErr) != nil:
+			return
+		}
+		s.keptErr, s.keptWritten = nil, nil
+	}
 	kept := map[string]keptEndpoint{}
 	for _, c := range s.all {
 		if keepable(c.PWCode) {
@@ -89,16 +114,18 @@ func (s *Store) writeKept() {
 			kept[c.ID] = keptEndpoint{Owner: ownerOf(c), Session: l.Session, Endpoint: l.Endpoint, EndpointURL: l.EndpointURL}
 		}
 	}
-	b, err := jsonobj.Marshal(kept)
-	if err != nil {
-		return
-	}
 	if s.keptWritten == nil {
 		// The first write of this run: what is there now, if anything.
 		s.keptWritten, _ = os.ReadFile(s.kept)
 		if s.keptWritten == nil {
 			s.keptWritten = []byte("{}")
 		}
+	}
+	// The entries of chats in a file not read stay (unread.go).
+	s.keptNotRead(kept)
+	b, err := jsonobj.Marshal(kept)
+	if err != nil {
+		return
 	}
 	if string(b) == string(s.keptWritten) {
 		return

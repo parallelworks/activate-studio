@@ -6,8 +6,11 @@ import { type EndpointModel, useEndpointModels } from '../pwcode/endpoints'
 import { PIKO_OFFER_EVENT, PIKO_WHAT, type PikoOffer, type PikoUse } from '../pwcode/pikoOffer'
 import { pikoSaid, removePiko, updating, usePikoUpdate, type PikoRemoved } from '../pwcode/pikoUpdate'
 import { PikoEndpoints } from './PikoEndpoints'
+import { PikoGiveEndpoint } from './PikoGiveEndpoint'
+import { PikoPermissions } from './PikoPermissions'
 import { PikoLinks, PikoNextStep } from './PikoSetup'
 import { PikoUpdateLine } from './PikoUpdate'
+import { PwProgram } from './PwProgram'
 
 /** The folder a pw is in, as the line says it. */
 const folderOf = (p: string) => p.replace(/\/[^/]*$/, '') || '/'
@@ -22,6 +25,30 @@ function PathState({ offer }: { offer: PikoOffer }) {
     <div className="piko-path-state" data-testid="piko-path">
       <p>A new terminal does not find piko yet. {p.file ? <>Add this line to <code>{p.file}</code>:</> : <>Add this line to your shell&apos;s start file:</>}</p>
       <CopyCodeBlock text={p.line} label="PATH line">{p.line}</CopyCodeBlock>
+    </div>
+  )
+}
+
+/** Where chats on the endpoint are kept, and how to open one in a terminal:
+ *  only where there are some (the server names their folder then). */
+function ChatsKept() {
+  const [folder, setFolder] = useState('')
+  useEffect(() => {
+    let live = true
+    fetch('/api/chat/pwcode/kept')
+      .then(r => (r.ok ? r.json() : {}))
+      .then((v: { folder?: unknown }) => { if (live && typeof v?.folder === 'string') setFolder(v.folder) })
+      .catch(() => {})
+    return () => { live = false }
+  }, [])
+  if (!folder) return null
+  return (
+    <div data-testid="piko-chats-kept">
+      <p>
+        Chats on your endpoint are kept apart from piko&apos;s own, so piko in a terminal does not list them.
+        To open one there, use <strong>Continue in a terminal</strong> in the chat.
+      </p>
+      <p className="muted">Kept in <code>{folder}</code></p>
     </div>
   )
 }
@@ -94,8 +121,15 @@ function ModelsSay({ offer }: { offer: PikoOffer }) {
  * the Studio installed, Remove piko at the end. Shown where the install
  * offer is on (by default on a Studio of one person; platform.PikoOff), like the rest of it.
  */
-export function PikoSection() {
+export function PikoSection({ startMode = '', onStartMode = () => {}, locked }: {
+  /** The Studio's setting for the mode new chats start in, and its change. */
+  startMode?: string
+  onStartMode?: (mode: string) => void
+  locked?: string
+} = {}) {
   const { offer, progress, update, stop } = usePikoUpdate(true)
+  // Another pw chosen: the offer, its update and its path line are read again.
+  const pikoMoved = () => window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT))
   const [asking, setAsking] = useState(false)
   const [removed, setRemoved] = useState<PikoRemoved | null>(null)
   // What Remove took is said until piko is here again: gone from the offer,
@@ -144,16 +178,20 @@ export function PikoSection() {
       )}
       {pw ? (
         <>
-          <p data-testid="piko-installed">
-            pw {pw.version || '(its version could not be read)'}{pw.pikoVersion ? `, with piko ${pikoSaid(pw.pikoVersion)}` : ''}, at <code>{pw.path}</code>{offer.ours ? ', installed by the Studio' : ''}.
-          </p>
+          <PwProgram ours={!!offer.ours} onChanged={pikoMoved} fallback={
+            <p data-testid="piko-installed">
+              pw {pw.version || '(its version could not be read)'}{pw.pikoVersion ? `, with piko ${pikoSaid(pw.pikoVersion)}` : ''}, at <code>{pw.path}</code>{offer.ours ? ', installed by the Studio' : ''}.
+            </p>
+          } />
           <PikoUpdateLine offer={offer} progress={progress} update={update} stop={stop} />
           <PathState offer={offer} />
+          <ChatsKept />
           {offer.reason && <Callout tone="warning">{offer.reason}</Callout>}
         </>
       ) : (
         <>
           <p>piko is not on this computer.{offer.reason ? ` ${offer.reason}` : ''}</p>
+          <PwProgram onlyIfSaid onChanged={pikoMoved} />
           <PikoNextStep offer={offer} size="md" />
         </>
       )}
@@ -164,7 +202,10 @@ export function PikoSection() {
           below reads as if all were well. */}
       {offer.notStarted && <div data-testid="piko-not-started"><Callout tone="warning">{offer.notStarted} Chats on your endpoint cannot be answered until it can.</Callout></div>}
       <ModelsSay offer={offer} />
+      <PikoGiveEndpoint offer={offer} />
       <PikoEndpoints offer={offer} />
+
+      <PikoPermissions installed={!!pw} startMode={startMode} onStartMode={onStartMode} locked={locked} />
 
       {pw && offer.ours && (
         <>

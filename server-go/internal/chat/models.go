@@ -290,7 +290,7 @@ func (m *Module) listingKey(cred *modelkeys.Cred, viewer string) string {
 var (
 	rejected401Re  = regexp.MustCompile(`(?i)\b(401|403)\b|unauthorized|forbidden`)
 	lockedRe       = regexp.MustCompile(`(?i)401|403|locked|unauthorized`)
-	localBaseRe    = regexp.MustCompile(`(^|//)(localhost|127\.0\.0\.1)`)
+	localBaseRe    = regexp.MustCompile(`(^|//)(localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3})(:|/|$)`)
 	studioRagIDRe  = regexp.MustCompile(`/studio-(agent|rag)$`)
 	sessionModelRe = regexp.MustCompile(`^session:[^:]+:([^/]+)/(.+)$`)
 	engineName     = map[string]string{"vllm": "vLLM", "ollama": "Ollama", "llamacpp": "llama.cpp"}
@@ -321,15 +321,12 @@ func labelled(mo *jsonobj.Object, provider, engine string) *jsonobj.Object {
 	_ = c.SetValue("provider_type", "local")
 	_ = c.SetValue("provider_name", engine)
 	_ = c.SetValue("name", orStr(objStr(mo, "name"), objStr(mo, "id")))
-	cw := mo.Get("context_window")
-	if jsonobj.IsNullish(cw) {
-		cw = mo.Get("max_model_len")
-	}
-	if jsonobj.IsNullish(cw) {
-		// context_window: undefined leaves it out of the JSON
-		c.Delete("context_window")
+	// Whichever of the names an endpoint gives its size by
+	// (llm.WindowFields), as context_window; none, left out of the JSON.
+	if n := llm.ReportedWindow(mo); n > 0 {
+		_ = c.SetValue("context_window", n)
 	} else {
-		c.Set("context_window", cw)
+		c.Delete("context_window")
 	}
 	return c
 }
@@ -405,6 +402,34 @@ func (m *Module) computeListing(ctx context.Context, cred *modelkeys.Cred, r *ht
 	var models []*jsonobj.Object
 	if wire != nil {
 		models = wire.Items
+	}
+	// A list set by hand (Settings, Accounts, Advanced) is not the
+	// endpoint's, and says nothing of sizes.
+	byHand := cred != nil && cred.Endpoint != nil && len(cred.Endpoint.Models) > 0
+	if !byHand {
+		// Kept by the endpoint's address and the id: two endpoints (two
+		// people's, on a Studio with sign-in) may serve one id at two sizes.
+		read := map[string]int64{}
+		base := cred.Base()
+		for _, mo := range models {
+			if id := objStr(mo, "id"); id != "" {
+				if n := llm.ReportedWindow(mo); n > 0 {
+					m.windows.Store(windowKey(base, id), n)
+					read[id] = n
+				} else {
+					m.windows.Delete(windowKey(base, id))
+				}
+			}
+		}
+		if cred != nil && cred.Base() != "" && wire != nil {
+			m.noteEndpointWindows(cred.Base(), read)
+		}
+	} else {
+		// Not the endpoint's list: its sizes are not known now, and piko's
+		// entry keeps the ones it was given.
+		m.endpointSizes.mu.Lock()
+		m.endpointSizes.read = false
+		m.endpointSizes.mu.Unlock()
 	}
 	// An organization's shared providers (org: models) are listed with the
 	// rest: each turn on one bills the allocation picked beside the model
@@ -554,6 +579,10 @@ func (m *Module) models(w http.ResponseWriter, r *http.Request) error {
 		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", AIOff))
 	}
 	m.refreshAccess(r, 8000)
+	if r.URL.Query().Get("for") == "piko" {
+		// ACTIVATE's models for piko's pickers, whatever this list follows.
+		return m.pikoActivateModels(w, r)
+	}
 	cred := m.cred(r)
 	if m.deploymentModelsKey() == "" && cred == nil && !m.LLM.SidecarConfigured() {
 		return reqbody.OK(w, reqbody.O("models", []any{}, "unreachableSessions", []any{}, "error", m.noCredential(r), "kind", "credential"))
@@ -740,6 +769,11 @@ func (m *Module) health(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	reqbody.Put(o, "platformAccess", access)
+	// The models come from an endpoint of the person's own: its key is not
+	// a platform credential, so platformAccess false says nothing of their
+	// ACTIVATE sign-in, which is not tried here (an endpoint goes on
+	// working offline without waiting on the platform).
+	reqbody.Put(o, "endpoint", cred != nil && cred.Base() != "")
 	return reqbody.OK(w, o)
 }
 
@@ -947,12 +981,16 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 				which = s
 			}
 		}
+		// A key the vault could not be read to remove goes from memory and
+		// its cookies all the same, and the person is told it is still
+		// saved (modelkeys.KeyStillSaved).
+		var still error
 		switch which {
 		case "":
-			m.Keys.Clear(owner)
+			still = m.Keys.Clear(owner)
 		case "endpoint", "activate":
 			m.Keys.Hydrate(owner, r.Header.Get("Cookie"))
-			m.Keys.ClearOne(owner, which == "endpoint")
+			still = m.Keys.ClearOne(owner, which == "endpoint")
 		default:
 			return apierr.New(400, "which is endpoint or activate")
 		}
@@ -971,6 +1009,9 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 				m.setKeyCookies(w, owner)
 			}
 		}
+		if still != nil {
+			return still
+		}
 		return reqbody.OK(w, m.statusFor(r, owner))
 	})
 	h("POST /api/me/model-key/clear", clear)
@@ -987,7 +1028,9 @@ func (m *Module) keyRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		if u == nil {
 			return apierr.New(403, "not verified")
 		}
-		m.Keys.ClearShared()
+		if err := m.Keys.ClearShared(); err != nil {
+			return err
+		}
 		return reqbody.OK(w, m.keyStatusPayload(u.ID))
 	}))
 	h("POST /api/me/model-key/test", guard(func(w http.ResponseWriter, r *http.Request) error {

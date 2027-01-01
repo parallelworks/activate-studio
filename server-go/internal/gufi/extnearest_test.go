@@ -44,8 +44,12 @@ func TestExternalVectorsAreFoundByVec0(t *testing.T) {
 			t.Errorf("statement %d is not kept to tables vec0 cannot search: %s", i, copies[i])
 		}
 	}
-	if n := strings.Count(copies[2], floatsHex(1024)); n != 1 {
+	stages := strings.Join(OnePassStages("budget", lim, []string{"/ix"}, vecs, nil), "\n")
+	if n := strings.Count(stages, floatsHex(1024)); n != 1 {
 		t.Errorf("the model's query vector is sent %d times, not once", n)
+	}
+	if !strings.Contains(copies[2], "(SELECT qe FROM qm WHERE k = 'v1')") {
+		t.Errorf("statement 2 does not read the model's vector from qm: %s", copies[2])
 	}
 }
 

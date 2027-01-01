@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { type SignIn, signInBlocks, useSignIns } from '../pwcode/signIn'
 import { accountsHref } from '../accounts'
 import { Button, DisclosurePanel, IconButton, ProgressBar, StatusDot, type BadgeVariant } from '@parallelworks/ui'
 import { statusLook } from '../statusLook'
 import { ChevronRightIcon } from '@parallelworks/ui/icons'
-import { currentLibrary, userMachine, type IndexStatus, type PublicLibrary, type UserLibrary } from '../api'
+import { currentLibrary, userMachine, userMachineRef, userShown, type IndexStatus, type PublicLibrary, type UserLibrary } from '../api'
 import { hasActivate, mainWritable, reloadAppConfig, type AppConfig } from '../config'
 import { setPanelOpen, usePanel } from '../panelState'
 import { modelLabel, syncIndex, useShared, type AiHealth, type KbStats } from '../statusShare'
@@ -15,10 +15,14 @@ import { openSessionWindow, showsInStudio, type SessionInfo } from './SessionVie
 import { DetailsBody, detailsSummary, useEntryDetails } from './LibraryDetails'
 import { plural } from '../plural'
 import { readNow, useWatch } from '../live'
+import { type LastSearch, onLastSearch } from '../lastSearch'
+import { builtWrong, type BuiltHere, LAST_SEARCH_FAILED, lastSearchFailed, lostText, onLibrariesLooked, type LibrariesKnown } from '../libraryState'
+import { onLibrariesChanged } from '../libraryWatch'
 import { keepMissing } from '../steady'
 import type { MachineRef } from '../machines'
 import { MachineLabel } from './MachineLabel'
 import { libraryMark } from '../libraryLabel'
+import { emptyFolderText, MAIN_FOLDER_OTHER, missingFolderText } from './LibraryScope'
 import { useShownSessionTokens } from '../pwcode/session/tokenCounts'
 import { SessionTokensBody, tokensSummary } from '../pwcode/session/SessionTokens'
 
@@ -58,13 +62,21 @@ export interface StatusData {
   /** The library list as it is now (/api/libraries): the app config is
    *  read once, so a library whose index was built since showed as not
    *  indexed there. */
-  libs: PublicLibrary[] | null
+  libs: (PublicLibrary & Partial<BuiltHere>)[] | null
   mcp: McpRow[] | null
+  /** What the Studio knows of the libraries on other computers, which
+   *  asks none of them (/api/user-libraries/known). */
+  known: LibrariesKnown | null
 }
 
-const EMPTY: StatusData = { tasks: null, fleet: null, runs: null, sessions: null, idx: null, userLibs: null, libs: null, mcp: null }
+const EMPTY: StatusData = { tasks: null, fleet: null, runs: null, sessions: null, idx: null, userLibs: null, libs: null, mcp: null, known: null }
 const FAST_MS = 10_000
 const SLOW_MS = 60_000
+/** While a library is not checked yet, what the Studio knows is read this
+ *  often, for this long since that was first so of it. The page's socket
+ *  tells of a change by itself; a page without one reads. */
+const SOON_MS = 2_000
+const SOON_FOR_MS = 20_000
 
 // Kept across a close and reopen, so the cards come back drawn and a
 // toggle does not refetch the platform's list.
@@ -140,28 +152,53 @@ export function activitySummary(d: Pick<StatusData, 'tasks' | 'fleet' | 'runs' |
 
 export interface LibLine { id: string; label: string; kind: string; state: string; tone: BadgeVariant; pulse: boolean; count: string | null; note: string | null
   /** The machine kind says it is on. */
-  machine?: MachineRef }
+  machine?: MachineRef
+  /** What its last pass came to, on a line of its own beside its count: it
+   *  is searched as it was. */
+  kept?: string }
 
 /** Every library the viewer has: the configured ones, and their own on
  *  their clusters, including any still building or failed. `mainIndexed` is
  *  the main library's index as the index status says now (the footer's
  *  source); the app's config, read when the page loaded, may predate a
  *  build that finished since. */
-/** The config's libraries, each with its capabilities as the live list
- *  has them. Which libraries are listed stays the config's. */
-export function freshLibraries(cfg: PublicLibrary[], live: PublicLibrary[] | null): PublicLibrary[] {
+/** The config's libraries, each with its capabilities, what may be done in
+ *  it and whether its folder is there as the live list has them. Which
+ *  libraries are listed stays the config's. */
+export function freshLibraries(cfg: PublicLibrary[], live: StatusData['libs']): (PublicLibrary & Partial<BuiltHere>)[] {
   if (!live) return cfg
   const byId = new Map(live.map(l => [l.id, l]))
-  return cfg.map(l => { const n = byId.get(l.id); return n ? { ...l, caps: n.caps } : l })
+  return cfg.map(l => {
+    const n = byId.get(l.id)
+    return n ? { ...l, caps: n.caps, writable: n.writable, access: n.access, writeChoice: n.writeChoice, missing: n.missing, empty: n.empty, emptyOther: n.emptyOther, build: n.build, copyOf: n.copyOf, bucket: n.bucket } : l
+  })
 }
+
+/** A card's words, inside a line. */
+const low = (s: string) => s.charAt(0).toLowerCase() + s.slice(1)
+const NOT_CHECKED = 'not checked yet'
+type Said = Pick<LibLine, 'state' | 'tone' | 'note'>
 
 /** `signIn`: the main library is the one people share; without it, the
  *  main library is the person's own, on this computer. */
-export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | null, stats: KbStats | null, mainIndexed?: boolean, signIn = false): LibLine[] {
+export function libraryLines(libs: (PublicLibrary & Partial<BuiltHere>)[], userLibs: UserLibrary[] | null, stats: KbStats | null, mainIndexed?: boolean, signIn = false, known: LibrariesKnown | null = null): LibLine[] {
   const counted = (id: string): number | undefined => {
     const one = stats?.libraries?.find(l => l.id === id)
     if (one) return one.available ? one.files : undefined
     return !stats?.libraries && currentLibrary() === id ? stats?.files : undefined
+  }
+  // As a library's card has it (LibrariesSection.tsx), for one on another
+  // computer that is not being built: what is wrong there comes before its
+  // count, which is only what was last counted. Until the Studio has said
+  // what it knows (`known`), it is not checked yet.
+  const there = (id: string, on: string, last: LastSearch | null | undefined, n: number | null | undefined, well: Said): Said => {
+    const lost = known?.gone.find(g => g.id === id)
+    if (lost) return { state: low(lostText(lost)), tone: 'warning', note: lost.line }
+    if (well.tone !== 'success') return well
+    const said = known?.lastSearch && id in known.lastSearch ? known.lastSearch[id] : last
+    if (lastSearchFailed({ lastSearch: said })) return { state: low(LAST_SEARCH_FAILED), tone: 'warning', note: said?.reason ?? null }
+    if (known && !known.unasked.includes(id)) return well
+    return { state: NOT_CHECKED, tone: 'muted', note: `${known ? `Nothing has looked at its index on ${on} since the Studio started.` : `Whether its index is on ${on} is not known yet.`}${n != null ? ` Last counted: ${plural(n, 'file')}.` : ''}` }
   }
   const lines: LibLine[] = []
   for (const l of libs) {
@@ -170,25 +207,41 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
     const n = counted(l.id)
     const indexed = l.primary && mainIndexed !== undefined ? mainIndexed : l.caps.index
     const mark = libraryMark(l, signIn)
+    // Its folder on this computer is not there any more: the folder, and
+    // what to do, as the card and Details say it.
+    if (l.missing) {
+      lines.push({ id: l.id, label: l.label, kind: l.missing, state: 'folder not found', tone: 'warning', pulse: false, count: null, note: missingFolderText(l.missing, l.primary ? MAIN_FOLDER_OTHER : undefined) })
+      continue
+    }
+    // One built here whose last pass failed, as its card has it.
+    // Until the list of the person's own libraries has come, one on another
+    // computer may be theirs.
+    const early = !userLibs && l.site && indexed && !l.empty && (!st || st.available) ? there(l.id, l.site, null, n, { state: 'indexed', tone: 'success', note: null }) : null
+    const wrong = !l.primary && !(l.empty && indexed) && (!st || st.available) ? builtWrong(l) : null
     lines.push({
       id: l.id, label: l.label,
       // The mark its name carries everywhere else (libraryLabel.tsx).
-      kind: l.primary && !signIn ? 'on this computer' : mark ? (mark.kind === 'on' ? `on ${mark.machine.name}` : mark.kind) : l.writable ? 'writable' : 'read only',
+      kind: l.primary && !signIn ? 'on this computer' : mark ? (mark.kind === 'on' ? `on ${mark.machine.name}` : mark.kind) : l.writable ? 'read and write' : 'read only',
       ...(!l.primary && mark?.kind === 'on' ? { machine: mark.machine } : {}),
-      state: st && !st.available ? 'unavailable' : indexed ? 'indexed' : 'not indexed',
-      tone: st && !st.available ? 'warning' : indexed ? 'success' : 'muted', pulse: false,
+      state: st && !st.available ? 'unavailable' : indexed && l.empty ? 'folder empty' : indexed ? 'indexed' : 'not indexed',
+      tone: st && !st.available ? 'warning' : indexed && l.empty ? 'warning' : indexed ? 'success' : 'muted', pulse: false,
       count: n != null ? plural(n, 'file') : null,
-      note: st && !st.available ? st.error ?? null : null,
+      note: st && !st.available ? st.error ?? null : indexed && l.empty ? emptyFolderText(l.empty, !l.primary ? 'Rebuild' : signIn ? 'a new build of the index' : 'Update index', signIn) : null,
+      ...(wrong && {
+        tone: wrong.tone, note: [l.copyOf?.error, l.bucket?.error, l.build?.error].filter(Boolean).join('\n') || null,
+        ...(wrong.usable ? { kept: low(wrong.text) } : { state: low(wrong.text) }),
+      }),
+      ...early,
     })
   }
   for (const u of userLibs ?? []) {
     const n = u.files ?? counted(u.id)
+    const pulse = u.state === 'building' || u.state === 'updating'
+    const well: Said = u.state !== 'ready' ? { state: u.state, tone: u.state === 'failed' ? 'error' : 'info', note: u.error } : { state: u.state, tone: 'success', note: u.error }
+    const is = pulse ? well : there(u.id, userShown(u), u.lastSearch, n, well)
     lines.push({
-      id: u.id, label: u.label, kind: `on ${userMachine(u)}`, state: u.state, machine: u.transport === 'ssh' ? { name: userMachine(u), kind: 'ssh' } : { name: userMachine(u) },
-      tone: u.state === 'failed' ? 'error' : u.state === 'ready' ? 'success' : 'info',
-      pulse: u.state === 'building' || u.state === 'updating',
-      count: n != null ? plural(n, 'file') : null,
-      note: u.error,
+      id: u.id, label: u.label, kind: `on ${userShown(u)}`, machine: u.transport === 'ssh' ? userMachineRef(u) : { name: userMachine(u) },
+      pulse, count: n != null ? plural(n, 'file') : null, ...is,
     })
   }
   return lines
@@ -196,13 +249,20 @@ export function libraryLines(libs: PublicLibrary[], userLibs: UserLibrary[] | nu
 
 export function librariesSummary(lines: LibLine[], idx: IndexStatus | null): Summary {
   const failed = lines.filter(l => l.tone === 'error').length
-  const unavailable = lines.filter(l => l.tone === 'warning').length
+  // A library whose folder was found empty is searched as it was indexed.
+  const empty = lines.filter(l => l.state === 'folder empty').length
+  const unavailable = lines.filter(l => l.tone === 'warning' && l.state !== 'folder empty' && !l.kept).length
+  const kept = lines.filter(l => l.kept).length
   const building = lines.filter(l => l.pulse).length
   if (failed) return { text: `${failed} failed`, tone: 'error' }
   if (unavailable) return { text: `${unavailable} unavailable`, tone: 'warning' }
+  if (empty) return { text: empty === 1 ? '1 folder empty' : `${empty} folders empty`, tone: 'warning' }
+  if (kept) return { text: `${kept} not up to date`, tone: 'warning' }
   if (idx?.running) return { text: indexSummary(idx).text.replace(/^Indexing/, 'indexing'), tone: 'info', pulse: true }
   if (idx?.lastError) return { text: 'sync failed', tone: 'error' }
   if (building) return { text: `${building} building`, tone: 'info', pulse: true }
+  // No index yet: no sync has made one, whenever the last ran.
+  if (idx?.indexed === false && !idx.job) return { text: 'not indexed yet', tone: null }
   if (idx?.lastSweepAt) return { text: `synced ${ago(idx.lastSweepAt)}`, tone: null }
   return { text: plural(lines.length, 'library', 'libraries'), tone: null }
 }
@@ -210,13 +270,15 @@ export function librariesSummary(lines: LibLine[], idx: IndexStatus | null): Sum
 export function modelSummary(ai: AiHealth | null, model: string | null, stopped?: boolean): Summary {
   if (!ai) return { text: model ?? '', tone: null }
   if (ai.status === 'ok') return { text: model ?? `${ai.models} models`, tone: 'success' }
-  return { text: aiLabel(ai.status, stopped), tone: ai.status === 'unconfigured' || ai.status === 'off' ? 'muted' : 'warning' }
+  return { text: aiLabel(ai.status, stopped, ai.noKey), tone: ai.status === 'unconfigured' || ai.status === 'off' ? 'muted' : 'warning' }
 }
 
 /** What a connection is: the ACTIVATE platform, an attached MCP server, a
  *  machine that holds remote libraries, or pw code's sign-in on a machine. */
 export type ConnKind = 'platform' | 'mcp' | 'site' | 'pwcode'
 export interface ConnLine { key: string; kind: ConnKind; name: string; meta: string; tone: BadgeVariant; title?: string; onClick?: () => void
+  /** A line under the name. */
+  sub?: string
   /** The machine it is, for a site. */
   machine?: MachineRef }
 
@@ -232,12 +294,19 @@ export function connectionLines(o: {
   libs: PublicLibrary[]; userLibs: UserLibrary[] | null
   /** pw code's sign-in on each machine the Studio asked (pwcode/signIn.tsx). */
   signIns?: SignIn[] | null
+  known?: LibrariesKnown | null
 }): ConnLine[] {
   const rows: ConnLine[] = []
   if (o.platform) {
-    rows.push(o.ai?.platformAccess === false
-      ? { key: 'platform', kind: 'platform', name: 'Platform', meta: 'your key does not reach it', tone: 'warning', onClick: () => go(accountsHref('activate')) }
-      : { key: 'platform', kind: 'platform', name: 'Platform', meta: 'connected', tone: 'success' })
+    // Models from an endpoint of the Studio's own: its key never goes to the
+    // platform, so platformAccess false is not a refusal, and the ACTIVATE
+    // sign-in beside it is not tried here. The row says no more than that.
+    rows.push(o.ai?.endpoint
+      ? { key: 'platform', kind: 'platform', name: 'Platform', meta: 'not checked', sub: "Signed in to ACTIVATE. The assistant uses this Studio's own endpoint.", tone: 'muted',
+          title: "Signed in to ACTIVATE, not checked here. The assistant uses this Studio's own endpoint." }
+      : o.ai?.platformAccess === false
+        ? { key: 'platform', kind: 'platform', name: 'Platform', meta: 'your key does not reach it', tone: 'warning', onClick: () => go(accountsHref('activate')) }
+        : { key: 'platform', kind: 'platform', name: 'Platform', meta: 'connected', tone: 'success' })
   } else if (o.authEnabled) {
     rows.push({ key: 'platform', kind: 'platform', name: 'Platform', meta: o.signInStopped ? 'sign in again to use it' : 'sign in with ACTIVATE to use it', tone: 'warning', onClick: () => go(accountsHref('activate')) })
   }
@@ -253,23 +322,30 @@ export function connectionLines(o: {
   // found them; the panel does not reach out to check. A library is in both
   // lists, so each is counted once, by id, on the machine the server names
   // (userMachine): a host added as host, user@host or an ssh config alias
-  // is one machine.
+  // is one machine, named by those as they were added, with the address ssh
+  // reaches in its icon's title.
   const sites = new Map<string, Map<string, string>>()
   const ssh = new Set<string>()
-  const where = new Map<string, { site: string; state: string; ssh: boolean }>()
-  for (const l of o.libs) if (l.site) where.set(l.id, { site: l.site, state: 'ready', ssh: l.access?.where === 'system' && l.access.via === 'ssh' })
-  for (const u of o.userLibs ?? []) where.set(u.id, { site: userMachine(u), state: u.state, ssh: u.transport === 'ssh' })
+  const where = new Map<string, { site: string; state: string; ssh: boolean; shown?: string }>()
+  for (const l of o.libs) if (l.site) where.set(l.id, { site: l.site, state: 'ready', ssh: l.access?.where === 'system' && l.access.via === 'ssh', shown: l.access?.system })
+  for (const u of o.userLibs ?? []) where.set(u.id, { site: userMachine(u), state: u.state, ssh: u.transport === 'ssh', shown: userShown(u) })
+  const added = new Map<string, Set<string>>()
   for (const [id, w] of where) {
     sites.set(w.site, (sites.get(w.site) ?? new Map()).set(id, w.state))
-    if (w.ssh) ssh.add(w.site)
+    if (w.ssh) { ssh.add(w.site); added.set(w.site, (added.get(w.site) ?? new Set()).add(w.shown || w.site)) }
   }
   for (const [site, byId] of sites) {
     const states = [...byId.values()]
     const failed = states.includes('failed')
+    const ids = [...byId.keys()]
+    const lost = o.known?.gone.find(g => g.unreached && byId.has(g.id))
+    const name = [...added.get(site) ?? [site]].join(', ')
     rows.push({
-      key: `site:${site}`, kind: 'site', name: site, machine: ssh.has(site) ? { name: site, kind: 'ssh' } : { name: site },
-      meta: failed ? 'a library build failed' : plural(states.length, 'library', 'libraries'),
-      tone: failed ? 'warning' : 'success',
+      key: `site:${site}`, kind: 'site', name, machine: ssh.has(site) ? (name === site ? { name, kind: 'ssh' } : { name, kind: 'ssh', hostname: site }) : { name },
+      ...(lost ? { meta: low(lostText(lost)), tone: 'warning' as const, title: lost.line }
+        : failed ? { meta: 'a library build failed', tone: 'warning' as const }
+        : ids.every(id => (o.known ? o.known.unasked.includes(id) : !o.userLibs || o.userLibs.some(u => u.id === id))) ? { meta: NOT_CHECKED, tone: 'muted' as const, title: o.known ? 'Nothing has looked at the libraries there since the Studio started.' : 'What the Studio knows of the libraries there has not come yet.' }
+        : { meta: plural(states.length, 'library', 'libraries'), tone: 'success' as const }),
     })
   }
   for (const s of o.signIns ?? []) {
@@ -285,12 +361,16 @@ export function connectionLines(o: {
 export function connectionsSummary(rows: ConnLine[]): Summary {
   const attention = rows.filter(r => r.tone === 'warning' || r.tone === 'error').length
   if (attention) return { text: `${attention} need${attention === 1 ? 's' : ''} attention`, tone: 'warning' }
-  return { text: `${rows.filter(r => r.tone === 'success').length} connected`, tone: null }
+  // A row not checked (muted) is counted apart, not as connected.
+  const connected = rows.filter(r => r.tone === 'success').length
+  const unchecked = rows.filter(r => r.tone === 'muted').length
+  if (unchecked && !connected) return { text: `${unchecked} not checked`, tone: null }
+  return { text: `${connected} connected${unchecked ? `, ${unchecked} not checked` : ''}`, tone: null }
 }
 
 // ---- what it reads ----
 
-function useStatusData(agents: boolean, delegated: boolean, runs: boolean, mcp = true): [StatusData, (p: Partial<StatusData>) => void] {
+function useStatusData(agents: boolean, delegated: boolean, runs: boolean, mcp = true, elsewhere = false): [StatusData, (p: Partial<StatusData>) => void] {
   const [data, setData] = useState<StatusData>(lastData)
   const patch = (p: Partial<StatusData>) => setData(d => (lastData = { ...d, ...p }))
   useWatch<{ sessions: DelegatedRow[] }>('/api/delegated', FAST_MS, delegated, d => patch({ tasks: (d.sessions ?? []).map(s => ({ id: s.session, objective: s.objective, state: delegatedState(s) })) }))
@@ -317,6 +397,38 @@ function useStatusData(agents: boolean, delegated: boolean, runs: boolean, mcp =
     () => patch({ sessions: lastData.sessions ?? [] }), true)
   useWatch<{ libraries: UserLibrary[] }>('/api/user-libraries', SLOW_MS, true, d => patch({ userLibs: d.libraries ?? [] }), undefined, true)
   useWatch<{ libraries: PublicLibrary[] }>('/api/libraries', SLOW_MS, true, d => patch({ libs: d.libraries ?? [] }), undefined, true)
+  // What the cards in Settings would say of the libraries on other
+  // computers, as far as the Studio knows it: no computer is asked. Read
+  // again once a card, a search or a build has told something new. Asked
+  // beside the list of them, not after it, where the page's own list has
+  // one on another computer.
+  const remote = data.userLibs ? data.userLibs.length > 0 : elsewhere
+  const waits = data.known ? data.known.unasked.join() : ''
+  const [soon, setSoon] = useState(false)
+  useEffect(() => {
+    if (!remote || !waits) return
+    setSoon(true)
+    const t = setTimeout(() => setSoon(false), SOON_FOR_MS)
+    return () => { clearTimeout(t); setSoon(false) }
+  }, [remote, waits])
+  const anyRemote = useRef(remote)
+  anyRemote.current = remote
+  useWatch<LibrariesKnown>('/api/user-libraries/known', soon ? SOON_MS : FAST_MS, remote, d => patch({ known: { gone: d.gone ?? [], unasked: d.unasked ?? [], lastSearch: d.lastSearch } }))
+  useEffect(() => {
+    // Also before the list of them has come, which asks more than this does.
+    const look = () => { if (anyRemote.current) readNow('/api/user-libraries/known').catch(() => {}) }
+    const stop = [
+      onLibrariesLooked(look),
+      onLastSearch(last => {
+        if (lastData.userLibs?.some(l => l.id in last)) patch({ userLibs: lastData.userLibs.map(l => (l.id in last ? { ...l, lastSearch: last[l.id] } : l)) })
+        if (lastData.known?.lastSearch) patch({ known: { ...lastData.known, lastSearch: { ...lastData.known.lastSearch, ...last } } })
+        look()
+      }),
+      onLibrariesChanged(() => { for (const p of ['/api/user-libraries', '/api/libraries']) readNow(p).catch(() => {}); look() }),
+    ]
+    return () => { for (const off of stop) off() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // The Fleet page changed an agent (retired, paused, woken): read the
   // fleet now rather than at the next reading (FleetPage's FLEET_CHANGED).
   useEffect(() => {
@@ -359,14 +471,18 @@ function Card({ id, title, summary, children }: { id: string; title: string; sum
   )
 }
 
-function Row({ tone, pulse, name, sub, meta, title, onClick }: {
+function Row({ tone, pulse, name, sub, subWraps, more, meta, title, onClick }: {
   tone: BadgeVariant; pulse?: boolean; name: ReactNode; sub?: ReactNode; meta?: ReactNode; title?: string; onClick?: () => void
+  /** The line under the name wraps, where all of it is to be read. */
+  subWraps?: boolean
+  /** One more line, under that one. */
+  more?: string
 }) {
   const inner = (
     <>
       <StatusDot variant={tone} pulse={pulse} size={7} className="status-row-dot" />
       {sub
-        ? <span className="status-row-text"><span className="status-row-name">{name}</span><span className="status-row-sub">{sub}</span></span>
+        ? <span className="status-row-text"><span className="status-row-name">{name}</span><span className={`status-row-sub${subWraps ? ' wraps' : ''}`}>{sub}</span>{more && <span className="status-row-sub wraps">{more}</span>}</span>
         : <span className="status-row-name">{name}</span>}
       {meta && <span className="status-row-meta">{meta}</span>}
     </>
@@ -430,7 +546,7 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
   const runsOn = !!cfg.platform && shown('workflows')
   // Delegated work opens on the Code page, for people with ACTIVATE.
   const tasksOn = agentsOn && hasActivate(cfg)
-  const [data] = useStatusData(agentsOn, tasksOn, runsOn, ai)
+  const [data] = useStatusData(agentsOn, tasksOn, runsOn, ai, !!cfg.libraries?.some(l => l.site))
   const shared = useShared()
   // On the Library page, what is selected in its tree (LibraryDetails.tsx).
   const details = useEntryDetails(view === 'library')
@@ -458,15 +574,18 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
 
   // The index status the footer and the pages show, read once for all.
   const idx = useIndexStatus()
-  const libs = libraryLines(freshLibraries(cfg.libraries ?? [], data.libs), data.userLibs, shared.stats, idx?.indexed, !!cfg.signIn)
+  const libs = libraryLines(freshLibraries(cfg.libraries ?? [], data.libs), data.userLibs, shared.stats, idx?.indexed, !!cfg.signIn, data.known)
   // A library indexed since the page loaded joins the switcher, Search and
   // Query as well: they read the app config.
   const newlyIndexed = (cfg.libraries ?? []).filter(l => !l.caps.index && data.libs?.some(n => n.id === l.id && n.caps.index)).map(l => l.id).join(',')
   useEffect(() => { if (newlyIndexed) reloadAppConfig() }, [newlyIndexed])
   const model = shared.model ?? rememberedModel()
   const signIns = useSignIns(ai && !!cfg.platform && !!shared.authEnabled)
-  const conns = connectionLines({ platform: !!cfg.platform, authEnabled: shared.authEnabled, signInStopped: cfg.signInStopped, ai: shared.ai, mcp: ai ? data.mcp : null, libs: cfg.libraries ?? [], userLibs: data.userLibs, signIns })
+  const conns = connectionLines({ platform: !!cfg.platform, authEnabled: shared.authEnabled, signInStopped: cfg.signInStopped, ai: shared.ai, mcp: ai ? data.mcp : null, libs: cfg.libraries ?? [], userLibs: data.userLibs, signIns, known: data.known })
   const ix = indexSummary(idx)
+  // No index yet, and none being built: no sync is offered, since it has
+  // nothing to bring up to date.
+  const unbuilt = idx?.indexed === false && !idx.running && !idx.job
 
   return (
     <div className="status-panel-cards">
@@ -525,16 +644,16 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
       {libs.length > 0 && (
         <Card id="libraries" title="Libraries" summary={librariesSummary(libs, idx)}>
           {libs.map(l => (
-            <Row key={l.id} tone={l.tone} pulse={l.pulse} name={l.label} sub={l.machine ? <>on <MachineLabel machine={l.machine} /></> : l.kind} title={l.note ?? undefined}
+            <Row key={l.id} tone={l.tone} pulse={l.pulse} name={l.label} sub={l.machine ? <>on <MachineLabel machine={l.machine} breaks /></> : l.kind} more={l.kept} title={l.note ?? undefined}
               meta={(l.state === 'indexed' || l.state === 'ready') && l.count ? l.count : l.state} />
           ))}
           <div className="status-sync">
             <StatusDot size={7} className="status-row-dot"
-              variant={idx?.lastError ? 'warning' : idx?.running || syncing ? 'info' : idx?.lastSweepAt ? 'success' : 'muted'} pulse={!!idx?.running || syncing} />
+              variant={idx?.lastError ? 'warning' : idx?.running || syncing ? 'info' : idx?.lastSweepAt && !unbuilt ? 'success' : 'muted'} pulse={!!idx?.running || syncing} />
             <span className="status-row-name" title={idx?.lastError ?? undefined}>
-              {ix.running ? ix.text : syncing ? 'Syncing now' : idx?.lastError ? `Sync failed: ${idx.lastError}` : idx?.lastSweepAt ? `Synced ${ago(idx.lastSweepAt)}` : 'Not synced yet'}
+              {ix.running ? ix.text : syncing ? 'Syncing now' : idx?.lastError ? `Sync failed: ${idx.lastError}` : unbuilt ? 'Not indexed yet' : idx?.lastSweepAt ? `Synced ${ago(idx.lastSweepAt)}` : 'Not synced yet'}
             </span>
-            {mainWritable(cfg) && <Button variant="ghost" size="xs" onClick={() => void sync()} disabled={syncing || !!idx?.running}>Sync now</Button>}
+            {mainWritable(cfg) && !unbuilt && <Button variant="ghost" size="xs" onClick={() => void sync()} disabled={syncing || !!idx?.running}>Sync now</Button>}
           </div>
           {ix.running && <ProgressBar aria-label={ix.text} size="sm" value={ix.percent} max={100} showValue="none" />}
           <button type="button" className="status-link" onClick={() => go('#view=settings:libraries')}>Library settings</button>
@@ -545,7 +664,7 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
           {model && <Row tone={shared.ai?.status === 'ok' ? 'success' : 'muted'} name={model} sub={shared.modelSub ?? undefined} meta={shared.modelProvider ?? 'selected'} title={shared.modelTitle ?? model} />}
           {shared.ai && (
             <Row tone={shared.ai.status === 'ok' ? 'success' : shared.ai.status === 'unconfigured' || shared.ai.status === 'off' ? 'muted' : 'warning'}
-              name={shared.ai.status === 'ok' ? modelsReady(shared.ai.models) : aiLabel(shared.ai.status, cfg.signInStopped)}
+              name={shared.ai.status === 'ok' ? modelsReady(shared.ai.models) : aiLabel(shared.ai.status, cfg.signInStopped, shared.ai.noKey)}
               sub={shared.ai.status === 'ok' ? undefined : shared.ai.message ?? undefined}
               title={shared.ai.gatewayHost ? `Through ${shared.ai.gatewayHost}` : undefined} />
           )}
@@ -562,7 +681,7 @@ function PanelCards({ view, cfg }: { view: string; cfg: AppConfig }) {
             const rows = conns.filter(c => c.kind === g.kind)
             return rows.length > 0 && (
               <Group key={g.kind} label={g.label}>
-                {rows.map(c => <Row key={c.key} tone={c.tone} name={c.machine ? <MachineLabel machine={c.machine} /> : c.name} meta={c.meta} title={c.title} onClick={c.onClick} />)}
+                {rows.map(c => <Row key={c.key} tone={c.tone} name={c.machine ? <MachineLabel machine={c.machine} breaks /> : c.name} sub={c.sub} subWraps meta={c.meta} title={c.title} onClick={c.onClick} />)}
               </Group>
             )
           })}

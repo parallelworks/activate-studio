@@ -73,7 +73,7 @@ func scopeAll(scope []string) bool {
 // scopeOne is the one library the chat searches, "" for the main one, all
 // of them, or several.
 func scopeOne(scope []string) string {
-	if len(scope) == 1 && !scopeAll(scope) {
+	if len(scope) == 1 && !scopeAll(scope) && !isNoLibrary(scope) {
 		return scope[0]
 	}
 	return ""
@@ -89,6 +89,8 @@ const errOneLibrary = `name one library (an id from list_libraries) to read or l
 // without the main one, the model is asked to name one.
 func defaultLibrary(ctx ToolCtx) (string, error) {
 	switch {
+	case isNoLibrary(ctx.Library):
+		return "", &toolError{noLibraryTool}
 	case len(ctx.Library) == 0, scopeAll(ctx.Library):
 		return libraries.PrimaryID, nil
 	case len(ctx.Library) == 1:
@@ -133,6 +135,9 @@ var (
 // outsideScope is the one line a tool answers for the libraries it was
 // asked for that the chat does not search.
 func outsideScope(names, scope []string) string {
+	if isNoLibrary(scope) {
+		return "Not searched: " + noLibraryTool + "."
+	}
 	return "Not searched: " + strings.Join(names, ", ") + " is outside this chat's scope. The person chose " + strings.Join(scope, ", ") + " in the chat's Scope menu; only they can change it."
 }
 

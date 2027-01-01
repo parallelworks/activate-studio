@@ -118,34 +118,79 @@ type sftpConn struct {
 func (s *sftpConn) Close() error {
 	s.once.Do(func() {
 		s.stop()
-		s.Client.Close()
+		// Killed first: the client's close waits for its reader to end,
+		// which on a computer that froze is only once its pipes close.
 		s.cmd.Kill()
+		s.Client.Close()
 		s.cmd.Wait()
 	})
 	return nil
 }
 
+// loginGate is the part of a Runner that asks the pool's gate for a
+// login it does not start itself, and notes how it went (PoolRunner).
+type loginGate interface {
+	BeginLogin(ctx context.Context, site, key string) (*remote.Login, error)
+}
+
+// saidNoter is the part of a Runner that keeps a refusal or no answer a
+// program which signed in on its own said as it failed (PoolRunner).
+type saidNoter interface {
+	NoteSaid(site, key, said string, sshEnded bool)
+}
+
+// noteSaid tells run's gate what a command that signed in on its own said
+// as it failed, where run has one: sshEnded where ssh itself ended it (its
+// exit 255), began where it had begun to answer (its first output read).
+// Over ssh only sshEnded counts; over pw ssh the words do, but not for a
+// command that had begun to answer, which was signed in.
+func noteSaid(run Runner, site, key, said string, sshEnded, began bool) {
+	if began && !remote.IsSSH(site) {
+		return
+	}
+	if n, ok := run.(saidNoter); ok && said != "" {
+		n.NoteSaid(site, key, said, sshEnded)
+	}
+}
+
 // dialSFTP opens an SFTP session on a site; the context's end closes it.
+// Its login goes through the pool's gate with ctx: a call the person made
+// may try a system that refused the sign-in, one the page made by itself
+// is told what the last try was told, and two sessions opened at once on
+// a system not yet answered make one login before the other.
 func dialSFTP(ctx context.Context, run Runner, site, key string) (*sftpConn, error) {
 	sub, ok := run.(Subsystemer)
 	if !ok {
 		return nil, apierr.New(502, "%s: SFTP is not available", remote.SiteName(site))
 	}
+	var login *remote.Login
+	if g, ok := run.(loginGate); ok {
+		l, err := g.BeginLogin(ctx, site, key)
+		if err != nil {
+			return nil, err
+		}
+		login = l
+	}
 	cmd, err := sub.Subsystem(site, key, "sftp")
 	if err != nil {
+		login.Failed("", -1)
 		return nil, err
 	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
+		login.Failed("", -1)
 		return nil, err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
+		login.Failed("", -1)
 		return nil, err
 	}
 	var stderr bytes.Buffer
-	cmd.SetStderr(&lockedWriter{w: &stderr})
+	errw := &lockedWriter{w: &stderr}
+	cmd.SetStderr(errw)
 	if err := cmd.Start(); err != nil {
+		login.Failed("", -1)
 		return nil, apierr.New(502, "%s: %s", remote.SiteName(site), err.Error())
 	}
 	stop := context.AfterFunc(ctx, cmd.Kill)
@@ -155,19 +200,26 @@ func dialSFTP(ctx context.Context, run Runner, site, key string) (*sftpConn, err
 		// ssh says why on standard error as it ends: let it.
 		in.Close()
 		ended := make(chan struct{})
-		go func() { cmd.Wait(); close(ended) }()
+		var werr error
+		go func() { werr = cmd.Wait(); close(ended) }()
+		code := -1
 		select {
 		case <-ended:
+			code = exitOf(werr)
 		case <-time.After(5 * time.Second):
 			cmd.Kill()
 			<-ended
 		}
-		msg := lastLine(remote.QuietStderr(stderr.String()))
+		said := errw.String()
+		login.Failed(said, code)
+		msg := lastLine(remote.QuietStderr(said))
 		if msg == "" {
 			msg = "the SFTP session could not start: " + err.Error()
 		}
 		return nil, apierr.New(502, "%s: %s", remote.SiteName(site), msg)
 	}
+	// The sftp server answered: the login went through.
+	login.Reached()
 	return &sftpConn{Client: c, cmd: cmd, stderr: &stderr, stop: stop}, nil
 }
 
@@ -180,6 +232,16 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+// String is what was written, where w is a bytes.Buffer.
+func (l *lockedWriter) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if b, ok := l.w.(*bytes.Buffer); ok {
+		return b.String()
+	}
+	return ""
 }
 
 // sftpOp is one operation's session with the location's real root and
@@ -299,6 +361,28 @@ func (op *sftpOp) inside(rel string) bool {
 	return d == op.root || strings.HasPrefix(d, strings.TrimSuffix(op.root, "/")+"/")
 }
 
+// unseen is what a listing of rel says where rel may not be looked at, as
+// the helper says it: below a folder this account cannot enter, inside the
+// location, that folder may not be opened; one outside, or reached by a
+// link leading outside, leads outside.
+func (op *sftpOp) unseen(rel string) error {
+	a := dirOf(rel)
+	for a != "" {
+		if _, err := op.c.Lstat(op.abs(a)); err == nil {
+			break
+		}
+		a = dirOf(a)
+	}
+	if !op.inside(a) {
+		return op.r.named(400, rel+" leads outside the location")
+	}
+	shown := a
+	if shown == "" {
+		shown = op.r.Dir
+	}
+	return op.r.named(403, shown+": the account there may not open this folder")
+}
+
 // parentInside checks the folder holding rel.
 func (op *sftpOp) parentInside(rel string) error {
 	if !op.inside(dirOf(rel)) {
@@ -362,6 +446,9 @@ func (r *RemoteFS) sftpList(ctx context.Context, rel string, max int) ([]Entry, 
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, false, r.named(404, p+": no such folder")
 		}
+		if errors.Is(err, fs.ErrPermission) {
+			return nil, false, op.unseen(rel)
+		}
 		return nil, false, op.fail(err, p, "could not be read")
 	}
 	if !fi.IsDir() {
@@ -371,6 +458,14 @@ func (r *RemoteFS) sftpList(ctx context.Context, rel string, max int) ([]Entry, 
 		return nil, false, r.named(400, p+" leads outside the location")
 	}
 	items, err := op.c.ReadDirContext(ctx, op.abs(rel))
+	if errors.Is(err, fs.ErrPermission) {
+		// As the helper says it (codeNoEntry), with the location's own
+		// folder named for its top.
+		if p == "." && r.Dir != "" {
+			p = r.Dir
+		}
+		return nil, false, r.named(403, p+": the account there may not open this folder")
+	}
 	if err != nil {
 		return nil, false, op.fail(err, p, "could not be listed")
 	}
@@ -626,7 +721,8 @@ func (r *RemoteFS) sftpWrite(ctx context.Context, rel string, src io.Reader, mti
 	if err != nil {
 		return 0, op.fail(err, rel, "could not be written")
 	}
-	n, cerr := io.Copy(f, &ctxReader{ctx, src})
+	from := &failing{r: &ctxReader{ctx, src}}
+	n, cerr := io.Copy(f, from)
 	if err := f.Close(); cerr == nil && err != nil {
 		cerr = err
 	}
@@ -634,11 +730,16 @@ func (r *RemoteFS) sftpWrite(ctx context.Context, rel string, src io.Reader, mti
 		if ctx.Err() != nil {
 			return n, ctx.Err()
 		}
+		if from.err != nil {
+			// The file did not arrive whole.
+			return n, cerr
+		}
 		var se *sftp.StatusError
 		if errors.As(cerr, &se) {
 			return n, r.named(502, rel+" could not be written: "+cerr.Error())
 		}
-		return n, cerr
+		// The connection ended midway, as through the helper (endedEarly).
+		return n, r.endedEarly()
 	}
 	if mtime > 0 {
 		t := unixTime(mtime)

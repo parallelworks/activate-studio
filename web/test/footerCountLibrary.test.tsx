@@ -62,4 +62,26 @@ describe('the footer count after switching libraries', () => {
     expect(screen.getByRole('button', { name: 'Sync now' })).toBeInTheDocument()
     sessionStorage.clear()
   })
+
+  it('with no index yet, says so in place of a sync, and offers no Sync now', async () => {
+    vi.resetModules()
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const path = String(input).split('?')[0]
+      const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (path === '/api/config') return json({ kbLabel: 'Main', libraries: [{ id: 'kb', label: 'Main', primary: true }] })
+      if (path === '/api/kb/stats') return json({ available: false })
+      if (path === '/api/index/status') return json({ running: false, indexed: false, job: null, queued: [], runs: [], lastChanges: [], lastSweepAt: new Date(Date.now() - 2000).toISOString() })
+      if (path === '/healthz') return json({ ok: true, gufi: true })
+      if (path === '/api/whoami') return json({ authEnabled: true, header: 'x', verified: true, user: { username: 'olivia' }, token: null, claims: null })
+      return new Response('{}', { status: 404 })
+    }))
+    const api = await import('../src/api')
+    api.settleLibraries(['kb'])
+    const { StatusFooter } = await import('../src/components/StatusFooter')
+    render(<StatusFooter />)
+    const line = await screen.findByText('Not indexed yet')
+    expect(line).toHaveAttribute('title', 'There is no index yet. On a Studio that signs people in, the deployment builds it.')
+    expect(screen.queryByText(/^Synced/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
+  })
 })

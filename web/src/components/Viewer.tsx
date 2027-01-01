@@ -4,7 +4,8 @@ import { RefreshIcon, ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
 import { Streamdown } from 'streamdown'
 import { markdownRehypePlugins } from '../ownOriginImages'
 import { statusOf } from '../requestErrors'
-import { api, FOLLOW_MS, itemOf, statPath, withLibrary, FileContent, type FileStat, type OfficeBlock, type OfficeOutline, type TextSaved } from '../api'
+import { api, FOLLOW_MS, itemOf, statPath, withLibrary, FileContent, type FileStat, type SourceFolder, type OfficeBlock, type OfficeOutline, type TextSaved } from '../api'
+import { AUTO_REQUEST } from '../ownRequest'
 import { useWatch } from '../live'
 import { saveChecked } from '../libraryDownload'
 import { forgetHash } from '../lastLocation'
@@ -30,6 +31,7 @@ import { indexText, watchDeleted } from '../transfers'
 import { TEXT_MAX, TEXT_TOO_LARGE, TextConflict, toEdit } from '../textFiles'
 import { useShownPath } from '../libraryPath'
 import { PartBoundary } from './PartBoundary'
+import { openLibraryRow } from './OmittedLine'
 
 const OFFICE_SUFFIXES = ['.docx', '.pptx', '.xlsx', '.doc', '.ppt', '.xls', '.odt', '.odp', '.ods']
 /** Office files the server reads without LibreOffice (officePreview.ts). */
@@ -137,7 +139,8 @@ function PagedPreview({ path, version, office, noOutline, markdown, recheck, onU
     void (async () => {
       try {
         if (await recheck() !== 'same') return
-        const r = await fetch(withLibrary(`/api/kb/pdf-info?path=${encodeURIComponent(path)}`))
+        // The page's own look, after a page image failed to load.
+        const r = await fetch(withLibrary(`/api/kb/pdf-info?path=${encodeURIComponent(path)}`), { headers: AUTO_REQUEST })
         const d = r.ok ? await r.json() as { pages?: number } : null
         if (typeof d?.pages === 'number' && d.pages !== pages) {
           // The file has another number of pages now: show those.
@@ -495,6 +498,9 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   const [error, setError] = useState<string | null>(null)
   // The file is not there (404), as against one that cannot be read.
   const [missing, setMissing] = useState(false)
+  // A library whose folder is not known: its card, where the reader may
+  // name it (Originals via), is linked under the reason.
+  const [sourceFolder, setSourceFolder] = useState<SourceFolder | null>(null)
   // The file was open and is no longer there: moved, renamed or deleted
   // by something else (the assistant, another window, the file system).
   const [gone, setGone] = useState(false)
@@ -607,10 +613,12 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
 
   useEffect(() => {
     if (!path) return
-    const load = () => api.tagsFor(path).then(setTags).catch(() => setTags({ own: [], inherited: [] }))
+    const load = (auto = false) => api.tagsFor(path, auto).then(setTags).catch(() => setTags({ own: [], inherited: [] }))
     load()
-    window.addEventListener('ade-tags-changed', load)
-    return () => window.removeEventListener('ade-tags-changed', load)
+    // Read again after a change of labels anywhere: the page's own read.
+    const again = () => { void load(true) }
+    window.addEventListener('ade-tags-changed', again)
+    return () => window.removeEventListener('ade-tags-changed', again)
   }, [path])
 
   // The file in an editor: its text, or a CSV or TSV file as a table;
@@ -659,6 +667,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     setTickError('')
     setFile(null)
     setError(null)
+    setSourceFolder(null)
     setConfirming(false)
     setPreviewGone(null)
     setSheetPrint(false)
@@ -677,6 +686,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
     }).catch(e => {
       setError(String(e))
       setMissing((e as { status?: number })?.status === 404)
+      setSourceFolder((e as { sourceFolder?: SourceFolder })?.sourceFolder ?? null)
       // A file that cannot be opened should not keep reopening: drop it from
       // the remembered location so the next visit lands on the library.
       forgetHash()
@@ -691,19 +701,22 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   // to load. A file that is gone is said to be, once, and nothing asks
   // for it again; a rewritten one is shown as it is now. `anew` shows it as
   // it is whatever its size and time say (the time is in whole seconds).
+  // Such a look is the page's own (AUTO_REQUEST): it tries no computer
+  // that refused the sign-in. `person` marks one a person asked for
+  // (Reload, an edit closed), which may.
   const inEditor = useRef(false)
   inEditor.current = editing !== null
   const open = useRef<{ path: string | null; file: FileContent | null; gone: boolean }>({ path, file, gone })
   open.current = { path, file, gone }
   const checking = useRef<{ path: string; result: Promise<FileCheck> } | null>(null)
-  const recheck = useCallback((anew = false): Promise<FileCheck> => {
+  const recheck = useCallback((anew = false, person = false): Promise<FileCheck> => {
     const { path: p, file: was, gone: isGone } = open.current
     // Not under an edit, whose save looks for itself.
     if (inEditor.current) return Promise.resolve('same')
     if (isGone) return Promise.resolve('missing')
     if (!p || !was || was.path !== p) return Promise.resolve('same')
     if (!anew && checking.current?.path === p) return checking.current.result
-    const result = api.file(p).then((f): FileCheck => {
+    const result = api.file(p, !person).then((f): FileCheck => {
       if (open.current.path !== p) return 'same'
       if (!anew && f.mtime === was.mtime && f.size === was.size) return 'same'
       setFile(f)
@@ -748,7 +761,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   })
   const reload = () => {
     setReloading(true)
-    void recheck(true).finally(() => setReloading(false))
+    void recheck(true, true).finally(() => setReloading(false))
   }
   useEffect(() => {
     const look = () => { void recheck() }
@@ -773,7 +786,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
   }
   if (editing && editing.path === path) {
     const done = {
-      onClose: () => { inEditor.current = false; setEditing(null); void recheck(true) },
+      onClose: () => { inEditor.current = false; setEditing(null); void recheck(true, true) },
       onSaved: async (r: TextSaved) => {
         void indexText(path, { reindexing: r.reindexing })
         // The view the editor gives way to is of the file as saved.
@@ -813,6 +826,12 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
           <p className="viewer-callout-path">{shown(path)}</p>
           <p>{error}</p>
           {missing && <p>It may have been moved, renamed, or deleted since this link was made.</p>}
+          {sourceFolder?.set && (
+            <p>
+              {/* A button: the app takes clicks on #view= links before a handler here would run. */}
+              <Button variant="secondary" size="sm" title="Settings, Indexing, Libraries" onClick={() => openLibraryRow(sourceFolder.library)}>Open the library's card</Button>
+            </p>
+          )}
         </Callout>
       </div>
     )
@@ -873,7 +892,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
       const was = bare(file.content ?? '')
       const now = bare(t.content)
       if (file.truncated ? !now.startsWith(was) : now !== was) {
-        await recheck(true)
+        await recheck(true, true)
         setTickError(changed)
         return false
       }
@@ -886,7 +905,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
       return true
     } catch (e) {
       if (e instanceof TextConflict) {
-        await recheck(true)
+        await recheck(true, true)
         setTickError(changed)
       } else setTickError(String((e as Error).message ?? e))
       return false

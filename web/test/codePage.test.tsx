@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { layOut } from './layOut'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sessionGroupsPreference, startEffortPreference } from '@parallelworks/piko'
 import { pagePath } from '../src/code/api'
@@ -250,11 +251,15 @@ describe('the Code page', () => {
   }
   const toolsMark = () => screen.findByTestId('machine-tools-button')
 
-  it('names the effort slider\'s levels as the Studio\'s menu does', async () => {
+  it('has the effort in the model\'s menu, named as in the Studio\'s chats', async () => {
     localStorage.setItem(`studio.code.${startEffortPreference.key}`, '"xhigh"')
     studio()
     render(<CodePage />)
-    expect(await screen.findByRole('button', { name: 'Effort: Extra high' })).toBeInTheDocument()
+    // The menu draws only the rows in view, and jsdom has no heights.
+    layOut()
+    fireEvent.click(await screen.findByTestId('agents-model-chip'))
+    expect((await screen.findAllByRole('option')).slice(0, 5).map(o => o.textContent)).toEqual(['Low', 'Medium', 'High', 'Extra high', 'Max'])
+    expect(screen.getByRole('option', { name: /Extra high/ })).toContainElement(screen.getByRole('img', { name: 'set now' }))
   })
 
   it('has no line of text or row of buttons over the start: they are in the header and on the machine', async () => {
@@ -578,6 +583,28 @@ describe('the Code page', () => {
     studio()
     render(<CodePage />)
     expect(await screen.findByText(/not among your piko sessions/)).toBeInTheDocument()
+  })
+
+  it('opens a fork the listing does not have yet as a session just started, not as one gone', async () => {
+    const sent = studio()
+    const answer = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
+      if (new URL(req.url).pathname === '/api/code-page/machines/m1/sessions/s1/fork') {
+        sent.push({ method: req.method, path: new URL(req.url).pathname, body: null })
+        // pw v8.6.0's answer (an id and its line, no machine), with the
+        // machine the Studio gives it (codesessions forkanswer.go).
+        return new Response(JSON.stringify({ $schema: 'https://daemon/schemas/ForkResponse.json', id: 'f1', output: '⑂ Forked this conversation into a new session in this same checkout, since it isn\'t in a git repository. The copy ends with the last reply, without the turn still running here.', machineId: 'm1' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return answer(input, init)
+    })
+    render(<CodePage />)
+    fireEvent.contextMenu(await listed('mesh refinement'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Fork' }))
+    await waitFor(() => expect(location.hash).toBe('#view=code?machine=m1&session=f1'))
+    expect(await pane()).toBeInTheDocument()
+    await act(async () => { await new Promise(r => setTimeout(r, 30)) })
+    expect(screen.queryByText(/not among your piko sessions/)).toBeNull()
   })
 
   it('offers nothing to open in ACTIVATE where it lists this computer\'s sessions', async () => {

@@ -65,13 +65,22 @@ func notYours() error {
 	return platform.KbError(404, "That session is not one of yours on this computer.")
 }
 
+// didNotAnswer is the answer where piko on this computer was not reached:
+// where the Studio starts none here, why, in the words the chat has.
+func didNotAnswer(err error) error {
+	if why := pwcode.NotStartedWhy(err); why != "" {
+		return platform.KbError(409, why)
+	}
+	return platform.KbError(502, "piko on this computer did not answer: "+err.Error())
+}
+
 // LocalName is the machine's name on the Code page for this host.
 const LocalName = "This computer"
 
 func call(ctx context.Context, c pwcode.Client, route string, out any) error {
 	v, err := c.Call(ctx, http.MethodGet, route, nil, 15*time.Second)
 	if err != nil {
-		return platform.KbError(502, "piko on this computer did not answer: "+err.Error())
+		return didNotAnswer(err)
 	}
 	b, _ := json.Marshal(v)
 	return json.Unmarshal(b, out)
@@ -84,6 +93,8 @@ func (s *routes) localMachine(ctx context.Context, c pwcode.Client) (Machine, er
 		PermissionModes []string `json:"permissionModes"`
 		ClaudeAllowed   bool     `json:"claudeCodeAllowed"`
 		ClaudeInstalled bool     `json:"claudeInstalled"`
+		SessionGroups   bool     `json:"sessionGroups"`
+		ForkMidTurn     bool     `json:"forkMidTurn"`
 	}
 	if err := call(ctx, c, "/v1/status", &st); err != nil {
 		return Machine{}, err
@@ -92,7 +103,7 @@ func (s *routes) localMachine(ctx context.Context, c pwcode.Client) (Machine, er
 	if id == "" {
 		id = agentsites.Local
 	}
-	return Machine{ID: id, Name: LocalName, Kind: "local", Hostname: st.Hostname, Status: "connected", DaemonID: st.MachineID, PermissionModes: st.PermissionModes,
+	return Machine{ID: id, Name: LocalName, Kind: "local", Hostname: st.Hostname, Status: "connected", DaemonID: st.MachineID, PermissionModes: st.PermissionModes, SessionGroups: st.SessionGroups, ForkMidTurn: st.ForkMidTurn,
 		ClaudeAllowed: st.ClaudeAllowed, ClaudeInstalled: st.ClaudeInstalled}, nil
 }
 

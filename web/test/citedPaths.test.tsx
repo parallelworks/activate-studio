@@ -14,6 +14,8 @@ vi.hoisted(() => {
 import { ChatMarkdownLink } from '../src/chatLinks'
 import { CitedPaths, citedMarkdown, codePath, stepFiles, textPaths, type CitedWhere } from '../src/citedPaths'
 import { CodePage } from '../src/code/CodePage'
+import { tellAnswered } from '../src/lastSearch'
+import { readNow } from '../src/live'
 import { PWCodeSession } from '../src/pwcode/PWCodeSession'
 
 const now = new Date().toISOString()
@@ -220,5 +222,76 @@ describe('in the chats', () => {
     await waitFor(() => expect(links()).toEqual(want), { timeout: 5000 })
     expect(asked).toHaveLength(1)
     expect(asked[0].libraries).toEqual(['kb'])
+  })
+})
+
+describe('a library whose computer refused the sign-in', () => {
+  // The Studio as its dispatch takes a request: one without X-Studio-Auto
+  // is the person's, and tries the computer, refused or not
+  // (server-go/internal/remote/unreached.go, ActOfRequest).
+  function refusing() {
+    const st = { refused: true, tries: 0, asks: 0, auto: [] as boolean[] }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(new URL(String(input), 'http://studio.example'), init)
+      const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      const path = new URL(req.url, 'http://studio.example').pathname
+      // What the Studio knows of the libraries, which asks no computer.
+      if (path === '/api/user-libraries/known') return json({ gone: st.refused ? [{ id: 'u-box', folderGone: false, indexGone: false, unreached: 'sign-in', line: '' }] : [], unasked: [] })
+      if (path !== '/api/libraries/cited') return json({})
+      const auto = req.headers.get('X-Studio-Auto') === '1'
+      st.asks++
+      st.auto.push(auto)
+      const body = JSON.parse(await req.text()) as Asked
+      const asked = body.paths.map(p => p.path)
+      if (!asked.includes('run/results.csv')) return json({ files: {} })
+      // The person's ask tries the computer; the page's does not.
+      if (!auto) st.tries++
+      if (st.refused) return json({ files: {}, unasked: { 'run/results.csv': ['u-box'] } })
+      return json({ files: { 'run/results.csv': { path: 'run/results.csv', lib: 'u-box' } } })
+    }))
+    return st
+  }
+
+  it('is not tried as the chat is shown again, and its link comes once it answers', async () => {
+    const st = refusing()
+    const one = <Chat key="one" where={{ libraries: ['u-box'] }}>{reply('The runs are in `run/results.csv`.')}</Chat>
+    const two = <Chat key="two" where={{ libraries: ['kb'] }}>{reply('Nothing named here.')}</Chat>
+    const view = render(one)
+    await waitFor(() => expect(st.asks).toBe(1))
+    // Another chat and back, twice.
+    for (let i = 0; i < 2; i++) {
+      view.rerender(two)
+      await tick(300)
+      view.rerender(one)
+      await waitFor(() => expect(st.asks).toBe(i + 2))
+    }
+    await tick(300)
+    expect(st.tries).toBe(0)
+    expect(st.auto.every(Boolean)).toBe(true)
+    expect(links()).toEqual([])
+    // Put right: once that library answers (a Check, a folder listed, a
+    // search), the path is asked for again, and links.
+    st.refused = false
+    act(() => { tellAnswered(['docs']) })
+    await tick(400)
+    expect(st.asks).toBe(3)
+    act(() => { tellAnswered(['u-box']) })
+    await waitFor(() => expect(links()).toEqual([['run/results.csv', '#open=file:run/results.csv&lib=u-box']]))
+    expect(st.asks).toBe(4)
+    expect(st.tries).toBe(0)
+  })
+
+  it('links once something else reached it, as the Studio tells the page', async () => {
+    const st = refusing()
+    render(<Chat key="one" where={{ libraries: ['u-box'] }}>{reply('The runs are in `run/results.csv`.')}</Chat>)
+    await waitFor(() => expect(st.asks).toBe(1))
+    await tick(300)
+    // A copy's update, or a warm-up, got through: the Studio reads what it
+    // knows again on the live socket, which no longer says u-box is unreached.
+    st.refused = false
+    await act(async () => { await readNow('/api/user-libraries/known') })
+    await waitFor(() => expect(links()).toEqual([['run/results.csv', '#open=file:run/results.csv&lib=u-box']]))
+    expect(st.asks).toBe(2)
+    expect(st.tries).toBe(0)
   })
 })

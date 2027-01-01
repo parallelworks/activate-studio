@@ -54,6 +54,10 @@ type Begin struct {
 	Persona   *string  `json:"persona"`
 	System    string   `json:"system"`
 	Meta      Meta     `json:"meta"`
+	// LastUser is the person's last message as the page sent it, before
+	// History joined it with one beside it (gotools.go): what the reply
+	// reads as asked. Nil: History's last.
+	LastUser *llm.Message `json:"-"`
 }
 
 // Specs are a round's tools: those offered, and those sent.

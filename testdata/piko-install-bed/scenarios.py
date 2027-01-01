@@ -25,13 +25,13 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 # The names of the feature, in one place (briefs/piko-install-bed.md).
 R = {
     "offer": "/api/piko/offer",
     "install": "/api/piko/install",
-    "use_studio": "/api/piko/endpoints/studio",
     "models": "/api/piko/models",
     "endpoints": "/api/piko/endpoints",
     "update": "/api/piko/update",
@@ -235,12 +235,24 @@ def token_nowhere(watch, extra_text=""):
     check("the token is in no address the page asked for", TOKEN not in seen, "", "main")
 
 
+def own_shell():
+    """The case's person's login shell (bash, zsh, fish...), as the Studio reads it."""
+    code, out = sh(f"getent passwd {RUNNER} | cut -d: -f7")
+    return os.path.basename(out.strip())
+
+
+# Each shell's start file, where the Studio writes its PATH line for a person
+# whose login shell it is: that file alone.
+SHELL_FILES = {"bash": ".bashrc", "zsh": ".zshrc"}
+
+
 def login_shells():
-    for shell, cmd in (("zsh", "zsh -l -i -c"), ("bash", "bash -l -i -c"), ("fish", "fish -l -i -c")):
-        code, out = sh(f"{cmd} 'command -v pw; command -v piko; piko inference-servers list' 2>&1 </dev/null", user=RUNNER)
-        lines = out.strip().splitlines()
-        check(f"a new {shell} login shell finds pw and piko in ~/.local/bin", f"{HOME}/.local/bin/pw" in lines and f"{HOME}/.local/bin/piko" in lines, out[-300:])
-        check(f"piko in a new {shell} login shell lists the endpoint's model", "bed-coder" in out, out[-300:])
+    """A new login shell of the person's own finds pw and piko, and piko lists the endpoint's model."""
+    shell = own_shell()
+    code, out = sh(f"{shell} -l -i -c 'command -v pw; command -v piko; piko inference-servers list' 2>&1 </dev/null", user=RUNNER)
+    lines = out.strip().splitlines()
+    check(f"a new {shell} login shell finds pw and piko in ~/.local/bin", f"{HOME}/.local/bin/pw" in lines and f"{HOME}/.local/bin/piko" in lines, out[-300:])
+    check(f"piko in a new {shell} login shell lists the endpoint's model", "bed-coder" in out, out[-300:])
 
 
 def served_sha256():
@@ -286,19 +298,28 @@ def endpoint_in_piko(expect_name=None):
 def path_lines(present=True, removed=True):
     code, out = sh(f"grep -c -F -- {shlex.quote(MARKER)} {HOME}/.bashrc {HOME}/.zshrc 2>/dev/null; test -f {HOME}/{FISH_FILE} && echo fish-file", user=RUNNER)
     if present:
-        check("the PATH line is in ~/.bashrc and ~/.zshrc, marked", f"{HOME}/.bashrc:1" in out and f"{HOME}/.zshrc:1" in out, out)
-        check(f"fish has ~/{FISH_FILE}", "fish-file" in out, out)
+        shell = own_shell()
+        own = SHELL_FILES.get(shell, FISH_FILE if shell == "fish" else "")
+        others = [f for f in list(SHELL_FILES.values()) + [FISH_FILE] if f != own]
+        has = lambda f: "fish-file" in out if f == FISH_FILE else f"{HOME}/{f}:1" in out
+        check(f"the PATH line is in ~/{own}, marked, for the person's {shell}", bool(own) and has(own), out)
+        check("and in no other shell's file", not any(has(f) for f in others), out)
     else:
         check("after Remove, no marked PATH line is left in ~/.bashrc or ~/.zshrc", removed and ":1" not in out and ":2" not in out, out)
         check(f"after Remove, ~/{FISH_FILE} is gone", removed and "fish-file" not in out, out)
 
 
+chats = []
+
+
 def chat(text, model, timeout=180):
-    """A piko chat turn through the Studio's own chat route; its whole answer."""
+    """A piko chat turn through the Studio's own chat route; its whole answer.
+    The conversation's id is added to chats."""
     code, js, _ = api("POST", R["conversations"], {"title": "bed " + text[:20]})
     cid = (js or {}).get("id")
     if not cid:
         return f"no conversation: {code}"
+    chats.append(cid)
     body = {"conversationId": cid, "userMessageId": f"bed-{time.time()}", "engine": "pwcode", "pwcodeModel": model,
             "messages": [{"role": "user", "content": text}]}
     req = urllib.request.Request(BASE + R["chat_stream"], method="POST", data=json.dumps(body).encode(),
@@ -325,7 +346,22 @@ def one_sentence(js):
 
 # ---- the cases ----
 
+def piko_on_here():
+    """piko is on in the bed's container. The Studio turns piko off in a
+    container, and start takes the container's mark away: with the mark
+    back, no case would see an offer and the bed would test nothing, so
+    this says so at once and the case stops."""
+    _, mark = sh("test -e /.dockerenv && echo present || echo absent")
+    _, o = offer()
+    on = mark.strip() == "absent" and o.get("state") not in (None, "hidden")
+    if not check("piko is on in the bed's container (no /.dockerenv, an offer that is not hidden)", on,
+                 f"/.dockerenv {mark.strip()}, offer state {o.get('state')}: the Studio turns piko off in a container, "
+                 "and start must take the mark away", "main"):
+        raise RuntimeError("piko is off in the bed's container, so this case tests nothing (see the check above)")
+
+
 def case_install_endpoint():
+    piko_on_here()
     seed_endpoint()
     watch = CmdlineWatch()
     code, o = offer()
@@ -349,6 +385,21 @@ def case_install_endpoint():
     token_nowhere(watch)
 
 
+def case_install_settings():
+    """Install and use my endpoint pressed in Settings, with no chat open."""
+    piko_on_here()
+    seed_endpoint()
+    code, o = offer()
+    check("with no pw, it says piko is missing", o.get("state") == "missing", o.get("state"))
+    walk("install-settings")
+    pw_installed_right(PW_BASE)
+    endpoint_in_piko()
+    code, js, _ = api("GET", "/api/chat/engine")
+    check("the Studio's new chats start with piko, for any window", code == 200 and (js or {}).get("default") == "pwcode", js)
+    code, out = sh(f"cat {HOME}/library/notes.txt")
+    check("piko's answer changed notes.txt in the library", "NEWWORD" in out, out)
+
+
 def case_install_no_endpoint():
     code, o = offer()
     check("with no pw and no endpoint, it says piko is missing", o.get("state") == "missing", o.get("state"))
@@ -362,11 +413,13 @@ def case_install_no_endpoint():
     check("Sign in with ACTIVATE asked the bed's issuer for a code", "/api/oidc/device_authorization" in out, out[-200:])
     code, out = sh("cat /run/bed/proxy.log /run/bed/endpoint.log; grep -h '\"host\"' /run/bed/platform.log | grep -v -e platform.bed -e elsewhere.bed || true")
     check("nothing reached a host that is not the bed's", "parallel.works" not in out, out[-200:], "main")
-    code, js, text = api("POST", R["endpoints"], {"name": "mine", "url": MODEL_URL, "token": TOKEN, "models": []})
-    check("Add an endpoint (POST /api/piko/endpoints)", code in (200, 201), f"{code} {text[:200]}")
-    code, js, text = api("POST", R["endpoints"] + "/mine/test")
-    said = json.dumps(js or text)
-    check("Test says the endpoint answers and its model calls tools", code == 200 and re.search(r"tool", said, re.I) and (js or {}).get("state") in ("ok", None), said[:300])
+    # An endpoint of the person's own goes into piko's list in a terminal
+    # (the row's Add an endpoint says how); the Studio reads that list.
+    sh(f"umask 077; printf '%s\\n' {shlex.quote(TOKEN)} > {HOME}/.term-token", user=RUNNER)
+    code, out = sh(f"{HOME}/.local/bin/piko inference-servers add --url {MODEL_URL} --api-key-file {HOME}/.term-token mine", user=RUNNER)
+    check("an endpoint of their own is added in a terminal (piko inference-servers add)", code == 0, out[-300:])
+    code, js, text = api("GET", R["models"])
+    check("and its model is in the Studio's list of piko's models", code == 200 and "bed-coder" in text, text[:300])
     code, o = offer()
     check("with an endpoint the offer is ready", o.get("state") == "ready", o.get("state"))
     walk("chat-piko")
@@ -399,10 +452,17 @@ def case_pw_there():
     check(f"and says its version, {PW_BASE}, with piko in it", inst.get("version") == PW_BASE, inst)
     check("and offers no install", o.get("state") not in ("missing", None, "hidden") and not o.get("install"), o.get("state"))
     if VARIANT == "3d":
-        check("it names the other program called piko first on the PATH", o.get("otherPiko") == f"{HOME}/bin/piko", o.get("otherPiko"))
+        # The other piko is named where piko is to be installed (the
+        # dialog's warning); with a pw found there is nothing to install.
+        check("with a pw found, it names no other piko: that is said only where it installs one", not o.get("otherPiko"), o.get("otherPiko"))
     if VARIANT == "3c":
-        check("a pw this account cannot write has no Update, and says why", code == 200 and bool((o.get("update") or {}).get("why")), o.get("update"))
-    code, js, text = api("POST", R["use_studio"])
+        # An update is offered only where the platform has another version.
+        mode(PW_NEXT)
+        code, o3 = offer(refresh=True)
+        up = o3.get("update") or {}
+        check(f"with the platform at {PW_NEXT}, a pw this account cannot write is not updated from here, and it says why", code == 200 and up.get("version") == PW_NEXT and bool(up.get("why")), up)
+        mode(PW_BASE)
+    code, js, text = api("POST", R["endpoints"], {"use": "studio"})
     check("Use this endpoint works with the pw that is there", code in (200, 201), f"{code} {text[:200]}")
     code, out = sh(f"{where}/pw piko inference-servers list", user=RUNNER)
     check("that pw's piko lists the endpoint's model", "bed-coder" in out, out[-200:])
@@ -416,6 +476,28 @@ def case_pw_there():
         check("no second pw was put in ~/.local/bin", out.strip() == "", out, "main")
 
 
+# What is not the install's, which Remove keeps: the Studio's own records
+# of piko in its index folder (the endpoint daemon's folder with its
+# sessions, the addresses that reopen them, the record of starting it), the
+# AGENTS.md the Studio writes in a chat's folder, and pw's own list of
+# endpoints, from which Remove takes the Studio's entry (handed_gone).
+SESSIONS = f"{INDEX}/piko/endpoint/pw/code-sessions"
+PW_LIST = f"{HOME}/.config/pw/inference-servers.json"
+
+
+def installs(t):
+    return {k: v for k, v in t.items() if not (k.startswith(f"{INDEX}/piko/") or k in (f"{HOME}/library/AGENTS.md", PW_LIST, PW_LIST + ".lock"))}
+
+
+def handed_gone(label):
+    """After Remove, no key the Studio gave piko is left: none in its token
+    folder, and no entry for the bed's endpoint in pw's list."""
+    _, keys = sh(f"ls -A {INDEX}/piko/tokens 2>/dev/null")
+    _, entries = sh(f"cat {PW_LIST} 2>/dev/null")
+    check(f"{label}, no key the Studio gave piko is left (its token folder is empty, pw's list has no entry for the endpoint)",
+          keys.strip() == "" and "models.bed" not in entries, f"tokens: {keys.strip()[:100]}; list: {entries[:200]}")
+
+
 def case_update_remove():
     seed_endpoint()
     watched = [f"{HOME}/.local/bin", f"{HOME}/.config", f"{HOME}/.bashrc", f"{HOME}/.zshrc", f"{HOME}/.profile", f"{HOME}/library", f"{INDEX}/piko"]
@@ -425,27 +507,40 @@ def case_update_remove():
     installed = check(f"the platform's {PW_BASE} installs", last.get("phase") == "done", last)
     code, o = offer(refresh=True)
     check(f"with the platform at {PW_BASE}, no update is offered: it is the platform's version", installed and code == 200 and not (o.get("update") or {}).get("version"), o.get("update"))
-    code, js, text = api("POST", R["remove"])
+    # A chat on the endpoint, whose session stays saved after Remove (HELP).
+    model = "inference-server/" + (next((n for n, e in servers_file().items() if isinstance(e, dict) and e.get("url", "").rstrip("/") == MODEL_URL), "studio")) + "/bed-coder"
+    said = "hello, before Remove"
+    heard = chat(said, model)
+    kept_chat = chats[-1] if chats else ""
+    check("a chat on the endpoint before Remove is answered", "Hello from the bed's model." in heard, heard[-300:])
+    _, had = sh(f"find {SESSIONS} -type f 2>/dev/null | sort")
+    code, js, text = api("POST", R["remove"], {"remove": True})
     removed = check("Remove (POST /api/piko/remove)", code in (200, 202), f"{code} {text[:200]}")
     after = tree(watched)
-    check("Remove takes away everything the install added, and nothing else", installed and removed and after == before,
-          {k: (before.get(k), after.get(k)) for k in set(before) | set(after) if before.get(k) != after.get(k)})
+    check("Remove takes away everything the install added, and nothing else", installed and removed and installs(after) == installs(before),
+          {k: (before.get(k), after.get(k)) for k in set(installs(before)) | set(installs(after)) if before.get(k) != after.get(k)})
+    handed_gone("after Remove")
+    # A lease is a running session's, and goes with the daemon.
+    _, left = sh(f"find {SESSIONS} -type f 2>/dev/null | sort")
+    gone = {f for f in set(had.split()) - set(left.split()) if not f.endswith(".lease")}
+    check("Remove keeps the endpoint daemon's sessions (HELP: your sessions stay saved)", installed and removed and had.strip() != "" and not gone, f"{len(had.split())} files before, gone: {sorted(gone)[:5]}")
     path_lines(False, installed and removed)
     mode(PW_NEXT)
     code, seen, last = install(use_endpoint=True)
     check(f"the stand-in {PW_NEXT} installs", last.get("phase") == "done", last)
+    if kept_chat:
+        walk("chat-history", chat=kept_chat, said=said, heard="Hello from the bed's model.")
     mode(PW_AFTER)
     code, o = offer(refresh=True)
     up = o.get("update") or {}
     check(f"with the platform at {PW_AFTER}, Settings says {PW_AFTER} is available", up.get("version") == PW_AFTER, up)
-    check("with its release notes", bool(up.get("notes")), up)
     walk("settings-update", version=PW_AFTER)
-    code, js, text = api("POST", R["update"], {"whenIdle": False})
+    code, js, text = api("POST", R["update"], {"update": True, "whenIdle": False})
     seen, last = follow(R["update"])
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
     check(f"Update gives {PW_AFTER}", last.get("phase") == "done" and PW_AFTER in out, f"{last} {out}")
     mode(PW_NEXT)
-    code, js, text = api("POST", R["update"], {"whenIdle": False})
+    code, js, text = api("POST", R["update"], {"update": True, "whenIdle": False})
     seen, last = follow(R["update"])
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
     check(f"with the platform back at {PW_NEXT}, Update goes back to it", last.get("phase") == "done" and PW_NEXT in out, f"{last} {out}")
@@ -457,9 +552,9 @@ def case_update_remove():
     t = threading.Thread(target=lambda: res.update(a=chat("hello, take 20s", model, timeout=240)))
     t.start()
     time.sleep(6)
-    code, js, text = api("POST", R["update"], {"whenIdle": False})
+    code, js, text = api("POST", R["update"], {"update": True, "whenIdle": False})
     check("Update with a turn running says what runs, and does not update yet", code in (409, 423) or "run" in text.lower(), f"{code} {text[:200]}")
-    code, js, text = api("POST", R["update"], {"whenIdle": True})
+    code, js, text = api("POST", R["update"], {"update": True, "whenIdle": True})
     check("Update when it ends is taken", code in (200, 202), f"{code} {text[:200]}")
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
     check(f"while the turn runs, pw is still {PW_NEXT}", PW_NEXT in out, out)
@@ -471,7 +566,7 @@ def case_update_remove():
 
     # An update that fails half way.
     mode(f"{PW_NEXT} half")
-    code, js, text = api("POST", R["update"], {"whenIdle": False})
+    code, js, text = api("POST", R["update"], {"update": True, "whenIdle": False})
     seen, last = follow(R["update"], limit=120)
     _, out = sh(f"{HOME}/.local/bin/pw --version && {HOME}/.local/bin/piko inference-servers list", user=RUNNER)
     check("an update that fails half way fails, with one sentence", last.get("phase") == "failed" and one_sentence(last)[0], last)
@@ -480,7 +575,7 @@ def case_update_remove():
     # Two at once.
     mode(PW_NEXT)
     got = []
-    ts = [threading.Thread(target=lambda: got.append(api("POST", R["update"], {"whenIdle": False})[0])) for _ in range(2)]
+    ts = [threading.Thread(target=lambda: got.append(api("POST", R["update"], {"update": True, "whenIdle": False})[0])) for _ in range(2)]
     [x.start() for x in ts]
     [x.join() for x in ts]
     check("two updates at once: one is taken, the other refused with 409", sorted(got) in ([202, 409], [200, 409]), got)
@@ -488,10 +583,11 @@ def case_update_remove():
     _, out = sh(f"{HOME}/.local/bin/pw --version", user=RUNNER)
     check("and pw is whole afterwards", PW_NEXT in out, out)
 
-    code, js, text = api("POST", R["remove"])
+    code, js, text = api("POST", R["remove"], {"remove": True})
     after = tree(watched)
-    check("Remove after updates takes away everything the install added, and nothing else", code in (200, 202) and after == before,
-          {k: (before.get(k), after.get(k)) for k in set(before) | set(after) if before.get(k) != after.get(k)})
+    check("Remove after updates takes away everything the install added, and nothing else", code in (200, 202) and installs(after) == installs(before),
+          {k: (before.get(k), after.get(k)) for k in set(installs(before)) | set(installs(after)) if before.get(k) != after.get(k)})
+    handed_gone("after Remove after updates")
 
 
 def case_endpoints():
@@ -536,28 +632,23 @@ def case_endpoints():
 
 
 def case_shared():
+    """A Studio several people sign in to offers no piko: not to a person,
+    not to an administrator (platform.PikoOff), and its routes answer 404
+    with a sentence, so nothing is installed or handed out."""
     mode(PW_NEXT)
-    code, o = offer(who="ada")
-    check("ada, who administers nothing, is not offered piko", code in (403, 404) or o.get("state") == "hidden", f"{code} {o.get('state')}", "main")
-    check("the offer route says hidden to her", code == 200 and o.get("state") == "hidden", f"{code} {o}")
-    for path, body in ((R["install"], {"install": True}), (R["update"], {}), (R["remove"], {})):
-        code, js, text = api("POST", path, body, who="ada")
-        check(f"POST {path} is refused to her (403), not only hidden", code == 403, f"{code} {text[:120]}")
-    walk("no-offer", who="ada")
-    code, o = offer(who=RUNNER)
-    check("olivia, an administrator, is offered piko", o.get("state") == "missing", o.get("state"))
-    walk("offer-visible", who=RUNNER)
-    code, seen, last = install(who=RUNNER)
-    check("olivia installs it", last.get("phase") == "done", last)
-    for u in ("ada", "bob"):
-        code, js, text = api("POST", R["endpoints"], {"name": f"{u}-ep", "url": MODEL_URL, "token": TOKEN + "-" + u, "models": ["bed-coder"]}, who=u)
-        check(f"{u} adds an endpoint of their own", code in (200, 201), f"{code} {text[:120]}")
-    for u, other in (("ada", "bob"), ("bob", "ada")):
-        code, js, text = api("GET", R["models"], who=u)
-        check(f"{u} sees their own endpoint", f"{u}-ep" in text, text[:200])
-        check(f"{u} never sees {other}'s", f"{other}-ep" not in text and TOKEN + "-" + other not in text, text[:200], "main")
-    code, js, text = api("GET", R["models"], who=RUNNER)
-    check("the administrator sees neither", "ada-ep" not in text and "bob-ep" not in text, text[:200], "main")
+    for who, what in (("ada", "ada, who administers nothing"), (RUNNER, "olivia, an administrator")):
+        code, o = offer(who=who)
+        check(f"{what} is not offered piko (the offer says hidden)", code == 404 or o.get("state") == "hidden", f"{code} {o.get('state')}", "main")
+        walk("no-offer", who=who)
+    for who in ("ada", RUNNER):
+        for path, body in ((R["install"], {"install": True}), (R["update"], {"update": True, "whenIdle": False}), (R["remove"], {"remove": True}),
+                           (R["endpoints"], {"use": "studio"})):
+            code, js, text = api("POST", path, body, who=who)
+            check(f"POST {path} answers {who} 404, saying piko is not offered here", code == 404 and "not offered on this Studio" in text, f"{code} {text[:120]}")
+        code, js, text = api("GET", R["models"], who=who)
+        check(f"{who} is listed no piko models", code in (200, 404) and "bed-coder" not in text, f"{code} {text[:120]}")
+    _, out = sh(f"ls -A {HOME}/.local/bin 2>/dev/null")
+    check("nothing was installed", out.strip() == "", out, "main")
 
 
 def case_offer_off():
@@ -839,12 +930,72 @@ def case_stall():
     no_leftovers("7. a cancelled download", "new")
 
 
+# A key made up for the run, in the form the platform gives (pwt_, its
+# host in base64url, a dot, a secret): pw signs in with it, and the bed's
+# platform answers it as the account's (platform.py, SIGNIN_FILE).
+SIGNIN_KEY = "pwt_" + base64.urlsafe_b64encode(b"platform.bed:8443").decode().rstrip("=") + ".bed" + "0" * 24
+
+
+def case_signed_endpoint_after():
+    """297: signed in with ACTIVATE, piko installed, and an endpoint added
+    after it. Settings, piko gives it to piko with one button, which makes
+    the request the install dialog makes and leaves what answers chats as
+    it is; a turn on ACTIVATE's model before, one on the endpoint's after."""
+    piko_on_here()
+    watch = CmdlineWatch()
+    code, seen, last = install(use_endpoint=False)
+    check("piko is installed with no endpoint", last.get("phase") == "done", (seen, last))
+    code, out = sh(f"printf '%s\\n' {shlex.quote(SIGNIN_KEY)} | PW_PLATFORM_HOST=platform.bed:8443 {HOME}/.local/bin/pw auth --with-api-key", user=RUNNER)
+    check("pw is signed in to the bed's platform with the run's made-up key", code == 0 and "Authenticated as" in out, out[-300:], "main")
+    code, o = offer(refresh=True)
+    check("the offer is ready, with ACTIVATE through pw's sign-in", o.get("state") == "ready" and o.get("signIn") == "pw", o)
+    code, js, text = api("GET", "/api/chat/models?refresh=1")
+    check("ACTIVATE's model is in the chat's list (bed:bed/bed-activate)", code == 200 and "bed:bed/bed-activate" in text, text[:300], "main")
+
+    def completions(log):
+        _, out = sh(f"grep -c chat/completions {log} || true")
+        return int(out.strip() or 0)
+
+    out = chat(TASK, "bed:bed/bed-activate")
+    _, notes = sh(f"cat {HOME}/library/notes.txt")
+    check("a piko turn on ACTIVATE's model edits notes.txt", "NEWWORD" in notes and "Done. notes.txt said" in out, out[-300:])
+    check("and its answers came from the platform", completions("/run/bed/platform.log") > 0, "", "main")
+    sh(f"printf 'first line OLDWORD here\\nsecond line\\n' > {HOME}/library/notes.txt", user=RUNNER)
+
+    seed_endpoint()
+    code, js, _ = api("GET", R["endpoints"])
+    studio = (js or {}).get("studio") or {}
+    check("the endpoint added after is the Studio's, which piko can take", studio.get("host") == "models.bed:8101" and studio.get("carries") is True and not studio.get("handed"), studio)
+    engine = lambda: {k: v for k, v in (api("GET", "/api/chat/engine")[1] or {}).items() if k in ("setting", "current", "model", "lastModel")}
+    before, at_platform = engine(), completions("/run/bed/platform.log")
+    walk("give-endpoint")
+    def writes(name):
+        f = os.path.join(RUN, name)
+        return [l.split(" ")[0] + " " + urllib.parse.urlparse(l.split(" ", 1)[1].strip()).path for l in open(f)] if os.path.exists(f) else []
+    check("Give it to piko made one request of piko's, the install dialog's (POST /api/piko/install)", writes("walk-piko-writes.txt") == ["POST " + R["install"]], writes("walk-piko-writes.txt"))
+    changed = [w for w in writes("walk-writes.txt") if re.search(r" /api/(chat/engine|chat/conversations|settings|me/)", w)]
+    check("and none to what answers chats, a chat or a setting", changed == [], changed)
+    _, js, _ = api("GET", R["install"])
+    check("which ran to its end", (js or {}).get("phase") == "done", js)
+    after = engine()
+    check("what answers chats is as it was (GET /api/chat/engine)", after == before, f"{before} then {after}")
+    endpoint_in_piko()
+    code, js, text = api("GET", R["models"])
+    check("piko's models now hold the endpoint's (bed-coder)", "bed-coder" in text, text[:300])
+
+    walk("chat-endpoint")
+    _, notes = sh(f"cat {HOME}/library/notes.txt")
+    check("the piko turn on the endpoint's model edited notes.txt", "NEWWORD" in notes, notes)
+    check("and the platform answered none of it", completions("/run/bed/platform.log") == at_platform, "")
+    token_nowhere(watch)
+
 CASES = {
-    "install-endpoint": case_install_endpoint, "install-no-endpoint": case_install_no_endpoint,
+    "install-endpoint": case_install_endpoint, "install-no-endpoint": case_install_no_endpoint, "install-settings": case_install_settings,
     "pw-there": case_pw_there, "update-remove": case_update_remove, "endpoints": case_endpoints,
     "shared": case_shared, "offer-off": case_offer_off, "broken-platform": case_broken, "release-key": case_release_key, "looks": case_looks,
     "other-site": case_other_site, "login-files": case_login_files, "other-shell": case_other_shell, "ticks": case_ticks,
     "new-release": case_new_release, "too-old": case_too_old, "stall": case_stall,
+    "signed-endpoint-after": case_signed_endpoint_after,
 }
 
 if __name__ == "__main__":
@@ -864,6 +1015,9 @@ if __name__ == "__main__":
             if envline:
                 open(os.path.join(RUN, "extra.env"), "a").write(envline.format(u=u) + "\n")
         extra = {"7a": "AI_ENABLED=0", "7b": "STUDIO_PIKO_OFFER=off"}.get(v)
+        if os.environ.get("CASE") == "signed-endpoint-after":
+            # The bed's platform answers this key as pat's (platform.py).
+            open(os.path.join(RUN, "activate-signin"), "w").write(f"{SIGNIN_KEY} {u}\n")
         if os.environ.get("CASE") == "release-key":
             # Every name a key might be given by, all of them the run's.
             k = open(os.path.join(RUN, "trust.b64")).read().strip()

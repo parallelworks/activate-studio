@@ -138,7 +138,7 @@ func sample(pattern string, e foldergate.Entry, lib string) *http.Request {
 	if method == "POST" || method == "PUT" || method == "PATCH" {
 		body = strings.NewReader("{}")
 	}
-	r := httptest.NewRequest(method, path, body)
+	r := localRequest(method, path, body)
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -275,10 +275,10 @@ func TestFolderGateOnRefusesWhatIsNotBuilt(t *testing.T) {
 	t.Logf("%d routes refused through the server", refused)
 	// A route the table does not know is refused; the web app's own files
 	// are not.
-	if _, f := s.folderGate(httptest.NewRequest("GET", "/api/no-such-route", nil), ""); f == nil {
+	if _, f := s.folderGate(localRequest("GET", "/api/no-such-route", nil), ""); f == nil {
 		t.Error("an unlisted /api route was let through")
 	}
-	if _, f := s.folderGate(httptest.NewRequest("GET", "/index.html", nil), ""); f != nil {
+	if _, f := s.folderGate(localRequest("GET", "/index.html", nil), ""); f != nil {
 		t.Errorf("the web app refused: %s", f.Reason)
 	}
 }
@@ -303,7 +303,7 @@ func TestSecondLineRefusesWhatTheFirstLetThrough(t *testing.T) {
 		was := foldergate.Routes[c.pattern]
 		foldergate.Routes[c.pattern] = foldergate.Entry{}
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest("GET", c.url, nil))
+		s.ServeHTTP(w, localRequest("GET", c.url, nil))
 		foldergate.Routes[c.pattern] = was
 		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "folders' permissions") {
 			t.Errorf("%s with the route marked as reading nothing: %d %s", c.url, w.Code, w.Body)
@@ -312,7 +312,7 @@ func TestSecondLineRefusesWhatTheFirstLetThrough(t *testing.T) {
 	// The same requests about another library are not refused by it.
 	s.App.SetFolderState(app.FoldersOff)
 	w := httptest.NewRecorder()
-	s.ServeHTTP(w, httptest.NewRequest("GET", "/api/kb/tree?library=kb", nil))
+	s.ServeHTTP(w, localRequest("GET", "/api/kb/tree?library=kb", nil))
 	if w.Code == http.StatusForbidden {
 		t.Errorf("setting off: %d %s", w.Code, w.Body)
 	}
@@ -344,7 +344,7 @@ func TestSecondLineCatchesBodiesTheFirstReadsOtherwise(t *testing.T) {
 		if err := os.WriteFile(file, []byte("SHARED-FILE-4471"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		r := httptest.NewRequest("POST", "/api/kb/delete", strings.NewReader(c.body))
+		r := localRequest("POST", "/api/kb/delete", strings.NewReader(c.body))
 		r.Header.Set("Content-Type", c.ct)
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, r)
@@ -388,7 +388,7 @@ func managesServer(t *testing.T) (*Server, func(who, method, u, body string) (in
 	quietAtEnd(t, a)
 	a.SetFolderState(app.FoldersOn)
 	return s, func(who, method, u, body string) (int, string) {
-		r := httptest.NewRequest(method, u, strings.NewReader(body))
+		r := localRequest(method, u, strings.NewReader(body))
 		if body != "" {
 			r.Header.Set("Content-Type", "application/json")
 		}
@@ -489,7 +489,7 @@ func TestCitedTellsNoClosedFileFromAMissingOne(t *testing.T) {
 	}
 	ask := func(lib string) (int, string) {
 		b, _ := json.Marshal(map[string]any{"libraries": []string{lib}, "paths": []any{map[string]any{"path": "closed-4471.md"}, map[string]any{"path": "missing-4471.md"}}})
-		r := httptest.NewRequest("POST", "/api/libraries/cited", bytes.NewReader(b))
+		r := localRequest("POST", "/api/libraries/cited", bytes.NewReader(b))
 		r.Header.Set("Content-Type", "application/json")
 		r = auth.WithUser(r, &auth.User{ID: "zed", Username: "zed"})
 		w := httptest.NewRecorder()

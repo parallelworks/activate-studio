@@ -57,6 +57,9 @@ type Location struct {
 	Browsable bool   `json:"browsable"`
 	Available bool   `json:"available"`
 	Why       string `json:"why,omitempty"`
+	// Todo is what to do about a saved location whose computer refused or
+	// did not answer, as its pane says it (savedTodo, AgainTry).
+	Todo string `json:"todo,omitempty"`
 	// ReadOnly is why a reachable library is read only for transfers
 	// (also in Detail); "" otherwise.
 	ReadOnly string `json:"readOnly,omitempty"`
@@ -72,6 +75,18 @@ type Location struct {
 	// Hint says what can be written instead, for such a library with
 	// sign-in on, where saved locations are off.
 	Hint string `json:"hint,omitempty"`
+	// Unasked: a location on another computer the list has no answer
+	// from yet, being asked or not asked since the Studio started. It is
+	// neither reachable nor gone; a press that names it (a browse, a plan)
+	// asks its computer.
+	Unasked bool `json:"unasked,omitempty"`
+	// site: a saved location's ssh site, for what it says when it cannot
+	// be reached (CannotReach).
+	site string
+	// quiet: its computer said nothing before the ask's time ran out
+	// (askOnce), which ssh's own words (remote.UnreachedText) cannot say,
+	// as the ask ends before ssh's connect timeout does.
+	quiet bool
 }
 
 // Suggest is a saved location proposed for a library's files: a label,
@@ -124,10 +139,16 @@ type Request struct {
 	// into is the destination in place of Destination.Location's: a copy
 	// library's folder, which Pull writes and no request can name.
 	into *loc
+	// emptyAccepted: a copy library's pull that empties the copy where the
+	// source has no files, as Update now does once asked (PullRequest).
+	emptyAccepted bool
 	// confirming: the plan is listed again to start it (confirm), with
 	// the mover already chosen; only that mover is asked, so a start does
 	// not wait on every mover's checks of both ends again.
 	confirming bool
+	// again is what a location not reached says to do again, in place of
+	// the plan or its start: a copy library's look has Update now.
+	again Again
 }
 
 // Options are a request's choices.
@@ -149,6 +170,9 @@ type End struct {
 	Label    string   `json:"label"`
 	Paths    []string `json:"paths,omitempty"`
 	Path     *string  `json:"path,omitempty"`
+	// Which is what the place is and its computer, as it is read, where
+	// another place has the same name (which.go).
+	Which string `json:"which,omitempty"`
 }
 
 // MoverChoice is one mover as a plan offers it.

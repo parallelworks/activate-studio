@@ -4,8 +4,8 @@ import {
   SearchInput, StatusBadge, type ComboboxGroup,
 } from '@parallelworks/ui'
 import {
-  KIND_ORDER, TransferError, bytesText, joinPath, rangeSelect, sortEntries, transferApi,
-  type BrowseEntry, type BrowseResult, type TransferLocation,
+  KIND_ORDER, NOT_ASKED, TransferError, bytesText, heardOf, isRemoteLocation, joinPath, rangeSelect, sortEntries, transferApi,
+  type BrowseEntry, type BrowseResult, type Heard, type TransferLocation,
 } from '../transferApi'
 import type { PublicLibrary } from '../api'
 import { useNamedLocations } from '../libraryLabel'
@@ -18,6 +18,10 @@ export interface PaneState {
   locationId: string | null
   path: string
   selected: string[]
+  /** The page picked this location by itself (a new transfer's first and
+   *  second location, a dialog's destination), until the person does
+   *  something in the pane: its listing there is the page's own read. */
+  picked?: boolean
 }
 
 export interface PaneHandle {
@@ -54,6 +58,32 @@ function modifiedText(iso: string): string {
  *  and picks nothing itself. No location id has a NUL in it. */
 export const SAVE_LOCATION = '\u0000save-location'
 
+/** Whether l may be written is not known: a library host's home folder,
+ *  writable once found, whose computer has not answered. (A saved
+ *  location's is its own setting.) */
+function unknownWrite(l: TransferLocation): boolean {
+  return l.kind === 'host' && !l.available
+}
+
+/** What a location or a listing was told, and what to do about it where
+ *  the server says (a saved location's computer refused or did not answer). */
+function Said({ text, todo }: { text: string; todo?: string }) {
+  if (!todo) return <>{text}</>
+  return <><p className="xfer-said">{text}</p><p className="xfer-said">{todo}</p></>
+}
+
+/** A location's lines in the chooser: where it is, and beside it whether it
+ *  is indexed and read only. Where it says why it is read only or cannot be
+ *  used, that takes the whole width, with those before it. */
+export function locationLines(l: TransferLocation): { description: string; hint?: string } {
+  const is = [l.indexed ? 'Indexed' : '', l.writable || unknownWrite(l) ? '' : l.indexed ? 'read only' : 'Read only'].filter(Boolean).join(', ')
+  const description = l.available ? l.detail
+    : l.unasked ? `${l.detail ? `${l.detail}. ` : ''}${NOT_ASKED}`
+    : `${l.detail ? `${l.detail}. ` : ''}Unavailable: ${l.why ?? 'not reachable now'}`
+  if (!is) return { description }
+  return l.available && !l.readOnly ? { description, hint: is } : { description: `${is}. ${description}` }
+}
+
 /** The location chooser's groups, in the page's order, each location with
  *  its detail line, and unavailable ones disabled with their reason. With
  *  `canSave`, a last group offers to save a new location. */
@@ -69,12 +99,13 @@ function locationItems(locations: TransferLocation[], canSave: boolean, librarie
       value: l.id,
       label: l.label,
       icon: icon(l.id),
-      description: l.available ? l.detail : `${l.detail ? `${l.detail}. ` : ''}Unavailable: ${l.why ?? 'not reachable now'}`,
-      hint: [l.indexed ? 'Indexed' : '', l.writable ? '' : 'Read only'].filter(Boolean).join(', ') || undefined,
+      ...locationLines(l),
       // A library Studio cannot reach can still be chosen when the pane
       // has something to offer for it: saving a location for its files,
       // or what can be written instead.
-      disabled: !l.available && !(l.kind === 'library' && (l.suggest || l.hint)),
+      // One on another computer can always be chosen: choosing it asks
+      // its computer once.
+      disabled: !l.available && !l.unasked && !isRemoteLocation(l) && !(l.kind === 'library' && (l.suggest || l.hint)),
     })),
   })).filter(g => g.items.length)
   if (canSave) {
@@ -104,7 +135,7 @@ function LibraryLimit({ location, onSave }: { location: TransferLocation; onSave
 }
 
 export function TransferPane({
-  name, locations: listed, state, onChange, onLoaded, refreshKey, role, onSaveLocation, selectable = true,
+  name, locations: listed, state, onChange, onLoaded, refreshKey, role, onSaveLocation, selectable = true, onAsked,
 }: {
   /** Names the pane for assistive technology, such as "First location". */
   name: string
@@ -124,14 +155,35 @@ export function TransferPane({
   /** False for a pane that only chooses a folder, as the destination of a
    *  transfer started from Search or Query: no boxes, nothing selected. */
   selectable?: boolean
+  /** Told what a listing of a location on another computer found of its
+   *  computer, so the page's list shows it (heardAt). */
+  onAsked?: (id: string, heard: Heard) => void
 }) {
   // A library's name with its mark (libraryLabel.tsx).
   const locations = useNamedLocations(listed)
   const location = locations.find(l => l.id === state.locationId) ?? null
+  // A location on another computer is listed whatever the list last heard
+  // of it: one not checked yet, or one that refused or did not answer
+  // (away), is listed on a press, which asks its computer once and says
+  // what it found (onAsked). Away, nothing the page does by itself asks it.
+  const remoteKind = isRemoteLocation(location)
+  const away = !!location && remoteKind && !location.available && !location.unasked
+  const asks = !!location && (!!location.unasked || away)
+  const listable = !!location && (location.available || asks)
+  const canList = !!location && (location.browsable || remoteKind)
+  // Read by load when it runs: a change of these is the answer coming in,
+  // which lists nothing again.
+  const asking = useRef({ away, asks })
+  asking.current = { away, asks }
   const libraries = useAppConfig().libraries ?? []
-  const [listing, setListing] = useState<BrowseResult | null>(null)
+  const [held, setHeld] = useState<{ of: string; r: BrowseResult } | null>(null)
+  // A listing shows under the location it was asked for only: files of the
+  // location chosen before are not left to be picked under the next one's
+  // name.
+  const listing = held && held.of === location?.id ? held.r : null
+  const heldFor = useRef<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<{ status: number; text: string } | null>(null)
+  const [error, setError] = useState<{ status: number; text: string; away?: boolean; todo?: string } | null>(null)
   const [filter, setFilter] = useState('')
   const [typedPath, setTypedPath] = useState(state.path)
   const anchor = useRef<string | null>(null)
@@ -139,34 +191,75 @@ export function TransferPane({
 
   useEffect(() => { setTypedPath(state.path) }, [state.path])
 
-  const load = useCallback(async () => {
-    if (!location || !location.available || !location.browsable) {
-      setListing(null); setError(null); onLoaded({ location, entries: [] })
+  // `auto`: listed again by the page (refreshKey, as after a transfer
+  // lands), or at a location the page picked (state.picked), which tries
+  // no library computer that refused the sign-in (AUTO_REQUEST). A folder
+  // or a location the person goes to, and Refresh, are theirs: one press
+  // (New transfer) tries such a computer once, with the locations.
+  const load = useCallback(async (auto = false) => {
+    const { away: isAway, asks: isAsking } = asking.current
+    if (!location || !listable || !canList || (isAway && auto)) {
+      // A listing still under way is dropped: its late answer is of the
+      // location chosen before.
+      ++seq.current
+      setLoading(false); setHeld(null); setError(null); onLoaded({ location, entries: [] })
       return
     }
     const mine = ++seq.current
     setLoading(true)
+    // Asking its computer can take a while: what another location listed,
+    // or said, is not left showing meanwhile, nor its files to the page.
+    if (isAsking || heldFor.current !== location.id) {
+      setHeld(null); setError(null)
+      if (heldFor.current !== location.id) onLoaded({ location, entries: [] })
+    }
+    heldFor.current = location.id
     try {
-      const r = await transferApi.browse(location.id, state.path)
+      const r = await transferApi.browse(location.id, state.path, auto)
       if (mine !== seq.current) return
-      setListing(r); setError(null)
+      setHeld({ of: location.id, r }); setError(null)
       onLoaded({ location, entries: r.entries })
+      if (isAsking) onAsked?.(location.id, { available: true })
     } catch (e) {
       if (mine !== seq.current) return
       const err = e as TransferError
-      setListing(null); setError({ status: err.status ?? 0, text: err.message })
+      setHeld(null); setError({ status: err.status ?? 0, text: err.message, away: err.away, todo: err.todo })
       onLoaded({ location, entries: [] })
+      // A location that was asked takes the answer; one that is available
+      // is marked away only by its computer (the server's away), never by
+      // what one folder of it said.
+      const heard = heardOf(err)
+      if (heard && (isAsking || (remoteKind && !heard.available))) onAsked?.(location.id, heard)
     } finally {
       if (mine === seq.current) setLoading(false)
     }
     // onLoaded is the page's setter for this pane; it does not change what is listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location?.id, location?.available, location?.browsable, state.path])
+  }, [location?.id, listable, canList, state.path])
 
-  useEffect(() => { void load() }, [load, refreshKey])
+  const lastLoad = useRef({ load, refreshKey })
+  useEffect(() => {
+    const auto = !!state.picked || (lastLoad.current.load === load && lastLoad.current.refreshKey !== refreshKey)
+    lastLoad.current = { load, refreshKey }
+    void load(auto)
+    // picked says whose this listing is; it does not change what is listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load, refreshKey])
   useEffect(() => { setFilter(''); anchor.current = null }, [state.locationId, state.path])
 
-  const go = (path: string) => onChange({ ...state, path, selected: [] })
+  const go = (path: string) => onChange({ ...state, path, selected: [], picked: false })
+  // One try for each press, at a location on another computer that
+  // refused or did not answer.
+  // Its computer was not reached: the server says so (away) for a location
+  // on another computer; a 502 from one of those is the folder's.
+  const unreached = (e: { status: number; away?: boolean }) => !!e.away || (e.status === 502 && !remoteKind)
+  const toTop = <Button size="sm" variant="secondary" onClick={() => go('')}>Go to the top</Button>
+  const tryAgain = (
+    <>
+      <Button size="sm" variant="secondary" disabled={loading} onClick={() => void load(false)}>Try again</Button>
+      {state.path ? toTop : null}
+    </>
+  )
   const entries = useMemo(() => sortEntries(listing?.entries ?? []), [listing])
   const q = filter.trim().toLowerCase()
   const visible = useMemo(() => (q ? entries.filter(e => e.name.toLowerCase().includes(q)) : entries), [entries, q])
@@ -175,7 +268,7 @@ export function TransferPane({
   const selectedVisible = visibleNames.filter(n => selectedSet.has(n)).length
   const allState = selectedVisible === 0 ? false : selectedVisible === visible.length ? true : 'some'
 
-  const setSelected = (selected: string[]) => onChange({ ...state, selected })
+  const setSelected = (selected: string[]) => onChange({ ...state, selected, picked: false })
   const toggle = (name: string, shift: boolean) => {
     if (shift && anchor.current) setSelected(rangeSelect(visibleNames, state.selected, anchor.current, name))
     else setSelected(selectedSet.has(name) ? state.selected.filter(n => n !== name) : [...state.selected, name])
@@ -221,7 +314,7 @@ export function TransferPane({
           <div className="xfer-pane-facts">
             <span className="xfer-pane-detail" title={location.detail}><TransferEnd location={location.id}>{location.detail}</TransferEnd></span>
             {location.indexed && <StatusBadge size="sm" variant="muted">Indexed</StatusBadge>}
-            {!location.writable && <StatusBadge size="sm" variant="muted">Read only</StatusBadge>}
+            {!location.writable && !unknownWrite(location) && <StatusBadge size="sm" variant="muted">Read only</StatusBadge>}
           </div>
         )}
         {location?.kind === 'library' && location.available && !location.writable && (
@@ -231,12 +324,12 @@ export function TransferPane({
 
       {location && (
         <div className="xfer-pane-nav">
-          <IconButton label="Up one folder" icon={<UpGlyph />} size="sm" disabled={parent === null || !location.available} onClick={() => { if (parent !== null) go(parent) }} />
+          <IconButton label="Up one folder" icon={<UpGlyph />} size="sm" disabled={parent === null || !listable || away} onClick={() => { if (parent !== null) go(parent) }} />
           {location.browsable
             ? <Breadcrumbs className="xfer-crumbs" crumbs={crumbs} current="location" label={`${name}: path`}
                 onSelect={(_c, i) => go(state.path.split('/').filter(Boolean).slice(0, i).join('/'))} />
             : <span className="xfer-crumbs muted">{location.label}</span>}
-          {location.available && location.browsable && <RefreshButton size="sm" iconOnly onRefresh={load} refreshing={loading} />}
+          {listable && !away && location.browsable && <RefreshButton size="sm" iconOnly onRefresh={() => load()} refreshing={loading} />}
         </div>
       )}
       {location && (
@@ -246,7 +339,7 @@ export function TransferPane({
           <Input size="sm" aria-label={`${name}: path`} value={typedPath} placeholder="/" onChange={e => setTypedPath(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); go(typedPath.trim().replace(/^\/+|\/+$/g, '')) } }}
             onBlur={() => { if (!location.browsable && typedPath.trim() !== state.path) go(typedPath.trim().replace(/^\/+|\/+$/g, '')) }}
-            disabled={!location.available} />
+            disabled={!listable || away} />
           {location.browsable && (
             <SearchInput size="sm" value={filter} onValueChange={setFilter} label={`Filter ${name}`} placeholder="Filter" className="xfer-filter" />
           )}
@@ -260,21 +353,24 @@ export function TransferPane({
         {locations.length > 0 && !location && (
           <EmptyState variant="bare" title="Choose a location" description="Pick a library, a folder on this computer, a cluster or a saved location." />
         )}
-        {location && !location.available && (location.kind === 'library'
+        {location && !listable && (location.kind === 'library'
           ? <LibraryLimit location={location} onSave={onSaveLocation} />
           : <Callout tone="warning" size="sm" title={`${location.label} is not reachable`}>{location.why ?? 'Try again later.'}</Callout>)}
         {location?.available && !location.browsable && (
           <EmptyState variant="bare" title="This location cannot be listed" description="Type a path above. As a source, the path typed is what is sent; as a destination, files land in it." />
         )}
-        {location?.available && location.browsable && error && (
-          <Callout tone={error.status === 502 ? 'warning' : 'error'} size="sm"
-            title={error.status === 404 ? 'This folder no longer exists' : error.status === 502 ? `Cannot reach ${location.label}` : 'Cannot list this folder'}
-            action={state.path ? <Button size="sm" variant="secondary" onClick={() => go('')}>Go to the top</Button> : undefined}>
-            {error.text}
+        {away && !error && !loading && (
+          <Callout tone="warning" size="sm" title={`${location.label} is not reachable`} action={tryAgain}><Said text={location.why ?? 'Try again later.'} todo={location.todo} /></Callout>
+        )}
+        {listable && canList && error && (
+          <Callout tone={unreached(error) ? 'warning' : 'error'} size="sm"
+            title={error.status === 404 ? 'This folder no longer exists' : unreached(error) ? `Cannot reach ${location!.label}` : 'Cannot list this folder'}
+            action={away ? tryAgain : state.path ? toTop : undefined}>
+            <Said text={error.text} todo={error.todo} />
           </Callout>
         )}
-        {location?.available && location.browsable && !error && !listing && loading && (
-          <div className="muted xfer-pad"><Loader inline size={16} label="Listing…" /></div>
+        {listable && canList && !error && !listing && loading && (
+          <div className="muted xfer-pad"><Loader inline size={16} label={asks || remoteKind ? 'Asking its computer…' : 'Listing…'} /></div>
         )}
         {listing && !error && (
           entries.length === 0

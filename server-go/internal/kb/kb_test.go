@@ -175,11 +175,13 @@ func TestApplyLabelsWritesTheIndexInode(t *testing.T) {
 	}
 }
 
-// Archives are listed as other files are; what compilers leave and what is
-// still arriving are not, whether hidden files are shown or not.
+// Archives are listed as other files are; what compilers leave, what is
+// still arriving and editors' lock files are not, whether hidden files are
+// shown or not.
 func TestListDirShowsArchives(t *testing.T) {
 	base := t.TempDir()
-	for _, n := range []string{"a.tar", "b.tar.gz", "c.TGZ", "d.zip", "e.gz", "f.sif", "g.bin", "mod.pyc", "lib.so", "x.o", ".env", ".studio-upload-0a1b"} {
+	for _, n := range []string{"a.tar", "b.tar.gz", "c.TGZ", "d.zip", "e.gz", "f.sif", "g.bin", "mod.pyc", "lib.so", "x.o", ".env", ".studio-upload-0a1b",
+		".~lock.d.zip#", "~$report.docx"} {
 		os.WriteFile(filepath.Join(base, n), []byte("x"), 0o644)
 	}
 	for _, d := range []string{"sub", ".studio-upload-123", ".studio-transfer-x", ".Studio-Upload-9"} {

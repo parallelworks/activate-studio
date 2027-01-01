@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 )
 
@@ -435,6 +436,45 @@ func TestWhoAddsToTheMainLibraryIsAnAdministratorsSetting(t *testing.T) {
 	}
 	if r := e.doAs("deputy", "PUT", "/api/settings", map[string]any{"mainLibraryAdders": "everyone"}); r.status != 200 || eff() != "everyone" {
 		t.Fatalf("everyone: %d %s %v", r.status, r.raw, eff())
+	}
+}
+
+// While the shared library follows its folders' permissions, or it is not
+// known whether it does, only administrators change it, whatever Settings
+// says: a save that names another choice for who adds or changes files is
+// refused, one that names the saved choice again is not, and the saved
+// choice is in force again once the setting is off.
+func TestWhoChangesTheMainLibraryStaysWhileItFollowsItsFolders(t *testing.T) {
+	e := signedIn(t)
+	eff := func(k string) any {
+		return e.doAs("boss", "GET", "/api/settings", nil).body["effective"].(map[string]any)[k]
+	}
+	for _, s := range []app.FolderState{app.FoldersOn, app.FoldersNotKnown} {
+		e.a.SetFolderState(s)
+		for _, k := range []string{"mainLibraryAdders", "mainLibraryEditors"} {
+			for _, v := range []string{"admins", "everyone"} {
+				if v == "everyone" {
+					// The saved choice, named again, as a page saving its whole form does.
+					if r := e.doAs("boss", "PUT", "/api/settings", map[string]any{k: v}); r.status != 200 {
+						t.Fatalf("%v %s=%s (unchanged): %d %s", s, k, v, r.status, r.raw)
+					}
+					continue
+				}
+				r := e.doAs("boss", "PUT", "/api/settings", map[string]any{k: v})
+				if r.status != 409 || !strings.Contains(string(r.raw), "folders' permissions") {
+					t.Fatalf("%v %s=%s: %d %s", s, k, v, r.status, r.raw)
+				}
+				if got := eff(k); got != "everyone" {
+					t.Fatalf("%v %s: the refused save was kept: %v", s, k, got)
+				}
+			}
+		}
+	}
+	e.a.SetFolderState(app.FoldersOff)
+	for _, k := range []string{"mainLibraryAdders", "mainLibraryEditors"} {
+		if r := e.doAs("boss", "PUT", "/api/settings", map[string]any{k: "admins"}); r.status != 200 || eff(k) != "admins" {
+			t.Fatalf("off %s: %d %s %v", k, r.status, r.raw, eff(k))
+		}
 	}
 }
 

@@ -585,7 +585,7 @@ func (s *Service) rcloneDef(ctx context.Context, body reqbody.Body, every int) (
 func (s *Service) bucketStart(w http.ResponseWriter, r *http.Request, id string) error {
 	// A listing asked for tries writing in the bucket again.
 	s.builds.bw.refuse(s, id, "")
-	job, err := s.builds.start(id)
+	job, err := s.builds.start(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -659,7 +659,7 @@ func (s *Service) bucketSettings(w http.ResponseWriter, r *http.Request) error {
 		if !on {
 			s.builds.texts.stop(id)
 		} else if !d.Bucket.Text {
-			if _, err := s.builds.start(id); err != nil {
+			if _, err := s.builds.start(r.Context(), id); err != nil {
 				return err
 			}
 		}

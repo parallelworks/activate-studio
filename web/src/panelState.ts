@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 /**
  * Whether the status panel shows, shared by the toggles on every page and
  * the panel itself. The viewer's choice is remembered; with none, the panel
- * starts open on a wide screen, and a phone is not offered it at all. A
+ * starts closed, and a phone is not offered it at all. A
  * narrow window starts with it closed whatever the choice, since it would
  * leave the page too little room, and opening it there lays it over the page.
  *
@@ -22,10 +22,8 @@ interface PanelState { open: boolean; view: string; side: Record<SideTarget, boo
 
 function remembered(): boolean {
   try {
-    const v = localStorage.getItem(KEY)
-    if (v === '1' || v === '0') return v === '1'
-  } catch { /* storage unavailable */ }
-  return typeof window !== 'undefined' && window.innerWidth >= WIDE_PX
+    return localStorage.getItem(KEY) === '1'
+  } catch { return false /* storage unavailable */ }
 }
 
 const narrow = () => typeof matchMedia === 'function' && matchMedia(`(max-width: ${WIDE_PX - 1}px)`).matches

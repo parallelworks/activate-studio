@@ -148,6 +148,14 @@ var idsAsMainGap = regexp.MustCompile(`(cannot be queried: |"error":"|"reason":"
 var idsAsMainNorm = []*regexp.Regexp{regexp.MustCompile(`\d{4}-\d\d-\d\d[T ][0-9:.]+Z?`), regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F-]{22}`),
 	regexp.MustCompile(`[0-9a-fA-F]{12,}`), regexp.MustCompile(`[A-Za-z0-9_-]{20,}`), regexp.MustCompile(`\b\d+(\.\d+)?\b`)}
 
+// idsAsMainAdded are fields a route's answer gained after BASE that say
+// nothing of which library an id finds, so they are left out of the
+// answer as it is compared; the rest of it still compares. GET
+// /api/kb/details names the main folder's own folder ("folder", beside
+// its index) on a Studio that signs no one in, which the card shows in
+// place of the index.
+var idsAsMainAdded = map[string]*regexp.Regexp{"GET /api/kb/details": regexp.MustCompile(`,"folder":"(?:[^"\\]|\\.)*"`)}
+
 // idsAsMainReaders are the commands that read a file's text, whose answers
 // differ from one machine to the next: LibreOffice, tesseract and poppler.
 var idsAsMainReaders = map[string]bool{"soffice": true, "libreoffice": true, "tesseract": true, "pdftoppm": true, "pdftotext": true, "pdfinfo": true}
@@ -265,7 +273,7 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 			idle()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			r := httptest.NewRequest(m, u, bytes.NewReader(body)).WithContext(ctx)
+			r := localRequest(m, u, bytes.NewReader(body)).WithContext(ctx)
 			if len(body) > 0 {
 				r.Header.Set("Content-Type", "application/json")
 			}
@@ -275,6 +283,9 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 			rec := httptest.NewRecorder()
 			s.ServeHTTP(rec, r)
 			b := norm(idsAsMainRef.ReplaceAllString(rec.Body.String(), "(ref #)"))
+			if re := idsAsMainAdded[route]; re != nil {
+				b = norm(idsAsMainRef.ReplaceAllString(re.ReplaceAllString(rec.Body.String(), ""), "(ref #)"))
+			}
 			if strings.HasPrefix(rec.Body.String(), "PK") {
 				b = fmt.Sprint("zip ", rec.Body.Len())
 			}

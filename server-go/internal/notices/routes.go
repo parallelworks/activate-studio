@@ -20,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
@@ -60,7 +61,7 @@ func (s *Service) Routes(mux *http.ServeMux, a *app.App) {
 		})
 	}
 	mux.HandleFunc("GET /api/notices", h(func(r *http.Request, owner string) (any, error) {
-		return s.answer(r, owner, nil)
+		return s.answer(r, owner, false, nil)
 	}))
 	mux.HandleFunc("POST /api/notices/seen", h(func(r *http.Request, owner string) (any, error) {
 		var b struct {
@@ -111,11 +112,12 @@ func (s *Service) owner(r *http.Request) (string, error) {
 
 // answer reads the sources with nothing locked (the listing is a request
 // to the platform), then settles them against the person's record.
-func (s *Service) answer(r *http.Request, owner string, change func(rec *record, now time.Time)) (Answer, error) {
+// dismiss: change is a dismissal the person asked for (store.with).
+func (s *Service) answer(r *http.Request, owner string, dismiss bool, change func(rec *record, now time.Time)) (Answer, error) {
 	src := read(r, s.Src)
 	var out Answer
 	now := s.now()
-	err := s.store.with(owner, now, func(rec *record) {
+	err := s.store.with(owner, now, dismiss, func(rec *record) {
 		if change != nil {
 			change(rec, now)
 		}
@@ -146,6 +148,11 @@ func read(r *http.Request, src Sources) Sources {
 	if src.Shares != nil {
 		shares, looking = src.Shares(r)
 	}
+	var held []unread.Held
+	admin, mine := false, ""
+	if src.Unread != nil {
+		held, admin, mine = src.Unread(r)
+	}
 	return Sources{
 		Listing:   func(*http.Request) ([]any, []any, error) { return machines, sessions, err },
 		Chats:     func(*http.Request) []chat.ChatState { return chats },
@@ -156,6 +163,7 @@ func read(r *http.Request, src Sources) Sources {
 		Summary:   func(*http.Request) *transfers.Summary { return sum },
 		Libraries: func(*http.Request) []Library { return libs },
 		Shares:    func(*http.Request) ([]userlibs.SharedNew, bool) { return shares, looking },
+		Unread:    func(*http.Request) ([]unread.Held, bool, string) { return held, admin, mine },
 	}
 }
 
@@ -164,10 +172,11 @@ func (s *Service) seen(r *http.Request, owner string, conversations []string, se
 		return Answer{}, apierr.New(400, "too many conversations")
 	}
 	chats := s.Src.Chats(r)
-	return s.answer(r, owner, func(rec *record, now time.Time) {
+	return s.answer(r, owner, false, func(rec *record, now time.Time) {
 		for _, c := range chats {
 			if contains(conversations, c.ID) {
 				rec.see(c)
+				rec.look(c.ID, now)
 			}
 		}
 		if session == "" {
@@ -189,7 +198,7 @@ func (s *Service) dismiss(r *http.Request, owner string, ids []string) (Answer, 
 			s.Src.TransferSeen(r, t)
 		}
 	}
-	return s.answer(r, owner, func(rec *record, now time.Time) {
+	return s.answer(r, owner, true, func(rec *record, now time.Time) {
 		for _, id := range ids {
 			if len(id) > 2000 {
 				continue
@@ -281,6 +290,25 @@ func sources(a *app.App) Sources {
 		},
 		Libraries: func(r *http.Request) []Library { return failedLibraries(a, r) },
 		Shares:    func(r *http.Request) ([]userlibs.SharedNew, bool) { return userlibs.Of(a).SharedNew(r) },
+		// Who administers the Studio is asked only while a file is held.
+		Unread: func(r *http.Request) ([]unread.Held, bool, string) {
+			// A file put right since is looked at again first, at most
+			// every few seconds each, and only while one is held.
+			unread.Recheck()
+			// With the copies kept in the unread folder, read from it.
+			list := append(unread.HeldFiles(), unread.Copies(a.Cfg.IndexBase)...)
+			if len(list) == 0 {
+				return nil, false, ""
+			}
+			admin, _ := mainlib.AdminRequest(a, r)
+			mine := ""
+			if u := auth.UserOf(r); u != nil {
+				if owner := libraries.Of(a).Users().OwnerOf(u.ID); owner != "" {
+					mine = libraries.OwnerHash(owner)
+				}
+			}
+			return list, admin, mine
+		},
 	}
 }
 
@@ -307,7 +335,7 @@ func failedLibraries(a *app.App, r *http.Request) []Library {
 	}
 	if owner := reg.Users().OwnerOf(id); owner != "" {
 		for _, d := range reg.Users().Load(owner) {
-			add(failed(d.ID, d.Label, d.State, d.Error))
+			add(failedUser(&d))
 		}
 		for _, d := range reg.Owned(owner) {
 			if d.Build != nil {

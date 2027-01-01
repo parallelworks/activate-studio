@@ -81,6 +81,23 @@
       out.bridge.returnsPromise = p instanceof Promise;
       try { out.bridge.chooseFolder = await withTimeout(p, 10000, 'chooseFolder'); } catch (e) { out.bridge.chooseFolderError = String(e); }
       try { await h.postMessage({ action: 'nonsense' }); out.bridge.unknownRejects = false; } catch (e) { out.bridge.unknownRejects = String(e.message || e); }
+      // Open in a terminal (pikoterminal.go): an id with a shell's or an
+      // option's characters is refused, and two presses at once open one
+      // terminal (the shell notes it, in this test, and starts nothing).
+      // A list, not an object keyed by id: PowerShell 5.1's ConvertFrom-Json
+      // (the Windows install check) refuses an empty property name.
+      var pk = out.bridge.pikoTerminal = { refused: [] };
+      try { pk.program = await h.postMessage({ action: 'terminalProgram' }); } catch (e) { pk.programError = String(e.message || e); }
+      var bad = ['x;id', '-r', 'a b', "a'b", '$(id)', ''];
+      for (var i = 0; i < bad.length; i++) {
+        var seen = { id: bad[i] };
+        try { await h.postMessage({ action: 'openPikoTerminal', id: bad[i] }); seen.error = ''; } catch (e) { seen.error = String(e.message || e); }
+        pk.refused.push(seen);
+      }
+      try {
+        await Promise.all([h.postMessage({ action: 'openPikoTerminal', id: 'selftest-1' }), h.postMessage({ action: 'openPikoTerminal', id: 'selftest-1' })]);
+        pk.opened = true;
+      } catch (e) { pk.openError = String(e.message || e); }
     }
     out.version = await version();
     out.search = await search(hello.searchWord, hello.searchFile);

@@ -14,6 +14,8 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
+	"github.com/parallelworks/activate-studio/server-go/internal/appstore"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
@@ -129,6 +131,9 @@ func ViewerOf(a *app.App, r *http.Request) (Viewer, error) {
 		own = v.PlatformKey()
 	}
 	out := Viewer{ID: v.UserID(), Account: mainlib.Account(r), AuthOn: v.AuthEnabled, Key: (&agentsites.Sites{P: p}).AgentKey(own, v.AuthEnabled)}
+	if u := auth.UserOf(r); u != nil && u.ID == out.ID {
+		out.User = u
+	}
 	if write, add, why := mainlib.Access(a, r); !write {
 		out.MainReadOnly, out.MainAddOnly = why, add
 	}
@@ -158,11 +163,25 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 	reg := libraries.Of(a)
 	var out []LibraryLoc
 	for _, l := range reg.List(a.Settings.Effective().KbLabel, libViewer(v)) {
-		x := LibraryLoc{ID: l.ID, Label: l.Label, Indexed: l.Primary || l.Caps.Index, Reindexed: l.Primary, Refresh: libraryRefresh(l)}
+		x := LibraryLoc{ID: l.ID, Label: l.Label, Indexed: l.Primary || l.Caps.Index, Reindexed: l.Primary || l.Local, Refresh: libraryRefresh(l)}
 		by := AccessNone
 		switch {
+		case l.SourceRoot != "" && l.Local:
+			// A library built here that is written here: never in an app's
+			// store, nor taking away one or another library's folder.
+			id, root := l.ID, l.SourceRoot
+			x.FS, by = &LocalFS{Dir: root, Refuse: appstore.Store}, AccessHere
+			x.Keep = kb.LocalKeeper(id, root, v.who())
+		case l.SourceRoot != "" && l.Primary:
+			// The main library: never taking away an app's store, or a
+			// folder that is or holds another library's.
+			root := l.SourceRoot
+			x.FS, by = &LocalFS{Dir: root}, AccessHere
+			x.Keep = kb.LocalKeeper(libraries.PrimaryID, root, v.who())
 		case l.SourceRoot != "":
-			x.FS, by = &LocalFS{Dir: l.SourceRoot}, AccessServer
+			// Any other folder here, which follows its card
+			// (LibraryWritable).
+			x.FS, by = &LocalFS{Dir: l.SourceRoot}, AccessHere
 		case l.Site != "":
 			t, err := reg.Users().Target(l.IndexRoot, viewerKeys{v.Key}, remote.SSHSite)
 			x.Site = sshOnly(l.Site)
@@ -218,10 +237,24 @@ func libraryLocs(a *app.App, run Runner, v Viewer) []LibraryLoc {
 			}
 		}
 		x.Writable, x.ReadOnly = LibraryWritable(l.Writable, by, v.AuthOn)
+		if x.ReadOnly == HereReadOnly {
+			x.ReadOnly = hereReadOnly(l)
+		}
 		if why := libraryReadOnly(l, v); why != "" {
 			x.Writable, x.ReadOnly = false, why
 		} else if l.Primary && v.MainAddOnly {
 			x.AddOnly = x.Writable
+		}
+		// A folder found empty that is not the one indexed, or the main
+		// folder not there: nothing lands in it (libraries.Registry.HeldWhy).
+		if why := reg.HeldWhy(l.ID); why != "" && l.Site == "" {
+			x.Writable, x.AddOnly, x.ReadOnly = false, false, said(why)
+		}
+		// A folder in it kept the same way takes nothing either; the rest
+		// of the library does (libraries.Registry.HeldWhyAt).
+		if l.Site == "" && l.SourceRoot != "" {
+			id := l.ID
+			x.Lands = func(rel string) string { return reg.HeldWhyAt(id, rel) }
 		}
 		if l.CopyOf != nil {
 			// Studio's next look at its location would remove what lands here.
@@ -260,6 +293,32 @@ func userFS(run Runner, t *libraries.Target, l libraries.Library, p app.Provider
 	return fs
 }
 
+// hereReadOnly is why a folder library on this computer is read only for
+// transfers with sign-in off, as its card says it.
+func hereReadOnly(l libraries.Library) string {
+	switch c := l.WriteChoice; {
+	case c != nil && c.Why != "":
+		// An app's store, or a folder the account cannot write.
+		return said(c.Why)
+	case c != nil:
+		return ChosenReadOnly
+	case l.Build == nil:
+		return "it is an index connected as it is, which Studio searches and never writes in"
+	case l.Pinned:
+		return "it is set by the deployment, which keeps it Read only"
+	}
+	return HereReadOnly
+}
+
+// said is a sentence as words that follow "is read only: ".
+func said(s string) string {
+	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
+	if s == "" {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
+}
+
 // libraryReadOnly is why the viewer writes nothing in a library they reach: the
 // main library of a Studio others administer, or a folder where another
 // account could send what lands elsewhere. "" where neither holds.
@@ -291,11 +350,13 @@ func bucketReadOnly(b *libraries.BucketOf) string {
 }
 
 // copyReadOnly is why a copy library takes no transfers: it names where
-// files go instead.
+// files go instead, and what that is, as a library may have the same name.
 func copyReadOnly(c *libraries.CopyOf) string {
 	where := c.Label
 	if where == "" {
 		where = c.Location
+	} else {
+		where += " (" + which(c.Location, "") + ")"
 	}
 	if c.Path != "" {
 		where += ", " + c.Path
@@ -320,7 +381,9 @@ func sshOnly(site string) string {
 // connected as it is, when it is rebuilt where it is built.
 func libraryRefresh(l libraries.Library) string {
 	switch {
-	case l.Primary:
+	case l.Primary, l.Local:
+		// A library built here that the person writes in follows each
+		// change by itself, as the main library does.
 		return ""
 	case l.Space || l.Mine:
 		return "when Studio builds it again, shortly after the transfer ends"
@@ -362,6 +425,11 @@ func touched(paths []string) ([]string, bool) {
 
 func (k kbIndex) Landed(ctx context.Context, libID string, files []string) {
 	m := k.module()
+	if m != nil && libID != libraries.PrimaryID {
+		// A library built here that the person writes in follows by itself.
+		kb.LocalLanded(libID, files)
+		return
+	}
 	if m == nil || libID != libraries.PrimaryID {
 		return
 	}
@@ -373,6 +441,10 @@ func (k kbIndex) Landed(ctx context.Context, libID string, files []string) {
 
 func (k kbIndex) Removed(ctx context.Context, libID string, files, dirs []string) {
 	m := k.module()
+	if m != nil && libID != libraries.PrimaryID {
+		kb.LocalLanded(libID, append(append([]string{}, files...), dirs...))
+		return
+	}
 	if m == nil || libID != libraries.PrimaryID {
 		return
 	}

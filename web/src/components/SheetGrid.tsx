@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { Button, type MenuEntry, useContextMenu } from '@parallelworks/ui'
 import { parsePasted } from '../csvDoc'
 import { useEffectiveTheme } from '../theme'
+import { useDensePx } from '../textSize'
 
 /**
  * A sheet as a spreadsheet draws it, read only: column letters and row
@@ -84,10 +85,12 @@ export interface GridSheetData {
   pictures?: number
 }
 
-const HEAD_H = 24
-const ROW_H = 22
+// At 12px text, which the file's own widths and heights suit too; the grid
+// grows them with the text (Text size, and a touch device).
+const HEAD_12 = 24
+const ROW_12 = 22
 const DEF_W = 72
-const LINE_H = 17
+const LINE_12 = 17
 const OVERSCAN_ROWS = 12
 const OVERSCAN_COLS = 4
 /** The most cells a copy takes. */
@@ -190,6 +193,8 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label, edit, rese
   label: string
 }) {
   const theme = useEffectiveTheme()
+  const grow = useDensePx() / 12
+  const HEAD_H = Math.round(HEAD_12 * grow), ROW_H = Math.round(ROW_12 * grow), LINE_H = Math.round(LINE_12 * grow)
   const cells = useMemo(() => cellIndex(data), [data])
   const styles = data.styles ?? []
   const FR = Math.min(data.frozenRows ?? 0, data.rows)
@@ -213,7 +218,7 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label, edit, rese
 
   // Column widths: the file's, or for a delimited file the width its
   // values ask for, within limits.
-  const widths = useMemo(() => Array.from({ length: data.cols }, (_, c) => data.colWidths[c] ?? DEF_W), [data])
+  const widths = useMemo(() => Array.from({ length: data.cols }, (_, c) => Math.round((data.colWidths[c] ?? DEF_W) * grow)), [data, grow])
   const colX = useMemo(() => {
     const x = [0]
     for (const w of widths) x.push(x[x.length - 1] + w)
@@ -244,17 +249,18 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label, edit, rese
   // Row heights: the file's, or with Wrap on, as tall as the longest
   // value's lines in its column (estimated, up to ten lines).
   const heightOf = useCallback((r: number): number => {
-    const set = data.rowHeights?.[r]
+    const own = data.rowHeights?.[r]
+    const set = own === undefined ? undefined : Math.round(own * grow)
     if (!wrap) return set ?? ROW_H
     if (set === 0) return 0
     let lines = 1
     const m = cells.get(r)
     if (m) for (const c of m.values()) {
-      const w = widths[c[0]] ?? DEF_W
-      lines = Math.max(lines, ...c[1].split('\n').map(l => Math.ceil((l.length * 7 + 8) / Math.max(w, 1))))
+      const w = widths[c[0]] ?? DEF_W * grow
+      lines = Math.max(lines, ...c[1].split('\n').map(l => Math.ceil((l.length * 7 * grow + 8) / Math.max(w, 1))))
     }
     return Math.max(set ?? ROW_H, Math.min(lines, 10) * LINE_H + 5)
-  }, [data.rowHeights, wrap, cells, widths])
+  }, [data.rowHeights, wrap, cells, widths, grow, ROW_H, LINE_H])
   const frozenY = useMemo(() => {
     const y = [0]
     for (let r = 0; r < FR; r++) y.push(y[r] + heightOf(r))
@@ -269,7 +275,7 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label, edit, rese
   const frozenW = colX[FC]
   const totalW = colX[data.cols]
   const digits = String(Math.max(data.rows, 1)).length
-  const RN = Math.max(36, digits * 8 + 16)
+  const RN = Math.round(Math.max(36, digits * 8 + 16) * grow)
 
   // Where a row stands in the order shown: frozen rows first.
   const shownRows = useMemo(() => [...Array.from({ length: FR }, (_, i) => i), ...body], [FR, body])
@@ -380,13 +386,13 @@ export function SheetGrid({ data, tabs, tools, note, sortable, label, edit, rese
       (st?.v === 'top' ? ' top' : st?.v === 'center' ? ' mid' : '')
     return (
       <div key={key ?? `${r}:${c}`} className={cls} data-r={r} data-c={c}
-        title={!wraps && text.length > Math.max(8, w / 7) ? text : undefined}
+        title={!wraps && text.length > Math.max(8, w / (7 * grow)) ? text : undefined}
         style={{
           left: x, top: y, width: w, height: h, textAlign: align,
           ...styleColors(st, theme),
           fontWeight: st?.b ? 600 : undefined, fontStyle: st?.i ? 'italic' : undefined,
           textDecoration: st?.u ? 'underline' : st?.s ? 'line-through' : undefined,
-          fontSize: st?.size ? `${Math.round(Math.min(st.size, 28) * 12 / 11)}px` : undefined,
+          fontSize: st?.size ? `${Math.round(Math.min(st.size, 28) * 12 / 11 * grow)}px` : undefined,
           paddingLeft: st?.indent ? 4 + st.indent * 9 : undefined,
         }}>
         <span className="sg-t">{text}</span>

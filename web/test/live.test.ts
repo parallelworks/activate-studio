@@ -1,6 +1,6 @@
-import { renderHook } from '@testing-library/react'
+import { cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { feedSocket, readNow, resetLiveForTests, shownInterval, shownTimeout, startLive, useWatch, watch, type LiveError } from '../src/live'
+import { feedSocket, onServerBack, readNow, resetLiveForTests, shownInterval, shownTimeout, startLive, useWatch, watch, type LiveError } from '../src/live'
 
 // What a page shows is read over one socket: no requests while nothing
 // happens, nothing while the tab is hidden, nothing for what is not shown,
@@ -108,6 +108,53 @@ describe('over the socket', () => {
     rerender({ on: false })
     await tick(0)
     expect(Object.keys(sock().want!)).toEqual(['/api/fleet'])
+    stop()
+  })
+
+  it('reads at another pace with no reading for the change', async () => {
+    const { rerender } = renderHook(({ every }) => useWatch('/api/runs', every, true, () => {}), { initialProps: { every: 10_000 } })
+    await tick(0)
+    asked.length = 0
+    rerender({ every: 2_000 })
+    await tick(1_000)
+    expect(asked).toEqual([])
+    await tick(1_000)
+    expect(asked).toEqual(['/api/runs'])
+    rerender({ every: 10_000 })
+    await tick(9_000)
+    expect(asked).toEqual(['/api/runs'])
+    await tick(1_000)
+    expect(asked).toEqual(['/api/runs', '/api/runs'])
+  })
+
+  // As when one layout's foot takes over from the other's: let go of and
+  // followed again before the server is told, which then has no news to send
+  // until the paths are next due, up to a minute later.
+  it('gives the last reading at once to what takes over from another', async () => {
+    const stop = startLive(opener)
+    const first = renderHook(() => useWatch('/api/whoami', 60_000, true, () => {}))
+    await tick(0)
+    sock().open()
+    await tick(0)
+    sock().say({ path: '/api/whoami', status: 200, body: { user: 'alex' } })
+    asked.length = 0
+    const sent = sock().sent.length
+    first.unmount()
+    const on = vi.fn()
+    renderHook(() => useWatch('/api/whoami', 60_000, true, on))
+    await tick(0)
+    expect(on.mock.calls).toEqual([[{ user: 'alex' }]])
+    expect(asked).toEqual([])
+    expect(sock().sent.length).toBe(sent)
+    // Told that nobody shows it, the server follows it no more: read anew.
+    cleanup()
+    await tick(0)
+    expect(Object.keys(sock().want!)).toEqual([])
+    const later = vi.fn()
+    watch('/api/whoami', 60_000, later)
+    await tick(0)
+    expect(sock().want!['/api/whoami']).toEqual([60_000, 0])
+    expect(later).not.toHaveBeenCalled()
     stop()
   })
 
@@ -553,5 +600,49 @@ describe('what is read', () => {
     await tick(100)
     expect(asked).toHaveLength(2)
     expect(on).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the server back after it was lost', () => {
+  it('is said once for each time, never while the page sits open or a socket takes over', async () => {
+    const back = vi.fn()
+    onServerBack(back)
+    const stop = startLive(opener)
+    watch('/api/fleet', 10_000, () => {})
+    await tick(100)
+    sock().open()
+    sock().say({ until: 60_000 })
+    await beat(sock(), 40_000)
+    // The next socket opens before this one ends.
+    expect(Sock.all).toHaveLength(2)
+    sock().open()
+    asked.length = 0
+    await beat(sock(), 600_000)
+    expect(back).not.toHaveBeenCalled()
+    expect(asked).toEqual([])
+    sock().close()
+    await tick(1_000)
+    expect(back).not.toHaveBeenCalled()
+    sock().open()
+    await tick(0)
+    expect(back).toHaveBeenCalledTimes(1)
+    await beat(sock(), 60_000)
+    expect(back).toHaveBeenCalledTimes(1)
+    stop()
+  })
+
+  it('is said by the reads where no socket opens', async () => {
+    const back = vi.fn()
+    onServerBack(back)
+    watch('/api/fleet', 10_000, () => {})
+    await tick(20_000)
+    expect(back).not.toHaveBeenCalled()
+    const up = answer
+    answer = () => { throw new TypeError('Failed to fetch') }
+    await tick(30_000)
+    expect(back).not.toHaveBeenCalled()
+    answer = up
+    await tick(30_000)
+    expect(back).toHaveBeenCalledTimes(1)
   })
 })

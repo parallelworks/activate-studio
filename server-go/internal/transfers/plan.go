@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 )
 
 // item is one file a transfer sends: Rel at the source (relative to its
@@ -78,6 +79,7 @@ func (s *Service) Plan(ctx context.Context, v Viewer, req Request) (*Plan, error
 	s.plans[p.ID] = p
 	s.mu.Unlock()
 	out := p.Plan
+	s.Named(ctx, v).ends(&out.Label, &out.Source, &out.Destination)
 	return &out, nil
 }
 
@@ -118,26 +120,35 @@ func (s *Service) plan(ctx context.Context, v Viewer, req Request) (*planRec, er
 			return nil, err
 		}
 	}
+	named := s.Named(ctx, v)
+	called := func(l *loc) string { return named.Label(l.ID, l.Label) }
+	again := AgainPlan
+	switch {
+	case req.again != "":
+		again = req.again
+	case req.confirming:
+		again = AgainStart
+	}
 	if !dst.Available {
-		return nil, apierr.New(502, "%s cannot be reached: %s", dst.Label, dst.Why)
+		return nil, CannotReach(dst.Location, called(dst), again)
 	}
 	if dst.fs == nil {
-		return nil, apierr.New(400, "%s cannot be a destination: Studio checks every file that lands, and cannot read this location itself. In Settings, Transfers, mount a location for it and choose that", dst.Label)
+		return nil, apierr.New(400, "%s cannot be a destination: Studio checks every file that lands, and cannot read this location itself. In Settings, Transfers, mount a location for it and choose that", called(dst))
 	}
 	if !dst.Writable {
-		return nil, apierr.New(400, "%s is read only%s", dst.Label, readOnlyWhy(dst))
+		return nil, apierr.New(400, "%s is read only%s", called(dst), readOnlyWhy(dst))
 	}
 	if !src.Available {
-		return nil, apierr.New(502, "%s cannot be reached: %s", src.Label, src.Why)
+		return nil, CannotReach(src.Location, called(src), again)
 	}
 	if req.Action == ActionMove && !src.Writable {
-		return nil, apierr.New(400, "%s is read only%s, so nothing can be moved out of it; copy instead", src.Label, readOnlyWhy(src))
+		return nil, apierr.New(400, "%s is read only%s, so nothing can be moved out of it; copy instead", called(src), readOnlyWhy(src))
 	}
 	if req.Action == ActionMove && src.AddOnly {
-		return nil, apierr.New(403, "%s takes new files from you, but only its administrators move anything out of it; copy instead", src.Label)
+		return nil, apierr.New(403, "%s takes new files from you, but only its administrators move anything out of it; copy instead", called(src))
 	}
 	if dst.AddOnly && req.Options.Replace {
-		return nil, apierr.New(403, "%s takes new files from you, but only its administrators replace what is there; send it to another folder, or under another name", dst.Label)
+		return nil, apierr.New(403, "%s takes new files from you, but only its administrators replace what is there; send it to another folder, or under another name", called(dst))
 	}
 	dstPath, err := CleanRel(req.Destination.Path)
 	if err != nil {
@@ -167,7 +178,7 @@ func (s *Service) plan(ctx context.Context, v Viewer, req Request) (*planRec, er
 	}
 	if src.fs == nil {
 		if src.Kind != KindConduit || req.Action != ActionCopy {
-			return nil, apierr.New(400, "%s can only be copied from: Studio cannot read it to check a move or a sync", src.Label)
+			return nil, apierr.New(400, "%s can only be copied from: Studio cannot read it to check a move or a sync", called(src))
 		}
 		if err := s.planBare(p); err != nil {
 			return nil, err
@@ -325,6 +336,31 @@ func (s *Service) planListed(ctx context.Context, p *planRec) error {
 			if req.Action != ActionSync && parentOf(it) == p.dstPath {
 				return apierr.New(400, "%s is already in that folder", it)
 			}
+		}
+	}
+	if req.Action == ActionMove && p.src.keep != nil {
+		for _, it := range p.items {
+			if why := p.src.keep(it, true); why != "" {
+				return apierr.New(409, "%s: %s", it, why)
+			}
+		}
+	}
+	if p.dst.lands != nil {
+		at := []string{p.dstPath}
+		if req.Action != ActionSync {
+			for _, it := range p.items {
+				at = append(at, join(p.dstPath, path.Base(it)))
+			}
+		}
+		for _, rel := range at {
+			if why := p.dst.lands(rel); why != "" {
+				return apierr.New(409, "%s", why)
+			}
+		}
+	}
+	if req.Options.DeleteExtra && p.dst.keep != nil {
+		if why := p.dst.keep(p.dstPath, false); why != "" {
+			return apierr.New(409, "%s", why)
 		}
 	}
 	w, err := p.src.fs.Walk(ctx, p.items, MaxFiles)
@@ -525,10 +561,64 @@ func (s *Service) planSync(ctx context.Context, p *planRec, all []item, srcDirOu
 				p.deleteDirs = append(p.deleteDirs, join(p.dstPath, d))
 			}
 		}
+		if err := emptySource(p, all, len(dstFiles)); err != nil {
+			return err
+		}
 	}
 	sort.Slice(p.files, func(i, j int) bool { return p.files[i].Out < p.files[j].Out })
 	p.finish()
 	return nil
+}
+
+// emptySource refuses a sync with deleteExtra, asked for by a person or
+// the assistant, whose source lists no file at all (all: a file manager's
+// own files count as none, and hidden ones are left out as everywhere) and
+// which would delete files at the destination. That is what a folder on a
+// drive not connected lists, on any kind of location, and it would empty
+// the destination; nobody needs a sync for that, since the files can be
+// deleted there. It is asked again when the plan starts (confirm), so a
+// source that went after the plan deletes nothing either. A copy library's
+// pull (into) gives EmptySourceError in its place, unless its Update was
+// asked to empty the copy (emptyAccepted). had is how many files the
+// destination has.
+func emptySource(p *planRec, all []item, had int) error {
+	if len(p.deleteList) == 0 || (p.req.into != nil && p.req.emptyAccepted) {
+		return nil
+	}
+	for _, f := range all {
+		if !index.FinderFile(path.Base(f.Rel)) {
+			return nil
+		}
+	}
+	if p.req.into != nil {
+		return &EmptySourceError{Files: len(p.deleteList)}
+	}
+	source := p.src.Label
+	if it := p.items[0]; it != "" {
+		source = it + " in " + p.src.Label
+	}
+	n := len(p.deleteList)
+	deletes := count(n, "file", "files")
+	switch {
+	case n == had && n == 1:
+		deletes = "the only file"
+	case n == had:
+		deletes = fmt.Sprintf("all %d files", n)
+	}
+	return apierr.New(400, "The source, %s, has no files, so this sync would delete %s at the destination. "+
+		"If it is on a drive that is not connected, connect the drive and plan again. To empty the destination, delete its files there.", source, deletes)
+}
+
+// EmptySourceError is a copy library's pull whose source has no files
+// while the copy has some: most likely a drive not connected at the
+// location. Pull sends and deletes nothing then (PullResult.SourceEmpty).
+type EmptySourceError struct {
+	// Files is how many files the pull would have deleted from the copy.
+	Files int
+}
+
+func (e *EmptySourceError) Error() string {
+	return fmt.Sprintf("the source has no files, so the copy's %s are kept", count(e.Files, "file", "files"))
 }
 
 // finish fills the numbers the page shows.

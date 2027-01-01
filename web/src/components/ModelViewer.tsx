@@ -3,6 +3,7 @@ import { Callout, Loader } from '@parallelworks/ui'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { withLibrary } from '../api'
+import { AUTO_REQUEST } from '../ownRequest'
 
 interface ModelMesh {
   name?: string
@@ -92,7 +93,9 @@ export function ModelViewer({ path, library }: { path: string; library?: string 
     const ro = new ResizeObserver(size)
     ro.observe(mount)
 
-    fetch(modelUrl(path, library))
+    // Drawn after the file's own read (the person's try), and in a chat
+    // reply's embed each time the chat is shown: the page's own read.
+    fetch(modelUrl(path, library), { headers: AUTO_REQUEST })
       .then(async r => {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `${r.status}`)
         return decodeModel(await r.arrayBuffer())

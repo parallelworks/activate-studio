@@ -87,13 +87,14 @@ func (s *Sites) authOn(r *http.Request) bool {
 func kb(status int, msg string) error { return platform.KbError(status, msg) }
 
 // LocalSiteAllowed says whether this host is a site: on a Studio of one
-// that has an ACTIVATE credential (pw code there signs in with it), unless
-// AGENT_LOCAL_SITE=0. Not after Stop using the pw CLI, nor with no
+// that has an ACTIVATE credential (pw code there signs in with it, or is
+// given the key saved under Settings, Accounts: pwcode/accountskey.go),
+// unless AGENT_LOCAL_SITE=0. Not after Stop using the pw CLI, nor with no
 // ACTIVATE at all. Never with sign-in on, whatever AGENT_LOCAL_SITE says:
 // the host's daemon runs as the Studio's own account, and no person
 // borrows the deployment's credential.
 func (s *Sites) LocalSiteAllowed(authEnabled bool) bool {
-	return !authEnabled && s.P.Getenv("AGENT_LOCAL_SITE") != "0" && s.P.HasActivate()
+	return !authEnabled && s.P.Getenv("AGENT_LOCAL_SITE") != "0" && (s.P.HasActivate() || s.Daemon != nil && s.Daemon.AccountsKeyOn())
 }
 
 // AgentKey is agentKey: the viewer's own key, or on a one-person Studio
@@ -164,23 +165,6 @@ func (s *Sites) clientToRead(ctx context.Context, site, key string, authEnabled 
 	return s.Daemon.RemoteIfRunning(c.Site(), key), nil
 }
 
-func (s *Sites) platformHost() string {
-	g := s.P.GatewayBase()
-	if i := strings.Index(g, "://"); i >= 0 {
-		g = g[i+3:]
-	}
-	if i := strings.IndexAny(g, "/?#"); i >= 0 {
-		g = g[:i]
-	}
-	if i := strings.LastIndex(g, "@"); i >= 0 {
-		g = g[i+1:]
-	}
-	if h, _, ok := strings.Cut(g, ":"); ok {
-		g = h
-	}
-	return strings.ToLower(g)
-}
-
 // pwWithKey runs the CLI as the viewer: 90 s, 8 MiB, PW_API_KEY=key; a
 // failure is a 502 with the last line of what the CLI said.
 func (s *Sites) pwWithKey(ctx context.Context, args []string, key string) (string, error) {
@@ -196,13 +180,13 @@ func (s *Sites) pwWithKey(ctx context.Context, args []string, key string) (strin
 // pw ssh as key's owner. One whose connection was dropped before the login
 // ran nothing, and is tried again (pwssh.Do).
 func (s *Sites) onSite(ctx context.Context, site, key, command string) (string, error) {
-	args := []string{"ssh"}
-	if h := s.platformHost(); h != "" {
-		args = append(args, "--platform-host", h)
+	flags, err := s.P.PlatformFlags(key)
+	if err != nil {
+		return "", err
 	}
-	args = append(args, site, command)
+	args := append(append([]string{"ssh"}, flags...), site, command)
 	out := ""
-	err := pwssh.Do(ctx, func() error {
+	err = pwssh.Do(ctx, func() error {
 		var err error
 		out, err = s.P.Exec(context.WithoutCancel(ctx), args, platform.ExecOptions{Timeout: 90 * time.Second, MaxBuffer: 8 << 20, Env: map[string]string{"PW_API_KEY": key}})
 		if err == nil {
@@ -237,10 +221,11 @@ func (s *Sites) ListSites(ctx context.Context, key string, authEnabled bool) ([]
 	if key == "" {
 		return out, nil
 	}
-	args := []string{"clusters", "ls", "--status", "active", "-o", "json"}
-	if h := s.platformHost(); h != "" {
-		args = append(args, "--platform-host", h)
+	flags, err := s.P.PlatformFlags(key)
+	if err != nil {
+		return nil, err
 	}
+	args := append([]string{"clusters", "ls", "--status", "active", "-o", "json"}, flags...)
 	text, err := s.pwWithKey(ctx, args, key)
 	if err != nil {
 		return nil, err

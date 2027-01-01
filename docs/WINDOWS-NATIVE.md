@@ -1,6 +1,6 @@
 # The Studio on Windows, natively
 
-*Status:* this is how the Studio runs on Windows: download the setup exe, install it, let the app update itself, and uninstall it from Settings, Apps. The windows-app workflow installs and uses the app on Windows Server 2025 x64 (`windows-2025`, which shares Windows 11 24H2's code) and Windows 11 ARM64 (`windows-11-arm`), from the zip and from the setup exe. The server runs natively on Windows 11 (x64 and ARM64) and has been tested in a virtual machine (x64). These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script; `deploy/windows/build_installer.ps1` makes the setup exe. The window is built and its logic tested on Linux, and the windows-app workflow builds the app for x64 and ARM64, builds each architecture's setup exe, and installs and uses each on a Windows runner as a person would, an update from one version to the next included ([Testing it on Windows](#testing-it-on-windows)). Updates come through the app, on the Stable and Preview channels, as on macOS and Linux; the fixed `windows` release is where new installs come from. The programs are not code-signed: Windows shows its SmartScreen warning the first time a downloaded setup exe is run, and the app itself runs without one. Windows 10 22H2 is the other version the app is built for, and no Windows 10 machine or runner has run it yet; what a release still needs is listed under [Still to do](#still-to-do-for-a-release). Windows no longer goes through WSL.
+This is the Windows app, published on the fixed `windows` release: download the setup exe, install it, let the app update itself, and uninstall it from Settings, Apps. The windows-app workflow installs and uses the app on Windows Server 2025 x64 (`windows-2025`, which shares Windows 11 24H2's code) and Windows 11 ARM64 (`windows-11-arm`), from the zip and from the setup exe. The server runs natively on Windows 11 (x64 and ARM64) and has been tested in a virtual machine (x64). These work there: indexing (names, documents, text, OCR and search by meaning), search by words and by meaning, background sync of new, changed, renamed, moved and deleted files, the file viewer and file operations, labels and the chat tools. The app has its own window (`desktop/wails`, the Mac app's window built for Windows), and `deploy/windows/build_app.sh` builds it into a folder and a zip with a per-user install script; `deploy/windows/build_installer.ps1` makes the setup exe. The window is built and its logic tested on Linux, and the windows-app workflow builds the app for x64 and ARM64, builds each architecture's setup exe, and installs and uses each on a Windows runner as a person would, an update from one version to the next included ([Testing it on Windows](#testing-it-on-windows)). Updates come through the app, on the Stable and Preview channels, as on macOS and Linux; the fixed `windows` release is where new installs come from. The programs are not code-signed: Windows shows its SmartScreen warning the first time a downloaded setup exe is run, and the app itself runs without one. Windows 10 22H2 is the other version the app is built for, and no Windows 10 machine or runner has run it yet; signing the programs is not done yet ([Code signing](#code-signing)). The Linux app can still run inside WSL2 instead ([`WINDOWS.md`](WINDOWS.md)).
 
 ## What it runs
 
@@ -36,7 +36,7 @@ Run `ACTIVATE Studio.exe` (or the Start menu entry `install.ps1` makes). The dat
 
 | | Mac app | Windows app |
 | --- | --- | --- |
-| The server | a LaunchAgent or a run loop of its own, kept running when the window closes | the background server, `ACTIVATE Studio.exe --background`, kept running when the window closes. It starts when the user signs in (a `Run` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, which Task Manager's Startup apps and Settings list and can turn off; the installers write it, and so does an installed copy's window each time it opens, so an update from inside the app adds it too), or when a window opens and none runs. It runs the server in a Job Object, so the server ends with it even if it is killed, and starts it again after exit 75 at once, and after any other exit or crash after 2 s, doubling to a minute, as the Mac's run loop does; exit 76, an update, ends it instead, so the update's helper can replace the app. A window attaches to it over a Unix-domain socket and shows its starting, failure and restart pages as before. File, Stop Background Server stops it, quits the window and removes the `Run` value until the app is opened again, as the Mac's disables its LaunchAgent; installing, updating and uninstalling stop it first, and an update starts it again with no window if none was open, as does one that fails |
+| The server | a LaunchAgent or a run loop of its own, kept running when the window closes | the background server, `ACTIVATE Studio.exe --background`, kept running when the window closes. It starts when the user signs in (a `Run` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, which Task Manager's Startup apps and Settings list and can turn off; the installers write it, and so does an installed copy's window each time it opens, so an update from inside the app adds it too), or when a window opens and none runs. It runs the server in a Job Object, so the server ends with it even if it is killed, stops it by closing the pipe that is the server's stdin (the server drains and stops, given up to 30 s while its stage shows it stopping, 5 s otherwise, then the job is ended), and starts it again after exit 75 at once, and after any other exit or crash after 2 s, doubling to a minute, as the Mac's run loop does; exit 76, an update, ends it instead, so the update's helper can replace the app. A window attaches to it over a Unix-domain socket and shows its starting, failure and restart pages as before. File, Stop Background Server stops it, quits the window and removes the `Run` value until the app is opened again, as the Mac's disables its LaunchAgent; installing, updating and uninstalling stop it first, and an update starts it again with no window if none was open, as does one that fails |
 | Starting and failure pages, Try Again, Open Logs | yes | yes (Open Logs opens Explorer) |
 | Restart after a setting changes (exit 75), following a new port | yes | yes |
 | Menus | app menu, Edit, View, Window | a menu bar: File (Run Setup…, Stop Background Server, Exit Alt+F4), View (Reload Ctrl+R, Actual Size Ctrl+0, Zoom In Ctrl+=, Zoom Out Ctrl+-, Full Screen F11), Help (Check for Updates…, About ACTIVATE Studio). Not here: Uninstall (Settings, Apps does it), Hide and Show All, and an Edit menu (the web view takes Ctrl+C, Ctrl+V and the rest) |
@@ -58,7 +58,76 @@ Run `ACTIVATE Studio.exe` (or the Start menu entry `install.ps1` makes). The dat
 
 Starting the server has a budget rather than a deadline to beat. On a virtual machine under TCG (the one this is tested in), a launch that answered `/api/version` in 21 s passed; launches that had bound the port at 73 s and 95 s were killed by the old 90 s deadline before they answered, where a desktop takes about a second. Each launch now gets five minutes, and if it does not answer it is started once more the same way, in its own Job Object, with a line for each attempt in `logs\studio.log`. A single health request waits 10 s instead of 2, so a first answer that a slow machine delays is not abandoned. The server stays on loopback: the window sets `HOST=127.0.0.1` for it after `studio.env` is applied and deliberately does not take `HOST` from the file, as on Linux and macOS, so no setting opens it to the network.
 
-## Building it
+### Stopping, and the end of a session
+
+The shell stops the server by closing its end of a pipe that is the server's stdin; the server was started with `STUDIO_STOP_ON_STDIN=1` and stops as it does on SIGTERM elsewhere, writing its stage, and the shell waits for it as on Linux (5 s, or 30 s while the stage shows the stop under way), then ends the Job Object. The pipe is made with handles no process can inherit, so neither WebView2's processes nor a terminal or anything else started with inheritance on holds a copy of the write end, which would keep the pipe open; Go's exec gives the server alone its copy of the read end. If the background server, or a window running its own server, is killed (Task Manager), its end of the pipe closes and the job's last handle closes with it: the job ends the server at once, as before, so a kill does not wait for the drain. An update does not depend on the server outliving its shell: the server exits by itself (exit 76), and the helper that replaces the app runs outside the job.
+
+A sign-out, restart or shut down reaches the background server and the window through a top-level window each that is never shown (a message-only window gets no session messages), on a thread and message loop of its own. At `WM_QUERYENDSESSION` it answers yes and sets the reason Windows shows while it waits (`ShutdownBlockReasonCreate`): what the server's stop waits for, and first, in the window, that the file editor holds text not saved, which does not lengthen the wait. Only `WM_ENDSESSION` with `TRUE` starts the stop; with `FALSE` (another program cancelled the sign-out) the reason is removed and the server keeps running. The handler returns once the server has stopped or 35 s have passed, since Windows may end the process once it returns. The background server starts the stop: it owns the pipe and the job, and it asks Windows to end it before the window (`SetProcessShutdownParameters` 0x300, the window keeping the default 0x280). The window waits for the background server's connection to end and starts no background server again meanwhile. A person can still press Cancel on Windows' screen after the background server stopped its server: a window not asked yet then shows that the background server was stopped, with Try Again, and a window that was asked and still runs 10 s after its handler returned follows a background server again, starting it where it is gone. The server asks to be ended last (0x100), after its owner has stopped it. Where the window runs the server itself, the window stops it.
+
+## Installing it
+
+Download `ACTIVATE-Studio-Setup.exe` from the fixed `windows` release (`https://github.com/parallelworks/activate-studio/releases/download/windows/ACTIVATE-Studio-Setup.exe`), or `ACTIVATE-Studio-Setup-arm64.exe` on ARM64, and run it; a setup exe you build ([Building the installer](#building-the-installer)) installs the same way. From the zip, unpack it and then in PowerShell:
+
+```
+powershell -ExecutionPolicy Bypass -File "ACTIVATE Studio\install.ps1"
+```
+
+This copies the folder to `%LOCALAPPDATA%\Programs\ACTIVATE Studio` without administrator rights, clears the downloaded files' mark of the web, adds a Start menu shortcut and an entry in Settings, Apps, Installed apps, warns when neither a WebView2 runtime nor Microsoft Edge is available (the window renders in the runtime, or, when there is no runtime, in a runtime folder the app builds from Edge's own files, since WebView2 refuses Edge's folder in place), warns when the Visual C++ runtime is missing, and opens the app. `-Dest` installs elsewhere and `-NoLaunch` does not open it; installing to another `-Dest` moves the shortcut and the Settings entry to that copy and leaves the first folder in place, even while its window runs, since only a program running from the folder being installed to holds its files. Uninstalling from Settings, or `uninstall.ps1 [-Purge]`, removes the app, its shortcut and its entry; `-Purge` also removes `%LOCALAPPDATA%\ACTIVATE Studio`. The documents folder is never removed. The program is not code-signed, so SmartScreen may warn the first time.
+
+The server alone still runs without the window from a folder laid out by hand, with [`deploy/windows/run.ps1`](../deploy/windows/run.ps1).
+
+## What Windows changes
+
+These hold for every change to the server:
+
+- **Paths GUFI sees use forward slashes.** GUFI built under Cygwin splits paths on `/` only. Given `C:\kb`, `gufi_dir2index` named the tree it wrote `C:\kb` instead of `kb`. A path passed to a GUFI tool goes through `filepath.ToSlash`.
+- **Paths the API returns use forward slashes.** `filepath.Rel` and `filepath.Join` give backslashes on Windows. A relative path that reaches a client, a cache key or a comparison with a GUFI row goes through `filepath.ToSlash`.
+- **Tools are `.exe` files.** Check for a tool with `config.HasTool`, not by looking for a file with the bare name. The window looks for its server the same way (`programFile`).
+- **A file's inode is its NTFS file index.** `os.Stat` does not read it on Windows, but GUFI records it (Cygwin reports it as the inode), and the words rows must match it. `kb.FileIndex` reads it.
+- **An argument to a GUFI tool is cut at about 8 KB.** A Windows program passes each argument to a program built under Cygwin only up to about 8,190 characters. A Cygwin parent has no such limit, and a Mac allows far more. A query vector is 3,072 hex digits, so the one-pass walk writes each vector once, however many model patterns share it.
+- **The payload's `cygwin1.dll` is its own.** Run the payload's tools from PowerShell or the server, not from a Cygwin shell, where a second `cygwin1.dll` makes them fail to start (exit 127).
+
+## Code signing
+
+Signing the programs: the setup exe and the app are unsigned, so SmartScreen warns when a
+downloaded setup exe is run, and an administrator's software policy sees an unknown publisher. A
+code-signing certificate (Azure Trusted Signing, or a certificate of the organization's) and a step
+in windows-app that signs the setup exe and the app's programs would fix that; nothing in the build
+or the updater depends on it.
+
+## What has not been run, and why
+
+- Windows 10 22H2: GitHub's Windows runners are Server 2019, 2022 and 2025, and `windows-11-arm`
+  is Windows 11; there is no Windows 10 runner and no Windows 10 machine here. The app is built
+  for it, and CI's Windows 11 results are what stand in for it.
+- a display at 150%: Windows applies the scale at logon, and a runner's session is at 100% and
+  cannot be signed out and back in mid-job. The window's fit to the working area is
+  `fitscreen_windows.go`; no test exercises it (the self test leaves the window at a fixed size).
+- SmartScreen on a downloaded setup exe: it needs a signed build and a session with SmartScreen,
+  which runners do not have; it comes with the certificate.
+- a real OneDrive sync client: CI moves the Documents known folder, which is what the app reads;
+  the sync client itself is not on the runners.
+- ARM64 by hand: CI installs and runs the ARM64 app and setup exe on `windows-11-arm`.
+- a sign-out by a person: a runner cannot sign its own session out. CI sends the session's
+  messages to the hidden window itself (`sessionend_windows_test.go`); Windows' screen that names
+  the apps keeping it from signing out, the order it ends programs in, and how long it waits
+  before it offers to sign out anyway are as Microsoft documents them, not measured here.
+
+## Known differences from the Mac app
+
+These are where the Windows app differs:
+
+- GUFI is the x64 build on ARM64 too: Cygwin has no ARM64 port and GUFI is a POSIX program (34
+  source files include POSIX headers, and its CMake asks for extended attributes). A native port
+  is a change to GUFI, not to the app.
+- tesseract is MSYS2's package of it, with its DLLs, rather than a build from the pinned sources
+  as on macOS and Linux; its licenses ship in `ocr\licenses`, and the Cygwin runtime's LGPL 3 and
+  attr's LGPL 2.1 texts in `gufi\licenses`.
+- The chat's text search without GUFI (`GrepFallback`) runs `grep`, which Windows does not have.
+
+## Building and testing
+
+### Building it
 
 GUFI is built on Windows in Cygwin, with the packages listed in `deploy/windows/cygwin_packages`; tesseract in MSYS2, in the CLANG64 environment for x64 or CLANGARM64 for ARM64, with the packages listed in `build_ocr.sh`; the Visual C++ runtime DLLs are copied out of Visual Studio's redistributable folder:
 
@@ -80,7 +149,7 @@ ARCH=arm64 GUFI_ZIP=path/to/gufi-windows-x64.zip OCR_ZIP=path/to/ocr-windows-arm
 
 (`GUFI_ZIP`, `OCR_ZIP` and `VC_ZIP` take zips holding `gufi/`, `ocr/` and `vc/` instead; without OCR the app has none, and without the Visual C++ runtime it needs Microsoft's redistributable.) It writes `deploy/windows/out/ACTIVATE Studio` and `activate-studio-windows-x64.zip` (`arm64` with `ARCH=arm64`) with its `.sha256`, and checks the folder with `deploy/windows/check_app.sh`: the files the window and the server look for, the Visual C++ runtime DLLs, and, with `pe_check.go`, that every program and DLL is for the architecture asked for (the GUFI under an ARM64 app is x64), that every DLL a program or DLL imports is in its folder, from Windows, or the Visual C++ runtime, and that only the window is a GUI program.
 
-## Building the installer
+### Building the installer
 
 [`deploy/windows/build_installer.ps1`](../deploy/windows/build_installer.ps1) compiles [`deploy/windows/installer.iss`](../deploy/windows/installer.iss) with Inno Setup 7 (7.1.1 in CI) into `ACTIVATE-Studio-Setup.exe` and its `.sha256`:
 
@@ -90,19 +159,7 @@ powershell -ExecutionPolicy Bypass -File deploy/windows/build_installer.ps1 -Pay
 
 `-Out` names the folder the exe goes in (default: a `setup` folder beside the payload), `-VcDlls` a folder of the Visual C++ runtime DLLs to ship with it, and `-ISCC` ISCC.exe when it is not in Inno Setup 7's usual folder. The exe's architecture comes from the payload's `manifest.json` (`windows-x64` or `windows-arm64`), so an ARM64 payload makes an ARM64 setup exe; the release job names the ARM64 one `ACTIVATE-Studio-Setup-arm64.exe`. The exe installs for the current user with no administrator rights, to the same `%LOCALAPPDATA%\Programs\ACTIVATE Studio` as `install.ps1`, with the same Start menu shortcut and a Settings, Apps entry whose uninstaller removes the app and leaves the documents and data. `/VERYSILENT` installs it without questions. It is not code-signed, so Windows shows SmartScreen's warning when it is run from a download.
 
-## Installing it
-
-Download `ACTIVATE-Studio-Setup.exe` from the fixed `windows` release (`https://github.com/parallelworks/activate-studio/releases/download/windows/ACTIVATE-Studio-Setup.exe`), or `ACTIVATE-Studio-Setup-arm64.exe` on ARM64, and run it; the setup exe above installs the same way. From the zip, unpack it and then in PowerShell:
-
-```
-powershell -ExecutionPolicy Bypass -File "ACTIVATE Studio\install.ps1"
-```
-
-This copies the folder to `%LOCALAPPDATA%\Programs\ACTIVATE Studio` without administrator rights, clears the downloaded files' mark of the web, adds a Start menu shortcut and an entry in Settings, Apps, Installed apps, warns when neither a WebView2 runtime nor Microsoft Edge is available (the window renders in the runtime, or — when there is no runtime — in a runtime folder the app builds from Edge's own files, since WebView2 refuses Edge's folder in place), warns when the Visual C++ runtime is missing, and opens the app. `-Dest` installs elsewhere and `-NoLaunch` does not open it; installing to another `-Dest` moves the shortcut and the Settings entry to that copy and leaves the first folder in place, even while its window runs, since only a program running from the folder being installed to holds its files. Uninstalling from Settings, or `uninstall.ps1 [-Purge]`, removes the app, its shortcut and its entry; `-Purge` also removes `%LOCALAPPDATA%\ACTIVATE Studio`. The documents folder is never removed. The program is not code-signed, so SmartScreen may warn the first time.
-
-The server alone still runs without the window from a folder laid out by hand, with [`deploy/windows/run.ps1`](../deploy/windows/run.ps1).
-
-## Testing it on Windows
+### Testing it on Windows
 
 The windows-app workflow (`.github/workflows/windows-app.yml`) runs on pull requests that change `deploy/windows`, `deploy/common` (the build scripts it shares), `desktop/wails` or `server-go`, as mac-app does for the Mac app. On `windows-2025` runners (Windows Server 2025, which shares Windows 11 24H2's code) it takes GUFI from its release (below) or builds it in Cygwin, builds tesseract in MSYS2's CLANG64 and runs the window's Go tests and the server's Windows parts (the terminal's pseudo console, Explorer, where LibreOffice is, and, as ci.yml's macOS job does, pw code's daemon sockets and the chat's relays against stand-in daemons); on `windows-11-arm` (Windows 11 on ARM) it builds tesseract in MSYS2's CLANGARM64 and copies the Visual C++ runtime DLLs out of each runner's Visual Studio; on Linux it builds the app with `build_app.sh` for x64 and ARM64; then a Windows runner of each architecture installs Inno Setup 7 (7.1.1, its SHA-256 checked), builds that architecture's setup exe with `build_installer.ps1`, and installs and uses the zip and then the exe with [`deploy/windows/test_install.ps1`](../deploy/windows/test_install.ps1), in Windows PowerShell 5.1. That script is the counterpart of the Linux packages' `desktop/linux/test_install.sh` and the Mac's `check_app.sh --launch`, with the same `ok`, `FAIL` and `note` lines:
 
@@ -133,26 +190,7 @@ Asked to for a published release (the workflow's `release` input) and only when 
 
 It refuses to run where the app is installed for that user or is running, or where the data folder it would use exists (`-DataDir` names a new one), and removes what it made when it ends (`-Keep` leaves it). [`deploy/windows/lint.ps1`](../deploy/windows/lint.ps1) parses the PowerShell scripts, checks that they are ASCII (Windows PowerShell reads a script without a byte order mark in the computer's code page) and runs PSScriptAnalyzer.
 
-## What Windows changes
-
-These hold for every change to the server:
-
-- **Paths GUFI sees use forward slashes.** GUFI built under Cygwin splits paths on `/` only. Given `C:\kb`, `gufi_dir2index` named the tree it wrote `C:\kb` instead of `kb`. A path passed to a GUFI tool goes through `filepath.ToSlash`.
-- **Paths the API returns use forward slashes.** `filepath.Rel` and `filepath.Join` give backslashes on Windows. A relative path that reaches a client, a cache key or a comparison with a GUFI row goes through `filepath.ToSlash`.
-- **Tools are `.exe` files.** Check for a tool with `config.HasTool`, not by looking for a file with the bare name. The window looks for its server the same way (`programFile`).
-- **A file's inode is its NTFS file index.** `os.Stat` does not read it on Windows, but GUFI records it (Cygwin reports it as the inode), and the words rows must match it. `kb.FileIndex` reads it.
-- **An argument to a GUFI tool is cut at about 8 KB.** A Windows program passes each argument to a program built under Cygwin only up to about 8,190 characters. A Cygwin parent has no such limit, and a Mac allows far more. A query vector is 3,072 hex digits, so the one-pass walk writes each vector once, however many model patterns share it.
-- **The payload's `cygwin1.dll` is its own.** Run the payload's tools from PowerShell or the server, not from a Cygwin shell, where a second `cygwin1.dll` makes them fail to start (exit 127).
-
-## Still to do for a release
-
-Signing the programs: the setup exe and the app are unsigned, so SmartScreen warns when a
-downloaded setup exe is run, and an administrator's software policy sees an unknown publisher. A
-code-signing certificate (Azure Trusted Signing, or a certificate of the organization's) and a step
-in windows-app that signs the setup exe and the app's programs would fix that; nothing in the build
-or the updater depends on it. It is the one thing left before a release.
-
-## Checked by CI
+### Checked by CI
 
 The windows-app workflow's install jobs, on `windows-2025` (Windows Server 2025) and `windows-11-arm`
 (Windows 11 ARM64), run [`deploy/windows/test_install.ps1`](../deploy/windows/test_install.ps1)
@@ -170,29 +208,3 @@ update and the uninstall listed above, they cover:
 - the runtime folders under `%LOCALAPPDATA%\ACTIVATE Studio\webview-runtime`: the window keeps
   the one in use and removes the ones it built for older Edge versions
   (`webview_runtime_windows_test.go`, in the shell job).
-
-## What has not been run, and why
-
-- Windows 10 22H2: GitHub's Windows runners are Server 2019, 2022 and 2025, and `windows-11-arm`
-  is Windows 11; there is no Windows 10 runner and no Windows 10 machine here. The app is built
-  for it, and CI's Windows 11 results are what stand in for it.
-- a display at 150%: Windows applies the scale at logon, and a runner's session is at 100% and
-  cannot be signed out and back in mid-job. The window's fit to the working area is
-  `fitscreen_windows.go`; no test exercises it (the self test leaves the window at a fixed size).
-- SmartScreen on a downloaded setup exe: it needs a signed build and a session with SmartScreen,
-  which runners do not have; it comes with the certificate.
-- a real OneDrive sync client: CI moves the Documents known folder, which is what the app reads;
-  the sync client itself is not on the runners.
-- ARM64 by hand: CI installs and runs the ARM64 app and setup exe on `windows-11-arm`.
-
-## Known differences from the Mac app
-
-These do not stop a release; they are where the Windows app differs:
-
-- GUFI is the x64 build on ARM64 too: Cygwin has no ARM64 port and GUFI is a POSIX program (34
-  source files include POSIX headers, and its CMake asks for extended attributes). A native port
-  is a change to GUFI, not to the app.
-- tesseract is MSYS2's package of it, with its DLLs, rather than a build from the pinned sources
-  as on macOS and Linux; its licenses ship in `ocr\licenses`, and the Cygwin runtime's LGPL 3 and
-  attr's LGPL 2.1 texts in `gufi\licenses`.
-- The chat's text search without GUFI (`GrepFallback`) runs `grep`, which Windows does not have.

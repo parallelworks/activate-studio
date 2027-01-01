@@ -337,6 +337,11 @@ func (ix *Indexer) pendingDepthChange(s Settings) *DepthChange {
 	if !exists(filepath.Join(ix.P.GufiIndex, "db.db")) {
 		return nil
 	}
+	if ix.UnreadFiles() != nil {
+		// The record is not written over, nor written from settings or
+		// lists that were not read (unread.go).
+		return nil
+	}
 	now := DepthRecordOf(s, ix.P.IndexBase).With(ix.SkipDirs(), ix.SkipTypes())
 	was := ReadDepthRecord(ix.P.DepthState)
 	var ch *DepthChange
@@ -417,14 +422,21 @@ func (ix *Indexer) sweepInterval() float64 {
 	return ix.status.SweepIntervalSec
 }
 
+// SyncsByItself is whether the background sync runs: started here, on an
+// interval above 0. What a job cut off by a stop left undone is taken up
+// by it, or else by Sync now only.
+func (ix *Indexer) SyncsByItself() bool {
+	ix.mu.Lock()
+	on := ix.sweepTimerOn
+	ix.mu.Unlock()
+	return on && ix.sweepInterval() > 0
+}
+
 // RequestSweep asks for a sync soon, as a change of depth does: after a
 // short wait, and after the job running or waiting. Only where the
 // background sync runs and is not paused.
 func (ix *Indexer) RequestSweep(delay time.Duration) {
-	ix.mu.Lock()
-	on := ix.sweepTimerOn
-	ix.mu.Unlock()
-	if !on || ix.sweepInterval() <= 0 {
+	if !ix.SyncsByItself() {
 		return
 	}
 	ix.mu.Lock()
@@ -487,6 +499,15 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 		ix.mu.Unlock()
 		return []string{}
 	}
+	ix.mu.Unlock()
+	if ix.unreadWaits() {
+		return []string{}
+	}
+	ix.mu.Lock()
+	if ix.sweeping || ix.access.moved || ix.unknown != "" || ix.current != nil || len(ix.queue) > 0 {
+		ix.mu.Unlock()
+		return []string{}
+	}
 	ix.sweeping = true
 	// This sweep reads the settings now, so it covers a sync asked for
 	// before it started; one asked for while it runs sets the flag again.
@@ -539,6 +560,57 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	if ctx.Err() != nil {
 		return []string{}
 	}
+	// A main folder not there now, that was indexed before, is most likely
+	// a drive not connected, or not mounted yet: nothing of the index is
+	// taken for removed. One with nothing at all in it is kept as HoldOf
+	// says. One never indexed (config.MainIndexedBefore) has nothing to keep, and
+	// its first write makes it. One the Studio may not list is Denied, and
+	// kept below.
+	before := ix.IndexedBefore()
+	if _, listed := scan.Latest[""]; !listed && !slices.Contains(scan.Denied, "") {
+		if before {
+			log("sweep: " + ix.P.KBRoot + " is not there now; the index is kept as it was")
+		}
+		ix.mu.Lock()
+		ix.status.LastChanges = []string{}
+		ix.mu.Unlock()
+		return []string{}
+	}
+	hold := NoHold
+	if before {
+		hold = HoldOf(scan, ctimes, ix.P.GufiIndex)
+	}
+	empty := hold != NoHold
+	ix.mu.Lock()
+	was := ix.folderEmpty
+	ix.folderEmpty, ix.folderOther = empty, hold == HoldOther
+	if empty {
+		ix.status.LastChanges = []string{}
+	}
+	ix.mu.Unlock()
+	if empty {
+		if !was {
+			log("sweep: " + ix.P.KBRoot + " is empty now; the index is kept as it was until it has files again or is rebuilt")
+		}
+		return []string{}
+	}
+	// The same rule for a folder in it, such as a drive mounted inside the
+	// main folder: that folder is kept as the last pass indexed it, and the
+	// rest syncs as always.
+	var held []HeldFolder
+	if before {
+		held = HeldFolders(scan, ctimes, ix.P.GufiIndex)
+	}
+	scan.Keep(held)
+	ix.mu.Lock()
+	wasHeld := ix.heldFolders
+	ix.heldFolders = held
+	ix.mu.Unlock()
+	for _, h := range held {
+		if !slices.ContainsFunc(wasHeld, func(w HeldFolder) bool { return w.Rel == h.Rel }) {
+			log("sweep: " + filepath.Join(ix.P.KBRoot, h.Rel) + " is empty now; its part of the index is kept as it was until it has files again or the index is rebuilt")
+		}
+	}
 	rootChanged := false
 	var changed []string
 	for _, rel := range scan.Order {
@@ -559,7 +631,7 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 		if rel == "" || rel == "." {
 			continue
 		}
-		if _, ok := scan.Latest[rel]; !ok && !ix.underDenied(rel) {
+		if _, ok := scan.Latest[rel]; !ok && !ix.underDenied(rel) && !underAny(rel, scan.Kept) {
 			removed = append(removed, rel)
 		}
 	}
@@ -574,6 +646,7 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	filesChanged := rootChanged || len(changed) > 0 || len(removed) > 0
 	tidy := TextCleanNeeded(ix.P.GufiIndex)
 	if !filesChanged && depth == nil && !tidy {
+		ix.syncedWhole()
 		if !ctimes.Recorded() {
 			ct, ino := ctimes.encode(scan, nil)
 			if err := ix.writeSyncState(syncWrite{ctime: ct, ino: ino}); err != nil {
@@ -746,11 +819,11 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 					next.set(key, float64(scan.Latest[rel]))
 				}
 			}
-			// What is below a folder that cannot be listed now is kept as it
-			// was recorded, so that one gone meanwhile is removed once the
-			// folder is listed again.
+			// What is below a folder that cannot be listed now, or is kept,
+			// is kept as it was recorded, so that one gone meanwhile is
+			// removed once the folder is listed again.
 			for _, rel := range state.keys {
-				if _, ok := scan.Latest[rel]; !ok && ix.underDenied(rel) {
+				if _, ok := scan.Latest[rel]; !ok && (ix.underDenied(rel) || underAny(rel, scan.Kept)) {
 					next.set(rel, state.m[rel])
 				}
 			}
@@ -790,6 +863,12 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 		return []string{}
 	}
 	<-rec.done
+	ix.mu.Lock()
+	whole := rec.pub.State == "done" && len(failures) == 0
+	ix.mu.Unlock()
+	if whole {
+		ix.syncedWhole()
+	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	lc := []string{}
@@ -844,7 +923,8 @@ const (
 // every folder in it; a lone change stays a step of its own. The costs are
 // rough, so a merge must save more than a job. Either way the same folders
 // end up indexed from the same files. Never at the top, nor over a folder
-// the scan could not read, which a job over it would drop.
+// the scan could not read or keeps (Scan.Kept), which a job over it would
+// drop.
 func MergeSyncSteps(steps []SyncStep, scan Scan) []SyncStep {
 	out := make([]SyncStep, 0, len(steps))
 	if len(steps) < 2 {
@@ -877,7 +957,7 @@ func MergeSyncSteps(steps []SyncStep, scan Scan) []SyncStep {
 		}
 	}
 	keep := make([]bool, n)
-	for _, d := range scan.Denied {
+	for _, d := range scan.Untouched() {
 		for p := d; p != ""; {
 			j := strings.LastIndexByte(p, '/')
 			if j < 0 {
@@ -986,12 +1066,20 @@ func (ix *Indexer) atStart(ctx context.Context) {
 			ix.notKnownNow("the main folders could not be reconciled as the Studio started (" + err.Error() + "), so the record of what the syncs have seen may not be this folder's")
 		}
 	}
-	if !exists(ix.P.SweepState) && ix.unknown == "" {
+	// Only a tree not known to be short is taken as it is: never one a
+	// build left before its end (buildmark.go).
+	prime, resume := ix.unknown == "", false
+	earlier := false
+	if ix.unknown == "" && ix.library == "" {
+		prime, resume = ix.atStartMark()
+		earlier = ix.readBuildMark().State == "" && exists(filepath.Join(ix.P.GufiIndex, "db.db"))
+	}
+	if prime && !exists(ix.P.SweepState) {
 		// Never for a protected tree: its state is sealed with it, and one
 		// not there is not of it (config.ResolveIndex).
 		ix.saveSweepState(ix.sweepSnapshot())
 	}
-	if !exists(ix.P.DepthState) && ix.unknown == "" {
+	if prime && !exists(ix.P.DepthState) {
 		ix.pendingDepthChange(ix.Settings.Get("kb"))
 	}
 	// First, so it does not wait for a long sync.
@@ -1000,6 +1088,16 @@ func (ix *Indexer) atStart(ctx context.Context) {
 	}
 	ix.rebuildAtStart()
 	ix.indexOnLaunch()
+	if resume {
+		ix.resumeAtStart()
+	}
+	if earlier {
+		ix.earlier.Add(1)
+		go func() {
+			defer ix.earlier.Done()
+			ix.checkEarlierIndex(ctx)
+		}()
+	}
 }
 
 // Start is startSweepTimer, run where this process holds the index lock:
@@ -1013,6 +1111,9 @@ func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Contex
 	ix.mu.Unlock()
 	log := ix.Log.Write
 	ix.atStart(ctx)
+	// A file of what is indexed that cannot be read is said at once
+	// (Notices, the status), not first at the first sweep.
+	ix.unreadWaits()
 	go ix.syncing(ctx, ix.openAtStart)
 	wait := func() time.Duration { return time.Duration(max(ix.sweepInterval(), 60) * float64(time.Second)) }
 	ix.mu.Lock()

@@ -28,6 +28,8 @@ type sftpRunner struct {
 	probes   atomic.Int32
 	sessions atomic.Int32
 	open     atomic.Int32
+	// last is the newest session, for a test to cut.
+	last atomic.Pointer[pipeCmd]
 }
 
 func (s *sftpRunner) RunOnce(ctx context.Context, site, key string, argv []string, timeout time.Duration, input io.Reader) (remote.Result, error) {
@@ -44,7 +46,9 @@ func (s *sftpRunner) Subsystem(site, key, name string) (Cmd, error) {
 		return nil, errors.New("no subsystem " + name)
 	}
 	s.sessions.Add(1)
-	return &pipeCmd{run: s}, nil
+	c := &pipeCmd{run: s}
+	s.last.Store(c)
+	return c, nil
 }
 
 // pipeCmd is an sftp server on pipes, as an ssh process would be.
@@ -189,6 +193,32 @@ func TestSFTPFS(t *testing.T) {
 	}
 	if es, more, _ := fs.List(ctx, "", 2); len(es) != 2 || !more {
 		t.Fatalf("cut %v %v", es, more)
+	}
+	// What the account may not open, and what leads outside, say as the
+	// helper says them (TestAFolderTheAccountMayNotOpenSaysSo).
+	if os.Geteuid() > 0 {
+		for rel, want := range noEntryCases(t, filepath.Join(root, "ne"), filepath.Join(dir, "outside2")) {
+			_, _, err := fs.List(ctx, "ne/"+rel, 10)
+			if got, want := statusSaid(err), strings.Replace(want, " ", " ne/", 1); got != want {
+				t.Errorf("SFTP list ne/%s: %q, want %q", rel, got, want)
+			}
+		}
+		os.Chmod(filepath.Join(root, "ne", "locked"), 0o755)
+		os.Chmod(filepath.Join(root, "ne", "xonly"), 0o755)
+		os.RemoveAll(filepath.Join(root, "ne"))
+		// A location whose own folder may be entered and not listed names
+		// that folder (TestALocationWhoseFolderMayNotBeListedStaysUsable).
+		shut := filepath.Join(dir, "shut")
+		os.MkdirAll(filepath.Join(shut, "in"), 0o755)
+		os.Chmod(shut, 0o111)
+		top := *fs
+		top.Dir = shut
+		_, _, err := top.List(ctx, "", 10)
+		_, _, inErr := top.List(ctx, "in", 10)
+		os.Chmod(shut, 0o755)
+		if statusOf(err) != 403 || !strings.HasSuffix(messageOf(err), ": "+shut+": the account there may not open this folder") || inErr != nil {
+			t.Errorf("SFTP list of a top that may not be listed: %d %q; a folder in it: %v", statusOf(err), messageOf(err), inErr)
+		}
 	}
 	for rel, want := range map[string]int{"missing": 404, "a.txt": 400, "out": 400, "in": 400} {
 		if _, _, err := fs.List(ctx, rel, 10); statusOf(err) != want {
@@ -416,6 +446,14 @@ func TestSFTPTransfers(t *testing.T) {
 	if err != nil || len(ls.Entries) != 0 {
 		t.Fatalf("browse %+v %v", ls, err)
 	}
+	// A path that is a file is the folder's answer, not the computer's:
+	// no away, so the page keeps the location available.
+	write(t, filepath.Join(drop, "note.txt"), "n")
+	file := "note.txt"
+	if _, err := s.Browse(context.Background(), single, "saved:drop", &file); statusOf(err) != 400 || awayOf(err) || !strings.Contains(messageOf(err), "is not a folder") {
+		t.Fatalf("browse a file over SFTP: %d away=%v %v", statusOf(err), awayOf(err), err)
+	}
+	os.Remove(filepath.Join(drop, "note.txt"))
 	p := r.mustPlan(single, req(ActionCopy, "library:kb", []string{"batch"}, "saved:drop", ""))
 	if p.Mover != MoverCopy {
 		t.Fatalf("mover %s", p.Mover)

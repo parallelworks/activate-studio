@@ -181,13 +181,15 @@ func TestMatchesNodeGolden(t *testing.T) {
 	}
 	// Go writes in a library the person built on their system (mine), says
 	// what each library is (access), and names the folder of an index it
-	// built, which Remove can delete (indexFolder), which Node never did.
+	// built, which Remove can delete (indexFolder), and the host of one over
+	// ssh as it was added (shown), which Node never did.
 	if pub, ok := g["public"].([]any); ok {
 		for _, p := range pub {
 			if o, ok := p.(map[string]any); ok {
 				delete(o, "mine")
 				delete(o, "access")
 				delete(o, "indexFolder")
+				delete(o, "shown")
 			}
 		}
 	}

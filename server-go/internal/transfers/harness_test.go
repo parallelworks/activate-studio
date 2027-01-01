@@ -39,9 +39,10 @@ func prefixed(lib string, a []string) []string {
 }
 
 // rig is a service over a temporary world: a main library on this
-// computer (writable, indexed), a second library in a folder on this
-// computer (writable by access with sign-in off, read only with sign-in
-// on, not indexed by Studio), an index-only library, Downloads, and two
+// computer (writable, indexed), a second library reached with the
+// account the Studio runs as (writable by access with sign-in off, as on
+// another host, read only with sign-in on, not indexed by Studio; its
+// files are in a folder here), an index-only library, Downloads, and two
 // saved hosts reached through localRunner (stand-ins for ssh: the
 // commands run here, against folders of their own).
 type rig struct {
@@ -100,8 +101,8 @@ func newRig(t *testing.T) *rig {
 // refNote is when the rig's second library shows a transfer's change.
 const refNote = "after the index is rebuilt where it is built"
 
-// refLib is a library other than the main one in a folder on this
-// computer, as libraryLocs makes it for v.
+// refLib is a library other than the main one reached with the account
+// the Studio runs as, as libraryLocs makes one on another host for v.
 func refLib(dir string, v Viewer) LibraryLoc {
 	w, why := LibraryWritable(false, AccessServer, v.AuthOn)
 	return LibraryLoc{ID: "ro", Label: "Reference", Writable: w, ReadOnly: why, Refresh: refNote, FS: &LocalFS{Dir: dir}}

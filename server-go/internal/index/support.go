@@ -40,19 +40,38 @@ type Scan struct {
 	Ctime map[string]int64
 	// Ino is each folder's inode, 0 where the platform has none (Ctimes).
 	Ino map[string]uint64
+	// Mounts is each folder's Mount, its device against its parent's.
+	Mounts map[string]Mount
 	// Files is how many files each folder holds directly.
 	Files map[string]int
+	// Held is how many of those are not a file manager's own
+	// (finderFiles). A scan of one folder alone (ScanOne) has none.
+	Held  map[string]int
 	Order []string
 	// Denied are the folders that could not be listed for want of
 	// permission.
 	Denied []string
+	// Kept are the folders a sync keeps as the last pass indexed them
+	// (Keep), taken out of the rest.
+	Kept   []string
 	Locked []Locked
 }
 
-// finderFiles are the files Finder writes in a folder it shows. Their times
-// do not move their folder's: opening a folder in Finder is no change to
-// its files, and would have the next sync read it again.
-var finderFiles = map[string]bool{".DS_Store": true, ".localized": true}
+// finderFiles are the files Finder, and Windows Explorer, write in a folder
+// they show. Their times do not move their folder's: opening a folder in a
+// file manager is no change to its files, and would have the next sync read
+// it again. Nor do they keep a folder from being empty (EmptyNow).
+var finderFiles = map[string]bool{".DS_Store": true, ".localized": true, "desktop.ini": true, "Thumbs.db": true}
+
+// FinderFile says name is one of finderFiles: a transfer's sync counts a
+// source with only those as one with no files.
+func FinderFile(name string) bool { return finderFiles[name] }
+
+// untimed are the files a scan counts but does not time, and which keep no
+// folder from being empty: a file manager's own (finderFiles), and an
+// editor's lock file (extract.LockFile), there while a document is open, which
+// the index leaves out (LeaveOutOwn).
+func untimed(name string) bool { return finderFiles[name] || extract.LockFile(name) }
 
 // ScanLatest is dirScan.ts's scanLatestDetail over what gufi_dir2index
 // indexes: the folders the skip file names (and the defaults skipfile.Set
@@ -75,6 +94,16 @@ func ScanLatestProgress(root string, skip []string, progress func(done int)) Sca
 // ScanLatestUntil is ScanLatestProgress, which reads no folder more once
 // ctx ends: the scan it returns then is cut short, and is not to be used.
 func ScanLatestUntil(ctx context.Context, root string, skip []string, progress func(done int)) Scan {
+	return scanLatest(ctx, root, skip, progress, false)
+}
+
+// ScanOne is ScanLatest of root alone: its own time, ctime and inode and
+// the newest of the files directly in it, without the folders in it.
+func ScanOne(root string, skip []string) Scan {
+	return scanLatest(context.Background(), root, skip, nil, true)
+}
+
+func scanLatest(ctx context.Context, root string, skip []string, progress func(done int), alone bool) Scan {
 	passOver := skipfile.Set(skip)
 	// Folders are listed and their files stat'd side by side, since on a
 	// cluster or network filesystem each stat waits on a server; the
@@ -87,7 +116,9 @@ func ScanLatestUntil(ctx context.Context, root string, skip []string, progress f
 		latest float64
 		ctime  int64
 		ino    uint64
+		mount  Mount
 		files  int
+		held   int
 		locked *Locked
 		kids   []*folder
 	}
@@ -108,8 +139,8 @@ func ScanLatestUntil(ctx context.Context, root string, skip []string, progress f
 			}
 		}()
 	}
-	var visit func(abs, rel string) *folder
-	visit = func(abs, rel string) *folder {
+	var visit func(abs, rel string, parent uint64, parentOK bool) *folder
+	visit = func(abs, rel string, parent uint64, parentOK bool) *folder {
 		if ctx.Err() != nil {
 			return &folder{rel: rel}
 		}
@@ -124,9 +155,17 @@ func ScanLatestUntil(ctx context.Context, root string, skip []string, progress f
 			return f
 		}
 		f.listed = true
+		f.mount = MountNotKnown
+		var dev uint64
+		devOK := false
 		if st, err := os.Stat(abs); err == nil {
 			f.latest, f.ctime, f.ino = msOf(st), ctimeMs(st), inodeOf(abs, st)
 			f.locked = lockedEntry(abs, rel, st.Mode(), entries, passOver)
+			dev, devOK = deviceOf(abs, st)
+			f.mount = mountFrom(dev, devOK, parent, parentOK)
+			if testMount(abs, st) {
+				f.mount = AMount
+			}
 		}
 		var dirs, files []string
 		for _, e := range entries {
@@ -139,8 +178,14 @@ func ScanLatestUntil(ctx context.Context, root string, skip []string, progress f
 				continue
 			}
 			files = append(files, e.Name())
+			if !untimed(e.Name()) {
+				f.held++
+			}
 		}
 		f.files = len(files)
+		if alone {
+			dirs = nil
+		}
 		var wg sync.WaitGroup
 		parts := (len(files) + scanFilesPerPart - 1) / scanFilesPerPart
 		latest, ctime := make([]float64, parts), make([]int64, parts)
@@ -148,7 +193,7 @@ func ScanLatestUntil(ctx context.Context, root string, skip []string, progress f
 			latest[p], ctime[p] = math.Inf(-1), math.MinInt64
 			slots.run(&wg, func() {
 				for _, name := range files[p*scanFilesPerPart : min(len(files), (p+1)*scanFilesPerPart)] {
-					if finderFiles[name] {
+					if untimed(name) {
 						continue
 					}
 					if st, err := os.Stat(filepath.Join(abs, name)); err == nil {
@@ -164,7 +209,7 @@ func ScanLatestUntil(ctx context.Context, root string, skip []string, progress f
 			if rel != "" {
 				r = rel + "/" + d
 			}
-			slots.run(&wg, func() { f.kids[i] = visit(filepath.Join(abs, d), r) })
+			slots.run(&wg, func() { f.kids[i] = visit(filepath.Join(abs, d), r, dev, devOK) })
 		}
 		wg.Wait()
 		for p := range parts {
@@ -172,7 +217,10 @@ func ScanLatestUntil(ctx context.Context, root string, skip []string, progress f
 		}
 		return f
 	}
-	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Files: map[string]int{}, Denied: []string{}}
+	s := Scan{Latest: map[string]int64{}, Ctime: map[string]int64{}, Ino: map[string]uint64{}, Mounts: map[string]Mount{}, Files: map[string]int{}, Denied: []string{}}
+	if !alone {
+		s.Held = map[string]int{}
+	}
 	var add func(f *folder)
 	add = func(f *folder) {
 		if !f.listed {
@@ -187,13 +235,18 @@ func ScanLatestUntil(ctx context.Context, root string, skip []string, progress f
 		s.Latest[f.rel] = int64(f.latest)
 		s.Ctime[f.rel] = f.ctime
 		s.Ino[f.rel] = f.ino
+		s.Mounts[f.rel] = f.mount
 		s.Files[f.rel] = f.files
+		if s.Held != nil {
+			s.Held[f.rel] = f.held
+		}
 		s.Order = append(s.Order, f.rel)
 		for _, k := range f.kids {
 			add(k)
 		}
 	}
-	add(visit(root, ""))
+	pdev, pok := parentDevice(root)
+	add(visit(root, "", pdev, pok))
 	close(stop)
 	if progress != nil {
 		progress(int(read.Load()))
@@ -548,6 +601,29 @@ func DeniedPaths(stderr string) []string {
 	seen := map[string]bool{}
 	for _, line := range strings.Split(stderr, "\n") {
 		if !deniedLineRe.MatchString(line) || mkdirFailRe.MatchString(line) {
+			continue
+		}
+		if m := deniedPathRe.FindStringSubmatch(line); m != nil {
+			p := strings.TrimRight(m[1], "/")
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+var missingLineRe = regexp.MustCompile(`(?i)No such file or directory|ENOENT`)
+
+// MissingPaths are the absolute paths named in "not there" errors a tool
+// printed (GUFI's Could not stat directory "...": No such file or
+// directory), one per line.
+func MissingPaths(stderr string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(stderr, "\n") {
+		if !missingLineRe.MatchString(line) {
 			continue
 		}
 		if m := deniedPathRe.FindStringSubmatch(line); m != nil {

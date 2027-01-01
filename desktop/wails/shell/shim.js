@@ -49,12 +49,33 @@
         case 'chooseFolder':
           return call('ChooseFolder', [msg.start || '', msg.message || '', msg.prompt || ''])
             .then(function (p) { return p ? p : null; });
+        case 'chooseFile':
+          return call('ChooseFile', [msg.start || '', msg.message || ''])
+            .then(function (p) { return p ? p : null; });
         case 'chooseUpload':
           return call('ChooseUpload', [msg.message || '']);
         case 'studioMoved':
           return call('StudioMoved', [Number(msg.port), String(msg.hash || '')]);
         case 'relaunch':
-          return call('Relaunch', []);
+          return call('Relaunch', [String(msg.place || ''), String(msg.by || '')]);
+        // The file editor holds text not saved, or no longer does: a
+        // sign-out on Windows says so (sessionend.go).
+        case 'unsaved':
+          return call('Unsaved', [!!msg.held]);
+        // The answer to a close of the window (closeask.go): close,
+        // asking, or stay.
+        case 'windowClose':
+          return call('WindowClose', [String(msg.answer || '')]);
+        // Where the page is, as it moves, on Windows: an update there opens
+        // the window again at it (reopenplace.BeforeSwap).
+        case 'place':
+          return call('KeepPlace', [String(msg.place || ''), String(msg.by || '')]);
+        // Open in a terminal (pikoterminal.go): the page gives the chat's id
+        // and nothing else.
+        case 'terminalProgram':
+          return call('TerminalProgram', []);
+        case 'openPikoTerminal':
+          return call('OpenPikoTerminal', [String(msg.id || '')]);
         default:
           return Promise.reject(new Error('unknown request ' + msg.action));
       }
@@ -256,7 +277,12 @@
     zoom = z;
     if (rowAt) setRow(rowAt[0], rowAt[1]);
   }
-  call('Zoom', ['']).then(setZoom, function () { /* an older shell: no zoom */ });
+  // The shell says the level after each change it applies, in the order
+  // applied. A call's own answer can come after a later change's word, so
+  // it counts only until the shell has said a level.
+  var told = false;
+  function answered(z) { if (!told) setZoom(z); }
+  call('Zoom', ['']).then(answered, function () { /* an older shell: no zoom */ });
   if (cfg.zoomKeys) {
     window.addEventListener('keydown', function (e) {
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
@@ -264,7 +290,7 @@
       if (!op) return;
       e.preventDefault();
       e.stopPropagation();
-      call('Zoom', [op]).then(setZoom, function () { /* the zoom stays as it was */ });
+      call('Zoom', [op]).then(answered, function () { /* the zoom stays as it was */ });
     }, true);
   }
 
@@ -278,7 +304,7 @@
     readyStateAtInstall: readyStateAtInstall,
     nativeOpen: nativeOpen,
     setDownloads: function (mode) { downloads = mode; },
-    setZoom: setZoom,
+    setZoom: function (z) { told = true; setZoom(z); },
     zoom: function () { return zoom; },
     fileDrop: function (x, y, files) {
       // The drop's place is in the window's points; the page's px are

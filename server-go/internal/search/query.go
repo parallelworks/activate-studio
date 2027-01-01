@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,11 +29,14 @@ type QueryFailure struct {
 	Error   string `json:"error"`
 }
 
-// QueryResult is query.ts's QueryResult, in its key order.
+// QueryResult is query.ts's QueryResult, in its key order. TopRows are the
+// rows whose folder is a library's own top, which has no path within the
+// library: they are named by topName, and open the library.
 type QueryResult struct {
 	Columns       []string             `json:"columns"`
 	Rows          [][]string           `json:"rows"`
 	RowLibraries  []string             `json:"rowLibraries,omitempty"`
+	TopRows       []int                `json:"topRows,omitempty"`
 	ElapsedMS     int64                `json:"elapsedMs"`
 	Truncated     bool                 `json:"truncated"`
 	Failed        *[]QueryFailure      `json:"failed,omitempty"`
@@ -40,6 +44,10 @@ type QueryResult struct {
 	MergeReason   string               `json:"mergeReason,omitempty"`
 	Omitted       []libraries.Omission `json:"omitted,omitempty"`
 	hasRowLibrary bool
+
+	// Nested says, of totals added up across libraries, which of them are
+	// inside another's folder, whose files are counted in both.
+	Nested string `json:"nested,omitempty"`
 }
 
 // MarshalJSON keeps rowLibraries: [] across several libraries.
@@ -68,8 +76,13 @@ type QueryCommand struct {
 	Command string `json:"command"`
 }
 
+// topName is what a query's rows and exports call a library's own top
+// folder. The name alone would read as a folder of that name inside the
+// library, which it may well hold.
+func topName(label string) string { return label + " (top folder)" }
+
 func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) (*gufi.Planner, error) {
-	p := &gufi.Planner{IndexRoot: l.IndexRoot, Direct: libraries.ReadsEntries([]libraries.Library{l})}
+	p := &gufi.Planner{IndexRoot: l.IndexRoot, Top: topName(l.Label), Direct: libraries.ReadsEntries([]libraries.Library{l})}
 	if ext := ExternalPattern(); ext != nil {
 		switch {
 		case l.ExtText:
@@ -281,6 +294,9 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 	}
 	res, rerr := e.runTraced(ctx, append(append([]string{}, args...), scope), 60*time.Second)
 	se := res.Stderr
+	if errors.Is(rerr, gufi.ErrStopping) {
+		return "", se, rerr
+	}
 	so := string(res.Stdout)
 	failed := rerr != nil || res.ExitCode != 0 || res.Signal != ""
 	if failed && so == "" {
@@ -603,6 +619,17 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 			}
 			return nil, err
 		}
+		if plan.NamesFolders() {
+			rows := make([][]string, len(r.Rows)) // r's may be kept for the next ask
+			for i, row := range r.Rows {
+				rows[i] = row
+				if p.IsTop(cell(row, 0)) {
+					rows[i] = append([]string{p.Top}, row[1:]...)
+					r.TopRows = append(r.TopRows, i)
+				}
+			}
+			r.Rows = rows
+		}
 		r.Omitted = om.Items()
 		return &r, nil
 	}
@@ -643,6 +670,14 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		}
 		return &QueryResult{Columns: cols, Rows: [][]string{}, hasRowLibrary: true, Failed: &failed, Engine: "merge", Omitted: om.Items()}, nil
 	}
+	// Libraries whose folders hold one another: a file both give is the
+	// closer one's row, and a total added up from both is said to count
+	// such files twice (nested.Nesting).
+	var queried []libraries.Library
+	for _, x := range plans {
+		queried = append(queried, x.l)
+	}
+	nest := e.nestingFor(queried)
 	var rows []tagged
 	var failed []QueryFailure
 	engine, mergeReason := "merge", ""
@@ -667,7 +702,7 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		// grouped totals, are ordered here.
 		var pushed *VtOrder
 		if order != nil && order.groupBy < 0 && order.numeric {
-			pushed = &VtOrder{Col: order.col, Desc: order.desc, Limit: order.limit}
+			pushed = &VtOrder{Col: order.col, Desc: order.desc, Limit: order.limit * nest.Depth()}
 		}
 		items := make([]VtItem, len(plans))
 		for i, x := range plans {
@@ -684,6 +719,11 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 			for _, f := range r.Failed {
 				failed = append(failed, QueryFailure{f.Library, f.Error})
 			}
+		} else if ctx.Err() != nil {
+			// Stopped, as where the page asks another: nothing to fall back for.
+			return nil, ctx.Err()
+		} else if errors.Is(err, gufi.ErrStopping) {
+			return nil, err
 		} else {
 			vtFallbacks.Add(1)
 			mergeReason = "gufi_vt failed: " + jsSlice(err.Error(), 200)
@@ -747,6 +787,32 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 	} else {
 		cols = append(cols, plans[0].plan.Columns...)
 	}
+	nested := ""
+	if nest != nil && !plans[0].plan.Raw {
+		if order != nil && order.groupBy >= 0 {
+			// gufi_vt adds up a host's libraries in one statement, under one
+			// of them: there, both having answered is all that is known.
+			gave := map[string]bool{}
+			if engine == "gufi_vt" {
+				for _, x := range plans {
+					gave[x.l.ID] = !slices.ContainsFunc(failed, func(f QueryFailure) bool { return f.Library == x.l.Label })
+				}
+			} else {
+				for _, t := range rows {
+					gave[t.id] = true
+				}
+			}
+			nested = nestedTotals(nest, gave, labels)
+		} else {
+			col := slices.Index(plans[0].plan.Columns, "path")
+			if col < 0 {
+				col = slices.Index(plans[0].plan.Columns, "directory")
+			}
+			if col >= 0 {
+				rows = dropRows(nest, rows, col)
+			}
+		}
+	}
 	merged := mergeRows(rows, order)
 	for _, f := range failed {
 		if l, ok := byLabel[f.Library]; ok {
@@ -766,7 +832,13 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		}
 	}
 	res := &QueryResult{Columns: cols, Rows: [][]string{}, hasRowLibrary: true, ElapsedMS: time.Since(t0).Milliseconds(),
-		Truncated: len(merged) > gufi.MaxRows, Failed: &failed, Engine: engine, Omitted: om.Items()}
+		Truncated: len(merged) > gufi.MaxRows, Failed: &failed, Engine: engine, Omitted: om.Items(), Nested: nested}
+	planners := map[string]*gufi.Planner{}
+	if plans[0].plan.NamesFolders() {
+		for _, x := range plans {
+			planners[x.l.ID] = x.p
+		}
+	}
 	for i, t := range merged {
 		if i >= gufi.MaxRows {
 			break
@@ -777,7 +849,12 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		} else if name == "" {
 			name = t.id
 		}
-		res.Rows = append(res.Rows, append([]string{name}, t.row...))
+		row := append([]string{name}, t.row...)
+		if p := planners[t.id]; p != nil && p.IsTop(cell(t.row, 0)) {
+			row[1] = p.Top
+			res.TopRows = append(res.TopRows, i)
+		}
+		res.Rows = append(res.Rows, row)
 		res.RowLibraries = append(res.RowLibraries, t.id)
 	}
 	if engine == "merge" && len(plans) > 1 {

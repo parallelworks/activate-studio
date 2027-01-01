@@ -26,6 +26,9 @@ import (
 type Error struct {
 	Status  int
 	Message string
+	// Fields are more keys of the body beside error, for a page that acts
+	// on them (a link to the setting the message names, say); nil for most.
+	Fields map[string]any
 }
 
 func (e *Error) Error() string { return e.Message }
@@ -48,7 +51,16 @@ func Write(w http.ResponseWriter, log *slog.Logger, err error) {
 	var v *Validation
 	switch {
 	case errors.As(err, &kb):
-		JSON(w, kb.Status, map[string]string{"error": kb.Message})
+		if len(kb.Fields) == 0 {
+			JSON(w, kb.Status, map[string]string{"error": kb.Message})
+			return
+		}
+		out := map[string]any{}
+		for k, v := range kb.Fields {
+			out[k] = v
+		}
+		out["error"] = kb.Message
+		JSON(w, kb.Status, out)
 	case errors.As(err, &v):
 		msg := v.Message
 		if msg == "" {
@@ -118,4 +130,17 @@ func JSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 	w.WriteHeader(status)
 	w.Write(b)
+}
+
+// Count is a count in a message, with a comma every three digits, as
+// people write it: 50,000.
+func Count(n int) string {
+	if n < 0 {
+		return "-" + Count(-n)
+	}
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }

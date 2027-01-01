@@ -89,28 +89,21 @@ func (r *RemoteFS) WritePart(ctx context.Context, dir string, off, n int64, src 
 		return ctx.Err()
 	case from.err != nil:
 		return from.err
+	case err == nil && cerr == nil:
+		return nil
 	case err == nil:
-		return cerr
+		// It ended well without taking all of the part.
+		return r.endedEarly()
 	}
 	code := exitOf(err)
 	if again(code) {
 		lost(w)
 	}
-	if code == ToolGone && w != nil {
-		return errToolGone(r.Name)
-	}
-	msg := lastLine(remote.QuietStderr(stderr.String()))
-	if code == codeGuard && w == nil {
-		msg = r.refused(ctx, msg)
-	}
-	switch {
-	case strings.Contains(msg, partNoRoom):
+	if strings.Contains(stderr.String(), partNoRoom) {
 		return r.named(507, partNoRoom)
-	case msg == "":
-		msg = err.Error()
 	}
 	// What sending it again would not change is not a 502.
-	return r.named(statusOfCode(code), msg)
+	return r.ended(ctx, w, code, err, stderr.String())
 }
 
 // failing notes the error its reader gave.

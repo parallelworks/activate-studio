@@ -303,7 +303,7 @@ func (s *Supervisor) Restart(reason string) {
 	c := s.child
 	s.mu.Unlock()
 	if c != nil {
-		c.stop(5 * time.Second)
+		c.stop()
 	}
 }
 
@@ -333,7 +333,23 @@ func (s *Supervisor) Stop() {
 	}
 	s.mu.Unlock()
 	if c != nil {
-		c.stop(5 * time.Second)
+		c.stop()
+	}
+}
+
+// endSession stops the server and waits for it to end, also where a stop
+// was already under way, when Stop returns at once (sessionend.go).
+func (s *Supervisor) endSession() {
+	s.Stop()
+	s.mu.Lock()
+	c := s.child
+	s.mu.Unlock()
+	if c == nil {
+		return
+	}
+	select {
+	case <-c.done:
+	case <-time.After(sessionEndLimit):
 	}
 }
 
@@ -349,8 +365,11 @@ func (s *Supervisor) logFile() string { return filepath.Join(s.DataDir, "logs", 
 var keepAliveFirst, keepAliveMost = 2 * time.Second, time.Minute
 
 // logLine adds one of the shell's lines to the server's log.
-func (s *Supervisor) logLine(msg string) {
-	f, err := os.OpenFile(s.logFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+func (s *Supervisor) logLine(msg string) { shellLog(s.DataDir, msg) }
+
+// shellLog adds one of the shell's lines to the server's log in dataDir.
+func shellLog(dataDir, msg string) {
+	f, err := os.OpenFile(filepath.Join(dataDir, "logs", "studio.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return
 	}
@@ -393,7 +412,15 @@ func (s *Supervisor) runOnce(reason, retryOf string) (code int, ready bool, err 
 	cmd := s.command(port, settings)
 	cmd.Stdout = log
 	cmd.Stderr = log
-	child, err := startServerProcess(cmd)
+	// Where the server says that its stop has begun, and what it waits for
+	// (stopstage.go), beside the shell's own files.
+	stage := stageFile(s.DataDir)
+	_ = os.MkdirAll(filepath.Dir(stage), 0o755)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(envWithout(cmd.Env, stageEnv), stageEnv+"="+stage)
+	child, err := startServerProcess(cmd, stage)
 	if err != nil {
 		return -1, false, err
 	}
@@ -413,7 +440,7 @@ func (s *Supervisor) runOnce(reason, retryOf string) (code int, ready bool, err 
 		s.emit(ServerEvent{Kind: "ready", Port: port, Reason: reason, RetryOf: retryOf})
 	} else {
 		fmt.Fprintf(log, "%s shell: %v\n", time.Now().Format(time.RFC3339), readyErr)
-		child.stop(5 * time.Second)
+		child.stop()
 	}
 	<-child.done
 	// Whatever the server left behind (a build it started, a helper) goes

@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"net/url"
@@ -82,6 +83,11 @@ type Timings struct {
 	// Retire is how often the server looks again whether the copy an update
 	// replaced can be removed (retire.go); 30 seconds when unset.
 	Retire time.Duration
+	// Held is how long the app window's lease on text not saved lasts
+	// (waitUnheld), 3 minutes when unset: a hidden WebView2 window runs its
+	// timers about once a minute. HeldPoll is how often the wait looks
+	// again, 5 seconds when unset.
+	Held, HeldPoll time.Duration
 }
 
 // DefaultTimings are updates.ts's.
@@ -103,6 +109,14 @@ type Options struct {
 	// Busy: a chat is answering or indexing runs; an automatic install
 	// waits until it has been false for Timings.Idle.
 	Busy func() bool
+	// BusyWith is what Busy waits on, in words ("a transfer"), empty when
+	// Busy would be false; where set, the wait reads it instead of Busy,
+	// and the status says what an automatic install waits for.
+	BusyWith func() []string
+	// Terminals is the open terminals on this server, how many are in use,
+	// and how many of those cannot say whether a program runs
+	// (app.Terminals), for GET /api/updates/terminals.
+	Terminals func() (open, inUse, unseen int)
 	// Version is the running build's version and build time (version.ts).
 	Version func() (string, *string)
 	Client  *http.Client
@@ -146,6 +160,9 @@ type Updater struct {
 	o     Options
 	state state.Dir
 	log   func(string)
+	// backUnread is whether the log has said that rolled-back.json cannot
+	// be read, so no update installs by itself.
+	backUnread bool
 
 	// bg counts the goroutines the updater started, and the programs they
 	// wait for (launchctl, lsregister), so a test can wait for them.
@@ -158,16 +175,26 @@ type Updater struct {
 	op         chan struct{} // closed when the operation under way ends
 	refused    string        // a version that failed verification here; auto install skips it
 	rollback   *string       // what the run loop's rollback did, reported once
+	installing string        // the version the download or install under way goes to
 	wanted     bool          // Update now was asked for during an automatic download
 	lastTry    time.Time
 	scheduled  bool
 	stop       chan struct{}
 	idleStop   chan struct{}
 	changelogs changelogCache
+	// waitingFor is what the automatic install waited on at its last look
+	// (Options.BusyWith), while it waits.
+	waitingFor []string
 
 	// rollbackErr is the status's error where Roll back failed: the status
 	// says so while it is the error shown (RollbackFailed).
 	rollbackErr *string
+
+	// heldAt: when the app window's page last said it holds text not saved
+	// (PUT /api/updates/held); zero once it said it no longer does, or the
+	// lease ran out. heldWait: an install waits for it (waitUnheld).
+	heldAt   time.Time
+	heldWait bool
 
 	// ownCopyNoted: the log has said once that this server runs from the
 	// copy kept beside the app, so it is kept.
@@ -308,6 +335,9 @@ func New(o Options) *Updater {
 	if o.Busy == nil {
 		o.Busy = func() bool { return false }
 	}
+	if o.Terminals == nil {
+		o.Terminals = func() (int, int, int) { return 0, 0, 0 }
+	}
 	if o.Client == nil {
 		o.Client = &http.Client{Transport: http.DefaultTransport}
 	}
@@ -316,6 +346,12 @@ func New(o Options) *Updater {
 	}
 	if o.Timings.Retire <= 0 {
 		o.Timings.Retire = DefaultTimings.Retire
+	}
+	if o.Timings.Held <= 0 {
+		o.Timings.Held = 3 * time.Minute
+	}
+	if o.Timings.HeldPoll <= 0 {
+		o.Timings.HeldPoll = 5 * time.Second
 	}
 	if o.GOOS == "" {
 		o.GOOS = runtime.GOOS
@@ -337,7 +373,7 @@ func New(o Options) *Updater {
 			}
 		}
 	}
-	return &Updater{o: o, state: state.Dir{Base: o.IndexBase, Getenv: o.Getenv}, log: o.Log, st: status{State: "idle"},
+	return &Updater{o: o, state: state.Dir{Base: o.IndexBase, Getenv: o.Getenv, Log: o.Log}, log: o.Log, st: status{State: "idle"},
 		stop: make(chan struct{}), infer: map[string]string{}}
 }
 
@@ -1057,9 +1093,6 @@ func (u *Updater) refusal(mode string, rel *release, available bool) *string {
 	if !u.hasApp(*rel) {
 		return strp("The release " + rel.Tag + " has no signed " + k.label + ".")
 	}
-	if u.inProgress() {
-		return strp("An update is already " + u.st.State + ".")
-	}
 	return nil
 }
 
@@ -1153,14 +1186,25 @@ type Status struct {
 	Package     *PackageInfo          `json:"package"`
 	State       string                `json:"state"`
 	Progress    *Progress             `json:"progress"`
-	Error       *string               `json:"error"`
-	CheckedAt   *string               `json:"checkedAt"`
-	Offline     bool                  `json:"offline"`
-	Previous    any                   `json:"previous"`
-	Reopen      bool                  `json:"reopen"`
+	// Installing is the version the install under way goes to, whoever
+	// started it: a page that did not may offer another.
+	Installing string  `json:"installing,omitempty"`
+	Error      *string `json:"error"`
+	CheckedAt  *string `json:"checkedAt"`
+	Offline    bool    `json:"offline"`
+	Previous   any     `json:"previous"`
+	Reopen     bool    `json:"reopen"`
 	// RollbackFailed: Error is why Roll back failed, which the page says
 	// beside Roll back, and the sidebar as Roll back failed.
 	RollbackFailed bool `json:"rollbackFailed,omitempty"`
+	// AutoHeld: install is set to auto, and no update is installed by
+	// itself because updates/rolled-back.json cannot be read; it says so
+	// and what to do.
+	AutoHeld *string `json:"autoHeld,omitempty"`
+	// RolledBackFrom: install is set to auto, and the version offered is
+	// the one rolled back from (updates/rolled-back.json), which is not
+	// installed by itself; Update now still installs it.
+	RolledBackFrom string `json:"rolledBackFrom,omitempty"`
 	// Deployment: a hosted deployment that updates itself (deployment.go).
 	Deployment bool `json:"deployment,omitempty"`
 	// AdminsOnly: the person asking may not update this Studio; Reason says
@@ -1172,6 +1216,18 @@ type Status struct {
 	} `json:"moveToStable"`
 	StateFormat int     `json:"stateFormat"`
 	Snapshots   []Brief `json:"snapshots"`
+	// HeldForText: on Windows, the install waits before it replaces the app
+	// for text not saved in the app's window (waitUnheld).
+	HeldForText bool `json:"heldForText,omitempty"`
+	// ChannelFromInstall: Preview was saved at this Studio's first start,
+	// from a Preview build (firstchannel.go), and the updates policy has
+	// not been saved since.
+	ChannelFromInstall bool `json:"channelFromInstall,omitempty"`
+	// WaitingFor: an update is ready and installs by itself once the Studio
+	// is idle; this is what it waited on at its last look ("a transfer",
+	// "a program running in an open terminal"), which the page says, so an
+	// update that does not come by itself is explained.
+	WaitingFor []string `json:"waitingFor,omitempty"`
 }
 
 // Status is the update status (the caller holds no lock).
@@ -1197,7 +1253,7 @@ func (u *Updater) status() Status {
 		pkgCommand = packageCommand(*pkg)
 	}
 	s := Status{Mode: mode, Current: cur, Policy: pol, Releases: []UpdateRelease{}, Available: available,
-		CanInstall: mode == "app" && available && reason == nil, Reason: reason, Package: pkg,
+		CanInstall: mode == "app" && available && reason == nil && !u.inProgress(), Reason: reason, Package: pkg,
 		State: u.st.State, Progress: u.st.Progress, Error: u.st.Error, CheckedAt: u.loadSaved().CheckedAt,
 		Offline: u.st.Offline, Versions: []UpdateVersion{}, StateFormat: u.state.StateFormat(), Snapshots: []Brief{}}
 	if rel != nil {
@@ -1219,6 +1275,24 @@ func (u *Updater) status() Status {
 		s.CommandNote = strp("This copy was installed from " + what + ", so it does not update itself. To update, run " + these + " in a terminal, then quit and reopen ACTIVATE Studio:")
 	}
 	s.RollbackFailed = u.rollbackErr != nil && u.st.Error == u.rollbackErr && u.st.State == "error"
+	s.HeldForText = u.heldWait
+	switch u.st.State {
+	case "downloading", "verifying", "installing", "restarting", "relaunch":
+		s.Installing = u.installing
+	}
+	if u.idleStop != nil && len(u.waitingFor) > 0 {
+		s.WaitingFor = append([]string(nil), u.waitingFor...)
+	}
+	if s.CanInstall && pol.Install == "auto" {
+		var back struct {
+			From string `json:"from"`
+		}
+		if why := u.rollbackUnread(); why != "" {
+			s.AutoHeld = strp("Version " + rel.Tag + " is not installed by itself: updates/rolled-back.json, which says which version was rolled back from, cannot be read (" + why + "). Update now installs it and removes that file, and updates install by themselves again after.")
+		} else if readJSON(u.inUpdates("rolled-back.json"), &back) && back.From == rel.Tag {
+			s.RolledBackFrom = rel.Tag
+		}
+	}
 	if s.Error == nil {
 		s.Error = u.rollback
 	}
@@ -1241,6 +1315,7 @@ func (u *Updater) status() Status {
 		s.Versions = append(s.Versions, UpdateVersion{Version: r.Tag, PublishedAt: r.PublishedAt, URL: r.URL, Channel: releaseChannel(r),
 			Current: sameVersion(r.Tag, cur.Version), Newer: IsNewer(r.Tag, cur.Version)})
 	}
+	s.ChannelFromInstall = pol.Channel == "preview" && u.channelFromInstall()
 	return s
 }
 
@@ -2287,6 +2362,9 @@ func (u *Updater) install(rel release, o installOpts) {
 		u.mu.Lock()
 		u.prepared = nil
 		u.mu.Unlock()
+		if err := u.waitUnheld(); err != nil {
+			return err
+		}
 		return u.swapIn(p, o.restoreState)
 	}()
 	u.mu.Lock()
@@ -2399,6 +2477,7 @@ func (u *Updater) startInstall(rel release, o installOpts) {
 	u.wanted = false
 	u.st.State = "downloading"
 	u.st.Error = nil
+	u.installing = rel.Tag
 	u.rollback = nil
 	c := u.beginOp()
 	u.spawn(func() {
@@ -2449,6 +2528,26 @@ func (u *Updater) startCheck() chan struct{} {
 	return c
 }
 
+// rollbackUnread is why updates/rolled-back.json, there, cannot be read
+// ("it is empty", "it is not JSON", or the error), "" where it can or is
+// not there. The launcher writes it with a plain redirect, so an empty one
+// is likely after a full disk or a stop half way.
+func (u *Updater) rollbackUnread() string {
+	b, err := os.ReadFile(u.inUpdates("rolled-back.json"))
+	var v map[string]any
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return ""
+	case err != nil:
+		return plain(err)
+	case len(bytes.TrimSpace(b)) == 0:
+		return "it is empty"
+	case json.Unmarshal(b, &v) != nil || v == nil:
+		return "it is not JSON"
+	}
+	return ""
+}
+
 // autoInstall: with install set to auto, a verified update waits until the
 // Studio has been idle (no chat answering, no indexing) for Timings.Idle.
 func (u *Updater) autoInstall() {
@@ -2467,12 +2566,23 @@ func (u *Updater) autoInstall() {
 	var back struct {
 		From string `json:"from"`
 	}
+	if why := u.rollbackUnread(); why != "" {
+		// The version rolled back from cannot be known, so none is
+		// installed by itself until it can (Settings, Updates says so).
+		if !u.backUnread {
+			u.backUnread = true
+			u.log("update: no update is installed by itself, since updates/rolled-back.json, which says the version rolled back from, cannot be read: " + why)
+		}
+		u.mu.Unlock()
+		return
+	}
 	if readJSON(u.inUpdates("rolled-back.json"), &back) && back.From == rel.Tag {
 		u.mu.Unlock()
 		return
 	}
 	if !(u.prepared != nil && u.prepared.Version == rel.Tag && exists(u.beside("new"))) {
 		c := u.beginOp()
+		u.installing = rel.Tag
 		u.mu.Unlock()
 		p, err := u.prepare(rel, installOpts{})
 		u.mu.Lock()
@@ -2534,7 +2644,15 @@ func (u *Updater) autoInstall() {
 				return
 			}
 			u.mu.Unlock()
-			if u.o.Busy() {
+			// Read here only, every IdlePoll: the status says what was
+			// found at the last look.
+			busy := u.busyWith()
+			u.mu.Lock()
+			if u.idleStop == stop {
+				u.waitingFor = busy
+			}
+			u.mu.Unlock()
+			if len(busy) > 0 {
 				quietSince = time.Now()
 				continue
 			}
@@ -2551,11 +2669,24 @@ func (u *Updater) autoInstall() {
 	})
 }
 
+// busyWith is what an automatic install waits on now (Options.BusyWith),
+// or Busy's answer where no words are given.
+func (u *Updater) busyWith() []string {
+	if u.o.BusyWith != nil {
+		return u.o.BusyWith()
+	}
+	if u.o.Busy() {
+		return []string{"work under way"}
+	}
+	return nil
+}
+
 func (u *Updater) stopIdleWait() {
 	if u.idleStop != nil {
 		close(u.idleStop)
 		u.idleStop = nil
 	}
+	u.waitingFor = nil
 }
 
 // ---- schedule ----

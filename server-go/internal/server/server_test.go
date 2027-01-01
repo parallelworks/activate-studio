@@ -417,7 +417,10 @@ func TestProxyIsFullDuplex(t *testing.T) {
 	t.Cleanup(func() { pw.CloseWithError(io.ErrUnexpectedEOF) }) // runs before the servers close
 	req, _ := http.NewRequest("POST", f.URL+"/api/__test/duplex", pr)
 	req.Header.Set("Content-Type", "application/json")
-	go pw.Write([]byte(`{"half":`))
+	// The answer can come before the first half is on its way, so the second
+	// waits for it: written by two goroutines, either could be first.
+	half := make(chan struct{})
+	go func() { defer close(half); pw.Write([]byte(`{"half":`)) }()
 	type result struct {
 		res *http.Response
 		err error
@@ -439,6 +442,11 @@ func TestProxyIsFullDuplex(t *testing.T) {
 	if l, _ := br.ReadString('\n'); l != "data: ready\n" {
 		t.Fatalf("first event %q", l)
 	}
+	select {
+	case <-half:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first half of the body was not read")
+	}
 	pw.Write([]byte(`2}`))
 	pw.Close()
 	br.ReadString('\n')
@@ -455,7 +463,7 @@ func TestOnlyStreamsAreFlushed(t *testing.T) {
 	s := New(config.Config{WebDist: webDist(t), GufiBin: t.TempDir(), GufiIndex: filepath.Join(t.TempDir(), "none")},
 		slog.New(slog.NewTextHandler(io.Discard, nil)), u, nil)
 	rec := httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest("GET", "/api/__test/proxied", nil))
+	s.ServeHTTP(rec, localRequest("GET", "/api/__test/proxied", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"node":"GET /api/__test/proxied"`) {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
@@ -463,8 +471,16 @@ func TestOnlyStreamsAreFlushed(t *testing.T) {
 		t.Fatal("a JSON answer of known length was flushed")
 	}
 	rec = httptest.NewRecorder()
-	s.ServeHTTP(rec, httptest.NewRequest("GET", "/api/stream", nil))
+	s.ServeHTTP(rec, localRequest("GET", "/api/stream", nil))
 	if !rec.Flushed || !strings.Contains(rec.Body.String(), "data: 2") {
 		t.Fatalf("event stream: flushed %v, body %q", rec.Flushed, rec.Body.String())
 	}
+}
+
+// localRequest is httptest.NewRequest sent to this computer's own address,
+// where the Studio answers with sign-in off (sessions.Own).
+func localRequest(method, target string, body io.Reader) *http.Request {
+	r := httptest.NewRequest(method, target, body)
+	r.Host = "127.0.0.1"
+	return r
 }

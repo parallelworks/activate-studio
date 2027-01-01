@@ -629,6 +629,9 @@ type Health struct {
 	HasIDs      bool
 	Checked     string
 	NotFound    string
+	// NoKey: the endpoint asks for a key and none was sent (saved with
+	// none, as a server on this computer is), not one it rejected.
+	NoKey bool
 }
 
 // Object is the health as /api/ai/health and the key test send it.
@@ -660,6 +663,9 @@ func (h Health) Object() *jsonobj.Object {
 	}
 	if h.NotFound != "" {
 		_ = o.SetValue("notFound", h.NotFound)
+	}
+	if h.NoKey {
+		_ = o.SetValue("noKey", true)
 	}
 	return o
 }
@@ -787,6 +793,7 @@ func (c *Client) Health(ctx context.Context, key, baseURL string, ids bool, endp
 			// Saved with no key, as a server on this computer is: none
 			// was refused.
 			msg = NoKeySent(h.GatewayHost) + " Type its key and save again."
+			h.NoKey = true
 		case auth && baseURL != "":
 			msg = fmt.Sprintf("%s rejected this credential (%d). Check the key, and under Advanced the header the endpoint expects it in.", h.GatewayHost, status)
 		case auth:
@@ -1033,16 +1040,23 @@ func (c *Client) ProbeToolCalling(ctx context.Context, model, key, baseURL strin
 
 // keepKeyOnHost follows a redirect as net/http does, but a key sent in a
 // header of its own (x-api-key, api-key) and the endpoint's own header
-// values, which are kept as secrets whatever their names, do not follow it
-// to another host. A value the Studio sent over the endpoint's goes on, and
-// the Studio's own Content-Type and anthropic-version go in place of the
-// endpoint's. net/http drops only Authorization and Cookie there, and keeps
-// them for a subdomain.
+// values, which are kept as secrets whatever their names, go on only where
+// the endpoint is (netx.KeepsCredential: its own scheme, host and port, or
+// from a plain port 80 to TLS on 443 of its host). A value the Studio sent
+// over the endpoint's goes on, and the Studio's own Content-Type and
+// Messages API version go in place of the endpoint's. net/http drops only
+// Authorization and Cookie for another host, and keeps them for a
+// subdomain and from TLS to a plain address of the same host: a key the
+// Studio sends as a bearer is taken off a hop from TLS to a plain address
+// here, and left to net/http elsewhere.
 func keepKeyOnHost(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
 	}
-	if req.URL.Host != via[0].URL.Host {
+	if strings.EqualFold(via[0].URL.Scheme, "https") && !strings.EqualFold(req.URL.Scheme, "https") {
+		req.Header.Del("Authorization")
+	}
+	if !netx.KeepsCredential(via[0].URL.String(), req.URL.String()) {
 		req.Header.Del("x-api-key")
 		req.Header.Del("api-key")
 		if ep, _ := req.Context().Value(endpointKey{}).(*modelkeys.Endpoint); ep != nil {

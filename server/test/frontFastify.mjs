@@ -77,6 +77,9 @@ const NODE_DIRECT = new Map([
   // Its ssh hosts are stood in with setRemoteSpawn; internal/libapi runs
   // the read-through route and viewer cases with a stand-in Spawn.
   ['readOriginal.test.mjs', 'server-go/internal/libapi (TestReadThroughRoutesAndViewer)'],
+  // A Node behind the Go server, whose requests through the Go server all
+  // carry the secret; the Go side runs in internal/server.
+  ['fromGoOnly.test.mjs', 'server-go/internal/server (TestNodeAnswersTheFrontOnly)'],
 ])
 const direct = NODE_DIRECT.has(path.basename(process.argv[1] ?? ''))
 // The ports the Go servers take; another test process may hold one.

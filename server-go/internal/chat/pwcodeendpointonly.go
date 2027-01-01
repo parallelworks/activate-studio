@@ -3,11 +3,13 @@ package chat
 import (
 	"context"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/pikoinstall"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
@@ -94,6 +96,48 @@ func (m *Module) notShownWhy() string {
 		return engineStudioWhy
 	}
 	return AIOff
+}
+
+// noSignInWhy is pwcodeCheck's answer for a viewer with no sign-in where
+// the endpoint check does not apply. Someone with an endpoint of their own
+// (the Studio's, or one in piko's list), where piko for an endpoint is off
+// here or this is Windows, is told why piko cannot use it; anyone else that
+// piko needs ACTIVATE (needs).
+func (m *Module) noSignInWhy(needs string) string {
+	pk := pikoinstall.Of(m.A)
+	list, _ := pk.Endpoints()
+	own := len(list) > 0
+	if !own && pk.StudioEndpoint != nil {
+		e := pk.StudioEndpoint()
+		own = e != nil && e.Host() != ""
+	}
+	if !own {
+		return needs
+	}
+	goos := pk.GOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	if why := endpointOffWhy(platform.PikoOff(pk.Getenv, m.A.Cfg.AuthEnabled()), goos); why != "" {
+		return why
+	}
+	return needs
+}
+
+// endpointOffWhy says why piko cannot answer with an endpoint here: off,
+// as platform.PikoOff says, or Windows; "" where neither.
+func endpointOffWhy(off, goos string) string {
+	switch off {
+	case "":
+	case platform.PikoOffAdministrator:
+		return "piko cannot answer with your endpoint here: " + off + "."
+	default:
+		return "piko cannot answer with your endpoint here: " + off + ". It does where the Studio runs as your own account, outside a container."
+	}
+	if goos == "windows" {
+		return "On Windows piko does not answer with an endpoint of its own yet, so it cannot use your endpoint here."
+	}
+	return ""
 }
 
 // pikoHereWhy is what is wrong with piko on this computer, as o (Look)

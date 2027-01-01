@@ -141,24 +141,11 @@ func (e *Engine) indexedText(ctx context.Context, indexRoot, dir string, args []
 func GrepFallback(ctx context.Context, query, kbRoot string, limit int) []string {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.Command("grep", "-ril", "--include=*.md", "--include=*.txt", "--include=*.py", "--include=*.yaml",
+	cmd := exec.CommandContext(ctx, "grep", "-ril", "--include=*.md", "--include=*.txt", "--include=*.py", "--include=*.yaml",
 		"--exclude-dir=.git", "--exclude-dir=node_modules", "--exclude-dir=.venv", "--exclude-dir=__pycache__", "-e", query, "--", kbRoot)
-	ownGroup(cmd)
 	var out capBuf
 	cmd.Stdout = &out
-	if cmd.Start() != nil {
-		return []string{}
-	}
-	done := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			killGroup(cmd)
-		case <-done:
-		}
-	}()
-	cmd.Wait()
-	close(done)
+	_ = cmd.Run()
 	rels := []string{}
 	for _, p := range strings.Split(out.String(), "\n") {
 		if p == "" || ownfile.At(p) || reach.Check(kbRoot, p) != nil {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import { NumberEntry, useUnreadableNumbers } from '../numberEntry'
 import {
-  ActionMenu, Button, Callout, CopyButton, ExternalLink, Field, Input, Loader, Modal, NumberInput, SegmentedControl, Select, type SelectItem, Switch, Table,
+  ActionMenu, Button, Callout, CopyButton, ExternalLink, Field, Input, Loader, Modal, SegmentedControl, Select, type SelectItem, StatusLabel, Switch, Table,
   useConfirm,
 } from '@parallelworks/ui'
 import { MoreIcon } from '@parallelworks/ui/icons'
@@ -14,6 +15,8 @@ import { IndexGroup } from './IndexGroup'
 import { AllLeaveOut } from './LeaveOut'
 import { StudioUnderHome } from './StudioUnderHome'
 import { libraryNames } from '../libraryNames'
+import { leavePage } from '../unsaved'
+import { askTerminalsEnd } from '../terminalsEnd'
 
 const MEANING_SPEED_OPTIONS = [{ value: 'standard', label: 'Standard' }, { value: 'faster', label: 'Faster' }]
 const MEANING_SPEED_HELP: Record<IndexSettings['meaningSpeed'], string> = {
@@ -82,6 +85,8 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
   const cfg = useAppConfig()
   const [saving, setSaving] = useState<string | null>(null)
   const [threads, setThreads] = useState<number | null>(null)
+  // Threads holding text it can't read: kept as typed, and Save waits.
+  const unreadable = useUnreadableNumbers()
   const status = useIndexStatus()
   const controls = useIndexControls()
   // The threads box starts from what was read, once; a save keeps what was typed.
@@ -127,6 +132,7 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
         then on; Update index reads everything again.
       </p>
       {error && <Callout tone="error">{error}</Callout>}
+      {info.unread && <Callout tone="warning">{info.unread}</Callout>}
       {locked && <Callout tone="info">{locked}</Callout>}
 
       <div className="ix-cards">
@@ -154,11 +160,13 @@ export function IndexBuildSettings({ visionModel = '', deploymentCred = null }: 
           </section>
           <Field label="Threads"
             description={`Each phase runs this many workers at once. Empty uses one per processor core: ${info.cpus} here.`}>
+            <div className="ix-threads">
             <div className="ix-inline">
-              <NumberInput min={1} max={256} value={threads ?? undefined} placeholder={String(info.cpus)} aria-label="Threads" disabled={!!locked}
-                onValueChange={v => setThreads(v ?? null)} />
-              <Button variant="secondary" loading={saving === 'threads'} disabled={!!locked || threads === s.threads}
+              <NumberEntry min={1} max={256} placeholder={String(info.cpus)} aria-label="Threads" disabled={!!locked} entry={unreadable} name="Threads" value={threads ?? undefined} set={setThreads} />
+              <Button variant="secondary" loading={saving === 'threads'} disabled={!!locked || threads === s.threads || unreadable.names.size > 0}
                 onClick={() => void save({ threads }, 'threads')}>Save</Button>
+            </div>
+            {unreadable.names.size > 0 && <div role="status"><StatusLabel variant="error">Threads is not a number as typed.</StatusLabel></div>}
             </div>
           </Field>
           <MemoryLimitField />
@@ -249,6 +257,10 @@ export function IndexStorageSettings() {
 
   const move = async (path: string) => {
     setMoveNote('')
+    // The move restarts the Studio and reloads the page: text not saved in
+    // the Library is asked about first, and keeping it moves nothing.
+    if (!(await leavePage())) return
+    if (!(await askTerminalsEnd('Moving the index', 'Move'))) return
     try {
       const before = await fetch('/api/version').then(r => r.json()).then((v: { startedAt?: string }) => v.startedAt ?? '').catch(() => '')
       const r = await api.moveIndex(path)

@@ -2,8 +2,12 @@ package chat
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"math"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -16,6 +20,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/refine"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
@@ -189,7 +194,7 @@ func traced(r *http.Request, fn func(ctx context.Context) (*Outcome, error)) (*O
 	if err != nil {
 		// executeToolImpl's catch: the error is the result, and the
 		// commands that ran before it stay on it.
-		out, err = &Outcome{Result: "Tool error: " + err.Error(), Summary: "error"}, nil
+		out, err = &Outcome{Result: "Tool error: " + err.Error(), Summary: "error", Failed: true}, nil
 	}
 	if out != nil {
 		if cs := commands(); len(cs) > 0 {
@@ -205,6 +210,14 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 	}
 	query := jsval.Slice(jsString(args["query"]), 200)
 	limit := int(math.Min(jsNumberOr(args["limit"], 10), 25))
+	// passages: several of each file's passages, for a table of quotes;
+	// fewer files then, so the answer stays short enough to read whole.
+	passages := int(math.Max(1, math.Min(jsNumberOr(args["passages"], 1), maxPassages)))
+	cut := ""
+	if passages > 1 && limit > maxPassageFiles {
+		cut = fmt.Sprintf("\nAsked for %d files; with several passages each, at most %d files are given.", limit, maxPassageFiles)
+		limit = maxPassageFiles
+	}
 	ref := search.RefineOf(jsString(args["name"]), jsString(args["text"]), jsString(args["match"]))
 	if jsTrim(query) == "" && ref == nil {
 		return &Outcome{Result: "Give query, or name or text.", Summary: "nothing to search for"}, nil
@@ -261,6 +274,8 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 					q = ref.Name
 				}
 			}
+			c, done := m.A.Gufi.Until(c)
+			defer done()
 			rels := search.GrepFallback(c, q, m.A.Cfg.KBRoot, limit)
 			files := make([]conversations.File, len(rels))
 			for i, p := range rels {
@@ -283,7 +298,8 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		if ref != nil {
 			q, semantic = "", ref.Text != ""
 		}
-		scoped := eng.SearchScope(c, libs, q, limit+5, search.ScopeOpts{Semantic: semantic, NameLimit: 5, Slow: &slow, Omitted: om, Refine: ref})
+		var noWords []string
+		scoped := eng.SearchScope(c, libs, q, limit+5, search.ScopeOpts{Semantic: semantic, NameLimit: 5, Slow: &slow, Omitted: om, Refine: ref, Passages: passages, Shown: limit, NoWords: &noWords})
 		late := ""
 		if items := om.Items(); len(items) > 0 {
 			late = "\n" + libraries.OmissionsText(items)
@@ -292,6 +308,20 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			if len(slow) > 0 {
 				late += " A library that passes the search time limit is stopped. The user can raise the limit in Settings, Indexing, Sync and search; tell them so rather than searching it again."
 			}
+		}
+		// more is what the answer says after its hits: where a library's
+		// words found no file and its files listed came by meaning, then
+		// the libraries left out, then an excluded number.
+		more := func(hits []search.ScopedHit) string {
+			s := ""
+			if n := search.MeaningNote(hits, noWords, libs, search.WordsOf(q, ref)); n != "" {
+				s = "\n" + n
+			}
+			s += late
+			if n := search.NumbersNote(q); n != "" {
+				s += "\n" + n
+			}
+			return s
 		}
 		if len(libs) > 1 || libs[0].ID != libraries.PrimaryID {
 			var own, other []search.ScopedHit
@@ -314,6 +344,9 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			}
 			hits := append(own, other...)
 			hits = hits[:sliceEnd(len(hits), limit)]
+			if passages > 1 {
+				return m.passagesOutcome(hits, libs, passages, semantic, more(hits)+cut), nil
+			}
 			var b strings.Builder
 			files := []conversations.File{}
 			found := []conversations.Hit{}
@@ -333,7 +366,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 			for _, h := range hits {
 				with[h.Library.ID] = true
 			}
-			return &Outcome{Result: result + late, Summary: hitsSummary(len(hits), len(with), len(libs)), Files: citedFiles(files), Hits: rowHits(found)}, nil
+			return &Outcome{Result: result + more(hits), Summary: hitsSummary(len(hits), len(with), len(libs)), Files: citedFiles(files), Hits: rowHits(found)}, nil
 		}
 		// The conversation's label scope holds whatever the model asked
 		// for; the model's tags narrow it only within the scope.
@@ -359,6 +392,13 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		}
 		scoped = scoped[:sliceEnd(len(scoped), limit+5)]
 		hits := eng.Annotate(c, scoped, filter)
+		if passages > 1 {
+			for i := range hits {
+				hits[i].Library = search.HitLibrary{ID: libs[0].ID, Label: libs[0].Label}
+			}
+			hits = hits[:sliceEnd(len(hits), limit)]
+			return m.passagesOutcome(hits, libs, passages, semantic, more(hits)+cut), nil
+		}
 		var b strings.Builder
 		files := []conversations.File{}
 		found := []conversations.Hit{}
@@ -378,7 +418,7 @@ func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx)
 		if len(hits) > 0 {
 			result = b.String()
 		}
-		return &Outcome{Result: result + late, Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files), Hits: rowHits(found)}, nil
+		return &Outcome{Result: result + more(hits), Summary: strconv.Itoa(len(hits)) + " hits", Files: citedFiles(files), Hits: rowHits(found)}, nil
 	})
 }
 
@@ -388,10 +428,7 @@ func rowHit(h search.ScopedHit, library string) conversations.Hit {
 	if library == libraries.PrimaryID {
 		library = ""
 	}
-	snippet := strings.Join(strings.Fields(h.Snippet), " ")
-	if r := []rune(snippet); len(r) > conversations.HitSnippetMax {
-		snippet = string(r[:conversations.HitSnippetMax]) + "…"
-	}
+	snippet := rowSnippet(h.Snippet, conversations.HitSnippetMax)
 	kinds := h.Kinds
 	if len(kinds) == 0 && h.Mode != "" {
 		kinds = []string{h.Mode}
@@ -399,11 +436,50 @@ func rowHit(h search.ScopedHit, library string) conversations.Hit {
 	return conversations.Hit{Path: h.Path, Library: library, Kinds: kinds, Snippet: snippet}
 }
 
+// rowSnippet is a passage as the row keeps it: on one line, cut at limit
+// characters.
+func rowSnippet(s string, limit int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit]) + "…"
+	}
+	return s
+}
+
+// passagesHit is a file's row where several of its passages were asked
+// for: the first is its snippet, the others follow it, each whole (up to
+// HitPassageMax), so the opened row shows each passage as the model was
+// given it, a file's one passage too. A file the walk sent none of keeps
+// its snippet.
+func passagesHit(h search.ScopedHit, ps []string) conversations.Hit {
+	hit := rowHit(h, h.Library.ID)
+	if len(h.Passages) == 0 || len(ps) == 0 {
+		return hit
+	}
+	hit.Snippet = rowSnippet(ps[0], conversations.HitPassageMax)
+	for _, p := range ps[1:] {
+		hit.Passages = append(hit.Passages, rowSnippet(p, conversations.HitPassageMax))
+	}
+	return hit
+}
+
 func rowHits(found []conversations.Hit) *conversations.Hits {
 	if len(found) == 0 {
 		return nil
 	}
 	return &conversations.Hits{Entries: found}
+}
+
+// folderGone says whether rel names a folder that is not in the library at
+// root, which kb.ListDir lists as an empty one. The library's own folder
+// is not asked about: one not made yet has nothing in it.
+func folderGone(rel, root string) bool {
+	abs, err := kb.Resolve(rel, root)
+	if err != nil || abs == filepath.Clean(root) {
+		return false
+	}
+	_, err = reach.Stat(root, abs)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
@@ -423,6 +499,9 @@ func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx
 		// tree route's filter).
 		all, err := m.Corpus.Search.RemoteTree(r.Context(), lib.IndexRoot, jsString(args["path"]))
 		if err != nil {
+			if why, ok := reachSaid(lib, err.Error()); ok {
+				return nil, &toolError{lib.Label + " was not listed: " + why + "."}
+			}
 			return nil, err
 		}
 		for _, e := range all {
@@ -432,8 +511,12 @@ func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx
 		}
 	} else {
 		var err error
-		if entries, err = kb.ListDir(jsString(args["path"]), lib.SourceRoot, false); err != nil {
+		rel := jsString(args["path"])
+		if entries, err = kb.ListDir(rel, lib.SourceRoot, false); err != nil {
 			return nil, err
+		}
+		if len(entries) == 0 && folderGone(rel, lib.SourceRoot) {
+			return nil, &toolError{strings.Trim(rel, "/") + " is not in " + lib.Label + "."}
 		}
 	}
 	var b strings.Builder
@@ -509,9 +592,26 @@ func (m *Module) toolListLibraries(r *http.Request, _ map[string]any, ctx ToolCt
 		case spaces && l.ID == own.ID:
 			kind = " (My library, your own: read and write, written as you; name it My library in a path)"
 		case writes[l.ID]:
-			kind = " (your library on " + l.Site + ", read and write)"
+			kind = " (your library on " + l.Host() + ", read and write)"
 		case l.Site != "":
-			kind = " (your library on " + l.Site + ", read only)"
+			// Transfers write there with the person's own access.
+			kind = " (your library on " + l.Host() + ", read only to the file tools; transfer_files can copy files there where the person's account can write)"
+		case l.Local && l.Writable:
+			kind = " (a folder on this computer, read and write)"
+		case l.WriteChoice != nil:
+			kind = " (a folder on this computer, read only: the Studio does not change its files)"
+		}
+		// Its folder held by a sync (a drive not connected): not read only,
+		// and the model is told why nothing is written there now.
+		if l.HeldWhy != "" {
+			what := "a folder on this computer"
+			switch {
+			case spaces && l.Primary:
+				what = "the shared library"
+			case l.Primary:
+				what = "the knowledge base"
+			}
+			kind = " (" + what + "; nothing is written in it now: " + strings.TrimSuffix(l.HeldWhy, ".") + ")"
 		}
 		s := l.ID + ": " + l.Label + kind
 		// The other names it answers to: the one everyone else sees, and the
@@ -762,4 +862,115 @@ func (m *Module) buildContext(ctx context.Context, query string, topK int, tags 
 		return nil, nil
 	}
 	return &ragContext{Text: strings.Join(blocks, "\n\n"), Terms: terms, Blocks: len(blocks), Chars: total}, nil
+}
+
+// maxPassages and maxPassageFiles bound search_kb's passages: at most 5
+// of a file, of at most 10 files, so 50 passages of about 200 characters,
+// some 12,000 characters with their paths, which a small model reads whole.
+const (
+	maxPassages     = 5
+	maxPassageFiles = 10
+)
+
+// passagesOutcome is search_kb's answer where several passages of each
+// file were asked for: each file under its library's id and name, its
+// path in the library (what read_kb_file and a citation take), where the
+// file is on its computer when that is known, and its passages numbered.
+// What falls short is said: a library with no meaning in its index gives
+// one passage a file; a file all of whose chunks were measured and sent
+// has no more distinct passages near the search; any other file with
+// fewer than asked may have more, and says so.
+func (m *Module) passagesOutcome(hits []search.ScopedHit, libs []libraries.Library, asked int, meaning bool, tail string) *Outcome {
+	eng := m.Corpus.Search
+	byID := map[string]libraries.Library{}
+	for _, l := range libs {
+		byID[l.ID] = l
+	}
+	var b strings.Builder
+	files := []conversations.File{}
+	found := []conversations.Hit{}
+	with := map[string]bool{}
+	short, marked := false, false
+	// byWords: libraries whose passages came from the places with the
+	// words searched, not searched by meaning.
+	byWords := map[string]bool{}
+	for i, h := range hits {
+		l := byID[h.Library.ID]
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		name := l.Label
+		if name == "" {
+			name = h.Library.ID
+		}
+		b.WriteString("[library " + h.Library.ID + ": " + name + "] " + h.Path)
+		if tags := h.Tags; tags != nil && len(*tags) > 0 {
+			b.WriteString(" [labels: " + strings.Join(*tags, ", ") + "]")
+		}
+		b.WriteString("\n")
+		if where, host := eng.FilePlace(l, h.Path); where != "" {
+			if host != "" {
+				b.WriteString("  full path on " + host + ": " + where + "\n")
+			} else {
+				b.WriteString("  full path: " + where + "\n")
+			}
+		}
+		ps := h.Passages
+		if len(ps) == 0 && h.Snippet != "" {
+			ps = []string{gufi.QuoteOfSnippet(h.Snippet)}
+		}
+		if len(ps) == 0 {
+			b.WriteString("  (filename match)\n")
+		}
+		for j, p := range ps {
+			b.WriteString(fmt.Sprintf("  %d. %s\n", j+1, p))
+		}
+		// What the index holds of the file, where it is not all of it.
+		byMeaning := meaning && eng.Reg.MeaningSearched(l)
+		switch {
+		case h.PassagesTextPart:
+			b.WriteString("  (the index holds only the first part of this file's text)\n")
+		case h.PassagesMeaningPart && byMeaning:
+			b.WriteString("  (the index has the meaning of only the first part of this file; the rest was looked at for the words searched)\n")
+		}
+		if h.PassagesLooked && !byMeaning {
+			byWords[h.Library.ID] = true
+		}
+		if len(ps) < asked && (byMeaning || h.PassagesLooked) {
+			if h.PassagesAll && len(ps) > 0 {
+				short = true
+			} else {
+				marked = true
+				b.WriteString("  (the search did not bring more passages of this file; it may have more)\n")
+			}
+		}
+		files = append(files, fileIn(h.Path, h.Library.ID))
+		found = append(found, passagesHit(h, ps))
+		with[h.Library.ID] = true
+	}
+	result := "No matches."
+	if len(hits) > 0 {
+		result = strings.TrimRight(b.String(), "\n") + "\nRead a hit with read_kb_file and its library id."
+	}
+	var notes []string
+	if short {
+		other := ""
+		if marked {
+			other = ", unless marked so,"
+		}
+		notes = append(notes, fmt.Sprintf("A file with fewer than %d passages%s has no more distinct ones near the search.", asked, other))
+	}
+	for _, l := range libs {
+		switch {
+		case !with[l.ID] || meaning && eng.Reg.MeaningSearched(l):
+		case byWords[l.ID]:
+			notes = append(notes, l.Label+" was not searched by meaning, so its passages are the places in its files that hold the words searched.")
+		default:
+			notes = append(notes, l.Label+" was not searched by meaning, so its files give one passage each, from the text around the best match.")
+		}
+	}
+	if len(notes) > 0 {
+		result += "\n" + strings.Join(notes, " ")
+	}
+	return &Outcome{Result: result + tail, Summary: hitsSummary(len(hits), len(with), len(libs)), Files: citedFiles(files), Hits: rowHits(found)}
 }

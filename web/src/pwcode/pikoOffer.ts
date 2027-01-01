@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { switchEngine } from '../chatEngine'
 
 /**
  * Whether piko can answer here, and the one next step where it cannot,
@@ -51,7 +52,9 @@ export interface PikoOffer {
    *  every six hours: a newer one, or an older one (older) where the
    *  platform went back. why is set where this pw is not ours to update,
    *  and command is then what to run, as whoever can. */
-  update?: { version: string; pikoVersion?: string; notes?: string; why?: string; command?: string; older?: boolean } | null
+  update?: { version: string; pikoVersion?: string; notes?: string; why?: string; command?: string; older?: boolean
+    /** The pw it replaces was chosen in Program: the press names the file first. */
+    chosen?: boolean } | null
   /** The pw in use is the one the Studio installed, which it may remove. */
   ours?: boolean
   /** What Remove would take with it (read with the page's look): this
@@ -224,9 +227,12 @@ export const PIKO_SETUP_CLOSED_EVENT = 'ade:piko-setup-closed'
 
 /** Install and use is done: the open chat answers with piko, on model, the
  *  entry the Studio handed it. The first listener (the chat's engine
- *  button) takes it and marks it handled. */
+ *  button) takes it and marks it handled. Where none does (Settings, with
+ *  no chat open), new chats start with piko all the same. */
 export const PIKO_USE_ENDPOINT_EVENT = 'ade:piko-use-endpoint'
 export interface PikoUseEndpoint { model?: string; handled?: boolean }
 export function choosePikoEndpoint(model?: string): void {
-  window.dispatchEvent(new CustomEvent<PikoUseEndpoint>(PIKO_USE_ENDPOINT_EVENT, { detail: { model } }))
+  const detail: PikoUseEndpoint = { model }
+  window.dispatchEvent(new CustomEvent<PikoUseEndpoint>(PIKO_USE_ENDPOINT_EVENT, { detail }))
+  if (!detail.handled) switchEngine('pwcode', null).catch(() => { /* the menu still offers it */ })
 }

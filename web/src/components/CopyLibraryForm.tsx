@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Callout, Combobox, Field, Input, Loader, Select, type ComboboxGroup } from '@parallelworks/ui'
 import { COPY_EVERY, type IndexDepth, type SettingsLibrary } from '../api'
 import {
-  KIND_ORDER, TRANSFER_SETTINGS_CHANGED, testText, transferApi,
+  KIND_ORDER, NOT_ASKED, TRANSFER_SETTINGS_CHANGED, TransferError, heardAt, heardOf, isRemoteLocation, testText, transferApi,
   type BrowseResult, type SavedLocation, type SettingTest, type TransferLocation,
 } from '../transferApi'
 import { DEFAULT_LIBRARY_DEPTH, IndexDepthControl, meaningLastNote, useOcrHere } from './IndexDepth'
@@ -25,8 +25,10 @@ export function copyLocationItems(locations: TransferLocation[]): ComboboxGroup<
       items: locations.filter(l => l.kind === kind).map(l => ({
         value: l.id,
         label: l.label,
-        description: l.available ? l.detail : `Unavailable: ${l.why ?? 'not reachable now'}`,
-        disabled: !l.available,
+        description: l.available ? l.detail : l.unasked ? `${l.detail}. ${NOT_ASKED}` : `Unavailable: ${l.why ?? 'not reachable now'}`,
+        // One on another computer can always be chosen: choosing it asks
+        // its computer once.
+        disabled: !l.available && !l.unasked && !isRemoteLocation(l),
       })),
     }))
     .filter(g => g.items.length)
@@ -75,12 +77,25 @@ export function CopyLibraryForm({ onAdded }: { onAdded?: (lib: SettingsLibrary) 
 
   // The folder list of the chosen location: where browsing starts, then
   // each folder opened.
+  // Only the last open's answer is shown: one of a location chosen before
+  // that comes in late is not listed under the next one's name.
+  const opened = useRef(0)
   const open = useCallback(async (loc: string, p: string | null, chosen = true) => {
+    const mine = ++opened.current
     setListing0(true); setListError('')
     try {
       const r = await transferApi.browse(loc, p)
+      setLocations(ls => ls && heardAt(ls, loc, { available: true }))
+      if (mine !== opened.current) return
       setListing(r); setPath(r.path); setPicked(chosen)
-    } catch (e) { setListing(null); setListError(String((e as Error).message ?? e)) } finally { setListing0(false) }
+    } catch (e) {
+      const heard = heardOf(e as TransferError)
+      if (heard) setLocations(ls => ls && heardAt(ls, loc, heard))
+      if (mine !== opened.current) return
+      // A saved location away says what to do about it, as the pane does.
+      const todo = e instanceof TransferError ? e.todo : undefined
+      setListing(null); setListError(`${String((e as Error).message ?? e)}${todo ? ` ${todo}` : ''}`)
+    } finally { if (mine === opened.current) setListing0(false) }
   }, [])
 
   const choose = (v: string | null) => {
@@ -143,8 +158,13 @@ export function CopyLibraryForm({ onAdded }: { onAdded?: (lib: SettingsLibrary) 
             )}
           </div>
           {listing && !picked && !listing0 && <p className="muted">Open the folder to copy below, or choose this whole folder.</p>}
-          {listing0 && <Loader inline size={16} label="Listing…" />}
-          {listError && <Callout tone="error" size="sm">{listError}</Callout>}
+          {listing0 && <Loader inline size={16} label={isRemoteLocation(chosen) ? 'Asking its computer…' : 'Listing…'} />}
+          {listError && (
+            <Callout tone="error" size="sm"
+              action={isRemoteLocation(chosen) && !chosen.available && !chosen.unasked ? <Button size="sm" variant="secondary" disabled={listing0} onClick={() => void open(chosen.id, path || null, false)}>Try again</Button> : undefined}>
+              {listError}
+            </Callout>
+          )}
           {listing && !listing0 && (
             dirs.length
               ? (

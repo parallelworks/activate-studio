@@ -1,13 +1,14 @@
 import { ReactElement, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
-import { CountBadge, IconButton, SearchInput, StatusDot } from '@parallelworks/ui'
+import { CountBadge, IconButton, RunStatusIcon, SearchInput, StatusDot } from '@parallelworks/ui'
 import { TerminalIcon } from '@parallelworks/ui/icons'
-import { buildOpenHash, parseOpenHash } from './nav'
+import { REVEAL_FOLDER, buildOpenHash, parseOpenHash } from './nav'
 import { currentLibrary, linkTarget, setLibrary, settleLibraries } from './api'
 import { rememberHash } from './lastLocation'
+import { openChatHash } from './chat/keptChat'
 import { dropItem, itemInAddress, openItem, replacedText } from './itemLinks'
 import { PartBoundary, PartTroubleStrip } from './components/PartBoundary'
 import { LinkNotice, LinkToCopy, type LinkState } from './components/LinkNotice'
-import { leaveUnsaved, unsavedPath } from './unsaved'
+import { leavePage, leaveUnsaved, SHOW_UNSAVED, unsavedPath } from './unsaved'
 import { ChatView } from './views/ChatView'
 import { LibraryPageFrame, useEmbedLibrary } from './components/LibraryImage'
 import { DagViewer } from './components/DagViewer'
@@ -23,7 +24,7 @@ import { reloadOntoNewest } from './shellWorker'
 import { WorkflowsView } from './views/WorkflowsView'
 import { CodePage } from './code/CodePage'
 import { useCodeWaiting } from './code/waiting'
-import { countFor, setTransfersShown, useNotices, useNoticesRead } from './notices'
+import { type EntryMark, entryMark, setTransfersShown, someOf, useNotices, useNoticesRead } from './notices'
 import { NoticesView } from './views/NoticesView'
 import { AgentsView } from './views/AgentsView'
 import { HelpView } from './views/HelpView'
@@ -35,23 +36,31 @@ import { SetupWizard } from './views/SetupWizard'
 import { GettingStarted } from './components/GettingStarted'
 import { PikoSetupDialog } from './components/PikoSetup'
 import { PikoWindowsDialog } from './components/PikoWindows'
+import { TerminalsEndAsk } from './terminalsEnd'
 import { StatusFooter } from './components/StatusFooter'
 import { embedded, signInHref } from './signIn'
 import { ClassificationBanner, bannerInk, bannerShownColor } from './components/ClassificationBanner'
 import { aiPagesMounted, applyNavWidth, sectionAllowed, setTabIcon, shownView, useAppConfig } from './config'
 import { NameTips } from './components/NameTip'
 import { NavResize } from './components/NavResize'
+import { MoreSheet } from './MoreSheet'
+import { useNavScroll } from './navScroll'
 import { applyAccent, applySurface } from './accents'
 import { onThemeChoice, rememberGround } from './theme'
 import { FullViewHost, RunPane } from './components/RunPane'
 import { startLive, useWatch } from './live'
+import { followLibraries } from './libraryWatch'
 import { PageHeadSlot } from './pageHead'
 import { PanelToggle, StatusPanel } from './components/StatusPanel'
+import { Column, ColumnButton, ColumnFoot, HeadButtons, type ColumnPage } from './components/Column'
+import { SearchBox } from './components/SearchBox'
+import { NEW_CHAT_EVENT, setDrawer, setSearchOpen, useColumn, useNarrowColumn } from './oneColumn'
+import { toggleTerminal, useTerminalOpen } from './terminal/open'
 import { setPanelView } from './panelState'
 import { studioMark } from './studioMark'
 import { SEARCH_NOTE, searchReach, useSearchScope } from './searchReach'
 
-type ViewId = 'chat' | 'library' | 'transfers' | 'search' | 'query' | 'overview' | 'history' | 'agents' | 'workflows' | 'code' | 'notices' | 'settings' | 'help'
+type ViewId = 'chat' | 'terminal' | 'library' | 'transfers' | 'search' | 'query' | 'overview' | 'history' | 'agents' | 'workflows' | 'code' | 'notices' | 'settings' | 'help'
 /** Pages whose sidebar item always leads to their main page: Workflows from a
  *  workflow's form, Transfers from New transfer or a transfer's details. */
 const HOME_EVENT: Partial<Record<ViewId, string>> = { workflows: 'ade:workflows-home', transfers: 'ade:transfers-home' }
@@ -83,6 +92,13 @@ const NAV: { id: ViewId; label: string; icon: ReactElement }[] = [
     id: 'chat',
     label: 'Assistant',
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M6.5 3 7.7 6.3 11 7.5 7.7 8.7 6.5 12 5.3 8.7 2 7.5 5.3 6.3 6.5 3z"/><path d="M12.5 1.8v3.4M10.8 3.5h3.4M12.5 10.8v3M11 12.3h3"/></svg>,
+  },
+  {
+    // The terminal drawer, given the page's place (TerminalPanel's page).
+    // The icon is drawn at the text's size unless told; the others' box is 16.
+    id: 'terminal',
+    label: 'Terminal',
+    icon: <TerminalIcon size={16} />,
   },
   {
     id: 'library',
@@ -145,6 +161,9 @@ const NAV: { id: ViewId; label: string; icon: ReactElement }[] = [
     icon: <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="6.5"/><path d="M6 6.2a2 2 0 0 1 3.9.6c0 1.2-1.9 1.5-1.9 2.7"/><circle cx="8" cy="11.8" r="0.3" fill="currentColor"/></svg>,
   },
 ]
+// The page a hidden one falls back to: the first the menu shows, with
+// Terminal last, as it starts a shell and opens only when asked for.
+const FALLBACK_ORDER: ViewId[] = [...NAV.map(n => n.id).filter(id => id !== 'terminal'), 'terminal']
 
 // The menu's groups, after the platform's own navigation: a few direct
 // destinations, then categories that open to their pages. A group the
@@ -152,6 +171,7 @@ const NAV: { id: ViewId; label: string; icon: ReactElement }[] = [
 type NavEntry = { id: ViewId } | { group: string; label: string; items: ViewId[] }
 const NAV_LAYOUT: NavEntry[] = [
   { id: 'chat' },
+  { id: 'terminal' },
   {
     group: 'knowledge', label: 'Knowledge', items: ['library', 'transfers', 'search', 'query', 'overview', 'history'],
   },
@@ -160,6 +180,14 @@ const NAV_LAYOUT: NavEntry[] = [
   },
 ]
 const navItem = (id: ViewId) => NAV.find(n => n.id === id)!
+
+// The one-column layout (components/Column.tsx): the pages with a row of
+// their own, and those under More.
+const COLUMN_MAIN: ViewId[] = ['library', 'terminal']
+const COLUMN_MORE: ViewId[] = ['transfers', 'workflows', 'code', 'agents', 'query', 'overview', 'history']
+/** The pages that take the column over, with their sections. */
+const TAKES_COLUMN: ReadonlySet<string> = new Set(['settings', 'help'])
+const takesColumn = (hash: string) => TAKES_COLUMN.has(hash.match(/^#view=([a-z]+)/)?.[1] ?? '')
 
 function readClosedGroups(): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem('ade-nav-closed') ?? '[]') as string[]) } catch { return new Set() }
@@ -178,13 +206,14 @@ function inOpenLibrary(d: Display | null): Display | null {
   }
   return { ...d, target: linkTarget(d.target, d.lib), lib: 'all' }
 }
+const RELOAD_ICON = <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.75"/><path d="M13.4 2.6v3.2h-3.2"/></svg>
 /** Reloads the page where it is (the hash keeps the view and what is open),
  *  onto the newest build the Studio serves. */
 function ReloadItem({ onDone }: { onDone?: () => void }) {
   return (
     <button className="sidenav-item nav-reload" title="Reload the page, staying where you are" data-testid="nav-reload"
       onClick={() => { onDone?.(); void reloadOntoNewest() }}>
-      <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.75"/><path d="M13.4 2.6v3.2h-3.2"/></svg>
+      {RELOAD_ICON}
       <span>Reload</span>
     </button>
   )
@@ -210,14 +239,29 @@ export default function App() {
   const [navCollapsed, setNavCollapsed] = useState(() => localStorage.getItem('ade-nav-collapsed') === '1')
   // The sidebar's search box, as on the platform: Enter searches the
   // knowledge base in the Search view, and Cmd+K or Ctrl+K reaches it from
-  // anywhere (the Search view itself where the box is hidden).
+  // any page (the Search view itself where the box is hidden), but while the
+  // terminal has the focus: there those keys are the terminal's.
   const [navQuery, setNavQuery] = useState('')
   const navSearchRef = useRef<HTMLInputElement>(null)
+  // What had the focus before that box took it, which Escape gives it back to.
+  const navSearchFrom = useRef<HTMLElement | null>(null)
+  const navListRef = useRef<HTMLDivElement>(null)
+  useNavScroll(navListRef, view)
+  const column = useColumn()
+  const oneColumn = column.on
+  const oneRef = useRef(oneColumn)
+  oneRef.current = oneColumn
+  const setupRef = useRef(false)
+  const narrowColumn = useNarrowColumn()
+  // The address Settings or Help was opened from, which Back to Studio goes to.
+  const leftAt = useRef('')
+  const leftFor = (from: string) => { if (!takesColumn(from)) leftAt.current = from }
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k' || e.shiftKey || e.altKey) return
       e.preventDefault()
+      if (oneRef.current) { if (!setupRef.current) setSearchOpen(true); return }
       const box = navSearchRef.current
       if (box && box.offsetParent !== null) { box.focus(); box.select() } else setView('search')
     }
@@ -227,18 +271,15 @@ export default function App() {
   // The terminal panel owns its shells and whether it is up; the sidebar
   // asks it to toggle and follows the state it reports, so closing from
   // either place goes through the same close (and its confirm).
-  const [termOpen, setTermOpen] = useState(false)
-  useEffect(() => {
-    const onOpen = (e: Event) => setTermOpen(Boolean((e as CustomEvent<{ open?: boolean }>).detail?.open))
-    window.addEventListener('ade:terminal-open', onOpen)
-    return () => window.removeEventListener('ade:terminal-open', onOpen)
-  }, [])
-  const toggleTerminal = () => window.dispatchEvent(new Event('ade:toggle-terminal'))
+  const termOpen = useTerminalOpen()
+  const searchContents = (q: string) => {
+    setView('search')
+    window.dispatchEvent(new CustomEvent('ade:search', { detail: { q } }))
+  }
   const submitNavSearch = () => {
     const q = navQuery.trim()
     if (!q) return
-    setView('search')
-    window.dispatchEvent(new CustomEvent('ade:search', { detail: { q } }))
+    searchContents(q)
     setNavQuery('')
     navSearchRef.current?.blur()
   }
@@ -275,6 +316,9 @@ export default function App() {
   useNoticesRead(cfg.loaded)
   // What the pages follow comes over one socket (live.ts).
   useEffect(() => startLive(), [])
+  // Libraries changed outside the page (a folder gone or back, another
+  // tab's change) show without a click.
+  useEffect(() => followLibraries(), [])
   const notices = useNotices()
   const onTransfers = view === 'transfers'
   useEffect(() => { setTransfersShown(onTransfers) }, [onTransfers])
@@ -310,7 +354,7 @@ export default function App() {
   // for one shows the first page that is shown, in place of the request.
   useEffect(() => {
     if (!cfg.loaded || view === 'transfers') return
-    const next = shownView(view, NAV.map(n => n.id), cfg)
+    const next = shownView(view, FALLBACK_ORDER, cfg)
     if (next === view) return
     history.replaceState(null, '', location.pathname + location.search + (next === 'chat' ? '' : `#view=${next}`))
     setView(next)
@@ -320,6 +364,7 @@ export default function App() {
   // First-run setup on a single-user install, and again from Settings. A
   // framed page is a session inside the platform, or an embed, never a first run.
   const [setupOpen, setSetupOpen] = useState(false)
+  setupRef.current = setupOpen
   useEffect(() => {
     const open = () => setSetupOpen(true)
     window.addEventListener('ade:setup-open', open)
@@ -392,7 +437,13 @@ export default function App() {
       if (!live) return
       if (o.state !== 'opened') {
         if (o.state === 'signed-out') {
-          if (o.signIn && !embedded()) { location.assign(signInHref(o.signIn)); return }
+          // Sign-in takes this tab: text not saved in the Library is
+          // asked about first, and keeping it shows the link as signed out.
+          if (o.signIn && !embedded()) {
+            const to = signInHref(o.signIn)
+            if (unsavedPath() === null) { location.assign(to); return }
+            void leavePage().then(go => { if (go) location.assign(to) })
+          }
         } else {
           dropItem()
           setView('library')
@@ -417,6 +468,21 @@ export default function App() {
     })
     return () => { live = false }
   }, [opening, cfg.loaded])
+  // A folder of a library opened from elsewhere (revealFolder): Add a
+  // library's line about a folder already in another library, say.
+  useEffect(() => {
+    const onReveal = (e: Event) => {
+      const { library, path } = (e as CustomEvent<{ library: string; path: string }>).detail
+      leaveUnsaved(() => {
+        const to = inOpenLibrary({ kind: 'file', target: path, lib: library }) as { target: string }
+        setDisplay(null)
+        setReveal({ path: to.target.replace(/\/$/, '') })
+        setView('library')
+      })
+    }
+    window.addEventListener(REVEAL_FOLDER, onReveal)
+    return () => window.removeEventListener(REVEAL_FOLDER, onReveal)
+  }, [])
   const effectiveTheme = theme ?? (sysDark ? 'dark' : cfg.theme)
   // A mark drawn in dark ink disappears on a dark background, so a
   // deployment may configure a second image; fall back to the one image
@@ -489,6 +555,7 @@ export default function App() {
   // back/forward (hash-only history moves fire hashchange).
   useEffect(() => {
     const applyHash = (e?: HashChangeEvent) => {
+      if (e?.oldURL && takesColumn(location.hash)) leftFor(new URL(e.oldURL).hash)
       // At the first load the link is already being followed.
       const item = e ? itemInAddress({ search: '', hash: location.hash }) : null
       if (item) { setLink({ id: item, state: 'opening' }); return }
@@ -553,6 +620,14 @@ export default function App() {
     }
   }, [])
 
+  // Keep editing, asked before the page goes from another page (leavePage):
+  // the Library comes to the front with the text it asked about.
+  useEffect(() => {
+    const show = () => setView('library')
+    window.addEventListener(SHOW_UNSAVED, show)
+    return () => window.removeEventListener(SHOW_UNSAVED, show)
+  }, [])
+
   // Push a history entry whenever the navigation state changes, so the
   // browser's back/forward buttons walk opens and view switches. After a
   // back/forward the hash already matches the restored state, so the
@@ -565,15 +640,25 @@ export default function App() {
     if (!navReady.current) { navReady.current = true; return }
     const hash = display && view === 'library'
       ? buildOpenHash(display)
-      : view !== 'chat' ? `#view=${view}` : ''
+      : view !== 'chat' ? `#view=${view}` : openChatHash()
     if ((location.hash || '') === hash) return
     // Views may own a :section suffix or ?fields on their hash; leave them theirs.
     if (hash && (location.hash.startsWith(`${hash}:`) || location.hash.startsWith(`${hash}?`))) return
     // The chat view keeps its open conversation in the hash; do not clear it.
     if (!hash && location.hash.startsWith('#chat=')) return
+    if (takesColumn(hash)) leftFor(location.hash)
     history.pushState(null, '', location.pathname + location.search + hash)
     rememberHash(hash)
   }, [view, display])
+
+  // The page the Terminal page was opened from, which Show as a drawer goes
+  // back to; Assistant where it was the first page loaded.
+  const cameFrom = useRef<ViewId>('chat')
+  useEffect(() => { if (view !== 'terminal') cameFrom.current = view }, [view])
+  const placeTerminal = useCallback((page: boolean) => {
+    // Back to the page come from while it is shown, else the fallback.
+    setView(page ? 'terminal' : shownView(cameFrom.current, FALLBACK_ORDER, cfg))
+  }, [cfg])
 
   // A search result opens with the query it matched, so the viewer can
   // land on the match instead of the top of the file.
@@ -636,23 +721,92 @@ export default function App() {
   const framedBySelf = (() => { try { return window.parent !== window && window.parent.location.origin === window.location.origin } catch { return false } })()
   if (embedKind || framedBySelf) return <UnknownEmbed kind={embedKind ?? 'page'} />
 
-  // A menu entry's mark: what there needs the person (notices.ts).
+  // A menu entry's mark: what there needs the person, and on Assistant,
+  // Code and Agents what is working there or ended unseen (notices.ts).
   const navMark = (id: ViewId): ReactElement | null => {
-    if (id === 'transfers') return <TransferMark summary={xferSummary} />
-    const of = id === 'code' ? codeWaiting : id === 'notices' ? notices.items.length : id === 'chat' || id === 'agents' ? countFor(notices, id) : 0
+    if (id === 'transfers') return transferWords(xferSummary) ? <TransferMark summary={xferSummary} /> : null
+    if (id === 'chat' || id === 'code' || id === 'agents') {
+      const mark = entryMark(notices, id, codeWaiting ?? 0)
+      return mark.waiting || mark.running.length || mark.ended.length ? <WorkMark id={id} mark={mark} /> : null
+    }
+    const of = id === 'notices' ? notices.items.length : 0
     if (!of) return null
-    const waits = notices.items.some(i => i.what === 'waiting' && (id === 'notices' || i.nav.includes(id)))
-    return <CountMark id={id} count={of} waiting={waits} said={id === 'code' || id === 'agents' ? `${of} waiting for you` : `${of} ${of === 1 ? 'needs' : 'need'} you`} />
+    const waits = notices.items.some(i => i.what === 'waiting')
+    return <CountMark id={id} count={of} waiting={waits} said={`${of} ${of === 1 ? 'needs' : 'need'} you`} />
   }
 
+  const openPage = (id: ViewId) => {
+    if (id === 'library' && view === 'library') showDisplay(null)
+    // Workflows and Transfers always open on their main page, not on the
+    // form that was last open there.
+    goHome(id)
+    setView(id)
+  }
+  // The chat page to the front, for a chat opened in the column on another
+  // page: that page stays a step back.
+  const showChat = () => {
+    if (view === 'chat') return
+    history.pushState(null, '', location.href)
+    setView('chat')
+  }
+  const hasChats = aiPagesMounted(cfg) && allowed('chat')
+  const columnPages = (ids: ViewId[]): ColumnPage[] => ids.filter(allowed).map(id => ({ ...navItem(id), mark: navMark(id) }))
+  const themeIcon = effectiveTheme === 'dark'
+    ? <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.2v1.8M8 13v1.8M1.2 8H3M13 8h1.8M3.2 3.2l1.3 1.3M11.5 11.5l1.3 1.3M12.8 3.2l-1.3 1.3M4.5 11.5l-1.3 1.3"/></svg>
+    : <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M13.5 9.5A6 6 0 0 1 6.5 2.5a6 6 0 1 0 7 7z"/></svg>
+  const themeWord = effectiveTheme === 'dark' ? 'Light mode' : 'Dark mode'
+  const installIcon = <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M8 2v8M4.8 7 8 10.2 11.2 7"/><path d="M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11"/></svg>
+  const brand = { icon: brandIcon ?? studioMark(cfg.accent), name: cfg.loaded || cfg.brandRemembered ? cfg.appName : '' }
+
+  // In one column every page has it, but the chat page, with its own
+  // (ChatHeader), and the Terminal page, whose bar it is (TerminalPanel).
+  const pageHead = (view in PAGE_NOTES || (oneColumn && view !== 'chat' && view !== 'terminal')) && (
+    <header className="page-head">
+      <ColumnButton />
+      <h1>{NAV.find(n => n.id === view)?.label}</h1>
+      {pageNote && <span className="page-note" title={pageNote}>{pageNote}</span>}
+      <PageHeadSlot />
+      <HeadButtons className="page-head-toggle" />
+    </header>
+  )
+
   return (
-    <div className="app">
+    <div className={`app${oneColumn ? ` one-column${narrowColumn ? ' column-narrow' : ''}${narrowColumn || column.folded ? ' column-away' : ''}` : ''}`}>
       <ClassificationBanner />
       <LinkNotice link={link} onClose={() => { dropItem(); setLink(null) }} onRetry={id => setLink({ id, state: 'opening' })} />
       <LinkToCopy />
       <NameTips />
       {/* The setup panel covers the app; the app behind it takes no focus or clicks. */}
       <div className="app-body" inert={setupOpen}>
+      {oneColumn ? (
+        <Column view={view} brand={brand} hasChats={hasChats} searchKey={isMac ? '⌘K' : 'Ctrl K'}
+          main={columnPages(COLUMN_MAIN)} more={columnPages(COLUMN_MORE)}
+          onOpen={id => openPage(id as ViewId)}
+          onNewChat={hasChats ? () => window.dispatchEvent(new Event(NEW_CHAT_EVENT)) : undefined}
+          takeover={TAKES_COLUMN.has(view) ? view : null}
+          onBack={() => { if (leftAt.current) location.hash = leftAt.current; else setView('chat') }}
+          foot={parts => (
+            <ColumnFoot parts={parts} view={view} notices={notices.items.length} waiting={notices.items.some(i => i.what === 'waiting')}>
+              {close => (
+                <>
+                  {(['settings', 'notices', 'help'] as const).map(id => (
+                    // Settings and Help keep a narrow window's column open, on their sections.
+                    <button key={id} type="button" className={`column-item${view === id ? ' active' : ''}`} onClick={() => { close(); if (id === 'notices') setDrawer(false); setView(id) }}>
+                      {navItem(id).icon}<span className="column-label">{navItem(id).label}</span>{navMark(id)}
+                    </button>
+                  ))}
+                  <button type="button" className="column-item" onClick={toggleTheme}>{themeIcon}<span className="column-label">{themeWord}</span></button>
+                  {canInstall && <button type="button" className="column-item" onClick={() => { close(); void install() }}>{installIcon}<span className="column-label">Install app</span></button>}
+                  {(installedApp || narrowColumn) && (
+                    <button type="button" className="column-item" title="Reload the page, staying where you are" onClick={() => { close(); void reloadOntoNewest() }}>
+                      {RELOAD_ICON}<span className="column-label">Reload</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </ColumnFoot>
+          )} />
+      ) : (
       <nav className={`sidenav ${navCollapsed ? 'collapsed' : ''}`}>
         <div className="sidenav-head">
           <div className="sidenav-brand" title={cfg.loaded ? cfg.appName : undefined}>
@@ -662,7 +816,7 @@ export default function App() {
                 shows the slot empty rather than the wrong name. */}
             {/* With no icon uploaded, the Studio's own mark in the accent: the
                 app icon itself for the default accent (studioMark.ts). */}
-            <img className="brand-icon" src={brandIcon ?? studioMark(cfg.accent)} alt="" />
+            <img className="brand-icon" src={brand.icon} alt="" />
             {(cfg.loaded || cfg.brandRemembered) && <span className="brand-text"><b>{cfg.appName}</b></span>}
           </div>
           {/* ACTIVATE keeps the terminal beside the collapse toggle, in the
@@ -684,14 +838,16 @@ export default function App() {
           </div>
         </div>
         {allowed('search') && (
-          <form className="sidenav-search" role="search" onSubmit={e => { e.preventDefault(); submitNavSearch() }}>
+          <form className="sidenav-search" role="search" onSubmit={e => { e.preventDefault(); submitNavSearch() }}
+            onFocus={e => { const from = e.relatedTarget as HTMLElement | null; if (from && !e.currentTarget.contains(from)) navSearchFrom.current = from }}
+            onBlur={e => { const form = e.currentTarget; if (!form.contains(e.relatedTarget) && !form.contains(document.activeElement)) navSearchFrom.current = null }}>
             <SearchInput ref={navSearchRef} className="sidenav-search-box" value={navQuery} onValueChange={setNavQuery}
               label="Search the knowledge base" placeholder="Search"
-              onKeyDown={e => { if (e.key === 'Escape') { setNavQuery(''); e.currentTarget.blur() } }} />
+              onKeyDown={e => { if (e.key === 'Escape') { setNavQuery(''); const from = navSearchFrom.current; e.currentTarget.blur(); if (from?.isConnected) from.focus({ preventScroll: true }) } }} />
             <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
           </form>
         )}
-        <div className="sidenav-items">
+        <div className="sidenav-items" ref={navListRef}>
           {NAV_LAYOUT.flatMap(entry => {
             // One page button; inGroup indents it under its group header and
             // hides it while the group is closed (the collapsed rail and the
@@ -704,14 +860,10 @@ export default function App() {
                   className={`sidenav-item ${view === item.id ? 'active' : ''}${MOBILE_PRIMARY.has(item.id) ? '' : ' mob-hide'}${inGroup ? ' in-group' : ''}`}
                   title={item.label}
                   onClick={() => {
-                    if (item.id === 'library' && view === 'library') showDisplay(null)
                     // On a phone the conversations rail is a slide-over, and
                     // re-tapping Assistant in the bottom bar is its toggle.
                     if (item.id === 'chat' && view === 'chat') window.dispatchEvent(new Event('ade:toggle-chat-rail'))
-                    // Workflows and Transfers always open on their main page,
-                    // not on the form that was last open there.
-                    goHome(item.id)
-                    setView(item.id)
+                    openPage(item.id)
                   }}
                 >
                   {item.icon}
@@ -762,7 +914,7 @@ export default function App() {
         {moreOpen && (
           <>
             <div className="scope-overlay" onClick={() => setMoreOpen(false)} />
-            <div className="nav-more-sheet card">
+            <MoreSheet view={view}>
               {NAV.filter(i => !MOBILE_PRIMARY.has(i.id) && allowed(i.id)).map(item => (
                 <button
                   key={item.id}
@@ -774,15 +926,11 @@ export default function App() {
                   {navMark(item.id)}
                 </button>
               ))}
-              {terminalOn && <button className={`sidenav-item ${termOpen ? 'active' : ''}`} title="Terminal" onClick={() => { setMoreOpen(false); toggleTerminal() }}>
-                <TerminalIcon />
-                <span>Terminal</span>
-              </button>}
               {/* A phone's installed app has no other way to reload; it fits
                   here in a phone's browser too. */}
               <ReloadItem onDone={() => setMoreOpen(false)} />
               <StatusFooter />
-            </div>
+            </MoreSheet>
           </>
         )}
         <div className="sidenav-items sidenav-secondary">
@@ -800,7 +948,7 @@ export default function App() {
           ))}
           {canInstall && (
             <button className="sidenav-item" title={`Install ${cfg.appName} as an app`} onClick={() => void install()}>
-              <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M8 2v8M4.8 7 8 10.2 11.2 7"/><path d="M2.5 11v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V11"/></svg>
+              {installIcon}
               <span>Install app</span>
             </button>
           )}
@@ -809,42 +957,35 @@ export default function App() {
             title={effectiveTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             onClick={toggleTheme}
           >
-            {effectiveTheme === 'dark'
-              ? <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.2v1.8M8 13v1.8M1.2 8H3M13 8h1.8M3.2 3.2l1.3 1.3M11.5 11.5l1.3 1.3M12.8 3.2l-1.3 1.3M4.5 11.5l-1.3 1.3"/></svg>
-              : <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M13.5 9.5A6 6 0 0 1 6.5 2.5a6 6 0 1 0 7 7z"/></svg>}
-            <span>{effectiveTheme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+            {themeIcon}
+            <span>{themeWord}</span>
           </button>
           {/* An installed app has no address bar, so no reload of its own. */}
           {installedApp && <ReloadItem />}
         </div>
         <StatusFooter collapsed={navCollapsed} />
       </nav>
-      {!navCollapsed && <NavResize width={cfg.navWidth} />}
-      <main className="content">
+      )}
+      {(oneColumn ? !narrowColumn && !column.folded : !navCollapsed) && <NavResize width={cfg.navWidth} />}
+      <main className={`content${view === 'terminal' ? ' terminal-page' : ''}`}>
+        {oneColumn && view === 'terminal' && <h1 className="sr-only">Terminal</h1>}
         <div className="content-views">
         {/* A part of the page that cannot load until a reload says so here,
             and in its own place (PartBoundary); the rest of the page stays. */}
         <PartTroubleStrip />
-        {view in PAGE_NOTES && (
-          <header className="page-head">
-            <h1>{NAV.find(n => n.id === view)?.label}</h1>
-            {pageNote && <span className="page-note" title={pageNote}>{pageNote}</span>}
-            <PageHeadSlot />
-            <PanelToggle className="page-head-toggle" />
-          </header>
-        )}
+        {pageHead}
         {/* Assistant puts the status panel's toggle beside its own controls; the
             library, settings, and help have no header, so it floats at
             their top right. */}
         {/* With AI features off, Assistant and Agents are not mounted at all, so
             nothing of theirs polls the server or reads a model. */}
-        {aiPagesMounted(cfg) && <div className={`view view-chat${view === 'chat' ? '' : ' hidden'}`}><PartBoundary><ChatView active={view === 'chat'} /></PartBoundary></div>}
+        {aiPagesMounted(cfg) && <div className={`view view-chat${view === 'chat' ? '' : ' hidden'}`}><PartBoundary><ChatView active={view === 'chat'} onShow={showChat} /></PartBoundary></div>}
         <div className={view === 'library' ? 'view with-toggle' : 'view hidden'}>
           <PartBoundary><LibraryView display={display} onDisplay={showDisplay} reveal={reveal} replaced={replaced} onReplacedRead={() => setReplaced(null)} /></PartBoundary>
-          {view === 'library' && <PanelToggle className="panel-toggle-float" />}
+          {view === 'library' && !oneColumn && <PanelToggle className="panel-toggle-float" />}
         </div>
         {view === 'transfers' && hasTransfers && <div className="view"><PartBoundary><TransfersView /></PartBoundary></div>}
-        <div className={view === 'search' ? 'view' : 'view hidden'}><PartBoundary><SearchView onOpen={openFile} /></PartBoundary></div>
+        <div className={view === 'search' ? 'view' : 'view hidden'}><PartBoundary><SearchView active={view === 'search'} onOpen={openFile} /></PartBoundary></div>
         <div className={view === 'query' ? 'view' : 'view hidden'}><PartBoundary><QueryView onOpen={openFile} /></PartBoundary></div>
         <div className={view === 'overview' ? 'view' : 'view hidden'}><PartBoundary><OverviewView active={view === 'overview'} onOpen={openFile} /></PartBoundary></div>
         <div className={view === 'history' ? 'view' : 'view hidden'}><PartBoundary><HistoryView onOpen={openFile} /></PartBoundary></div>
@@ -855,22 +996,35 @@ export default function App() {
         {view === 'notices' && <div className="view"><PartBoundary><NoticesView /></PartBoundary></div>}
         <div className={view === 'settings' ? 'view with-toggle' : 'view hidden'}>
           <PartBoundary><SettingsView active={view === 'settings'} /></PartBoundary>
-          {view === 'settings' && <PanelToggle className="panel-toggle-float" />}
+          {view === 'settings' && !oneColumn && <PanelToggle className="panel-toggle-float" />}
         </div>
         <div className={view === 'help' ? 'view with-toggle' : 'view hidden'}>
-          <PartBoundary><HelpView /></PartBoundary>
-          {view === 'help' && <PanelToggle className="panel-toggle-float" />}
+          <PartBoundary><HelpView shown={view === 'help'} /></PartBoundary>
+          {view === 'help' && !oneColumn && <PanelToggle className="panel-toggle-float" />}
         </div>
         <GettingStarted />
         <PikoSetupDialog />
         <PikoWindowsDialog />
+        <TerminalsEndAsk />
         </div>
-        {terminalOn && <PartBoundary><TerminalPanel /></PartBoundary>}
+        {/* One terminal: the drawer under every page, and on the Terminal
+            page the same panel in the page's place. */}
+        {terminalOn && <PartBoundary><TerminalPanel page={view === 'terminal'} onPlace={placeTerminal} lead={oneColumn && <ColumnButton />} tail={oneColumn && <PanelToggle />} /></PartBoundary>}
       </main>
       <PartBoundary><StatusPanel view={view} cfg={cfg} /></PartBoundary>
       <PartBoundary><FullViewHost /></PartBoundary>
       </div>
-      {setupOpen && <SetupWizard onClose={changed => { setSetupOpen(false); if (changed) location.reload() }} />}
+      {oneColumn && column.search && !setupOpen && (
+        <SearchBox pages={NAV.filter(n => n.id !== 'chat' && allowed(n.id))} files={allowed('library')} contents={allowed('search')}
+          onPage={id => openPage(id as ViewId)} onContents={searchContents}
+          onFile={(path, lib) => { const d = inOpenLibrary({ kind: 'file', target: path, ...(lib && lib !== 'kb' ? { lib } : {}) })!; const go = () => { setDisplay(d); setView('library') }; if (showsOpen(d)) go(); else leaveUnsaved(go) }} />
+      )}
+      {setupOpen && <SetupWizard onClose={changed => {
+        setSetupOpen(false)
+        // A folder changed: the page loads again on it, once text not
+        // saved in the Library is saved or discarded (asked first).
+        if (changed) void leavePage().then(go => { if (go) location.reload() })
+      }} />}
     </div>
   )
 }
@@ -889,17 +1043,57 @@ function CountMark({ id, count, waiting, said }: { id: string; count: number; wa
   )
 }
 
+/** The mark of Assistant, Code or Agents: the count of what waits on the
+ *  person first, as the other entries have it; then the running mark the
+ *  chat list gives a working chat, with how many from two on; then its "new
+ *  reply" dot for what ended unseen. Hover and a screen reader say which, by
+ *  name. Folded, or in the phone's bar, the count alone shows beside the
+ *  icon where there is one, and the rest is in its words. */
+function WorkMark({ id, mark }: { id: 'chat' | 'code' | 'agents'; mark: EntryMark }) {
+  const { waiting, running, ended } = mark
+  const said = waiting ? (id === 'chat' ? `${waiting} ${waiting === 1 ? 'needs' : 'need'} you` : `${waiting} waiting for you`) : ''
+  const work = running.length ? `Working: ${someOf(running)}` : ''
+  const news = ended.map(e => `${e.words}: ${someOf(e.titles)}`)
+  return (
+    <span className={`nav-xfer-mark nav-work-mark${waiting ? ' nav-work-counted' : ''}`} title={[said, work, ...news].filter(Boolean).join('\n')} data-testid={`nav-${id}-mark`}>
+      {waiting > 0 && (
+        <span data-testid={`nav-${id}-waiting`}>
+          <CountBadge count={waiting} max={99} size="sm" variant="warning" />
+          <span className="sr-only">{said}</span>
+        </span>
+      )}
+      {running.length > 0 && (
+        <span className="nav-run-mark" data-testid={`nav-${id}-running`}>
+          <RunStatusIcon status="running" label="" />
+          {running.length > 1 && <span className="nav-run-count" aria-hidden="true">{running.length > 99 ? '99+' : running.length}</span>}
+          <span className="sr-only">{work}</span>
+        </span>
+      )}
+      {ended.length > 0 && (
+        <span className="nav-new-mark" data-testid={`nav-${id}-new`}>
+          <StatusDot variant="info" size={6} />
+          <span className="sr-only">{news.join('. ')}</span>
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** What the Transfers entry's mark says: none with nothing to say. */
+function transferWords(summary: TransferSummary | null): string {
+  return summary ? [
+    summary.active ? `${summary.active} under way` : '',
+    summary.awaitingApproval ? `${summary.awaitingApproval} awaiting approval` : '',
+    summary.failedLast24h ? `${summary.failedLast24h} failed in the last day` : '',
+  ].filter(Boolean).join(', ') : ''
+}
+
 /** The Transfers entry's mark: the count under way, or a warning dot when
  *  one failed in the last day and has not been seen, with the same said
  *  for a screen reader. */
 function TransferMark({ summary }: { summary: TransferSummary | null }) {
-  if (!summary) return null
-  const said = [
-    summary.active ? `${summary.active} under way` : '',
-    summary.awaitingApproval ? `${summary.awaitingApproval} awaiting approval` : '',
-    summary.failedLast24h ? `${summary.failedLast24h} failed in the last day` : '',
-  ].filter(Boolean).join(', ')
-  if (!said) return null
+  const said = transferWords(summary)
+  if (!summary || !said) return null
   return (
     <span className="nav-xfer-mark" title={said}>
       {summary.active > 0 && <CountBadge count={summary.active} max={99} size="sm" variant={summary.awaitingApproval ? 'warning' : 'accent'} />}

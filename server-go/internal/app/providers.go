@@ -43,6 +43,10 @@ type Providers struct {
 	// credentials. Pages that need ACTIVATE then show, asking to sign in,
 	// instead of hiding. Owner: chat track. Unset: false.
 	Accounts func(r *http.Request) bool
+	// PikoChatAt is where the viewer's chat on piko session id runs, from
+	// the Studio's record of chats, as the terminal opens piko on it.
+	// Owner: chat track. Unset: never known.
+	PikoChatAt func(r *http.Request, id string) PikoPlace
 	// OwnSessions are the pw code sessions the Studio started for the
 	// viewer of r, one source for each part that starts them: chats
 	// (chat), delegations (delegation) and standing agents (fleet). With
@@ -91,6 +95,10 @@ type Providers struct {
 	// and making while it is being made. Owner: index. Default: nil, the
 	// Studio's own.
 	PeopleGufi func() (dir, why string, making bool)
+	// OnOwnKey calls fn with the person each time their own ACTIVATE key
+	// is set in this Studio's memory: saved, or back from their browser
+	// with a request after a restart. nil where keys are not kept here.
+	OnOwnKey func(fn func(owner string))
 	// SignInKey is the access token of the person's own pw CLI sign-in,
 	// made through the Studio (internal/personal), "" for none. Work on the
 	// person's clusters and their model calls prefer it to a pasted key; an
@@ -438,4 +446,24 @@ func (p *Providers) SessionsOf(r *http.Request) map[string]bool {
 		}
 	}
 	return out
+}
+
+// NoOwnKey is SharedReadCheck's failure where the person has no ACTIVATE key
+// of their own in this Studio's memory now: after a restart, one kept in
+// their browser comes back with their next request (Providers.OnOwnKey).
+type NoOwnKey struct{ Err error }
+
+func (e *NoOwnKey) Error() string { return e.Err.Error() }
+func (e *NoOwnKey) Unwrap() error { return e.Err }
+
+// PikoPlace is where a person's piko chat runs, for the Studio's terminal
+// (internal/terminal/piko.go). Known is false where no chat of theirs has
+// the session. On this computer, Name is "". Elsewhere Name is the
+// machine's, and Resource is set for a cluster the Studio drives the chat
+// on over pw ssh (pwcode's bridge), which the terminal reaches there as the
+// person; a relayed chat, or one on a host over plain ssh, has none.
+type PikoPlace struct {
+	Known    bool
+	Name     string
+	Resource string
 }

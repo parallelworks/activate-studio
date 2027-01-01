@@ -4,6 +4,8 @@ import { useAppConfig } from '../config'
 import { labelOfId } from '../libraryLabel'
 import { getChatLibrary } from '../labelScope'
 import { hideNameTip, nameTip, showNameTip } from './NameTip'
+import { AUTO_REQUEST } from '../ownRequest'
+import type { Omission } from './OmittedLine'
 
 /**
  * Library files for the composer: type @ and the chat's library appears,
@@ -72,6 +74,10 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
   const [query, setQuery] = useState('')
   const [items, setItems] = useState<MentionItem[]>([])
   const [loading, setLoading] = useState(false)
+  // What the list could not look in, said under it: libraries the name
+  // search left out (a computer that refused the sign-in, say), or why a
+  // folder could not be listed. Said from the answer, with no try of its own.
+  const [left, setLeft] = useState<{ out: Omission[]; unlisted: string }>({ out: [], unlisted: '' })
   const [index, setIndex] = useState(0)
   const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -90,15 +96,31 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
   const chatLibKey = Array.isArray(chatLib) ? chatLib.join(',') : chatLib
   // A library's name with its mark (libraryLabel.tsx).
   const labelOf = (id: string) => labelOfId(id, libs, cfg.signIn)
+  // One left out by its name alone, unless another library has it too.
+  const fold = (s: string) => s.trim().toLowerCase()
+  const outName = (o: Omission) => {
+    if (!libs.some(l => l.id !== o.id && fold(l.label) === fold(o.label))) return o.label
+    const l = libs.find(x => x.id === o.id)
+    const name = l ? labelOf(o.id) : o.label
+    return name === o.label && l ? `${name} (on this computer)` : name
+  }
 
+  // What the palette lists and looks up follows the typing, at each pause:
+  // the page's own reads (AUTO_REQUEST), which try no computer that
+  // refused the sign-in. The message sent is the person's.
   useEffect(() => {
     if (!open) return
     let gone = false
     const ctl = new AbortController()
     const folderOf = (q: string) => (q.includes('/') ? q.slice(0, q.lastIndexOf('/')) : '')
+    let out: Omission[] = []
+    let unlisted = ''
     const listFolder = async (dir: string, filter: string): Promise<MentionItem[]> => {
-      const r = await fetch(`/api/kb/tree?path=${encodeURIComponent(dir)}&library=${encodeURIComponent(libId)}`, { signal: ctl.signal })
-      if (!r.ok) return []
+      const r = await fetch(`/api/kb/tree?path=${encodeURIComponent(dir)}&library=${encodeURIComponent(libId)}`, { signal: ctl.signal, headers: AUTO_REQUEST })
+      if (!r.ok) {
+        unlisted = String(((await r.json().catch(() => ({}))) as { error?: unknown }).error ?? '')
+        return []
+      }
       const d = (await r.json()) as { entries?: TreeEntry[] }
       const f = filter.toLowerCase()
       return (d.entries ?? [])
@@ -116,8 +138,9 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
         } else {
           const base = query.slice(query.lastIndexOf('/') + 1)
           const scope = chatLib === 'all' ? 'all' : chosen.length ? chosen.join(',') : libId
-          const r = await fetch(`/api/search?name=${encodeURIComponent(base)}&limit=40&library=${encodeURIComponent(scope)}`, { signal: ctl.signal })
-          const d = r.ok ? ((await r.json()) as { hits?: Hit[] }) : {}
+          const r = await fetch(`/api/search?name=${encodeURIComponent(base)}&limit=40&library=${encodeURIComponent(scope)}`, { signal: ctl.signal, headers: AUTO_REQUEST })
+          const d = r.ok ? ((await r.json()) as { hits?: Hit[]; omitted?: Omission[] }) : {}
+          out = (d.omitted ?? []).filter(o => !o.partial)
           const want = query.toLowerCase()
           next = (d.hits ?? [])
             .filter(h => !query.includes('/') || h.path.toLowerCase().includes(want))
@@ -129,8 +152,8 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
           // No index, or nothing by that name in it: the folder's listing.
           if (!next.length) next = await listFolder(folderOf(query), base)
         }
-        if (!gone) { setItems(next); setIndex(0) }
-      } catch { if (!gone) setItems([]) } finally { if (!gone) setLoading(false) }
+        if (!gone) { setItems(next); setIndex(0); setLeft({ out, unlisted }) }
+      } catch { if (!gone) { setItems([]); setLeft({ out: [], unlisted: '' }) } } finally { if (!gone) setLoading(false) }
     }
     const t = setTimeout(run, query ? 150 : 0)
     return () => { gone = true; clearTimeout(t); ctl.abort() }
@@ -229,6 +252,7 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
   const multi = libs.length > 1
   return (
     <div ref={listRef} className="slash-palette mention-palette" style={{ left: pos.left, bottom: pos.bottom, width: pos.width }} role="listbox" aria-label="Library files" data-testid="mention-palette">
+      <div className="mention-list">
       <div className="mention-head muted">{query && !query.endsWith('/') ? `Files named “${query}”` : `${query ? query : 'Top folder'} in ${labelOf(libId)}`}</div>
       {items.map((it, i) => (
         <div
@@ -245,7 +269,16 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
         </div>
       ))}
       {!items.length && <div className="mention-empty muted">{loading ? 'Looking…' : 'No files match. Type part of a name, or / to open a folder.'}</div>}
+      {!loading && !items.length && left.unlisted && <div className="mention-left muted">Not listed: {left.unlisted}</div>}
       <div className="slash-foot muted">Enter or Tab picks · a folder opens · Esc closes</div>
+      </div>
+      {/* Under the list, not in it: seen without scrolling, with as many
+          files over it as without it. */}
+      {!loading && left.out.length > 0 && (
+        <div className="mention-left out muted" title={left.out.map(o => `${outName(o)}: ${o.reason}`).join('\n')}>
+          Left out: {left.out.map(outName).join(', ')}.
+        </div>
+      )}
     </div>
   )
 }

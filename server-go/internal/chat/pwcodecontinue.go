@@ -12,11 +12,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/agentsites"
+	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/cloudhome"
 	"github.com/parallelworks/activate-studio/server-go/internal/codesessions"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -177,6 +180,29 @@ func (m *Module) ownChats(r *http.Request) map[string]*conversations.Conversatio
 		}
 	}
 	return out
+}
+
+// pikoChatAt is where the viewer's chat on piko session id runs, for the
+// Studio's terminal (app.PikoPlace). A chat on a cluster the Studio drives
+// over pw ssh is reached by its site. A relayed chat's daemon is the one
+// the platform's agent started there, whose pw and state folder the Studio
+// does not know, and a host over plain ssh is not reached as the person:
+// both are named only.
+func (m *Module) pikoChatAt(r *http.Request, id string) app.PikoPlace {
+	c := m.ownChats(r)[id]
+	if c == nil {
+		return app.PikoPlace{}
+	}
+	l := c.PWCode
+	switch {
+	case l.Relay:
+		return app.PikoPlace{Known: true, Name: firstNonEmpty(l.MachineName, strings.TrimPrefix(l.Site, "relay:"))}
+	case l.Site == "" || l.Site == agentsites.Local:
+		return app.PikoPlace{Known: true}
+	case remote.IsSSH(l.Site):
+		return app.PikoPlace{Known: true, Name: firstNonEmpty(l.MachineName, remote.ShortName(l.Site))}
+	}
+	return app.PikoPlace{Known: true, Name: firstNonEmpty(l.MachineName, remote.ShortName(l.Site)), Resource: l.Site}
 }
 
 // CodePageLink is the address of a pw code session on the Studio's Code
@@ -420,6 +446,9 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 		if jsonv.String(jsonv.Path(d, "archivedAt")) != "" {
 			return pwErr(409, archivedWhy)
 		}
+		if why := m.sessionFromBefore(r, jsonv.String(jsonv.Path(d, "createdAt"))); why != "" {
+			return pwErr(409, why)
+		}
 		status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))
 		if !in.Confirmed {
 			return reqbody.OK(w, reqbody.O("confirm", continueConfirm(status, liveHost), "status", status, "title", v.Title))
@@ -506,6 +535,9 @@ func (m *Module) continuedSession(ctx context.Context, r *http.Request, t *pwTar
 	if jsonv.String(jsonv.Path(d, "archivedAt")) != "" {
 		return pwErr(409, "The piko session this chat continues was archived. Restore it in ACTIVATE to go on here, or start a new chat.")
 	}
+	if why := m.sessionFromBefore(r, jsonv.String(jsonv.Path(d, "createdAt"))); why != "" {
+		return pwErr(409, why)
+	}
 	status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))
 	if t.relay {
 		// Open in the pw code on its host's own computer: the chat moves
@@ -568,6 +600,9 @@ func (m *Module) continueRelayed(w http.ResponseWriter, r *http.Request, mach *c
 	}
 	if jsonv.String(jsonv.Path(d, "archivedAt")) != "" {
 		return pwErr(409, archivedWhy)
+	}
+	if why := m.sessionFromBefore(r, jsonv.String(jsonv.Path(d, "createdAt"))); why != "" {
+		return pwErr(409, why)
 	}
 	workspace := jsonv.String(jsonv.Path(d, "workspace"))
 	status, liveHost := jsonv.String(jsonv.Path(d, "status")), jsonv.String(jsonv.Path(d, "liveHost"))

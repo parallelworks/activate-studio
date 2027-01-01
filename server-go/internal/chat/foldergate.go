@@ -2,14 +2,50 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
+
+// keepGateRefused keeps the person's message of a send the folder gate
+// refused (f) in their own chat, as not sent with the gate's reason, as one
+// refused once its reply began is (keepRefused): the chat the page made
+// for it is not left empty, and the words are there with Retry when it is
+// opened again. Nothing else of the request is read.
+func (m *Module) keepGateRefused(r *http.Request, f *foldergate.Refusal) {
+	if !m.known() {
+		return
+	}
+	rb, err := reqbody.Read(r)
+	if err != nil || !rb.Present {
+		return
+	}
+	var body streamBody
+	if json.Unmarshal(rb.Raw, &body) != nil {
+		return
+	}
+	id := deref(body.ConversationID)
+	c := m.Conv.Get(id)
+	if c == nil {
+		return
+	}
+	if _, err := m.ownChat(r, id); err != nil {
+		return
+	}
+	if c.PWCode != nil && c.PWCode.Session != "" {
+		if _, err := m.ownPWChat(r, id); err != nil {
+			return
+		}
+	}
+	m.keepRefused(r, id, &body, f.Reason, false)
+}
 
 // foldersOn reports whether the shared library follows its folders'
 // permissions now; false where nothing has said so.
@@ -109,10 +145,10 @@ func (m *Module) callTouchesShared(r *http.Request, name string, args map[string
 	}
 	if names == nil {
 		all, asked := libraries.ScopeIDs(libraryArg(args["library"]))
-		if all {
-			return true
-		}
 		names = asked
+		if all {
+			names = []string{libraries.All}
+		}
 	}
 	if len(names) == 0 {
 		if len(ctx.Library) == 0 {
@@ -120,10 +156,15 @@ func (m *Module) callTouchesShared(r *http.Request, name string, args map[string
 		}
 		names = ctx.Library
 	}
-	for _, n := range names {
-		if strings.EqualFold(n, libraries.All) {
+	if slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, libraries.All) }) {
+		// "all" is the chat's libraries where the person chose some
+		// (withinScope): the shared one only where it is one of them.
+		if !scopeChosen(ctx.Library) {
 			return true
 		}
+		names = ctx.Library
+	}
+	for _, n := range names {
 		id := n
 		if r != nil {
 			id = m.scopeID(n, ctx)

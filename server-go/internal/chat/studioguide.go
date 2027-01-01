@@ -147,6 +147,45 @@ func (g toolGuide) rest() string {
 // mcpSpecs is the tools an MCP caller is listed, and may call: a pw code
 // chat's, a person's own session's, or those any MCP client gets.
 func (m *Module) mcpSpecs(r *http.Request, person bool, chat *chatToken) []ToolSpec {
+	specs := m.mcpSpecsOf(r, person, chat)
+	if !m.mcpReadsNoLibrary(r, person, chat) {
+		return specs
+	}
+	// A chat that reads no library is offered no tool that reads one
+	// (leftout.go).
+	var out []ToolSpec
+	for _, s := range specs {
+		if !libraryTool(s.Name) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// mcpReadsNoLibrary is whether the caller's chat reads no library.
+func (m *Module) mcpReadsNoLibrary(r *http.Request, person bool, chat *chatToken) bool {
+	if sharedClosed(r) == nil {
+		return false
+	}
+	switch {
+	case person:
+		return isNoLibrary(m.personCtx(r).Library)
+	case chat != nil && chat.Harness != "":
+		tc, _ := m.harnessToolCtx(r, chat)
+		return isNoLibrary(tc.Library)
+	case chat != nil:
+		// As the session was made, before the chat holds it, the token
+		// says: what the Studio checked the session lists.
+		if chat.NoLibrary {
+			return true
+		}
+		tc, link := m.chatToolCtx(r, chat.Conv)
+		return link != nil && isNoLibrary(tc.Library)
+	}
+	return false
+}
+
+func (m *Module) mcpSpecsOf(r *http.Request, person bool, chat *chatToken) []ToolSpec {
 	switch {
 	case person:
 		return m.personTools(r, m.personCtx(r))

@@ -175,6 +175,17 @@
         d.dataset.theme = t
         d.classList.toggle('dark', t === 'dark')
         d.style.colorScheme = t
+        // The text size this browser chose, and whether it is a touch device:
+        // the sizes in styles.css hang on both (src/textSize.ts has the
+        // reasons, and the test runs the two against each other).
+        var size = get('ade-text-size')
+        d.dataset.textSize = size === 'small' || size === 'large' || size === 'larger' ? size : 'standard'
+        var touch = false
+        try { touch = matchMedia('(pointer: coarse)').matches } catch (e) { /* no matchMedia */ }
+        touch = touch || /^(iPad|iPhone|iPod)/.test(navigator.platform)
+          || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+          || /Android/.test(navigator.userAgent)
+        d.toggleAttribute('data-touch', touch)
         var put = function (id, css) {
           if (!css) return
           var el = document.createElement('style')
@@ -205,7 +216,7 @@
       <div id="boot" style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;color:#64748b">
         <div style="text-align:center">
           <div style="width:26px;height:26px;margin:0 auto 12px;border:2px solid #cbd5e1;border-top-color:#2563eb;border-radius:50%;animation:boot-spin 0.9s linear infinite"></div>
-          <div style="font-size:13px">Starting the studio…</div>
+          <div style="font-size:var(--t-meta,13px)">Starting the studio…</div>
         </div>
       </div>
       <style>@keyframes boot-spin{to{transform:rotate(360deg)}}</style>
@@ -215,7 +226,7 @@
            shows the page's ground until the app mounts. -->
       <div id="boot-bar" role="note" hidden></div>
       <style>
-        #boot-bar{position:fixed;top:0;left:0;right:0;z-index:1;text-align:center;font:400 0.8rem system-ui,sans-serif;padding:3px 0;-webkit-font-smoothing:antialiased}
+        #boot-bar{position:fixed;top:0;left:0;right:0;z-index:1;text-align:center;font:400 var(--t-meta,0.8125rem) system-ui,sans-serif;padding:3px 0;-webkit-font-smoothing:antialiased}
         #boot-bar[hidden]{display:none!important}
         html.shell-inset #boot-bar{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:var(--shell-top);padding:2px calc(var(--shell-controls) + 6px);line-height:1.15}
         @media (display-mode: window-controls-overlay){#boot-bar{display:flex;align-items:center;justify-content:center;box-sizing:border-box;height:env(titlebar-area-height,33px);padding:0 max(env(titlebar-area-x,0px),calc(100vw - env(titlebar-area-x,0px) - env(titlebar-area-width,100vw)));overflow:hidden;line-height:1.15;app-region:drag;-webkit-app-region:drag;user-select:none}}

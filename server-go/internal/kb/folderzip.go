@@ -104,7 +104,7 @@ func localFolderFiles(root, abs, name string) ([]zipFile, error) {
 	return out, err
 }
 
-var errTooBig = Error(413, "this folder is over %d files or %d GB, too large to download as a zip; download the folders inside it one at a time", zipMaxFiles, zipMaxBytes>>30)
+var errTooBig = Error(413, "this folder is over %s files or %d GB, too large to download as a zip; download the folders inside it one at a time", apierr.Count(zipMaxFiles), zipMaxBytes>>30)
 
 // remoteFolderFiles is what goes into the zip of the folder rel of a
 // library on another system, from its index.
@@ -137,7 +137,7 @@ func (m *Module) remoteFolderFiles(r *http.Request, lib Library, rel, name strin
 			}
 			out = append(out, f)
 			if len(out) > zipMaxRemoteFiles || total > zipMaxRemoteBytes {
-				return Error(413, "this folder is over %d files or %d GB, too large to download as a zip from %s; download the folders inside it one at a time", zipMaxRemoteFiles, zipMaxRemoteBytes>>30, lib.Label)
+				return Error(413, "this folder is over %s files or %d GB, too large to download as a zip from %s; download the folders inside it one at a time", apierr.Count(zipMaxRemoteFiles), zipMaxRemoteBytes>>30, lib.Label)
 			}
 		}
 		return nil

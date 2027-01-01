@@ -29,6 +29,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/netx"
 	"github.com/parallelworks/activate-studio/server-go/internal/nodeproc"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/server"
 	"github.com/parallelworks/activate-studio/server-go/internal/state"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
@@ -59,6 +60,12 @@ func run() int {
 		slog.Error("config", "err", err.Error())
 		return 2
 	}
+	// The stage's file is this server's alone: a Studio server started from
+	// one of its terminals, or by piko, would otherwise clear it at its
+	// start and write its own there.
+	os.Unsetenv(app.StopStageEnv)
+	// The Windows shell's stop: its pipe as stdin ends (stopstdin.go).
+	stopOnStdin := takeStopOnStdin()
 	opts := &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}
 	var handler slog.Handler = slog.NewJSONHandler(os.Stderr, opts)
 	if cfg.LogFormat == "text" {
@@ -71,12 +78,27 @@ func run() int {
 	// (and before Node starts, which checks it again and finds it done).
 	log.Info(netx.Setup().Line())
 	ver := version.Of(cfg.ProjectRoot).Version
-	if _, err := (state.Dir{Base: cfg.IndexBase}).Reconcile(ver, func(m string) { log.Info(m) }); err != nil {
+	// Whether the folder was ever started on, before Reconcile marks it
+	// (the updates channel of a first start, internal/updates/firstchannel.go).
+	firstStart := state.Dir{Base: cfg.IndexBase}.FirstStart()
+	if _, err := (state.Dir{Base: cfg.IndexBase, Log: func(m string) { log.Info(m) }}).Reconcile(ver, func(m string) { log.Info(m) }); err != nil {
 		log.Warn("state: the state format could not be checked: " + err.Error())
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, stopFromStdin := context.WithCancelCause(ctx)
+	defer stopFromStdin(nil)
+	if stopOnStdin {
+		if stdinIsPipe(os.Stdin) {
+			// Windows asks the shell's programs to end at sign-out before
+			// this one, which it reaches last (stopstdin_windows.go).
+			shutDownLast(log)
+			watchStdin(os.Stdin, stopFromStdin, log)
+		} else {
+			log.Warn(stopOnStdinEnv + " is set but stdin is not a pipe; the server stops on a signal only")
+		}
+	}
 
 	// The Studio's memory limit, from Settings, Indexing where an
 	// administrator set it there, else the deployment's: Govern keeps the
@@ -86,6 +108,15 @@ func run() int {
 		log.Warn("memory limit: " + err.Error() + "; the Studio runs without one")
 	}
 	memlimit.KeepTemp(cfg.IndexBase, log)
+	// The values files of walks too long for a command line here that a
+	// stop left behind (internal/search, commandline.go).
+	search.SweepWalkValues(cfg.IndexBase)
+	// On macOS, the index's programs a Studio of this data folder that was
+	// killed left running, before this one takes the index lock.
+	memlimit.EndLeftIndexWriters(log, cfg.IndexBase, false)
+	// An earlier server's stop stage, so that it never stands for this
+	// server's stop (internal/app, stopstage.go).
+	app.ClearStopStage(cfg.StopStage)
 	go memlimit.Govern(ctx, log)
 
 	front, nodeEnv, err := identityFront(cfg, log)
@@ -104,6 +135,7 @@ func run() int {
 	// what a Node it fronts needs (bridge.RegisterNodeEnv) before Node
 	// starts; Node is attached once it is up.
 	a := app.New(cfg, log, nil, nil)
+	a.FirstStart = firstStart
 	// The embedding endpoint is a feature preview: off, the store answers
 	// as if none were set up.
 	embedendpoint.Enabled = func() bool { return a.Settings.Effective().EmbedEndpointPreview }
@@ -184,6 +216,9 @@ func run() int {
 	select {
 	case <-ctx.Done():
 		log.Info("stopping")
+		if errors.Is(context.Cause(ctx), errStdinClosed) {
+			reason = "stdin"
+		}
 	case code = <-restart:
 		reason = "restart"
 		log.Info("restarting for the launcher", "code", code)
@@ -205,14 +240,22 @@ func run() int {
 	// Node first: it lets open answers finish (up to 20 s), and they reach
 	// the browser through this server, which is still serving.
 	if proc != nil {
+		a.SetStopStage(app.StageNode)
 		proc.Stop(25 * time.Second)
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// What is still open after the drain (a page's event stream, a file
+	// being sent) is cut after 3 s; the page reconnects to the next start.
+	a.SetStopStage(app.StageConnections)
+	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdown); err != nil {
 		log.Warn("shutdown", "err", err.Error())
 	}
-	a.Wait(5 * time.Second)
+	// Background jobs had their context ended at endJobs; one still
+	// running after 2 s is named in the log and ends with the process.
+	a.SetStopStage(app.StageJobs)
+	a.Wait(2 * time.Second)
+	a.SetStopStage()
 	return code
 }
 
@@ -237,6 +280,9 @@ func identityFront(cfg config.Config, log *slog.Logger) (*auth.Front, map[string
 		var err error
 		if store, err = auth.NewSessionStore(cfg.IndexBase); err != nil {
 			return nil, nil, err
+		}
+		if store.Unread != "" {
+			log.Warn(store.Unread)
 		}
 	}
 	var h *auth.Handoff

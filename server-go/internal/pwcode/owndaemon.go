@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
@@ -159,6 +160,9 @@ func notRunning(err error) bool {
 
 // dialAt connects to the account's daemon or the Studio's own.
 func (s *Service) dialAt(ctx context.Context, at place) (net.Conn, error) {
+	if err := s.heldBack(ctx, at); err != nil {
+		return nil, err
+	}
 	if at == endpoints {
 		return s.dialEndpoint(ctx)
 	}
@@ -200,8 +204,10 @@ func (s *Service) dialCheckedOnce(ctx context.Context, at place) (net.Conn, erro
 	}
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	conn.SetDeadline(time.Now().Add(answerWait))
+	asked := time.Now()
+	conn.SetDeadline(asked.Add(answerWait))
 	st, err := statusOn(conn, bufio.NewReader(conn))
+	s.noteStatus(ctx, at, err, time.Since(asked))
 	if err == nil {
 		conn.SetDeadline(time.Time{})
 		if at == endpoints {
@@ -230,14 +236,18 @@ func (s *Service) dialFor(ctx context.Context, id string) (net.Conn, place, erro
 		conn, err := s.dialCheckedAt(ctx, accounts)
 		return conn, accounts, err
 	}
-	if s.ownHas(id) {
+	// With the key saved under Settings, Accounts as what turns piko on,
+	// a new session is the own daemon's, which has it (accountskey.go).
+	keyed := (id == "" || !stored(s.stateHome(), id)) && AccountsKey(s.p) != ""
+	if s.ownHas(id) || keyed {
+		s.SettleOwnKey(ctx)
 		conn, err := s.dialCheckedAt(ctx, studios)
 		if notRunning(err) {
 			if _, err = s.ensureOwn(ctx); err == nil {
 				conn, err = s.dialCheckedAt(ctx, studios)
 			}
 		}
-		return conn, studios, err
+		return conn, studios, s.ownWaitsFor(err)
 	}
 	conn, err := s.dialCheckedAt(ctx, accounts)
 	if notRunning(err) && id != "" && !s.sharesStart() {
@@ -287,8 +297,9 @@ func (s *Service) ensureOwn(ctx context.Context) (*jsonv.Object, error) {
 	}
 	st, err := s.startOwn(ctx)
 	s.ownFailed, s.ownFailedAt = nil, time.Time{}
-	// One that stalled may answer in a moment: it is asked again then.
-	if err != nil && ctx.Err() == nil && !IsGone(err) && !Stalled(err) {
+	// One that stalled may answer in a moment, and one left to finish is
+	// asked again at the next request: neither is kept.
+	if err != nil && ctx.Err() == nil && !IsGone(err) && !Stalled(err) && OwnWaits(err) == nil {
 		s.ownFailed, s.ownFailedAt = err, time.Now()
 		if s.ownLog != nil {
 			s.ownLog.Warn("piko: the Studio's own did not start", "err", err.Error())
@@ -308,15 +319,21 @@ func (s *Service) startOwn(ctx context.Context) (*jsonv.Object, error) {
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, &DaemonError{Message: "could not make the folder of the Studio's own piko: " + err.Error()}
 	}
-	st, err := s.start(ctx, s.own, map[string]string{"XDG_STATE_HOME": state})
+	env, mark := s.ownStartEnv(state)
+	// The key it runs with is kept only where this start began it.
+	ran := s.Status(ctx, s.own) != nil
+	st, err := s.start(ctx, s.own, env)
 	if err != nil {
 		return nil, err
+	}
+	if !ran && st != nil {
+		noteOwnMark(state, mark, pidOf(st))
 	}
 	if why := UnusableReason(st); why != "" {
 		return nil, &DaemonError{Message: why}
 	}
 	if err := s.allowed(ctx, daemonAt{own: true}, st); err != nil {
-		return nil, err
+		return nil, s.ownWaitsFor(err)
 	}
 	return st, nil
 }
@@ -375,13 +392,12 @@ func (s *Service) ResumeCommand(id string) string {
 // Command is cmd, a pw command for a terminal on this host, as it reaches
 // the daemon session id is in.
 func (s *Service) Command(id, cmd string) string {
-	if s.EndpointHas(id) {
-		return "XDG_STATE_HOME=" + shellWord(s.endpointState()) + " PW_CREDENTIALS_DIR=" + shellWord(s.NoSignIn()) + " " + cmd
+	var words []string
+	for _, kv := range s.daemonVars(s.daemonOf(id)) {
+		k, v, _ := strings.Cut(kv, "=")
+		words = append(words, k+"="+shellWord(v))
 	}
-	if s.ownHas(id) {
-		return "XDG_STATE_HOME=" + shellWord(s.ownState()) + " " + cmd
-	}
-	return cmd
+	return strings.Join(append(words, cmd), " ")
 }
 
 // shellWord is v as one word of a shell's.
@@ -406,5 +422,15 @@ type ownFields struct {
 	ownStart    sync.Mutex
 	ownFailed   error
 	ownFailedAt time.Time
-	ownLog      *slog.Logger
+	// ownBusyAt: when SettleOwnKey last found a turn of it running.
+	ownBusyAt time.Time
+	// ownWaits: SettleOwnKey last left it running as it was busy.
+	ownWaits atomic.Bool
+	// ownOtherStopped is the key (keyMark) for which SettleOwnKey stopped
+	// an own daemon the Studio did not start.
+	ownOtherStopped string
+	ownLog          *slog.Logger
+	// refusedSaid is the reason logRefused logged last.
+	refusedMu   sync.Mutex
+	refusedSaid string
 }

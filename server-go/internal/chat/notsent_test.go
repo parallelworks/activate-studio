@@ -121,7 +121,8 @@ func TestARetryInItsPlaceKeepsOneCopy(t *testing.T) {
 	// An edit of it, failing again.
 	edited := map[string]any{"role": "user", "content": "fail-me beta", "attachment_ids": []string{att}}
 	turn(edited)
-	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "hello first|fail-me beta [error: "+conversations.NoReplyNote+"]" {
+	// Read back with what the page was told of the last failure.
+	if got := theirs(t, srv.URL, "c1"); len(got) != 2 || got[0] != "hello first" || !strings.HasPrefix(got[1], "fail-me beta [error: ") || !strings.Contains(got[1], "Provider said: the provider failed this one]") {
 		t.Fatalf("after two failures and an edit: %q", got)
 	}
 	// Retry, answered.
@@ -518,5 +519,36 @@ func TestAHeldRetryStandsForItsMessage(t *testing.T) {
 		"messages": append(slices.Clone(before), hist("bravo two", "u3"), replyMsg("bravo answered"), held, userMsg("charlie"))})
 	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "hello first|bravo two|alpha one|charlie" {
 		t.Errorf("read back: %q", got)
+	}
+}
+
+// A message whose reply failed before anything of it was said reads back
+// with what the page was told, not as cut off by a restart: nothing
+// restarted. Once a message comes after it, it reads as not sent.
+func TestAFailedMessageReadsBackWithWhatThePageWasTold(t *testing.T) {
+	_, srv, gw, _ := newTestModule(t, nil)
+	gw.load([]reply{failing(), text("bravo answered")})
+	sse := post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1", "messages": []any{userMsg("fail-me alpha")}})
+	told := ""
+	for _, line := range strings.Split(sse, "\n") {
+		if rest, ok := strings.CutPrefix(line, "data: "); ok && strings.Contains(rest, `"message"`) {
+			var ev struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal([]byte(rest), &ev) == nil && ev.Message != "" {
+				told = ev.Message
+			}
+		}
+	}
+	if told == "" || strings.Contains(told, "restart") {
+		t.Fatalf("the page was told: %q in %s", told, sse)
+	}
+	if got := theirs(t, srv.URL, "c1"); strings.Join(got, "|") != "fail-me alpha [error: "+told+"]" {
+		t.Fatalf("read back: %q, want the failure's words %q", got, told)
+	}
+	post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u2", "parentMessageId": "u1",
+		"messages": []any{userMsg("fail-me alpha"), userMsg("bravo after it")}})
+	if got := theirs(t, srv.URL, "c1"); len(got) != 2 || got[0] != "fail-me alpha [error: "+conversations.NotSentNote+"]" {
+		t.Fatalf("with a message after it, read back: %q", got)
 	}
 }

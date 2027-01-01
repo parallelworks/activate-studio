@@ -220,6 +220,9 @@ func (h *harness) do(method, url string, body any) answer {
 		r = auth.WithUser(r, h.user)
 	}
 	w := httptest.NewRecorder()
+	// As the server's dispatch marks it: for something the person did,
+	// unless it says the page made it by itself.
+	r = r.WithContext(remote.ActOfRequest(r.Context(), r.Header))
 	h.mux.ServeHTTP(w, r)
 	var out map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
@@ -368,7 +371,7 @@ func TestSSHConnectionTestStepByStep(t *testing.T) {
 func TestSSHFailingStepsSayWhatToChange(t *testing.T) {
 	h, home, index := sshHarness(t)
 	for dest, re := range map[string]string{
-		"me@nokey":   `asked for a password.*Set up key access \(for example ssh-copy-id me@nokey\)`,
+		"me@nokey":   `^me@nokey refused the sign-in with the methods it offers \(publickey, password\)\. The Studio cannot answer a password.*set up key access \(for example ssh-copy-id me@nokey\)`,
 		"me@nohost":  `does not resolve`,
 		"me@newhost": `host key of me@newhost is not known here yet`,
 		"me@closed":  `Nothing accepted the connection on port 22`,

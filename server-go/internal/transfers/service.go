@@ -6,6 +6,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 )
 
 // Viewer is who asks: the signed-in user, or the one user of a Studio with
@@ -29,6 +31,20 @@ type Viewer struct {
 	// library though not change it (mainlib.Access): a transfer copies into
 	// it, never over what is there, and moves nothing out of it.
 	MainAddOnly bool
+	// User is the person signed in, as the request had them, for the words
+	// of a refusal (kb.LocalKeeper); nil where only the id is known.
+	User *auth.User
+}
+
+// who is the person, as kb takes them: the one signed in, or by id alone.
+func (v Viewer) who() *auth.User {
+	switch {
+	case v.User != nil:
+		return v.User
+	case v.ID != "":
+		return &auth.User{ID: v.ID}
+	}
+	return nil
 }
 
 // owner is the id a transfer is kept under.
@@ -67,6 +83,14 @@ type LibraryLoc struct {
 	// FS is where its files are, nil when Studio cannot reach them (Why).
 	FS  FS
 	Why string
+	// Keep is why a transfer may not take rel out of the library, or
+	// delete in it, when own, rel itself, and otherwise what is in rel
+	// that its source does not have (kb.LocalKeep); nil, and none.
+	Keep func(rel string, own bool) string
+	// Lands is why nothing may land at rel in the library now, "" where it
+	// may: a folder in it that a sync keeps, found another than the one
+	// indexed (libraries.Registry.HeldWhyAt); nil, and none.
+	Lands func(rel string) string
 	// Space is the index root of a person's space, a library written as
 	// the viewer (their My library, or a folder shared with them for
 	// writing); "" for any other library. A transfer that changes a space
@@ -134,9 +158,14 @@ type Service struct {
 	listeners []func(Transfer)
 	homes     map[string]homeEntry
 	clusters  map[string]clusterEntry
-	slots     chan struct{}
-	runs      map[string]*run
-	now       func() time.Time
+	// asks is the list's asks of locations on other computers, by id.
+	asks map[string]*asking
+	// askWait is how long one ask of a location on another computer waits
+	// (probeWait; shorter in tests).
+	askWait time.Duration
+	slots   chan struct{}
+	runs    map[string]*run
+	now     func() time.Time
 	// viewerFor is the viewer a transfer's owner acts as with no request
 	// (clearing staging after a restart); nil: the owner without a key.
 	viewerFor func(owner string) Viewer
@@ -173,10 +202,11 @@ func New(d Deps) *Service {
 	if d.Index == nil {
 		d.Index = noIndex{}
 	}
-	s := &Service{d: d, plans: map[string]*planRec{}, homes: map[string]homeEntry{}, clusters: map[string]clusterEntry{},
+	s := &Service{d: d, plans: map[string]*planRec{}, homes: map[string]homeEntry{}, clusters: map[string]clusterEntry{}, asks: map[string]*asking{}, askWait: probeWait,
 		slots: make(chan struct{}, 3), runs: map[string]*run{}, now: time.Now,
 		rc: &rcloneState{remotes: map[string]rcloneRemotesEntry{}, features: map[string]rcloneFeaturesEntry{}}}
 	s.store = openStore(d.IndexBase, d.Log)
+	s.store.settleLater = func(rs []*rec) { go s.settle(context.Background(), rs) }
 	s.movers = []Mover{newConduitMover(s), newRsyncMover(s), newRcloneMover(s), newCopyMover(s)}
 	return s
 }

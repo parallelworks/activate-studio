@@ -17,7 +17,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
-// Copy link (docs/REFERENCE.md, Links to items): an opaque ID for a file or
+// Copy link (docs/REFERENCE-LIBRARY.md, Links to items): an opaque ID for a file or
 // a folder. The ID grants nothing. Following one looks for the item in the
 // viewer's own libraries and reads its folder as them, as browsing does,
 // and the answer for an ID that is not one, for an item that is not theirs
@@ -659,7 +659,7 @@ func (m *Module) lookIndex(r *http.Request, lib Library, rel string) (LinkStat, 
 // Studio writes it anew, and answers what to call after: a link made for
 // the file goes on to the file that took its place.
 func (f *Files) rewriting(rel, abs string) func() {
-	p := links.Place{Lib: PrimaryID, Rel: trimSlashes(filepath.ToSlash(rel))}
+	p := links.Place{Lib: f.libID(), Rel: trimSlashes(filepath.ToSlash(rel))}
 	if !f.Links.At(p) {
 		return func() {}
 	}

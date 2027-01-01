@@ -7,6 +7,15 @@ import { endpointStopOf, sessionKey, setEndpointStop } from './endpoints'
 import { refusedSendNow, sendNowMissing } from './session/sendNowSupport'
 import { feedClosed, markPikoGone, saysPikoGone, sessionOfPath } from './pikoGoneMark'
 import { STUDIO_MACHINE } from './newChatStart'
+import { limitRefused } from './pikoLimit'
+import { heldAnswer, heldTry, sendOfTry, type TryOf } from './session/heldSends'
+import { chatOfSession } from './sessionChat'
+import { keepBody, keptUntilAnswer } from './session/keptUntilAnswer'
+import { CHAT_GONE, KEPT_IN_EVENT, type KeptIn } from '../chatGone'
+import { chatTurned } from '../chatTurn'
+
+/** The header that names the chat a session request is for. */
+const CHAT_HEADER = 'X-Studio-Chat'
 
 /**
  * pw code sessions over @parallelworks/piko, the client PW Code on the web
@@ -75,6 +84,71 @@ pwClient.use({
   },
 })
 
+// Each request to a session a chat's view shows names the chat
+// (sessionChat.ts); a message to a chat no longer there is kept in a new
+// chat (server-go chat/pwcodegonechat.go), which the page opens as for
+// one the chat stream kept.
+//
+// A send (a message or a steer) names the chat it was sent from, fixed as
+// the person sent it (heldSends.ts heldWhile), so each of its tries does,
+// also one that goes once the chat's view is gone: one queued behind
+// another, a steer sent again as a message, a try again while piko
+// starts or does not answer. Each try finds its own send by what it
+// carries (sendOfTry). An answer that kept it, or said the chat is no
+// longer on the Studio, ends that send alone: piko's view would send a
+// refused steer again as a message, and try a send again, but nothing
+// more of it leaves the page, and each such try is given that answer.
+// The sends after it go as they would.
+const SESSION_PATH = /^\/api\/code\/machines\/([^/]+)\/sessions\/([^/]+)/
+const SEND_PATH = /^\/api\/code\/machines\/([^/]+)\/sessions\/([^/]+)\/(messages|direction)$/
+// The send each try is of, and its words, by its request as it went. The
+// words are read before it goes: a browser gives a request's body once, so
+// one that was sent has none to read or clone.
+const triesOf = new WeakMap<Request, TryOf>()
+const wordsOf = new WeakMap<Request, string>()
+async function tryOf(request: Request): Promise<{ send?: TryOf; text?: string }> {
+  const m = request.method === 'POST' ? SEND_PATH.exec(new URL(request.url).pathname) : null
+  if (!m) return {}
+  const body = await request.clone().json().catch(() => null) as { sendId?: unknown; text?: unknown } | null
+  const text = typeof body?.text === 'string' ? body.text : undefined
+  return { send: sendOfTry(decodeURIComponent(m[1]), decodeURIComponent(m[2]), m[3], typeof body?.sendId === 'string' ? body.sendId : '', text ?? ''), text }
+}
+pwClient.use({
+  async onRequest({ request }) {
+    const m = SESSION_PATH.exec(new URL(request.url).pathname)
+    if (!m) return undefined
+    const { send, text } = await tryOf(request)
+    if (send?.ended) return new Response(send.ended.body, { status: send.ended.status, headers: { 'Content-Type': 'application/problem+json' } })
+    const chat = send?.chat ?? chatOfSession(decodeURIComponent(m[1]), decodeURIComponent(m[2]))
+    if (!chat) return undefined
+    const headers = new Headers(request.headers)
+    headers.set(CHAT_HEADER, chat)
+    const named = new Request(request, { headers })
+    if (send) triesOf.set(named, send)
+    if (text !== undefined) wordsOf.set(named, text)
+    return named
+  },
+  async onResponse({ request, response }) {
+    const send = triesOf.get(request)
+    const from = request.headers.get(CHAT_HEADER)
+    if (response.status !== 404 || !from) {
+      send?.answered(response.ok)
+      // A message or steer the Studio kept in the chat as it went to piko.
+      if (response.ok && from && request.method === 'POST' && SEND_PATH.test(new URL(request.url).pathname)) chatTurned(from)
+      return undefined
+    }
+    const p = await response.clone().json().catch(() => null) as { keptIn?: unknown; detail?: unknown } | null
+    const kept = typeof p?.keptIn === 'string' && !!p.keptIn && typeof p.detail === 'string' && !!p.detail
+    send?.answered(false, kept || p?.detail === CHAT_GONE ? { status: response.status, body: await response.clone().text() } : undefined)
+    if (kept) {
+      const text = wordsOf.get(request)
+      const detail: KeptIn = { from, to: p!.keptIn as string, said: p!.detail as string, ...(text !== undefined ? { text } : {}) }
+      window.dispatchEvent(new CustomEvent(KEPT_IN_EVENT, { detail }))
+    }
+    return undefined
+  },
+})
+
 pwClient.use({
   onRequest({ request }) {
     const url = new URL(request.url)
@@ -96,6 +170,14 @@ pwClient.use({
     const p = await response.clone().json().catch(() => null) as { detail?: string; error?: string } | null
     throw new Error(p?.detail ?? p?.error ?? `The session's commands could not be read (${response.status}). Try again in a moment.`)
   },
+})
+
+// A message the chat's session view sends is kept in the browser from its
+// first try until its send ends, so a page closed meanwhile does not lose
+// it (session/heldSends.ts).
+pwClient.use({
+  async onRequest({ request }) { await heldTry(request); return undefined },
+  async onResponse({ request, response }) { await heldAnswer(request, response); return undefined },
 })
 
 // A relayed chat whose session another pw code had open on its host moved
@@ -158,6 +240,18 @@ pwClient.use({
   },
 })
 
+// A mode refused at piko's limit on this computer as piko gave it then
+// (server-go chat/pwcodelimitnow.go): the list narrows to it at once, and
+// the open chat reads its machine again (pikoLimit.ts).
+pwClient.use({
+  async onResponse({ response }) {
+    if (response.status !== 409) return undefined
+    const p = await response.clone().json().catch(() => null) as { pikoLimit?: unknown } | null
+    if (p && 'pikoLimit' in p) limitRefused(p.pikoLimit)
+    return undefined
+  },
+})
+
 // Send now on a machine whose piko predates it: no such route there, so a
 // 404. The view says why in a sentence and offers it there no more
 // (session/sendNowSupport.ts).
@@ -171,6 +265,15 @@ pwClient.use({
     const detail = refusedSendNow(decodeURIComponent(machine))
     return new Response(JSON.stringify({ title: 'Send now unavailable', status: 404, detail, code: 'send_now_unsupported' }), { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
   },
+})
+
+// A message to piko on this computer that got no answer is held until
+// piko answers, then sent once under its name (session/keptUntilAnswer.ts).
+// Last, so it has each try as it went, and its answer is the one the
+// middlewares above are given.
+pwClient.use({
+  async onRequest({ request }) { await keepBody(request); return undefined },
+  async onResponse({ request, response }) { return keptUntilAnswer(request, response) },
 })
 
 /** The Studio's address for a feed the package names by its platform path. */

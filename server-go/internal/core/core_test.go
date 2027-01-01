@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"math/rand/v2"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -193,11 +194,27 @@ func TestPrimaryFolderAndRestart(t *testing.T) {
 	}
 }
 
+// aFreePort is a port nothing listens on, below those the system hands out
+// for port 0: one of those, given back, may be taken at once by a listener
+// or a connection of another test running beside this one.
+func aFreePort(t *testing.T) int {
+	t.Helper()
+	for range 200 {
+		p := 20000 + rand.IntN(10000)
+		l, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", p))
+		if err != nil {
+			continue
+		}
+		l.Close()
+		return p
+	}
+	t.Fatal("no free port")
+	return 0
+}
+
 func TestPort(t *testing.T) {
 	e := newEnv(t, nil)
-	probe, _ := net.Listen("tcp", "127.0.0.1:0")
-	free := probe.Addr().(*net.TCPAddr).Port
-	probe.Close()
+	free := aFreePort(t)
 	taken, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer taken.Close()
 	busy := taken.Addr().(*net.TCPAddr).Port
@@ -355,6 +372,22 @@ func TestSettingsValidation(t *testing.T) {
 	e.do("PUT", "/api/settings", map[string]any{"updates": map[string]any{"channel": "preview"}})
 	if file, _ := os.ReadFile(filepath.Join(e.ix, "settings.json")); !strings.Contains(string(file), `"channel": "prerelease"`) {
 		t.Fatalf("settings.json after preview: %s", file)
+	}
+}
+
+// /api/config gives the port the Studio listens on where no one signs in,
+// which Settings offers in the desktop app's window in place of the
+// window's own; with sign-in it gives none.
+func TestConfigPort(t *testing.T) {
+	c := newEnv(t, map[string]string{"PORT": "5970"}).do("GET", "/api/config", nil)
+	if c.status != 200 || c.body["port"] != float64(5970) {
+		t.Fatalf("sign-in off: %s", c.raw)
+	}
+	e := newEnv(t, map[string]string{"PORT": "5970", "AUTH_JWKS_URL": "http://127.0.0.1:9/keys"})
+	if c = e.do("GET", "/api/config", nil); c.status != 200 {
+		t.Fatalf("sign-in on: %s", c.raw)
+	} else if _, ok := c.body["port"]; ok {
+		t.Fatalf("sign-in on gives a port: %s", c.raw)
 	}
 }
 

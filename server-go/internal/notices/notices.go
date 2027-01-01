@@ -1,8 +1,9 @@
 // Package notices is what needs the person across the Studio: the chats
 // that wait on them or have a reply they have not seen, the Code page's
 // sessions and the standing agents that wait on them, delegated work that
-// ended, transfers that failed, library indexes that could not be built
-// and folders shared with them. The menu's marks, the chat list's marks and the Notices page all
+// ended, transfers that failed, library indexes that could not be built,
+// folders shared with them and files the Studio keeps that it could not
+// read. The menu's marks, the chat list's marks and the Notices page all
 // read one answer, GET /api/notices, which also carries the Code page's
 // listing, so none of them can disagree.
 //
@@ -22,7 +23,9 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/delegation"
 	"github.com/parallelworks/activate-studio/server-go/internal/fleet"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
@@ -32,7 +35,7 @@ type Item struct {
 	// dismissed comes back only when something else happens there.
 	ID string `json:"id"`
 	// Kind is where it is from: chat, code, fleet, delegated, transfer,
-	// library or share.
+	// library, share or unread (a file the Studio could not read).
 	Kind string `json:"kind"`
 	// What is waiting (it goes on when they answer), reply, note, finished,
 	// failed or shared.
@@ -81,6 +84,15 @@ type Chat struct {
 	Waiting bool          `json:"waiting,omitempty"`
 	// Unread is reply or note, for one they have not seen.
 	Unread string `json:"unread,omitempty"`
+	// Title is the chat's, for the menu's mark of one that is working or
+	// has something new.
+	Title string `json:"title,omitempty"`
+}
+
+// Working is a standing agent in a wake-up, for the Agents entry's mark.
+type Working struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Answer is GET /api/notices. Listed is whether the Code page's sessions
@@ -97,6 +109,8 @@ type Answer struct {
 	// Looking: whether a folder is shared with them is being asked now, for
 	// a page that reads again soon.
 	Looking bool `json:"looking,omitempty"`
+	// Agents is the person's standing agents in a wake-up now.
+	Agents []Working `json:"agents,omitempty"`
 }
 
 // Sources is where the notices come from, each for the person a request
@@ -117,12 +131,20 @@ type Sources struct {
 	Libraries    func(r *http.Request) []Library
 	// Shares is what is shared with them that they have not added, or nil.
 	Shares func(r *http.Request) (list []userlibs.SharedNew, looking bool)
+	// Unread is the files the Studio keeps that it could not read
+	// (unread.HeldFiles) and the copies it kept of them (unread.Copies),
+	// whether the person administers the Studio, and the hash of their
+	// folder (unread.Held.For); or nil.
+	Unread func(r *http.Request) (list []unread.Held, admin bool, mine string)
 }
 
 // Library is a library whose index could not be built or updated.
 type Library struct {
 	ID, Label, Error string
 	Built            bool
+	// Connected: an index that was there already, which the Studio checks
+	// and never updates.
+	Connected bool
 }
 
 // build is the answer for the person r is from, whose record is st. It
@@ -150,6 +172,7 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 	}
 
 	chats := src.Chats(r)
+	st.keepLooked(chats)
 	unlisted := map[string]bool{}
 	for _, c := range chats {
 		if c.Session != "" && c.Local && listed[c.Session] == nil {
@@ -211,11 +234,17 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 			}
 		}
 		if state != (Chat{}) {
+			if state.Working || state.Unread != "" {
+				state.Title = titled(c.Title)
+			}
 			a.Chats[c.ID] = state
 		}
 	}
 
 	for _, g := range src.Fleet(r) {
+		if g.State == "working" {
+			a.Agents = append(a.Agents, Working{ID: g.ID, Name: first(g.Name, "Agent")})
+		}
 		if g.State != "input-required" {
 			continue
 		}
@@ -284,7 +313,9 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 	}
 	for _, l := range src.Libraries(r) {
 		did := "could not be built"
-		if l.Built {
+		if l.Connected {
+			did = "could not be checked"
+		} else if l.Built {
 			did = "could not be updated"
 		}
 		items = append(items, Item{ID: "library:" + l.ID + ":" + sum(l.Error), Kind: "library", What: "failed", Title: first(l.Label, l.ID),
@@ -297,6 +328,17 @@ func build(r *http.Request, src Sources, st *record, now time.Time) Answer {
 			items = append(items, shared(s))
 		}
 	}
+
+	held := map[string]bool{}
+	if src.Unread != nil {
+		list, admin, mine := src.Unread(r)
+		for _, it := range heldItems(list, admin, mine) {
+			held[it.ID] = true
+			items = append(items, it)
+		}
+	}
+	// A file put right and gone bad again is told again.
+	st.keepUnread(held)
 
 	kept := map[string]bool{}
 	a.Items = []Item{}
@@ -343,6 +385,38 @@ func shared(s userlibs.SharedNew) Item {
 	return Item{ID: "share:" + s.ID + ":" + s.Access, Kind: "share", What: "shared", Title: s.From + " shared " + label + " with " + with,
 		Text: can + " · " + s.Folder + " · " + s.System, At: s.At, Href: "#view=notices",
 		Share: &Share{ID: s.ID, From: s.From, Label: label, Folder: s.Folder, Site: s.Site, System: s.System, Group: s.Group, Access: s.Access}}
+}
+
+// heldItems are the notices of the files the Studio could not read. An
+// administrator gets one for each, with the file, why and what to do,
+// named by where the file is now and why (two files set aside are two);
+// it opens where the store gives (Settings, for its file), else nowhere.
+// The others get one for each sentence there is for them, without the
+// path, named by the sentence alone, so that a file moved aside does not
+// bring it back; none for a file only administrators are told of, and a
+// person's own list is told to that person alone (mine, their folder's
+// hash).
+func heldItems(list []unread.Held, admin bool, mine string) []Item {
+	var out []Item
+	said := map[string]bool{}
+	for _, h := range list {
+		if admin {
+			// A file several stores read (one all indexes read, say) is
+			// listed once, as the first source holds it.
+			id := "unread:" + sum(h.Where()+"\n"+h.Why)
+			if !said[id] {
+				said[id] = true
+				out = append(out, Item{ID: id, Kind: "unread", What: "failed", Title: h.Title, Text: h.Admin, Href: h.Href})
+			}
+			continue
+		}
+		if h.Others == "" || said[h.Others] || h.For != "" && h.For != mine {
+			continue
+		}
+		said[h.Others] = true
+		out = append(out, Item{ID: "unread:" + sum("others\n"+h.Others), Kind: "unread", What: "failed", Title: first(h.OthersTitle, h.Title), Text: h.Others})
+	}
+	return out
 }
 
 // Waits: a session as pw code lists it waits on its person (waiting.ts's
@@ -457,6 +531,13 @@ func parse(s string) time.Time {
 
 // after: time a is later than b.
 func after(a, b string) bool { return parse(a).After(parse(b)) }
+
+// failedUser is failed for a library a person added on another computer.
+func failedUser(d *libraries.UserDef) (Library, bool) {
+	l, ok := failed(d.ID, d.Label, d.State, d.Error)
+	l.Connected = d.Build == nil && (d.IsSSH() || (d.Existing != nil && *d.Existing))
+	return l, ok
+}
 
 // failed is a library whose build failed, or ok false.
 func failed(id, label, state string, err *string) (Library, bool) {

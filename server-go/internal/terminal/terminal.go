@@ -5,6 +5,7 @@
 //
 //	0x01 resize  {"cols":N,"rows":N}
 //	0x02 input   the bytes typed
+//	0x06 notice  bytes no key made (mode 2031's light or dark report)
 //
 // and the server sends:
 //
@@ -26,12 +27,10 @@
 package terminal
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -40,6 +39,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -51,6 +51,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
@@ -63,6 +64,12 @@ const (
 	frameOutput byte = 0x03
 	frameExit   byte = 0x04
 	frameError  byte = 0x05
+	// frameNotice is a report a program asked for by setting a mode (2031,
+	// a switch between light and dark), not a key. A shell on this computer
+	// gets it only while another program is in front: one killed with the
+	// mode on leaves it on in the page, and its reports would be typed at
+	// the shell's prompt.
+	frameNotice byte = 0x06
 )
 
 const (
@@ -94,6 +101,21 @@ type ptyProc interface {
 	Kill()
 }
 
+// shellInFront is whether the program the PTY started is its foreground
+// process group, so no program it started is in front; false where the
+// PTY cannot say (Windows).
+func shellInFront(p ptyProc) bool {
+	f, ok := p.(interface{ ForegroundIsOwn() bool })
+	return ok && f.ForegroundIsOwn()
+}
+
+// canTell is whether the PTY can say who is in front (shellInFront): not
+// on Windows.
+func canTell(p ptyProc) bool {
+	_, ok := p.(interface{ ForegroundIsOwn() bool })
+	return ok
+}
+
 // Routes serves the terminal's routes.
 type Routes struct {
 	p    *platform.Platform
@@ -106,6 +128,9 @@ type Routes struct {
 	// sections is the deployment's sidebar pages (settings' sections); an
 	// empty list is every page.
 	sections func() []string
+	// closed: the Studio could not read its settings file, so the terminal
+	// is off whatever the pages say (settings.Effective's TerminalClosed).
+	closed func() bool
 	// roots is each library the viewer sees with its folder and the system
 	// it is on (kb.LibraryRoots), for a shell opened in a library.
 	roots func(*http.Request) ([]kb.LibraryRoot, error)
@@ -120,6 +145,16 @@ type Routes struct {
 	started map[string]time.Time
 	// startAhead requests a start without waiting; nil is the pw CLI's.
 	startAhead func(key string)
+	// piko is the Studio's piko service (piko.go), nil for its one;
+	// pikoOff is platform.PikoOff's answer, nil for its own; os is the
+	// system, "" for this one's. Tests set them.
+	piko    func() pikoSide
+	pikoOff func() string
+	os      string
+	// live is the open terminals (live.go); pingEvery is how often a page
+	// is asked whether it is still there, pingEvery's constant where 0.
+	live      terminals
+	pingEvery time.Duration
 }
 
 // Register registers the terminal's WebSocket route.
@@ -127,6 +162,7 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 	pool, _ := libraries.SharedRemote(a)
 	r := &Routes{p: p, a: a, pool: pool, viewer: p.ViewerOf, sameOrigin: sessions.SameOrigin,
 		sections: func() []string { return a.Settings.Effective().Sections },
+		closed:   func() bool { return a.Settings.Effective().TerminalClosed },
 		roots: func(r *http.Request) ([]kb.LibraryRoot, error) {
 			if kb.Default == nil {
 				return nil, nil
@@ -134,6 +170,7 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 			return kb.Default.LibraryRoots(r)
 		}}
 	r.key = r.terminalKey
+	r.attach(a)
 	r.startAhead = func(key string) {
 		go func() {
 			_, _ = p.Exec(context.Background(), []string{"workspace", "start"}, platform.ExecOptions{Timeout: 2 * time.Minute, Env: map[string]string{"PW_API_KEY": key}})
@@ -150,9 +187,16 @@ func Register(mux *http.ServeMux, a *app.App, p *platform.Platform) {
 	mux.HandleFunc("POST /api/terminal/workspace/start", platform.Handler(a.Log, r.startWorkspace))
 }
 
+// ClosedWhileUnread is the refusal of a terminal while the Studio cannot
+// read its settings file, which may have turned the terminal off.
+const ClosedWhileUnread = "The terminal is off until the Studio can read its settings file again (an administrator sees which file in Settings)."
+
 // on is whether the terminal is among the Studio's sidebar pages: an empty
 // list is every page.
 func (s *Routes) on() bool {
+	if s.closed != nil && s.closed() {
+		return false
+	}
 	if s.sections == nil {
 		return true
 	}
@@ -163,6 +207,9 @@ func (s *Routes) on() bool {
 // prepare runs the checks a terminal and a readiness look share: who asks,
 // their credential, and the target.
 func (s *Routes) prepare(r *http.Request) (target, string, error) {
+	if s.closed != nil && s.closed() {
+		return target{}, "", platform.KbError(403, ClosedWhileUnread)
+	}
 	if !s.on() {
 		return target{}, "", platform.KbError(403, "The terminal is switched off on this Studio (Settings, General, sidebar pages).")
 	}
@@ -170,7 +217,9 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 	if err != nil {
 		return target{}, "", err
 	}
-	if !v.AuthEnabled && !localHost(r) {
+	// A request the server answered only in warn mode (sessions.Own) is
+	// held to the terminal's rule before that check.
+	if !v.AuthEnabled && !sessions.WarnedAtOwnHost(r) {
 		return target{}, "", platform.KbError(403, "With sign-in off, a terminal opens only from this computer's own address (localhost or an IP address).")
 	}
 	key, err := s.key(v)
@@ -183,6 +232,18 @@ func (s *Routes) prepare(r *http.Request) (target, string, error) {
 	}
 	if t.library != "" {
 		if t, err = s.libraryTarget(r, t.library); err != nil {
+			return target{}, "", err
+		}
+	}
+	if t.piko != "" {
+		if t, err = s.pikoPlace(r, t); err != nil {
+			return target{}, "", err
+		}
+		allowed := s.pikoAllowed
+		if t.pikoThere {
+			allowed = s.pikoThereAllowed
+		}
+		if err := allowed(v); err != nil {
 			return target{}, "", err
 		}
 	}
@@ -283,7 +344,9 @@ func (s *Routes) startWorkspace(w http.ResponseWriter, r *http.Request) (any, er
 
 // libraries is GET /api/terminal/libraries: the libraries a shell can open
 // in, for the menu beside +. A library on this computer or on an ssh host
-// is left out where sign-in is on, as those shells are.
+// is left out where sign-in is on, as those shells are. piko says whether
+// the menu offers piko's list of chats: false where it never opens here
+// (sign-in on, Windows, piko off for this account), as pikoAllowed says.
 func (s *Routes) libraries(w http.ResponseWriter, r *http.Request) (any, error) {
 	v, err := s.viewer(r)
 	if err != nil {
@@ -307,36 +370,33 @@ func (s *Routes) libraries(w http.ResponseWriter, r *http.Request) (any, error) 
 		}
 		out = append(out, jsonv.NewObject("id", at.Lib.ID, "label", at.Lib.Label, "where", where, "folder", at.Root))
 	}
-	return jsonv.NewObject("libraries", out), nil
-}
-
-// localHost is whether the request was sent to an address, localhost, or
-// a proxy that names the host it was sent to. A page on another site can
-// point its own name at this computer (DNS rebinding); its requests then
-// carry that name as both Host and Origin, so SameOrigin passes, and with
-// sign-in off nothing else would stop it. Such a request always names a
-// host, never an address, and a page's WebSocket cannot set
-// X-Forwarded-Host, which the window shell and the session ingress do.
-func localHost(r *http.Request) bool {
-	if r.Header.Get("X-Forwarded-Host") != "" {
-		return true
-	}
-	h := r.Host
-	if host, _, err := net.SplitHostPort(h); err == nil {
-		h = host
-	}
-	h = strings.ToLower(strings.TrimSuffix(strings.Trim(h, "[]"), "."))
-	return h == "localhost" || strings.HasSuffix(h, ".localhost") || net.ParseIP(h) != nil
+	return jsonv.NewObject("libraries", out, "piko", s.pikoAllowed(v) == nil), nil
 }
 
 // ready is GET /api/terminal/ready: the checks the socket makes, as JSON,
 // so a page can say why a terminal would be refused before opening one.
 func (s *Routes) ready(w http.ResponseWriter, r *http.Request) (any, error) {
 	t, key, err := s.prepare(r)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		switch {
+		case t.pikoThere:
+			// Built, not started.
+			_, err = s.pikoThereCommand(t, key)
+		case t.piko != "":
+			// What the socket would check, starting no daemon.
+			err = s.pikoCheck(r, t)
+		default:
+			_, err = s.command(t, key)
+		}
 	}
-	if _, err := s.command(t, key); err != nil {
+	if err != nil {
+		var kb *apierr.Error
+		if r.URL.Query().Get("kind") == "piko" && errors.As(err, &kb) {
+			// For piko, whether the refusal stands whatever the person
+			// does in the chat: the page then offers no button.
+			apierr.JSON(w, kb.Status, map[string]any{"error": kb.Message, "standing": isStanding(err)})
+			return nil, nil
+		}
 		return nil, err
 	}
 	return jsonv.NewObject("label", t.label, "local", t.local), nil
@@ -356,10 +416,18 @@ type target struct {
 	// workspace is the viewer's own user workspace (pw ssh workspace),
 	// which is started before its shell opens.
 	workspace bool
+	// piko is piko on a chat (piko.go): a chat's session ID, or
+	// pwcode.ResumePick for piko's list of chats; "" for a shell.
+	piko string
+	// pikoThere: the chat runs on a cluster or the viewer's workspace, at
+	// site, which the terminal reaches as the viewer (pikoThereCommand);
+	// otherwise piko opens on this computer.
+	pikoThere bool
 }
 
 // parseTarget reads the request's connection: kind=local (the default),
-// kind=ssh with destination/port/sshOptions, or kind=pw with site.
+// kind=ssh with destination/port/sshOptions, kind=pw with site, kind=library
+// with library, or kind=piko with session (none for piko's list of chats).
 func parseTarget(q url.Values) (target, error) {
 	switch kind := q.Get("kind"); kind {
 	case "", "local":
@@ -391,8 +459,17 @@ func parseTarget(q url.Values) (target, error) {
 		}
 		// pw ssh reads "workspace" as the viewer's user workspace.
 		return target{site: site, label: remote.ShortName(site), workspace: site == "workspace"}, nil
+	case "piko":
+		id := strings.TrimSpace(q.Get("session"))
+		if id == "" {
+			return target{local: true, label: "piko", piko: pwcode.ResumePick}, nil
+		}
+		if !pwcode.IsRouteID(id) {
+			return target{}, platform.KbError(400, "session: a piko chat's id.")
+		}
+		return target{local: true, label: "piko", piko: id}, nil
 	default:
-		return target{}, platform.KbError(400, "kind: local, ssh, pw or library.")
+		return target{}, platform.KbError(400, "kind: local, ssh, pw, library or piko.")
 	}
 }
 
@@ -441,29 +518,49 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 	return withTerm(cmd), nil
 }
 
+// movedOn is what a shell on t calls as its output comes, where that output
+// comes over the pool's shared connection: a login shell on a plain ssh
+// site (InteractiveCommand), whose bytes show the connection works
+// (remote.Pool.Heard). nil for any other.
+func (s *Routes) movedOn(t target) func() {
+	if t.local || t.piko != "" || t.pikoThere || !remote.IsSSH(t.site) || s.pool == nil {
+		return nil
+	}
+	return s.pool.Heard(t.site)
+}
+
 // termValue is the terminal the page draws with: xterm.js, which speaks
 // xterm-256color.
 const termValue = "xterm-256color"
 
-// withTerm tells the shell what terminal draws it, replacing any TERM it
-// would inherit. The app starts from the desktop, which has none, and zsh's
-// line editor then stops moving the cursor: Backspace writes a bare space
-// and a shorter history line is appended after the longer one. ssh and pw
-// ssh forward TERM from their own environment, so the remote login gets it
-// too.
+// colorValue is the color the page draws: xterm.js draws 24-bit color, and
+// a program not told so (by COLORTERM, since TERM cannot say it) falls back
+// to the 256-color palette. piko's band behind a message is then a fixed
+// grey instead of a step off the terminal's own background.
+const colorValue = "truecolor"
+
+// withTerm tells the shell what terminal draws it, replacing any TERM and
+// COLORTERM it would inherit. The app starts from the desktop, which has
+// no TERM, and zsh's line editor then stops moving the cursor: Backspace
+// writes a bare space and a shorter history line is appended after the
+// longer one. A Studio started from a terminal of its own would pass on
+// that terminal's COLORTERM. ssh and pw ssh forward TERM from their own
+// environment, so the remote login gets it too; COLORTERM reaches a remote
+// shell only where the ssh client sends it (SendEnv) and the server takes
+// it (AcceptEnv), and the usual defaults do neither.
 func withTerm(cmd *exec.Cmd) *exec.Cmd {
 	env := cmd.Env
 	if env == nil {
 		env = os.Environ()
 	}
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env)+2)
 	for _, kv := range env {
-		if k, _, _ := strings.Cut(kv, "="); k == "TERM" {
+		if k, _, _ := strings.Cut(kv, "="); k == "TERM" || k == "COLORTERM" {
 			continue
 		}
 		out = append(out, kv)
 	}
-	cmd.Env = append(out, "TERM="+termValue)
+	cmd.Env = append(out, "TERM="+termValue, "COLORTERM="+colorValue)
 	return cmd
 }
 
@@ -483,12 +580,25 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, s.a.Log, err)
 		return
 	}
-	cmd, err := s.command(t, key)
+	var cmd *exec.Cmd
+	switch {
+	case t.pikoThere:
+		cmd, err = s.pikoThereCommand(t, key)
+	case t.piko != "":
+		cmd, err = s.pikoCommand(r.Context(), r, t)
+	default:
+		cmd, err = s.command(t, key)
+	}
 	if err != nil {
 		apierr.Write(w, s.a.Log, err)
 		return
 	}
 	size := winsize{Cols: sizeOf(r, "cols", defaultCols, maxCols), Rows: sizeOf(r, "rows", defaultRows, maxRows)}
+	moved := s.movedOn(t)
+	heard := new(atomic.Int64)
+	heard.Store(time.Now().UnixNano())
+	// A login shell on this computer, whose PTY says who is in front.
+	shellHere := t.local && t.piko == "" && !t.pikoThere
 	// open starts the shell, tied to the request: a page that goes away
 	// takes the shell with it.
 	open := func() (ptyProc, error) {
@@ -538,7 +648,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 				_, _ = ws.Write(append([]byte{frameError}, "The terminal could not start: "+err.Error()...))
 				return
 			}
-			s.serve(ws, in, ptmx)
+			s.serve(ws, in, ptmx, shellHere, heard, moved)
 		}
 	} else {
 		ptmx, err := open()
@@ -548,14 +658,14 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		handler = func(ws *websocket.Conn) {
 			in, _ := readFrames(ws)
-			s.serve(ws, in, ptmx)
+			s.serve(ws, in, ptmx, shellHere, heard, moved)
 		}
 	}
 	srv := websocket.Server{
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
 		Handler:   handler,
 	}
-	srv.ServeHTTP(hijacker{w}, r)
+	srv.ServeHTTP(hijacker{w, heard}, r)
 }
 
 func sizeOf(r *http.Request, name string, def, max int) uint16 {
@@ -608,7 +718,12 @@ func readFrames(ws *websocket.Conn) (in <-chan []byte, gone <-chan struct{}) {
 	return c, g
 }
 
-func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc) {
+// serve runs the socket over ptmx. shellHere is a login shell on this
+// computer, which a notice reaches only while another program is in front.
+// heard is when the page last sent anything (hijacker); the shell counts
+// among the open terminals while this runs (live.go). moved, where set, is
+// called as the shell's output comes (movedOn).
+func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shellHere bool, heard *atomic.Int64, moved func()) {
 	ws.PayloadType = websocket.BinaryFrame
 	var wmu sync.Mutex
 	sentExit := false
@@ -630,6 +745,38 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc) {
 	defer cancel()
 	began := time.Now().Add(-time.Second)
 
+	// Counted while the shell runs; told when the Studio stops, so the
+	// pane says why it ended.
+	defer s.live.add(&liveTerm{ptmx: ptmx, shellHere: shellHere, heard: heard, ended: func(reason string) {
+		send(frameExit, stoppedExit(reason))
+	}})()
+	// A page asked whether it is there (a WebSocket ping, which a browser
+	// answers by itself), so one that went away without closing stops
+	// counting as in use (live.go).
+	go func() {
+		every := s.pingEvery
+		if every <= 0 {
+			every = pingEvery
+		}
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				wmu.Lock()
+				if !sentExit {
+					ws.PayloadType = websocket.PingFrame
+					_ = ws.SetWriteDeadline(time.Now().Add(20 * time.Second))
+					_, _ = ws.Write([]byte{})
+					ws.PayloadType = websocket.BinaryFrame
+				}
+				wmu.Unlock()
+			}
+		}
+	}()
+
 	exited := make(chan int, 1)
 	go func() { exited <- ptmx.Wait() }()
 
@@ -640,6 +787,9 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc) {
 		for {
 			n, err := ptmx.Read(buf)
 			if n > 0 {
+				if moved != nil {
+					moved()
+				}
 				send(frameOutput, buf[:n])
 			}
 			if err != nil {
@@ -657,6 +807,10 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc) {
 			switch b[0] {
 			case frameInput:
 				if len(b) > 1 {
+					_, _ = ptmx.Write(b[1:])
+				}
+			case frameNotice:
+				if len(b) > 1 && !(shellHere && shellInFront(ptmx)) {
 					_, _ = ptmx.Write(b[1:])
 				}
 			case frameResize:
@@ -709,12 +863,4 @@ func isWebSocket(r *http.Request) bool {
 		}
 	}
 	return false
-}
-
-// hijacker reaches the connection under the server's response wrappers,
-// which x/net/websocket asks for as an http.Hijacker.
-type hijacker struct{ http.ResponseWriter }
-
-func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return http.NewResponseController(h.ResponseWriter).Hijack()
 }

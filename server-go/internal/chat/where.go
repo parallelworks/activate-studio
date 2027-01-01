@@ -13,6 +13,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Which library a chat's write goes to, on a Studio where people have
@@ -106,6 +107,11 @@ func (m *Module) libraryNameAt(r *http.Request, first string) (place, bool) {
 	if n != "" && (n == strings.ToLower(m.primaryLabel()) || n == "my library" && !m.A.Settings.SignIn()) {
 		return m.mainPlace(r), true
 	}
+	// A library of a folder on this computer that the person writes in,
+	// where nobody signs in: by its name or id.
+	if p, ok := m.placeNamed(r, first); ok && p.lib.Local && p.lib.Writable {
+		return p, true
+	}
 	return place{}, false
 }
 
@@ -156,7 +162,41 @@ func (m *Module) namedPlace(r *http.Request, libArg, rel string) (p place, rest 
 	if q, rest, ok := m.splitNamed(r, rel); ok {
 		return q, rest, true, nil
 	}
+	if q, err := m.readOnlyAt(r, rel, false); err != nil {
+		return q, rel, true, err
+	}
 	return place{}, rel, false, nil
+}
+
+// readOnlyAt is the refusal for a change whose path starts with the name
+// or id of a library the person may only read, where libraryNameAt does
+// not take that name (a Read only folder library on a Studio one person
+// uses), so the change would otherwise make a folder of that name in the
+// main library. A folder of that name at the main library's top is that
+// folder, as before: nil. whole says rel is a folder (a destination), so
+// the name alone counts; a file's path needs a part after it.
+func (m *Module) readOnlyAt(r *http.Request, rel string, whole bool) (place, error) {
+	return m.readOnlyAtIn(r, m.mainPlace(r), rel, whole)
+}
+
+// readOnlyAtIn is readOnlyAt for a path in the library in: a folder of
+// that name at its top is that folder.
+func (m *Module) readOnlyAtIn(r *http.Request, in place, rel string, whole bool) (place, error) {
+	first, rest, _ := strings.Cut(strings.Trim(rel, "/"), "/")
+	if first == "" || rest == "" && !whole {
+		return place{}, nil
+	}
+	if _, taken := m.libraryNameAt(r, first); taken {
+		return place{}, nil
+	}
+	q, ok := m.placeNamed(r, first)
+	if !ok || q.lib.Primary || in.folderAt(first) {
+		return place{}, nil
+	}
+	if err := q.writable(); err != nil {
+		return q, err
+	}
+	return place{}, nil
 }
 
 /* ---- the chat's context ---- */
@@ -173,6 +213,9 @@ type chatTouches struct {
 	chosen map[string]string
 	read   bool
 	file   string
+	// kept: the chosen file's last read. One that cannot be read is read
+	// again at the next look, and not written over (unread.Kept).
+	kept unread.Kept
 }
 
 // countedTools are the calls whose files make a chat's context; a search
@@ -190,16 +233,41 @@ func (m *Module) touches() *chatTouches {
 }
 
 func (t *chatTouches) loadChosen() {
-	if t.read {
-		return
-	}
-	t.read = true
-	if b, err := os.ReadFile(t.file); err == nil {
-		_ = json.Unmarshal(b, &t.chosen)
-	}
 	if t.chosen == nil {
 		t.chosen = map[string]string{}
 	}
+	if !t.read {
+		t.read = true
+		t.kept.IndexBase, t.kept.File, t.kept.Kind = filepath.Dir(t.file), t.file, chosenKind
+		t.takeChosen(t.kept.Load())
+		return
+	}
+	// One not read is looked at again; once it reads, a choice made
+	// meanwhile is written into it.
+	if b, ok := t.kept.Again(); ok {
+		t.takeChosen(b)
+		if t.kept.Owed() {
+			t.writeChosen()
+		}
+	}
+}
+
+// takeChosen takes into memory the choices of a file read, where memory
+// has none for the chat: one made meanwhile stays.
+func (t *chatTouches) takeChosen(b []byte) {
+	var was map[string]string
+	_ = json.Unmarshal(b, &was)
+	for conv, lib := range was {
+		if _, ok := t.chosen[conv]; !ok {
+			t.chosen[conv] = lib
+		}
+	}
+}
+
+// chosenKind is what chat-write-places.json holds.
+func chosenKind(b []byte) bool {
+	var v map[string]string
+	return json.Unmarshal(b, &v) == nil
 }
 
 // choose keeps the library a chat's person chose for its writes.
@@ -212,9 +280,23 @@ func (m *Module) choose(conv, lib string) {
 	defer t.mu.Unlock()
 	t.loadChosen()
 	t.chosen[conv] = lib
+	t.writeChosen()
+}
+
+// writeChosen writes the choices; kept in memory only while the file
+// cannot be read. Call with mu.
+func (t *chatTouches) writeChosen() {
+	was, err := t.kept.Before()
+	if err != nil {
+		return
+	}
+	t.takeChosen(was)
 	if b, err := json.Marshal(t.chosen); err == nil {
 		_ = os.MkdirAll(filepath.Dir(t.file), 0o755)
-		_ = os.WriteFile(t.file, b, 0o600)
+		tmp := t.file + ".tmp"
+		if os.WriteFile(tmp, b, 0o600) == nil && os.Rename(tmp, t.file) != nil {
+			os.Remove(tmp)
+		}
 	}
 }
 
@@ -561,6 +643,12 @@ func (m *Module) libraryFromPath(r *http.Request, args map[string]any) map[strin
 func (m *Module) writeAsks(r *http.Request, ctx ToolCtx, raw string) *whereDecision {
 	var args map[string]any
 	if json.Unmarshal([]byte(raw), &args) != nil || args == nil {
+		return nil
+	}
+	// The path as the tool will take it (computerpath.go); one outside
+	// the libraries is refused, not asked about.
+	args, wrong := m.libraryPaths(r, "write_kb_file", args, ctx)
+	if wrong != nil || m.outsidePaths(r, "write_kb_file", args, ctx) != nil {
 		return nil
 	}
 	rel := edgeSlashes.ReplaceAllString(argString(args, "path"), "")

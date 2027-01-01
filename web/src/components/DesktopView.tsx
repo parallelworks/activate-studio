@@ -126,6 +126,9 @@ export function DesktopView({ user, name, className = '', onClosed }: { user: st
   const [quality, setQuality] = useState<DesktopQuality>(() => stored('studio.desktop.quality', 'high', QUALITIES))
   const [fromDesktop, setFromDesktop] = useState('')
   const [toDesktop, setToDesktop] = useState('')
+  // The browser would not give the page this computer's clipboard.
+  const [noRead, setNoRead] = useState(false)
+  const toBox = useRef<HTMLTextAreaElement>(null)
   const [showLogs, setShowLogs] = useState(false)
   // In Actual size, Pan makes a drag or the wheel move around the desktop
   // in place of reaching it.
@@ -319,6 +322,19 @@ export function DesktopView({ user, name, className = '', onClosed }: { user: st
   }[phase]
   const logText = logs ? [tail(logs.xstartup), tail(logs.xvnc)].filter(Boolean).join('\n\n') : ''
   const connected = phase === 'connected'
+  const sendText = (text: string) => { setNoRead(false); rfb.current?.clipboardPasteFrom(text) }
+  // At a plain http address there is no clipboard to read, and the browser
+  // can refuse a read elsewhere: the person pastes it into the box.
+  const sendCopied = async () => {
+    try {
+      const text = await navigator.clipboard.readText()
+      setToDesktop(text)
+      sendText(text)
+    } catch {
+      setNoRead(true)
+      toBox.current?.focus()
+    }
+  }
 
   return (
     <div className={`desktop-view ${className}`} data-phase={phase} data-fit={fit}>
@@ -340,12 +356,13 @@ export function DesktopView({ user, name, className = '', onClosed }: { user: st
             <Button variant="secondary" size="sm" disabled={!fromDesktop}
               onClick={() => { navigator.clipboard?.writeText(fromDesktop).catch(() => { /* select it by hand */ }) }}>Copy to this computer</Button>
             <label className="desktop-clip-label" htmlFor={`clip-to-${name}`}>Send to the desktop</label>
-            <textarea id={`clip-to-${name}`} className="desktop-clip-text" rows={3} value={toDesktop} onChange={e => setToDesktop(e.target.value)} placeholder="Paste here, then Send; paste on the desktop as usual." />
+            <textarea ref={toBox} id={`clip-to-${name}`} className="desktop-clip-text" rows={3} value={toDesktop} onChange={e => setToDesktop(e.target.value)} placeholder="Paste here, then Send; paste on the desktop as usual." />
             <span className="desktop-clip-row">
-              <Button variant="primary" size="sm" disabled={!connected || !toDesktop} onClick={() => rfb.current?.clipboardPasteFrom(toDesktop)}>Send</Button>
+              <Button variant="primary" size="sm" disabled={!connected || !toDesktop} onClick={() => sendText(toDesktop)}>Send</Button>
               <Button variant="ghost" size="sm" disabled={!connected}
-                onClick={() => { navigator.clipboard?.readText().then(t => { setToDesktop(t); rfb.current?.clipboardPasteFrom(t) }).catch(() => { /* paste into the box instead */ }) }}>Send what this computer copied</Button>
+                onClick={() => void sendCopied()}>Send what this computer copied</Button>
             </span>
+            {noRead && <p className="muted" role="status">The browser does not let this page read what this computer copied. Paste it into the box, then press Send.</p>}
           </Popover>
           <Button variant="ghost" size="sm" disabled={!connected} title="Send Ctrl+Alt+Del to the desktop" onClick={() => rfb.current?.sendCtrlAltDel()}>Ctrl+Alt+Del</Button>
           <Button variant="ghost" size="sm" aria-pressed={showLogs} title="The desktop's start-up logs" onClick={() => setShowLogs(v => !v)}>Logs</Button>

@@ -90,10 +90,11 @@ func (m *Module) startFor(r *http.Request, body *streamBody, c *conversations.Co
 	if p.machine != "" {
 		return p, nil
 	}
-	// On the Studio's own machine the mode is any the Studio knows: the
-	// Studio holds a session it drives there to no ceiling (as its terminal
-	// is not), and the composer offers what the machine's pw code takes.
-	if _, ok := modeRank[p.mode]; p.mode != "" && !ok {
+	// On the Studio's own machine the mode is any the Studio knows, or plan,
+	// held at the start to piko's limit as piko gives it then (limitNow),
+	// and the composer offers what the machine's pw code takes
+	// (planRefused says where that is not plan).
+	if _, ok := modeRank[p.mode]; p.mode != "" && !ok && p.mode != pwcode.PlanMode {
 		return startPick{}, pwErr(400, "The Studio does not start a session in "+p.mode+" mode.")
 	}
 	if p.folder == "" || p.folder == m.startFolder(r, "") {
@@ -319,6 +320,8 @@ func (m *Module) machineTools(ctx context.Context, r *http.Request, mach *jsonv.
 	case !b.gives():
 		has, why = m.bridgeAtStart(r, b, toolsURL, chose)
 		return has, "", toolsURL, why
+	case p.Held == bridgeUnread:
+		return false, "", toolsURL, p.Held
 	case p.Declined:
 		return false, "", toolsURL, ""
 	case b.Create:
@@ -343,7 +346,8 @@ func (m *Module) relayInstructions(r *http.Request) string {
 		other = " Tools named " + studioToolPrefix + " here are another Studio's: use them only where the person asks for that one."
 	}
 	return relayInstructionsHead + m.pwcodePromptFor(entry, m.personTools(r, m.personCtx(r)), folderElsewhere, false) + other +
-		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If piko says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it."
+		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If piko says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it." +
+		sessionClosedNote(r)
 }
 
 // sessionPage is a session's page in PW Code on the web.
@@ -519,34 +523,30 @@ func defaultStartMode(deployed, ceiling string, takes func(string) bool) string 
 	return mode
 }
 
-// ownStartMode is the mode a session the Studio makes on its own machine
+// startModeNow is the mode a session the Studio makes on its own machine
 // starts in where nobody chose one: the default, held to what that
-// machine's pw code says it takes, as the composer holds it. Where the
-// daemon has not said, the deployment's mode as it is, or "" for pw
-// code's own default.
-func (m *Module) ownStartMode(ctx context.Context, r *http.Request, deployed string) string {
-	here, err := m.pwcodeHereCached(ctx, r)
-	if err != nil || here == nil || here.status == nil {
-		return deployed
+// machine's pw code says it takes, as the composer holds it. The status is
+// read right before the start from the daemon the session goes to (t's),
+// not kept from before, so a daemon that has just come up gives its limits;
+// else, for one not on an endpoint, the endpoint daemon's where it runs
+// (the same settings file). Where neither names any, the deployment's mode
+// as it is, or read-only, and that is logged.
+func (m *Module) startModeNow(ctx context.Context, r *http.Request, t *pwTarget, conversation, deployed string) string {
+	var st *jsonv.Object
+	if s := pwSites(); s != nil && t.client != nil {
+		st = s.Daemon.Status(ctx, t.client)
 	}
-	st := jsonv.Obj(here.status)
+	if st == nil && t.endpoint == "" {
+		st = m.endpointStatus(r)
+	}
 	if st == nil {
-		return deployed
-	}
-	ceiling, _ := remoteCeiling(st)
-	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
-}
-
-// endpointStartMode is ownStartMode for a chat on an endpoint, from the
-// endpoint daemon's status.
-func endpointStartMode(ctx context.Context, t *pwTarget, deployed string) string {
-	s := pwSites()
-	if s == nil || t.client == nil {
-		return deployed
-	}
-	st := s.Daemon.Status(ctx, t.client)
-	if st == nil {
-		return deployed
+		// Read only, where Settings names no mode: piko's own default is
+		// the mode last picked in any of its sessions, which may be wider
+		// than this computer's limit.
+		mode := firstNonEmpty(deployed, "read-only")
+		m.A.Log.Warn("piko chat: no limits were read right before the start, so the session starts in the mode Settings names, or read-only", "conversation", conversation,
+			"mode", mode, "endpoint", t.endpoint != "")
+		return mode
 	}
 	ceiling, _ := remoteCeiling(st)
 	return defaultStartMode(deployed, ceiling, func(x string) bool { return takesMode(st, x) })
@@ -579,6 +579,10 @@ func remoteCeiling(mach *jsonv.Object) (ceiling, why string) {
 
 func (m *Module) pwcodeStartRoutes(h func(pattern string, fn func(http.ResponseWriter, *http.Request) error)) {
 	codesessions.StartInChat = m.startFromCode
+	codesessions.HeldToLimit = func(r *http.Request, c pwcode.Client, mode string) error {
+		_, err := m.limitNow(r.Context(), r, &pwTarget{client: c}, mode)
+		return err
+	}
 	h("GET /api/chat/pwcode/start", m.startListing)
 	h("GET /api/chat/pwcode/start/library", m.startInLibrary)
 	h("GET /api/chat/pwcode/start/machines/{machine}/directories", m.startDirectories)
@@ -594,11 +598,20 @@ func (m *Module) pwcodeStartRoutes(h func(pattern string, fn func(http.ResponseW
 // platform was asked for the person's other machines, and `remoteError` why
 // it did not list them. With machines=own the platform is not asked: the
 // composer has the Studio's own machine at once, while it waits for the
-// others (`partial`).
+// others (`partial`). `stalled` says the reason is piko on this computer
+// not answering yet, which the page asks about again by itself; check=1
+// asks whether it answers afresh (withAfresh), as a Send does.
 func (m *Module) startListing(w http.ResponseWriter, r *http.Request) error {
+	if r.URL.Query().Get("check") == "1" {
+		r = r.WithContext(withAfresh(r.Context()))
+	}
 	ctx := r.Context()
-	if why := m.pwcodeUnavailable(ctx, r); why != "" {
-		return reqbody.OK(w, reqbody.O("available", false, "reason", why, "machines", []any{}, "sessions", []any{}))
+	if a := m.pwcodeAnswer(ctx, r); a.why != "" {
+		out := reqbody.O("available", false, "reason", a.why, "machines", []any{}, "sessions", []any{})
+		if a.stalled {
+			out.SetValue("stalled", true)
+		}
+		return reqbody.OK(w, out)
 	}
 	ownOnly := r.URL.Query().Get("machines") == "own"
 	// The person's daemon and the platform are read together: either can
@@ -735,8 +748,15 @@ func (m *Module) startHere(r *http.Request) <-chan *pwHere {
 func (m *Module) startMachine(r *http.Request, here *pwHere) *jsonv.Object {
 	name, signIn := "", m.A.Cfg.AuthEnabled()
 	var st any
-	if here != nil {
+	switch {
+	case m.endpointOnlyHere(r):
+		// piko answers with an endpoint here: the endpoint daemon's limits
+		// are the ones to offer (pwcodeownlimits.go).
+		st, name = m.ownStatus(r, true)
+	case here != nil:
 		name, st = here.hostname, here.status
+	default:
+		st, name = m.endpointLimits(r, "piko did not answer within "+startHereWait.String())
 	}
 	if name == "" {
 		if signIn {
@@ -839,4 +859,19 @@ func (m *Module) listFolder(r *http.Request, dir, filter string) (*folders.Listi
 
 func errNotListed(dir string) error {
 	return pwErr(http.StatusBadRequest, dir+" is not a folder your account there can read.")
+}
+
+// planRefused is why a session on this computer cannot start in plan mode,
+// the person's pick, or "": its piko does not list plan. st is the status
+// read right before from the daemon the session goes to (limitNow); where
+// none answered, the endpoint daemon's, and where neither did, piko is left
+// to take it or refuse it.
+func (m *Module) planRefused(r *http.Request, t *pwTarget, st *jsonv.Object) string {
+	if st == nil && t.endpoint == "" {
+		st = m.endpointStatus(r)
+	}
+	if st == nil || takesMode(st, pwcode.PlanMode) {
+		return ""
+	}
+	return "piko on this computer does not take plan mode, so the chat did not start. Choose another mode, or update pw."
 }

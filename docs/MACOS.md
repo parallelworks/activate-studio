@@ -121,14 +121,36 @@ folder that was indexed before.
 
 *Stop or uninstall:* Stop Background Server, in the app menu, stops the
 server until the app is next opened. Uninstall ACTIVATE Studio…, in the same
-menu, lists everything it removes and keeps, with "Also remove indexes,
-settings and logs" ticked by default, and removes it once confirmed; then
-the app quits. The same from Terminal:
+menu, lists what it removes, and what it also removes with the data, and
+offers three buttons. **Uninstall** removes the app and its background
+server and keeps your indexes, settings and logs (`--uninstall`).
+**Uninstall and Delete Data** removes those too (`--uninstall --purge`).
+**Cancel**, the default, changes nothing. After an uninstall the app quits.
+The same from Terminal:
 
 ```
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" --stop
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" --uninstall [--purge]
 "$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" --uninstall --dry-run [--purge]
+```
+
+*A server that was killed:* macOS does not end a program when the program
+that started it dies, as Linux does. Each program the index starts carries
+the Studio's data folder and its server in its environment, and so does
+what it starts. At its next start, before it takes the index lock, the
+Studio ends those of its own data folder whose server is no longer
+running, with their process groups where the group's leader is one of
+them: TERM, then KILL a second later. It never ends those of another data
+folder (a Preview beside a Stable), of a server still running, or of
+another account, and a server it cannot read counts as running. At its
+stop, after the index's wait, it also ends its own whose parent is gone,
+such as the helpers of an extraction pass that was killed. The log has
+one line with their names and count.
+
+The same command opens piko in Terminal on the Studio's chats, as `activate-studio piko` does on Linux (see LINUX-APP.md, Use): with `-r ID` one chat, by the chat's ID or piko's session ID, without it the list of chats to resume, and the rest of the line goes to piko. The Studio need not be open. The line it prints after piko, to open a chat again, names the command by this full path, and so does **Continue in a terminal**, the arrow beside a chat's terminal button. In the app's window, **Open in a terminal** opens it in Terminal: the window writes a `.command` file, holding the app's command and the chat's id only, in a new folder only you can read, and opens it with `open -a Terminal`. The file removes its folder as it starts. No permission prompt is shown, as AppleScript would need.
+
+```
+"$HOME/Applications/ACTIVATE Studio.app/Contents/MacOS/ACTIVATE Studio" piko [-r ID]
 ```
 
 `--uninstall` removes the background server (its LaunchAgent, or the server
@@ -159,14 +181,8 @@ machines.
 *Updates:* the app checks this repository's releases a minute after it
 starts, then once 15 minutes have passed by the clock, which counts time
 the Mac was asleep; the server looks every two minutes, and when the
-window asks for the status. The footer's version line says update
-available, and its Build panel and Settings, General, Updates show the
-newest release, with the changes in every version newer than the one
-running (the panel's What's new), and Update now. The page reads the status
-every two minutes and when its window is shown, so a version the server
-found appears within seconds of opening the window. Check for Updates in
-the app menu, Check now in the footer's Build panel and check for updates
-beside the footer's version all check at once. It takes the newest release that carries
+window asks for the status. Check for Updates in the app menu checks at
+once. It takes the newest release that carries
 the signed app. Not every release does: the macOS build runs only for the
 releases it is asked for, so the app skips the others and What's new lists
 their changes with the next one it can install. While a release published
@@ -178,27 +194,23 @@ names this app's archive and a newer version than the one running, and
 matches the download's size and SHA-256. The new copy then takes the app's place, the old one is
 kept beside it as `.ACTIVATE Studio.app.previous` (hidden in Finder) until
 the new version has started cleanly and the old window has closed, and
-the server restarts on the new version while the window reloads; the
-reloaded page lists, once, what the new version changed. The window is
+the server restarts on the new version while the window reloads. The window is
 part of the old copy until the app opens again, so if the update changed
 it (the title bar, the Dock icon), the app reopens: on its own after an
 update the person started with **Update now** or **Roll back**, and from
 **Reopen now** in the footer or in Settings after one installed
 automatically. The updater also has LaunchServices look at the new copy
-(`lsregister -f`), so Finder and the Dock show its icon.
-Settings can also turn the checks off, choose the Stable or Preview channel, install a chosen version, older ones included, or install
-updates automatically, which happens once an update is verified
-and the Studio has had no chat answer or indexing running for ten
-minutes. An app in a folder its user cannot write to, such as
-`/Applications` for a standard account, reports updates without
-installing them. A clone of the repository is told the newest version and
-the command that updates it; a Studio that signs users in, or that the
-platform deploys, does not check.
+(`lsregister -f`), so Finder and the Dock show its icon. An app in a folder
+its user cannot write to, such as `/Applications` for a standard account,
+reports updates without installing them. What the footer and Settings,
+General, Updates show is in the user guide's Updates part ([`HELP.md`](HELP.md)),
+and channels, installing a chosen version, the automatic install and which
+versions install are in [`UPDATES.md`](UPDATES.md).
 
 *Networks that inspect HTTPS, and proxies:* the server trusts the
 certificate authorities macOS trusts (in Keychain Access, including one an
-administrator or the Mac's management installed) as well as Node's own
-list, so the update check, model providers and the platform work on a
+administrator or the Mac's management installed) as well as the list of
+authorities the server carries (Mozilla's, from Go's `x509roots` bundle), so the update check, model providers and the platform work on a
 network that inspects HTTPS with its own authority. Without that authority
 installed, they report a certificate this computer does not trust, instead
 of being offline. The server uses the proxy in System Settings, Network,
@@ -207,18 +219,15 @@ time it starts; a proxy set by an automatic configuration (PAC) file is not
 followed, and the log says so. To set a proxy for the Studio alone, put
 `HTTPS_PROXY='http://host:port'` (with `user:password@` before the host if
 the proxy asks for a sign-in) and, if needed, `NO_PROXY` in `studio.env`.
-`STUDIO_SYSTEM_CA=0` there leaves Node's own list alone, and
-`NODE_EXTRA_CA_CERTS` adds a file of authorities as it does for any Node.
+`STUDIO_SYSTEM_CA=0` there trusts the server's own list alone.
 
 *Rolling back:* Settings, General, Updates offers Roll back, which
-downloads the version installed before again (the size is shown), checks
-it as an update is checked, installs it and restarts; offline it says so
-and changes nothing. A new version that stops three times within two
-minutes of being installed is replaced by the copy kept beside it without
-asking; Settings then says so, and that version is not installed
-automatically again. Channels, installing an older version, the state
-snapshot taken before every change of version, and releases that ask for
-the app to be reopened follow [`UPDATES.md`](UPDATES.md).
+downloads the version installed before again and installs it. A new
+version that stops three times within two minutes of being installed is
+replaced by the copy kept beside it without asking. Both are in
+[`UPDATES.md`](UPDATES.md#the-copy-kept-beside-the-app-and-roll-back), and
+the state snapshot taken before every change of version is in its
+[State](UPDATES.md#state) part.
 
 *Publishing an update:* a release carries, for each architecture, the
 `activate-studio-macos-<arch>.tar.gz` that `build_app.sh` writes (`arm64`,
@@ -286,7 +295,10 @@ come from `web/icons/`.
 with the hardened runtime, a secure timestamp, and the entitlements in
 `deploy/mac/entitlements` (`server.plist` for the Go server, whose STEP
 preview runs WebAssembly compiled in memory; `app.plist`, the microphone for
-the window's dictation and voice conversations; `node.plist`, Node's JIT, in a Node build); `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
+the window's dictation and voice conversations; `node.plist`, Node's JIT, in a Node build). A file whose
+signing fails because Apple's timestamp service did not answer is signed
+again after 15, 30 and 60 s (`codesign_retry.sh`); any other failure stops
+it at once. `deploy/mac/make_dmg.sh APP OUT.dmg` makes the disk image;
 `deploy/mac/notarize.sh APP DMG` signs the image, notarizes it with an
 App Store Connect API key, staples the ticket to the image and the app,
 and checks both with Gatekeeper. `deploy/mac/keychain.sh` keeps the
@@ -441,7 +453,7 @@ semantic search, and treat the vector build as a separate exercise.
 
 *Searches return nothing after adding files:* the index updates when the
 Studio writes a file itself, and the sync picks up material copied in from
-outside within its interval (Settings, General), or at once with sync now
+outside within its interval (Settings, Indexing, Sync and search), or at once with sync now
 at the bottom of the navigation. View log there shows what each index job
 did, and which files could not be read.
 
@@ -462,7 +474,7 @@ from one of two sources:
 | GUFI's own macOS package, with Homebrew's `libomp` and `pcre2` bottles (when no archive is given; Apple silicon only) | `GUFI_PKG`, or the pinned download | 27 |
 
 The app's `LSMinimumSystemVersion` is the newest macOS any bundled binary
-declares, and GUFI is the one that sets it (the bundled Node needs 13.5).
+declares, and GUFI is the one that sets it (the window is built for macOS 14).
 GUFI's package is built without a deployment target, so its binaries need
 the macOS release that built them. [`GUFI-MACOS.md`](GUFI-MACOS.md) covers
 the published archive, how to build and check it, and how a new one is
@@ -485,7 +497,8 @@ sets `TESSDATA_PREFIX` to `share/tessdata`, unless `studio.env` sets
 another. The indexer runs it on pictures (`.png`, `.jpg`, `.jpeg`, `.gif`,
 `.webp`), and downmark on the pages of a scanned PDF, up to 30 pages per
 document, whose images it decodes itself, so poppler is not needed. A PDF
-downmark cannot read at all is read by pypdf without OCR. English is the
+downmark cannot convert is read with `pdftotext` where it is installed,
+and otherwise with the Go server's own PDF reader. English is the
 only language.
 
 `deploy/mac/build_ocr.sh` downloads each source pinned by version and

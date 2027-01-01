@@ -183,7 +183,13 @@ func (m *Module) startShortcuts(w http.ResponseWriter, r *http.Request) error {
 	if out == nil {
 		out = []any{}
 	}
-	return reqbody.OK(w, reqbody.O("shortcuts", out))
+	res := reqbody.O("shortcuts", out)
+	if mach.own && ssh && mach.daemon == "" && m.accountSilent() {
+		// The folders over ssh need piko on this computer, which is kept
+		// as not answering now: they are left out, and the page says why.
+		res.SetValue("notAnswering", true)
+	}
+	return reqbody.OK(w, res)
 }
 
 // viewerKeyFor is the viewer's ACTIVATE credential, "" where they have none.

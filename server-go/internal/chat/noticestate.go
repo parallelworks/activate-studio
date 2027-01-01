@@ -50,6 +50,9 @@ type ChatAsk struct {
 type ChatReply struct {
 	ID, At string
 	Note   bool
+	// Recovered: a reply kept from its session's history after its turn
+	// ended, which the Studio did not follow (conversations.KeepPikoReplies).
+	Recovered bool
 }
 
 // ask and answered keep the turn's open approvals.
@@ -141,7 +144,7 @@ func lastReply(c *conversations.Conversation) ChatReply {
 		if x.Role != "assistant" || isEngineNote(x.ID) {
 			continue
 		}
-		return ChatReply{ID: x.ID, At: x.Timestamp, Note: len(x.ID) > 5 && x.ID[:5] == "note-"}
+		return ChatReply{ID: x.ID, At: x.Timestamp, Note: len(x.ID) > 5 && x.ID[:5] == "note-", Recovered: conversations.IsRecoveredReply(x.ID)}
 	}
 	return ChatReply{}
 }
@@ -182,7 +185,9 @@ func (m *Module) LocalSessions(r *http.Request, ids map[string]bool) map[string]
 	}
 	read := make(chan []*jsonv.Object, 1)
 	go func() { read <- endpointRows(r.Context(), onEndpoints) }()
-	if m.localPWCodeRefused() == nil {
+	// The local daemon is asked only for sessions that are not all on an
+	// endpoint: with none of its own, it is not asked at all.
+	if len(onEndpoints) < len(ids) && m.localPWCodeRefused() == nil {
 		if list, err := pwcode.ListSessions(r.Context(), s.Daemon.Local()); err == nil {
 			for _, x := range sessionRows(list) {
 				if o := jsonv.Obj(x); o != nil && ids[jsonv.String(jsonv.Path(o, "id"))] {

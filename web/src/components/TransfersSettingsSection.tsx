@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { api } from '../api'
+import type { LibrariesKnown } from '../libraryState'
+import { NumberEntry, unreadableLine, useUnreadableNumbers } from '../numberEntry'
 import {
-  Button, Callout, Checkbox, ConfirmModal, Input, Loader, NumberInput, Select, StatusLabel, Switch, toast, type SelectItem,
+  Button, Callout, Checkbox, ConfirmModal, Input, Loader, Select, StatusLabel, Switch, toast, type SelectItem,
 } from '@parallelworks/ui'
 import {
   HOST_LOCATIONS, TRANSFER_SETTINGS_CHANGED, TransferError, placesReady, testText, transferApi,
@@ -202,7 +205,10 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
   const [locations, setLocations] = useState<TransferLocation[]>([])
   const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState(false)
+  const unreadable = useUnreadableNumbers()
   const [saveError, setSaveError] = useState('')
+  // Why Save saved nothing for a number it can't read, said in the Save row.
+  const [saveWhy, setSaveWhy] = useState('')
   const [changed, setChanged] = useState<{ elsewhere: string[]; conflicts: string[] } | null>(null)
   const [dialog, setDialog] = useState<{ id: string | null } | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
@@ -213,7 +219,13 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
   const activeRef = useRef(active)
   activeRef.current = active
 
-  const reloadLocations = () => transferApi.locations().then(setLocations, () => {})
+  // `auto`: the page's own read (the section shown, the window back), which
+  // tries no library computer that refused the sign-in (AUTO_REQUEST).
+  const [known, setKnown] = useState<LibrariesKnown | null>(null)
+  // What the Studio knows of the libraries' computers is read after the
+  // list, which may have just been refused by one.
+  const reloadLocations = (auto = false) => transferApi.locations(auto).then(setLocations, () => {})
+    .then(() => api.librariesKnown()).then(setKnown, () => {})
   /** Takes a newer read of the section. With no unsaved edits it replaces
    *  the page's copy; with some, only the lists that save at once. */
   const take = (fresh: TransferSettings) => {
@@ -229,19 +241,19 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
     put({ base: fresh, draft: m.draft })
     return m
   }
-  const reload = async () => {
+  const reload = async (auto = false) => {
     const n = ++reads.current
     try {
-      const fresh = await transferApi.settings()
+      const fresh = await transferApi.settings(auto)
       if (n === reads.current) { take(fresh); setLoadError('') }
     } catch (e) {
       if (!stRef.current) setLoadError((e as Error).message)
     }
-    void reloadLocations()
+    void reloadLocations(auto)
   }
-  useEffect(() => { if (active) void reload() }, [active])
+  useEffect(() => { if (active) void reload(true) }, [active])
   useEffect(() => {
-    const again = () => { if (activeRef.current && document.visibilityState !== 'hidden') void reload() }
+    const again = () => { if (activeRef.current && document.visibilityState !== 'hidden') void reload(true) }
     window.addEventListener('focus', again)
     document.addEventListener('visibilitychange', again)
     window.addEventListener(TRANSFER_SETTINGS_CHANGED, again)
@@ -296,6 +308,10 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
    *  laid over it; with no conflict they are saved on top at once, and
    *  what changed elsewhere is said. A conflict waits for the person. */
   const save = async () => {
+    // Files at once holding text it can't read: nothing is saved, and the
+    // line says so (numberEntry.ts).
+    if (unreadable.names.size) { setSaveWhy(unreadableLine(unreadable.names)); return }
+    setSaveWhy('')
     setBusy(true); setSaveError(''); setChanged(null)
     const send = () => {
       const cur = stRef.current!
@@ -395,7 +411,7 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
     { value: 'conduit', label: 'CONDUIT', disabled: !s.movers.conduit.enabled },
   ]
   const serverItems: SelectItem<string>[] = s.mcpServers.map(m => ({ value: m.id, label: m.label, description: m.connected ? 'Connected' : 'Not connected' }))
-  const ready = placesReady(locations, s)
+  const ready = placesReady(locations, s, known)
 
   return (
     <div className="xfer-settings">
@@ -474,7 +490,7 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
           <label className="xfer-check">
             <Switch size="sm" checked={hostLocations.enabled} disabled={off} aria-label="Offer library hosts"
               onCheckedChange={v => change({ [HOST_LOCATIONS]: { ...hostLocations, enabled: v } })} />
-            Offer the home folder of each computer a library is on
+            Offer the home folder of each computer a library's files are on
             <SwitchNote className="xfer-settings-switch-state" testId="hosts-state" now={null}
               pending={pendingSwitchText(st.base[HOST_LOCATIONS]?.enabled ?? hostLocations.enabled)}
               shown={hostLocations.enabled !== (st.base[HOST_LOCATIONS]?.enabled ?? hostLocations.enabled) ? 'pending' : 'now'} />
@@ -482,16 +498,21 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
           {/* In place while off, disabled, so the switch moves nothing below it. */}
           {hosts.length > 0 && (
             <ul className="xfer-settings-folders">
-              {hosts.map(h => (
-                <li key={h}>
-                  <Checkbox checked={!hostLocations.hidden.includes(h)} disabled={off || !hostLocations.enabled} aria-label={`Offer ${h}`}
-                    onCheckedChange={v => change({ [HOST_LOCATIONS]: { ...hostLocations, hidden: v ? hostLocations.hidden.filter(x => x !== h) : [...hostLocations.hidden, h] } })} />
-                  <code>{h}</code>
-                </li>
-              ))}
+              {hosts.map(h => {
+                // As its libraries were added; the address ssh reaches, its key, in the title.
+                const shown = s.detected?.libraryHostShown?.[h] ?? h
+                return (
+                  <li key={h}>
+                    <Checkbox checked={!hostLocations.hidden.includes(h)} disabled={off || !hostLocations.enabled} aria-label={`Offer ${shown}`}
+                      onCheckedChange={v => change({ [HOST_LOCATIONS]: { ...hostLocations, hidden: v ? hostLocations.hidden.filter(x => x !== h) : [...hostLocations.hidden, h] } })} />
+                    <code title={shown !== h ? h : undefined}>{shown}</code>
+                  </li>
+                )
+              })}
             </ul>
           )}
-          {!hosts.length && <p className="muted">No library is on another computer.</p>}
+          {/* A host that holds only an index, with the files read on another, is not one. */}
+          <p className="muted">{hosts.length ? 'A computer that holds only a library\'s index is not listed.' : 'No library\'s files are on another computer.'}</p>
         </>
       )}
 
@@ -554,8 +575,7 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
             onValueChange={v => { if (v) defaults({ mover: v }) }} />
         </label>
         <label className="xfer-option-field"><span>Files at once</span>
-          <NumberInput aria-label="Files at once" size="sm" min={1} max={16} step={1} value={s.defaults.parallel} disabled={off}
-            onValueChange={v => defaults({ parallel: Math.min(16, Math.max(1, Math.round(v ?? 4))) })} />
+          <NumberEntry aria-label="Files at once" size="sm" min={1} max={16} step={1} disabled={off} entry={unreadable} name="Files at once" value={s.defaults.parallel} set={n => defaults({ parallel: Math.min(16, Math.max(1, Math.round(n ?? 4))) })} />
         </label>
         <label className="xfer-check"><Checkbox checked={s.defaults.checksum} disabled={off} onCheckedChange={v => defaults({ checksum: !!v })} /> Compare by checksum</label>
         <label className="xfer-check"><Checkbox checked={s.defaults.preserveTimes} disabled={off} onCheckedChange={v => defaults({ preserveTimes: !!v })} /> Keep modification times</label>
@@ -565,7 +585,9 @@ export function TransfersSettingsSection({ active = true }: { active?: boolean }
         <div className="query-actions xfer-settings-save">
           <Button variant="primary" loading={busy} disabled={!dirty} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</Button>
           {dirty && <StatusLabel variant="warning">Unsaved changes</StatusLabel>}
-          <span className="muted">Save keeps how files move, library hosts and the defaults.</span>
+          {saveWhy && unreadable.names.size > 0
+            ? <span role="status"><StatusLabel variant="error">{saveWhy}</StatusLabel></span>
+            : <span className="muted">Save keeps how files move, library hosts and the defaults.</span>}
         </div>
       )}
       {changed && (

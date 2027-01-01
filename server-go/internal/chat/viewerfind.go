@@ -65,6 +65,11 @@ func (m *Module) libraryHas(c context.Context, lib libraries.Library, rel string
 	case lib.Site != "" && lib.Bucket == nil && lib.ReadThrough == nil:
 		dir, name := strings.Join(parts[:len(parts)-1], "/"), parts[len(parts)-1]
 		entries, err := m.Corpus.Search.RemoteTree(c, lib.IndexRoot, dir)
+		if err != nil {
+			if why, ok := reachSaid(lib, err.Error()); ok {
+				return false, errors.New(why)
+			}
+		}
 		return listingHas(entries, err, name)
 	case lib.Bucket != nil && lib.IndexRoot != "" && indexed(lib.IndexRoot):
 		// A bucket library's listing is in its index here: the folder's
@@ -77,6 +82,9 @@ func (m *Module) libraryHas(c context.Context, lib libraries.Library, rel string
 	// with no files here: its original as the tools open it.
 	_, ou, err := m.openOriginal(c, lib, path.Join(parts...), ctx)
 	if ou != nil {
+		if why, ok := originalReachSaid(lib, ou); ok {
+			return false, errors.New(why)
+		}
 		for _, a := range ou.Attempts {
 			if !a.Missing {
 				return false, errors.New(ou.Err.Message)

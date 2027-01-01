@@ -253,7 +253,7 @@ func (s *FileIndexSettings) Forget(library string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.loadLocked()
-	if library == "kb" || s.data[library] == nil {
+	if library == "kb" || s.data[library] == nil || index.UnreadFile(s.File, index.JSONObject) != nil {
 		return
 	}
 	delete(s.data, library)
@@ -268,6 +268,10 @@ func (s *FileIndexSettings) Save(library string, body map[string]any) error {
 	if s.Store != nil {
 		_, err := s.Store.Save(library, body)
 		return err
+	}
+	// One that cannot be read is not written over (index/unread.go).
+	if err := index.UnreadFile(s.File, index.JSONObject); err != nil {
+		return index.NotWrittenOver(err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

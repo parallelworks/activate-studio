@@ -7,6 +7,8 @@ package server
 import (
 	"github.com/parallelworks/activate-studio/server-go/internal/bridge"
 	"github.com/parallelworks/activate-studio/server-go/internal/people"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
@@ -18,10 +20,12 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
+	"github.com/parallelworks/activate-studio/server-go/internal/chat"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/live"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
+	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 )
 
 // nodeOnly are the Node server's routes outside /api/. They are passed to
@@ -42,6 +46,8 @@ type Server struct {
 	front *auth.Front
 	// App is the process every module shares (internal/app).
 	App *app.App
+	// own is the check of the Studio's own addresses, where sign-in is off.
+	own *sessions.Own
 	// live sends open pages what they show as it changes.
 	live *live.Service
 	// unported answers 501 for a Node route no Go package serves, in
@@ -76,6 +82,9 @@ func (s *Server) AttachNode(node *url.URL) {
 // NewWithApp makes the handler for an App made by the caller (main.go).
 func NewWithApp(cfg config.Config, log *slog.Logger, a *app.App, node *url.URL, front *auth.Front) *Server {
 	s := &Server{cfg: cfg, log: log, ported: http.NewServeMux(), static: newCompressCache(), front: front, App: a}
+	if !cfg.AuthEnabled() {
+		s.own = sessions.NewOwn(log, sessions.OwnOptions{Port: cfg.Port, IndexBase: cfg.IndexBase, RunFolder: sessions.RunFolder(cfg.ProjectRoot)})
+	}
 	foldergate.Wait = func() foldergate.Waits { return foldergate.Waits(a.FolderWait()) }
 	go s.static.warm(cfg.WebDist)
 	if node != nil {
@@ -102,6 +111,13 @@ func (s *Server) routes() {
 	// A write to a library reads again at once what the pages show of
 	// its files (the open file, its folder).
 	mainlib.Touched = s.live.Poke
+	// What the Studio knows of the libraries on other computers changed (a
+	// look, a Check or a search ended, a computer refused): the panels that
+	// show it read it now, not at their next reading.
+	userlibs.Of(s.App).SetKnown(func() { s.live.PokeFor("", "/api/user-libraries/known") })
+	// A read that moved a piko chat's last turn reads the person's names
+	// again at once, which tell their pages to list the chats again.
+	chat.SetTurned(func(username string) { s.live.PokeFor(username, "/api/chat/pwcode/names") })
 }
 
 // read answers one read of the live socket (internal/live) as the same
@@ -228,6 +244,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(rec, r)
 		return
 	}
+	// With sign-in off, the Studio answers only at its own addresses
+	// (sessions.Own), before any route, Node's included.
+	if s.own != nil && !bridge.Authorized(r) && !sessions.Exempt(r) {
+		v := s.own.Check(r)
+		// In warn mode (a deployment), each way the Studio is reached is
+		// logged once, names only.
+		s.own.Observe(r, v)
+		if !v.OK {
+			via = "own-address"
+			s.own.Refuse(rec, r, v)
+			return
+		} else if v.Warned {
+			// The terminal and piko's limit hold it to their own rules.
+			r = sessions.MarkWarned(r)
+		}
+	}
 	if s.front != nil {
 		gated := s.front.Gate(rec, r)
 		if gated == nil {
@@ -249,10 +281,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) string {
+	// For something the person did, unless the page says it made the
+	// request by itself: only such a request tries again a system that
+	// refused the sign-in or did not answer (remote.Act).
+	r = r.WithContext(remote.ActOfRequest(r.Context(), r.Header))
 	if _, pattern := s.ported.Handler(r); pattern != "" {
 		var f *foldergate.Refusal
 		if r, f = s.folderGate(r, pattern); f != nil {
-			foldergate.WriteRefusal(w, f)
+			if foldergate.Routes[pattern].Told {
+				// The route keeps what was sent, and answers the refusal.
+				s.ported.ServeHTTP(w, r.WithContext(foldergate.Refusing(r.Context(), f)))
+			} else {
+				foldergate.WriteRefusal(w, f)
+			}
 			return "folder-permissions"
 		}
 		s.ported.ServeHTTP(w, r)
@@ -339,6 +380,9 @@ func newProxy(target *url.URL, log *slog.Logger, front *auth.Front) http.Handler
 			// to Node directly) and marked hand-offs carry this; a
 			// client's is dropped.
 			pr.Out.Header.Del(app.InternalHeader)
+			// Node answers only what carries the bridge secret
+			// (frontBridge.ts, fromGoOnly): every request handed on.
+			bridge.Sign(pr.Out)
 			// A Go route's deliberate hand-off (app.HandOff) is marked.
 			if _, ok := app.IsHandOff(pr.In); ok {
 				pr.Out.Header.Set(app.InternalHeader, "1")

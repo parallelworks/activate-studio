@@ -40,7 +40,7 @@ jobs:
       # (including the ones apt falls back to when the Azure mirror is
       # down), and PyPI's file host for the pinned, hash-checked readers and
       # embedding packages.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -77,8 +77,8 @@ jobs:
       # than quietly skipped on every run.
       - name: install extraction tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tesseract-ocr poppler-utils
+          sudo bash deploy/linux/pkg_try.sh apt-get update
+          sudo bash deploy/linux/pkg_try.sh apt-get install -y --no-install-recommends tesseract-ocr poppler-utils
       # The pinned packages beside the indexer, as a clone gets them: the .xls
       # and .ppt readers, whose tests fail rather than skip without them, and
       # numpy and the rest, so the semantic map's own build runs in the tests.
@@ -114,7 +114,7 @@ jobs:
     steps:
       # Dependency installs run package scripts, so allow only GitHub,
       # nodejs.org (setup-node's fallback) and npm.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -145,7 +145,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -223,7 +223,7 @@ jobs:
       # GitHub (GUFI's repository, and PCRE2's release and GCC's license
       # texts, which build_gufi.sh fetches), the Actions cache, and the
       # Ubuntu mirrors for the build tools.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -249,6 +249,15 @@ jobs:
       # a certificate not trusted and a wrong checksum are not.
       - name: downloads tried again
         run: bash deploy/common/test_download.sh
+      # The release scripts' CI gate (deploy/release_common.sh) against a
+      # stand-in gh: a pull request GitHub names late is asked for again.
+      - name: the release's CI gate
+        run: bash deploy/test_require_ci.sh
+      # The macOS signing's tries again (deploy/mac/codesign_retry.sh)
+      # against a stand-in codesign: only Apple's timestamp service not
+      # answering is tried again.
+      - name: codesign tried again
+        run: bash deploy/mac/test_codesign_retry.sh
       - name: GUFI from an earlier run
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -261,8 +270,8 @@ jobs:
       - name: install the build tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake git curl ca-certificates \
+          sudo bash deploy/linux/pkg_try.sh apt-get update
+          sudo bash deploy/linux/pkg_try.sh apt-get install -y --no-install-recommends build-essential cmake git curl ca-certificates \
             python3 pkg-config patchelf bsdextrautils attr libattr1-dev autoconf automake libtool \
             zlib1g-dev bzip2 patch gawk file
       - name: build GUFI
@@ -295,7 +304,7 @@ jobs:
       # GitHub (setup-go's version manifest and Go's archives), Go's own
       # download host, the module proxy and checksum database, and the
       # Ubuntu mirrors for the login shells below.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -342,8 +351,8 @@ jobs:
       # that is missing; STUDIO_TEST_SHELLS=all makes a missing one fail.
       - name: install the login shells
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tcsh csh zsh
+          sudo bash deploy/linux/pkg_try.sh apt-get update
+          sudo bash deploy/linux/pkg_try.sh apt-get install -y --no-install-recommends tcsh csh zsh
       # The gufi job's archive, in /opt/gufi, where the tests look for GUFI
       # (STUDIO_GUFI_BIN, and /opt/gufi/bin where they read no variable).
       - name: GUFI from the gufi job
@@ -403,7 +412,7 @@ jobs:
       # GitHub (setup-go's version manifest and Go's archives), Go's own
       # download host, the module proxy and checksum database, and the
       # Ubuntu mirrors for the login shells below.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -443,8 +452,8 @@ jobs:
       # that is missing; STUDIO_TEST_SHELLS=all makes a missing one fail.
       - name: install the login shells
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tcsh csh zsh
+          sudo bash deploy/linux/pkg_try.sh apt-get update
+          sudo bash deploy/linux/pkg_try.sh apt-get install -y --no-install-recommends tcsh csh zsh
       # The gufi job's archive, in /opt/gufi, where the tests look for GUFI
       # (STUDIO_GUFI_BIN, and /opt/gufi/bin where they read no variable).
       - name: GUFI from the gufi job
@@ -489,7 +498,7 @@ jobs:
     steps:
       # GitHub (setup-go's version manifest and Go's archives), Go's own
       # download host, and the module proxy and checksum database.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -537,7 +546,7 @@ jobs:
     outputs:
       piko: ${{ steps.files.outputs.piko }}
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -650,7 +659,7 @@ jobs:
       - name: let the test make a network of its own
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          command -v strace || { sudo apt-get update -q && sudo apt-get install -y -q strace; }
+          command -v strace || { sudo bash deploy/linux/pkg_try.sh apt-get update -q && sudo bash deploy/linux/pkg_try.sh apt-get install -y -q strace; }
       - name: trace piko with an endpoint
         working-directory: server-go
         env:
@@ -737,6 +746,13 @@ jobs:
       - name: go test (the system rsync)
         working-directory: server-go
         run: go test -v -run 'TestSystemRsync|TestRsync|TestRemotePathThroughShell' ./internal/transfers
+      # The index's programs a Studio that was killed left running, which
+      # macOS does not end with their parent: ended at the next start, and
+      # a pass's helpers left without it at the stop, read from this Mac's
+      # own process table (internal/memlimit, leftindex_darwin.go).
+      - name: go test (programs a killed Studio left)
+        working-directory: server-go
+        run: go test -v -count=1 -run 'TestAStartEndsWhatAKilledStudioOfItsDataFolderLeft|TestTheStopEndsItsOwnThatLostTheirParent' ./internal/memlimit
       # Where the pw CLI's daemon listens on a Mac, which the CLI names after
       # the hardware (ioreg).
       - name: go test (the pw code daemon's socket and process)

@@ -17,6 +17,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"net"
 	"net/http"
 	"net/url"
@@ -55,6 +56,7 @@ var paths = map[string]bool{
 	"/api/transfers":            true,
 	"/api/transfers/summary":    true,
 	"/api/user-libraries":       true,
+	"/api/user-libraries/known": true,
 	"/api/version":              true,
 	"/api/whoami":               true,
 	"/api/workflows/runs":       true,
@@ -70,6 +72,10 @@ const (
 	// Reads that say nothing new within this of one another are one frame.
 	sameFor = time.Second
 	maxBody = 16 << 20
+	// pokeSlack is how much before a page says it read a path a poke still
+	// has the path read at once as the page follows it: the read's way to
+	// the page and back.
+	pokeSlack = 2 * time.Second
 )
 
 // Service holds the open sockets.
@@ -84,6 +90,8 @@ type Service struct {
 	beat, life time.Duration
 	// listEvery is how often a listing feed reads.
 	listEvery time.Duration
+	// poked is when each poke was last made (poke).
+	poked map[pokeKey]time.Time
 
 	mu    sync.Mutex
 	conns map[string]map[*conn]bool
@@ -108,19 +116,61 @@ func (s *Service) Routes(mux *http.ServeMux) {
 // files (a file's size and time, a folder's listing): one may have
 // changed (mainlib.Touch). A path read within the last second is read
 // when the second is over, so a burst of writes is a read or two.
-func (s *Service) Poke() {
+func (s *Service) Poke() { s.poke(pokeKey{path: "/api/kb/", prefix: true}) }
+
+// PokeFor reads path again at once on the sockets of the person signed in
+// as username, every socket where username is "" (a Studio of one): what
+// it answers for them changed (chat.SetTurned). A path read within the last
+// second is read when the second is over.
+func (s *Service) PokeFor(username, path string) { s.poke(pokeKey{name: username, path: path}) }
+
+// pokeKey is what a poke reads again: path (every path under it, with
+// prefix; else it with any query) on the sockets of the person signed in as
+// name, every socket for "".
+type pokeKey struct {
+	name, path string
+	prefix     bool
+}
+
+func (k pokeKey) reads(name, p string) bool {
+	if k.name != "" && k.name != name {
+		return false
+	}
+	if k.prefix {
+		return strings.HasPrefix(p, k.path)
+	}
+	return p == k.path || strings.HasPrefix(p, k.path+"?")
+}
+
+// poke reads what k names again on the sockets that follow it, and keeps
+// when: a page that reads a path by itself first (as it loads, before its
+// socket is open) and follows it on the socket after, has it read at once
+// where it was poked since that read (want), which no socket followed then.
+func (s *Service) poke(k pokeKey) {
+	now := time.Now()
 	s.mu.Lock()
-	var all []*conn
+	if s.poked == nil {
+		s.poked = map[pokeKey]time.Time{}
+	}
+	for old, at := range s.poked {
+		if now.Sub(at) > maxEvery {
+			delete(s.poked, old)
+		}
+	}
+	s.poked[k] = now
+	var them []*conn
 	for _, cs := range s.conns {
 		for c := range cs {
-			all = append(all, c)
+			if k.name == "" || c.name == k.name {
+				them = append(them, c)
+			}
 		}
 	}
 	s.mu.Unlock()
-	for _, c := range all {
+	for _, c := range them {
 		c.fmu.Lock()
 		for p, f := range c.follow {
-			if strings.HasPrefix(p, "/api/kb/") {
+			if k.reads(c.name, p) {
 				select {
 				case f.poke <- struct{}{}:
 				default:
@@ -129,6 +179,18 @@ func (s *Service) Poke() {
 		}
 		c.fmu.Unlock()
 	}
+}
+
+// pokedSince is whether path p was poked for name since at.
+func (s *Service) pokedSince(name, p string, at time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, when := range s.poked {
+		if when.After(at) && k.reads(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // Drop closes a person's sockets: their cookies changed (a sign-in, a key),
@@ -170,6 +232,13 @@ func (s *Service) remove(c *conn) {
 func userID(r *http.Request) string {
 	if u := auth.UserOf(r); u != nil {
 		return u.ID
+	}
+	return ""
+}
+
+func username(r *http.Request) string {
+	if u := auth.UserOf(r); u != nil {
+		return u.Username
 	}
 	return ""
 }
@@ -225,7 +294,10 @@ func (r *recorder) Flush() {}
 var handshake = []string{"Connection", "Upgrade", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Extensions",
 	"Sec-Websocket-Protocol", "Accept-Encoding", "If-None-Match", "If-Modified-Since", "Range", "Content-Length", "Content-Type"}
 
-// get reads path as r's sender would.
+// get reads path as r's sender would. It copies r's headers, those of the
+// request that opened the socket or of Read: a path added to paths that
+// needs a header the page's own reads send (X-Studio-Request) gets it only
+// where live sets it after its own check.
 func (s *Service) get(ctx context.Context, r *http.Request, path string) (a answer) {
 	// A context of its own: what the gate found of the person when the
 	// socket opened is not this read's.
@@ -242,6 +314,9 @@ func (s *Service) get(ctx context.Context, r *http.Request, path string) (a answ
 		in.Header.Del(h)
 	}
 	in.Header.Set("Accept", "application/json")
+	// A read the page did not ask for this moment: it tries no system that
+	// could not be reached (remote.Act).
+	in.Header.Set(remote.AutoHeader, "1")
 	rec := &recorder{header: http.Header{}}
 	func() {
 		// A handler that gives its answer up panics (http.ErrAbortHandler).
@@ -312,6 +387,8 @@ type conn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	user   string
+	// name is the username of whom the socket is for, "" for nobody.
+	name string
 	// fmu guards follow, which Poke reads.
 	fmu    sync.Mutex
 	follow map[string]*followed
@@ -334,7 +411,7 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, fn func(c *conn))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), s.life)
 	defer cancel()
-	c := &conn{s: s, r: r, ctx: ctx, cancel: cancel, user: userID(r), follow: map[string]*followed{}}
+	c := &conn{s: s, r: r, ctx: ctx, cancel: cancel, user: userID(r), name: username(r), follow: map[string]*followed{}}
 	if !s.add(c) {
 		apierr.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "too many pages follow the Studio as you"})
 		return
@@ -539,6 +616,12 @@ func (c *conn) want(m map[string][2]int64) {
 		path := allowed(p)
 		if path == "" || len(c.follow) >= maxPaths {
 			continue
+		}
+		// The page read it itself every-first ago (or never): poked since,
+		// it is read now. Checked under fmu, as poke reads follow under it
+		// after it keeps its time: a poke is seen one way or the other.
+		if first > 0 && c.s.pokedSince(c.name, p, time.Now().Add(first-every-pokeSlack)) {
+			first = 0
 		}
 		ctx, stop := context.WithCancel(c.ctx)
 		f := &followed{path: p, every: every, stop: stop, pace: make(chan time.Duration, 1), now: make(chan int64, 16), poke: make(chan struct{}, 1)}

@@ -25,9 +25,11 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/mounts"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 	"github.com/parallelworks/activate-studio/server-go/internal/userlibs"
 	"github.com/parallelworks/activate-studio/server-go/internal/wslpath"
 )
@@ -68,6 +70,12 @@ type builds struct {
 	pwb     pwBuckets
 	ext     extWrites
 	bw      bucketWriting
+	// unreadSaid, under mu: the wait for a file that cannot be read last
+	// logged for each library (unreadWaits).
+	unreadSaid map[string]string
+	// followers joins the writes to each library here into runs of its
+	// sync (followWrite).
+	followers follower
 }
 
 func newBuilds(s *Service) *builds {
@@ -128,7 +136,12 @@ func (b *builds) deny(id string, paths ...string) {
 
 // settleDenied records what this build or sync could not read, and starts
 // the next count afresh.
-func (b *builds) settleDenied(id string) {
+func (b *builds) settleDenied(id string) { b.settleDeniedIn(id, "", nil) }
+
+// settleDeniedIn is settleDenied after a sync that read again only the
+// folders rg names in the library at root (a write's): what the record
+// had outside them stays, as the files it counted, until a whole sync.
+func (b *builds) settleDeniedIn(id, root string, rg *region) {
 	b.mu.Lock()
 	d := b.denials[id]
 	delete(b.denials, id)
@@ -139,7 +152,20 @@ func (b *builds) settleDenied(id string) {
 			folders = append(folders, p)
 		}
 	}
-	b.s.Reg.RecordDenied(id, folders, len(d)-len(folders))
+	files := len(d) - len(folders)
+	if was := b.s.Reg.ReadDenied(id); rg != nil && was != nil {
+		for _, p := range was.Folders {
+			rel, err := filepath.Rel(root, p)
+			rel = filepath.ToSlash(rel)
+			read := err == nil && rel != ".." && !strings.HasPrefix(rel, "../") &&
+				slices.ContainsFunc(rg.deep, func(dir string) bool { return under(rel, dir) })
+			if !read && !slices.Contains(folders, p) {
+				folders = append(folders, p)
+			}
+		}
+		files = max(files, was.Files)
+	}
+	b.s.Reg.RecordDenied(id, folders, files)
 }
 
 // libName is a library as the index log names it, which people read in
@@ -149,6 +175,16 @@ func (b *builds) libName(id string) string {
 		return d.Label
 	}
 	return id
+}
+
+// shownName is the name library id (or the StateKey its files are kept
+// under) is shown by now, after any rename, for the Notices page; libName
+// where no library has it.
+func (b *builds) shownName(id string) string {
+	if n := strings.TrimSpace(b.s.Reg.ShownName(id, b.s.kbLabel())); n != "" {
+		return n
+	}
+	return b.libName(id)
 }
 
 func (b *builds) log(msg string) {
@@ -475,7 +511,11 @@ func (s *Service) buildCheck(w http.ResponseWriter, r *http.Request) error {
 		Choices    []folderChoice `json:"choices"`
 		SourceRoot string         `json:"sourceRoot"`
 		IndexDir   *string        `json:"indexDir"`
-	}{c.OK, c.Steps, c.Create, c.Sudo, c.Choices, c.SourceRoot, dir})
+		// Overlap: the libraries here the folder is in, holds, or is.
+		Overlap []overlap `json:"overlap"`
+		// Write is whether the folder can be Read and write, and why not.
+		Write writeCheck `json:"write"`
+	}{c.OK, c.Steps, c.Create, c.Sudo, c.Choices, c.SourceRoot, dir, s.overlaps(c.SourceRoot), s.checkWrite(c.SourceRoot, slices.Contains(c.Create, c.SourceRoot))})
 	return nil
 }
 
@@ -489,7 +529,7 @@ func (s *Service) settingsLibrary(ctx context.Context, id string) (libraries.Set
 	if err != nil {
 		return libraries.SettingsLibrary{}, err
 	}
-	return s.Reg.SettingsView(l), nil
+	return s.withPlace(ctx, s.withOverlap(s.Reg.SettingsView(l))), nil
 }
 
 func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
@@ -526,6 +566,19 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 	if err := checkLeaveOut(body); err != nil {
 		return err
 	}
+	write := false
+	if body.Has("write") {
+		on, ok := body.Get("write").(bool)
+		if !ok {
+			return apierr.New(400, "write: true or false")
+		}
+		if on {
+			if wc := s.checkWrite(c.SourceRoot, slices.Contains(c.Create, c.SourceRoot)); !wc.Offered {
+				return apierr.New(409, "%s", wc.Why)
+			}
+		}
+		write = on
+	}
 	for _, d := range c.Sudo {
 		if err := userlibs.SudoMakeHere(r.Context(), d); err != nil {
 			return err
@@ -542,7 +595,7 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 		label = filepath.Base(src)
 	}
 	if _, err := s.Reg.AddBuilt(libraries.Def{
-		ID: c.ID, Label: label, IndexRoot: filepath.Join(c.IndexDir, filepath.Base(src)), SourceRoot: &src,
+		ID: c.ID, Label: label, IndexRoot: filepath.Join(c.IndexDir, filepath.Base(src)), SourceRoot: &src, Write: write,
 		Build: &libraries.LocalBuild{IndexDir: c.IndexDir, CacheRoot: filepath.Join(s.Reg.BuiltLibraryDir(c.ID), "extract"), Managed: c.Managed, State: "building"},
 	}); err != nil {
 		return err
@@ -561,7 +614,7 @@ func (s *Service) buildAdd(w http.ResponseWriter, r *http.Request) error {
 	if err := s.builds.leaveOut(c.ID, body); err != nil {
 		return err
 	}
-	job, err := s.builds.start(c.ID)
+	job, err := s.builds.start(r.Context(), c.ID)
 	if err != nil {
 		return err
 	}
@@ -585,12 +638,18 @@ func (s *Service) rebuild(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(403, singleUserBuild)
 	}
 	id := r.PathValue("id")
-	if d := s.Reg.AddedDef(id); d == nil || d.Build == nil {
+	d := s.Reg.AddedDef(id)
+	if d == nil || d.Build == nil {
 		return apierr.New(404, "%s is not a library the Studio built", id)
+	}
+	// Its folder not there: a build would fail and leave it failed, so
+	// that no sync ran once the folder was put back.
+	if d.CopyOf == nil && d.Bucket == nil && d.SourceRoot != nil && *d.SourceRoot != "" && libraries.Gone(*d.SourceRoot) {
+		return apierr.New(409, "%s", libraries.FolderGone)
 	}
 	// A listing asked for tries writing in a bucket again.
 	s.builds.bw.refuse(s, id, "")
-	job, err := s.builds.start(id)
+	job, err := s.builds.start(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -629,7 +688,7 @@ func (s *Service) setDownload(w http.ResponseWriter, r *http.Request) error {
 	s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.Download = on })
 	var job *index.IndexJob
 	if on && !was {
-		j, err := s.builds.start(id)
+		j, err := s.builds.start(r.Context(), id)
 		if err != nil {
 			return err
 		}
@@ -649,10 +708,15 @@ func (s *Service) setDownload(w http.ResponseWriter, r *http.Request) error {
 // ---- building and keeping in step ----
 
 // start starts a full build of a library as an index job; one already
-// running is returned.
-func (b *builds) start(id string) (index.IndexJob, error) {
+// running is returned. The build tries other computers as from may
+// (remote.Carry): a Rebuild pressed, or nothing for one the Studio starts.
+func (b *builds) start(from context.Context, id string) (index.IndexJob, error) {
+	ctx := remote.Carry(b.ctx, from)
 	if j := b.jobOf(id); j != nil {
 		return *j, nil
+	}
+	if err := b.unread(id); err != nil {
+		return index.IndexJob{}, err
 	}
 	job, err := b.ix().StartOwnJob("library:"+id, func(own *index.OwnJob) (int64, error) {
 		if !b.begin() {
@@ -664,7 +728,7 @@ func (b *builds) start(id string) (index.IndexJob, error) {
 		if d := b.s.Reg.BuiltDef(id); d != nil && d.Bucket != nil {
 			return b.bucketBuild(id, own)
 		}
-		return b.fullBuild(id, own)
+		return b.fullBuild(ctx, id, own)
 	})
 	if err != nil {
 		return index.IndexJob{}, err
@@ -923,6 +987,9 @@ func (b *builds) settle(d *libraries.Def, from *bucketSource) (counts, error) {
 	b.s.Reg.Probe(b.ctx, d.IndexRoot)
 	search.InvalidateDbList()
 	search.InvalidateCounts()
+	// And the counts Status shows of this library (GET /api/kb/stats), kept
+	// ten minutes; the others' stay.
+	kb.ForgetCounts(d.IndexRoot)
 	var c counts
 	if st, err := b.s.Engine.TreeStats(b.ctx, d.IndexRoot, ""); err == nil {
 		c.files, c.dirs = int64(st.Files), int64(st.Dirs)
@@ -1094,7 +1161,7 @@ func strp(s string) *string { return &s }
 // Where the library has an index already (a rebuild, or a build a restart
 // interrupted), the new one gets its text before the swap; a first build
 // is swapped in at once, so its names answer while the text is read.
-func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
+func (b *builds) fullBuild(ctx context.Context, id string, own *index.OwnJob) (int64, error) {
 	t0 := time.Now()
 	d := b.s.Reg.AddedDef(id)
 	if d == nil || d.Build == nil || d.SourceRoot == nil {
@@ -1123,13 +1190,19 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 	err := func() error {
 		// A copy library's folder is brought in step with its location first.
 		if d.CopyOf != nil {
-			progress("Copying from "+copyWhere(d.CopyOf), 0, nil)
-			if _, _, err := b.pull(b.ctx, id, true, progress); err != nil {
-				return fmt.Errorf("copying from %s: %w", copyWhere(d.CopyOf), err)
+			named := b.s.copyNamed(ctx, d.CopyOf)
+			from := copyWhere(named)
+			progress("Copying from "+from, 0, nil)
+			if _, _, err := copyPull(b, ctx, id, true, false, "", progress); err != nil {
+				// Which place it is, once: the error often says it too.
+				if strings.Contains(err.Error(), named.Label) {
+					from = copyWhere(d.CopyOf)
+				}
+				return fmt.Errorf("%s%s: %w", copyStepFailed, from, err)
 			}
 		}
 		if !isDir(src) {
-			return fmt.Errorf("%s is not a folder any more", src)
+			return errors.New(libraries.NotAFolderAnyMore(src))
 		}
 		// Taken first, so a change made during the build is still new to the sync.
 		sc := b.scan(id, src)
@@ -1219,6 +1292,8 @@ func (b *builds) fullBuild(id string, own *index.OwnJob) (int64, error) {
 		}
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) {
 			lb.State, lb.Error, lb.BuiltAt, lb.Files, lb.Dirs = "ready", nil, &c.builtAt, &c.files, &c.dirs
+			// Built of the folder as it is: an empty one makes an empty index.
+			lb.FolderEmpty, lb.FolderOther, lb.HeldFolders = false, false, nil
 		})
 		b.remapAfterMeaning(id, s, 5*time.Second)
 		b.extChanged(id)
@@ -1317,6 +1392,77 @@ func (b *builds) indexAlone(w *index.LibraryWork, d *libraries.Def, rel string, 
 	return os.Rename(filepath.Join(built, "db.db"), filepath.Join(dest, "db.db"))
 }
 
+// unread is the refusal of library id's passes while a file of what is
+// indexed cannot be read (index/unread.go): its lists, its depth record,
+// the lists for all, indexing.json or the embedding endpoint's.
+func (b *builds) unread(id string) error {
+	return b.ix().UnreadLibrary(b.skipFile(id), b.skipTypesFile(id), b.depthFile(id))
+}
+
+// unreadWaits is whether library id's sync waits for such a file; the log
+// says why once, until it can be read.
+func (b *builds) unreadWaits(id string) bool {
+	err := b.ix().LibraryUnread(b.skipFile(id), b.skipTypesFile(id), b.depthFile(id))
+	if b.s.Reg.BuiltDef(id) == nil {
+		// Removed meanwhile (forgetUnread): a shared file still bad is
+		// not held for it.
+		b.hold(id, nil)
+	} else {
+		b.hold(id, err)
+	}
+	if err != nil {
+		err = index.Unread(err)
+	}
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	b.mu.Lock()
+	if b.unreadSaid == nil {
+		b.unreadSaid = map[string]string{}
+	}
+	say := msg != "" && b.unreadSaid[id] != msg
+	b.unreadSaid[id] = msg
+	b.mu.Unlock()
+	if say {
+		b.logLib(id, fmt.Sprintf("library %s: not synced: %s", b.libName(id), msg))
+	}
+	return err != nil
+}
+
+// hold puts the file library id's sync waits for (err, from
+// LibraryUnread) on the Notices page for administrators, with what its
+// log says, and takes it off once it reads (unread.Show); the page looks
+// again through unreadWaits. Its own lists and depth record are titled
+// with its name; a file all indexes read has the main index's id, so the
+// Notices page lists it once (notices.heldItems).
+func (b *builds) hold(id string, err error) {
+	source := "library:" + id
+	if err == nil {
+		unread.Show(source, nil)
+		return
+	}
+	file := source
+	var ue *unread.Error
+	if errors.As(err, &ue) {
+		file = ue.File
+	}
+	title := filepath.Base(file) + " could not be read"
+	if file == b.skipFile(id) || file == b.skipTypesFile(id) || file == b.depthFile(id) {
+		title = "Library " + b.shownName(id) + ": " + title
+	}
+	unread.Show(source, []unread.Held{{File: file, Why: err.Error(), Title: title, Admin: index.UnreadWait(err),
+		Again: func() { b.unreadWaits(id) }}})
+}
+
+// forgetUnread drops what is kept of removed library id's wait.
+func (b *builds) forgetUnread(id string) {
+	b.mu.Lock()
+	delete(b.unreadSaid, id)
+	b.mu.Unlock()
+	unread.Show("library:"+id, nil)
+}
+
 // pendingDepthChange is the depth change the library's next sync applies:
 // nil when there is nothing to run; a depth that only went down, or a
 // library with no record yet, is recorded here.
@@ -1366,7 +1512,12 @@ func (b *builds) applyDepthChange(w *index.LibraryWork, d *libraries.Def, ch *in
 // the index of a folder that is gone is removed; then a change of depth
 // since the last build or sync is applied over the whole library.
 // Returns what changed.
-func (b *builds) sync(id string) ([]string, error) {
+func (b *builds) sync(id string) ([]string, error) { return b.syncIn(id, nil) }
+
+// syncIn is sync, of the folders rg names alone when it names some and a
+// sync has recorded the library before: what a write here touched
+// (follow). Everything else is taken as the last sync left it.
+func (b *builds) syncIn(id string, rg *region) ([]string, error) {
 	unlock := b.lock(id)
 	defer unlock()
 	d := b.s.Reg.AddedDef(id)
@@ -1374,27 +1525,94 @@ func (b *builds) sync(id string) ([]string, error) {
 		return []string{}, nil
 	}
 	if !isDir(*d.SourceRoot) {
-		msg := *d.SourceRoot + " is not a folder any more"
+		msg := libraries.NotAFolderAnyMore(*d.SourceRoot)
 		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.Error = &msg })
+		return []string{}, nil
+	}
+	if b.unreadWaits(id) {
 		return []string{}, nil
 	}
 	s := b.ix().Settings.Built(id)
 	depth := b.pendingDepthChange(id, s)
 	// An index from before the provenance line was dropped: cleaned in place once.
 	tidy := index.TextCleanNeeded(d.IndexRoot)
-	sc := b.scan(id, *d.SourceRoot)
-	index.OpenIndex(d.IndexRoot, sc.Locked)
-	scan := stateOf(sc)
 	saved := b.loadState(id)
 	ct := index.LoadCtimes(b.stateFile(id))
+	partial := rg != nil && saved != nil && ct.Recorded() && depth == nil && !tidy
+	var sc index.Scan
+	if partial {
+		sc = b.scanRegion(id, *d.SourceRoot, *saved, ct, *rg)
+	} else {
+		sc = b.scan(id, *d.SourceRoot)
+	}
+	// Nothing at all in the folder, where its index holds files, and it is
+	// not the folder indexed last (index.HoldOf): most likely a drive not
+	// connected. Nothing of the index is taken for removed, and the card
+	// says so till a sync finds files again (with nothing indexed again
+	// that did not change) or Rebuild empties it. A folder its owner
+	// emptied is synced as any. A write the Studio made itself (rg) is
+	// followed as it is, unless a folder it reads is empty and not the
+	// folder recorded (index.HeldOnFollow): a drive that went between the
+	// write and its follow, held as here, with no inode of it recorded.
+	hold := index.NoHold
+	var followHeld []index.HeldFolder
+	if rg == nil {
+		hold = index.HoldOf(sc, ct, d.IndexRoot)
+	} else {
+		hold, followHeld = index.HeldOnFollow(sc, ct, *d.SourceRoot, d.IndexRoot, b.skipDirs(id))
+		if hold != index.NoHold && !d.Build.FolderEmpty {
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.FolderEmpty, lb.FolderOther = true, true })
+			b.logLib(id, fmt.Sprintf("library %s: its folder %s is empty now, after a write; its index is kept as it was until it has files again or is rebuilt", b.libName(id), *d.SourceRoot))
+		}
+	}
+	empty, other := hold != index.NoHold, hold == index.HoldOther
+	if rg == nil && (empty != d.Build.FolderEmpty || other != d.Build.FolderOther) {
+		b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.FolderEmpty, lb.FolderOther = empty, other })
+		if empty && !d.Build.FolderEmpty {
+			b.logLib(id, fmt.Sprintf("library %s: its folder %s is empty now; its index is kept as it was until it has files again or is rebuilt", b.libName(id), *d.SourceRoot))
+		}
+	}
+	if empty {
+		return []string{}, nil
+	}
+	// The same rule for a folder in it, such as a drive mounted inside the
+	// library's folder: that folder is kept as the last pass indexed it,
+	// and the rest syncs as always.
+	if rg == nil {
+		held := index.HeldFolders(sc, ct, d.IndexRoot)
+		sc.Keep(held)
+		if !slices.Equal(held, d.Build.HeldFolders) {
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.HeldFolders = held })
+			for _, h := range held {
+				if !slices.ContainsFunc(d.Build.HeldFolders, func(w index.HeldFolder) bool { return w.Rel == h.Rel }) {
+					b.logLib(id, fmt.Sprintf("library %s: %s is empty now; its part of the index is kept as it was until it has files again or is rebuilt", b.libName(id), filepath.Join(*d.SourceRoot, h.Rel)))
+				}
+			}
+		}
+	} else if len(followHeld) > 0 {
+		sc.Keep(followHeld)
+		var add []index.HeldFolder
+		for _, h := range followHeld {
+			if !slices.ContainsFunc(d.Build.HeldFolders, func(w index.HeldFolder) bool { return w.Rel == h.Rel }) {
+				add = append(add, h)
+				b.logLib(id, fmt.Sprintf("library %s: %s is empty now, after a write; its part of the index is kept as it was until it has files again or is rebuilt", b.libName(id), filepath.Join(*d.SourceRoot, h.Rel)))
+			}
+		}
+		if len(add) > 0 {
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) { lb.HeldFolders = append(slices.Clone(lb.HeldFolders), add...) })
+		}
+	}
+	index.OpenIndex(d.IndexRoot, sc.Locked)
+	scan := stateOf(sc)
 	moved := func(rel string) bool { return saved != nil && ct.Moved(sc, rel) }
 	before := scan.clone()
 	if saved != nil {
 		before = *saved
 	}
-	// A folder the Studio may not read now is kept as it was last indexed:
-	// not taken for removed, and not indexed again.
-	for _, rel := range sc.Denied {
+	// A folder the Studio may not read now, or one kept (Scan.Kept), is
+	// kept as it was last indexed: not taken for removed, and not indexed
+	// again.
+	for _, rel := range sc.Untouched() {
 		for _, k := range before.order {
 			if k == rel || rel == "" || strings.HasPrefix(k, rel+"/") {
 				scan.set(k, before.latest[k])
@@ -1444,7 +1662,7 @@ func (b *builds) sync(id string) ([]string, error) {
 		if !ct.Recorded() {
 			ct.Save(sc, nil)
 		}
-		b.settleDenied(id)
+		b.settleDeniedIn(id, *d.SourceRoot, regionIf(partial, rg))
 		return []string{}, nil
 	}
 	done := []string{}
@@ -1456,7 +1674,17 @@ func (b *builds) sync(id string) ([]string, error) {
 		index.RmTree(filepath.Join(d.IndexRoot, rel))
 		done = append(done, rel+" (removed)")
 	}
-	for _, st := range index.MergeSyncSteps(steps, sc) {
+	merged := steps
+	if partial {
+		// The folders a write touched: what they hold is known, the rest's
+		// size is not, so each is indexed as it is.
+		for i := range merged {
+			merged[i].Covers = []string{merged[i].Rel}
+		}
+	} else {
+		merged = index.MergeSyncSteps(steps, sc)
+	}
+	for _, st := range merged {
 		rel := st.Rel
 		var err error
 		if st.Alone {
@@ -1526,8 +1754,13 @@ func (b *builds) sync(id string) ([]string, error) {
 			}
 		}
 	}
-	c, _ := b.settle(d, nil)
-	b.settleDenied(id)
+	var c counts
+	if partial {
+		c = b.settleWrite(d)
+	} else {
+		c, _ = b.settle(d, nil)
+	}
+	b.settleDeniedIn(id, *d.SourceRoot, regionIf(partial, rg))
 	var errMsg *string
 	if len(failed) > 0 {
 		e := truncRunes(strings.Join(failed, "; "), 400)
@@ -1614,7 +1847,7 @@ func (s *Service) localIndexing(lib kb.Library) (kb.LocalIndex, bool) {
 	b.mu.Lock()
 	kicked := b.kicks[lib.ID] != nil
 	b.mu.Unlock()
-	busy := kicked || b.jobOf(lib.ID) != nil || d.Build.State == "building" || d.Build.State == "updating"
+	busy := kicked || b.jobOf(lib.ID) != nil || d.Build.State == "building" || d.Build.State == "updating" || b.following(lib.ID)
 	return kb.LocalIndex{Busy: busy, SyncEvery: every, CatchUp: "rebuild"}, true
 }
 
@@ -1644,6 +1877,9 @@ func (b *builds) startSync(ctx context.Context) {
 		if index.RecoverSwap(d.IndexRoot, []string{filepath.Join(d.Build.IndexDir, ".old")}) != "" {
 			b.logLib(id, fmt.Sprintf("library %s: restored its index from a swap a stop cut off", b.libName(id)))
 		}
+		// A file of its own, or of all, that cannot be read is said at
+		// once, not first at its first sync.
+		b.unreadWaits(id)
 		st := d.Build.State
 		switch {
 		case st == "updating" && d.Build.Pending != nil && *d.Build.Pending == "depth" && exists(filepath.Join(d.IndexRoot, "db.db")):
@@ -1658,7 +1894,7 @@ func (b *builds) startSync(ctx context.Context) {
 			})
 		case st == "building" || st == "updating":
 			b.logLib(id, fmt.Sprintf("library %s: the build was interrupted; building it again from what was read so far", b.libName(id)))
-			b.start(id)
+			b.start(context.Background(), id)
 		}
 	}
 	// A person's bucket library needs its owner's sign-in to go on.
@@ -1668,7 +1904,7 @@ func (b *builds) startSync(ctx context.Context) {
 		}
 		index.RecoverSwap(d.IndexRoot, []string{filepath.Join(d.Build.IndexDir, ".old")})
 		if b.s.storedKey(d.Owner) != "" {
-			b.start(d.ID)
+			b.start(context.Background(), d.ID)
 			continue
 		}
 		st := b.s.Reg.BucketState(d.ID)

@@ -28,6 +28,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
+	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/version"
 	voicepkg "github.com/parallelworks/activate-studio/server-go/internal/voice"
 )
@@ -213,8 +214,11 @@ func (c *Core) fetchRemoteIcon(ctx context.Context, url string) *remoteIcon {
 
 // loadRemoteIcon is routes.ts's fetchRemoteIcon: public images need no
 // credential; a platform blob answers 401 without one, so the deployment's
-// is tried. Without an image, why says what went wrong.
+// key is tried, at the platform's own address only (platform.SameOrigin),
+// and not on a redirect from there to another. Without an image, why says
+// what went wrong.
 func (c *Core) loadRemoteIcon(url string) (*remoteIcon, string) {
+	origin := platform.Of(c.a).Origin()
 	attempt := func(withKey bool) (*remoteIcon, string) {
 		key := ""
 		if withKey {
@@ -230,6 +234,9 @@ func (c *Core) loadRemoteIcon(url string) (*remoteIcon, string) {
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
 		cl := &http.Client{Timeout: 15 * time.Second}
+		if withKey {
+			cl.CheckRedirect = platform.KeyOnlyTo(origin)
+		}
 		res, err := cl.Do(req)
 		if err != nil {
 			return nil, "its server could not be reached"
@@ -252,8 +259,11 @@ func (c *Core) loadRemoteIcon(url string) (*remoteIcon, string) {
 	if got != nil {
 		return got, ""
 	}
-	// The second try is a platform blob's; the first answer says more
-	// where there is no key to try with.
+	// The second try is a platform blob's, so only at the platform's
+	// address; the first answer says more where there is no key to try with.
+	if !platform.SameOrigin(url, origin) {
+		return nil, why
+	}
 	if again, why2 := attempt(true); again != nil {
 		return again, ""
 	} else if why2 != "" {
@@ -560,6 +570,13 @@ func (c *Core) config(w http.ResponseWriter, r *http.Request) error {
 	// Whether people sign in: it decides what the main library is called
 	// (theirs, or the one they share) and what My library means.
 	set("signIn", c.a.Cfg.AuthEnabled())
+	// The port the Studio listens on, where no one signs in, as
+	// /api/setup/status gives it but without reading a folder. The desktop
+	// app's window shows the page through a port of its own, so Settings
+	// offers this one to MCP and other clients (web studioAddress.ts).
+	if !c.a.Cfg.AuthEnabled() {
+		set("port", c.a.Cfg.Port)
+	}
 	// Whether the one who asks has not signed in, on a Studio where that is
 	// not required, and the Studio's own sign-in page where it has one.
 	if c.a.Cfg.AuthEnabled() && c.a.Cfg.FrontAuth && auth.UserOf(r) == nil {

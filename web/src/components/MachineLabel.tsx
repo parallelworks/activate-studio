@@ -12,20 +12,28 @@ import { type MachineRef, useMachineLook } from '../machines'
  * Studio cannot match to a resource keeps the name it was given. It is drawn
  * in the line it stands in and never breaks: what it is in cuts it short.
  */
-export function MachineLabel({ machine, title, className, children }: {
+export function MachineLabel({ machine, title, className, breaks, children }: {
   machine: MachineRef
   /** Its tooltip, in place of its host name. */
   title?: string
   className?: string
+  /** Where its name may take two lines, it breaks after an @ or a dot
+   *  before it does inside a word. */
+  breaks?: boolean
   /** After its name, such as a folder there. */
   children?: ReactNode
 }) {
   const look = useMachineLook(machine)
   return (
     <span className={cx('machine-label', className)} title={title ?? look.title} data-testid="machine-label">
-      <MachineIcon machine={look.icon} />{look.name}{children}
+      <MachineIcon machine={look.icon} />{breaks ? breakable(look.name) : look.name}{children}
     </span>
   )
+}
+
+/** A name with a place to break after each @ and dot. */
+function breakable(name: string | undefined): ReactNode {
+  return name?.split(/(?<=[@.])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)
 }
 
 /** A machine's icon alone, where its name is said beside it. */
@@ -39,7 +47,12 @@ export function MachineGlyph({ machine }: { machine: MachineRef }) {
 export function libraryMachine(l: Partial<Pick<PublicLibrary, 'site' | 'host' | 'access'>> | undefined): MachineRef | null {
   const a = l?.access
   if (!l || a?.where === 'bucket') return null
-  if (a?.where === 'system' && a.via === 'ssh') return { name: a.system || l.site, kind: 'ssh' }
+  // Over ssh, by its host as it was added (access.system), with the address
+  // ssh reaches (site) in its title.
+  if (a?.where === 'system' && a.via === 'ssh') {
+    const name = a.system || l.site
+    return l.site && l.site !== name ? { name, kind: 'ssh', hostname: l.site } : { name, kind: 'ssh' }
+  }
   // The address says whose a cluster is; the name alone does not.
   const name = l.site || a?.system || l.host
   return name ? { name } : null

@@ -84,6 +84,10 @@ type Platform struct {
 	chosen string
 	// Stop using the pw CLI (access.json's stopped).
 	stopped bool
+	// choiceUnread is why access.json could not be read, "" where it was
+	// (or is not there): the computer's credentials are then not used,
+	// and nothing is written over it.
+	choiceUnread string
 	// Gateway: the base URL as Node's GATEWAY_BASE, a live binding moved
 	// by syncGateway.
 	gatewayFromEnv bool
@@ -125,7 +129,7 @@ func New(o Options) *Platform {
 	}
 	p.initGateway()
 	p.FindCLI()
-	p.chosen, p.stopped = p.loadChoice()
+	p.chosen, p.stopped, p.choiceUnread = p.loadChoice()
 	p.markChoiceRead()
 	p.syncGateway()
 	return p

@@ -1,4 +1,5 @@
-import React, { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import React, { Activity, type ComponentPropsWithRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ModelNotOffered } from '../components/ModelNotOffered'
 import { focusSignIn, holdForSignIn, PWCodeSignInNotice, SignInAtOpen, useSignInFirst } from '../pwcode/signIn'
 import { PWCodeUnsentDetail } from '../pwcode/unsent'
@@ -8,72 +9,77 @@ import { EndpointStopNotice, useEndpointDaemonFor } from '../pwcode/endpoints'
 import { PIKO_OFFER_EVENT } from '../pwcode/pikoOffer'
 import { useNewChatModel } from '../pwcode/useNewChatModel'
 import { SIGN_IN_AGAIN, SIGN_IN_STOPPED, accountsHref } from '../accounts'
-import { embedded, SIGN_IN_TO_CHAT, signInPlace } from '../signIn'
+import { InfoIcon } from '@parallelworks/ui/icons'
+import { embedded, SIGN_IN_TO_CHAT, signInClick, signInPlace } from '../signIn'
 import {
-  Button, Callout, Checkbox, EmptyState, Popover, PopoverClose, SearchInput, SegmentedControl,
+  Button, Callout, SegmentedControl, toast,
 } from '@parallelworks/ui'
 import { useEffectiveTheme } from '../theme'
 import { SlashPalette } from '../components/SlashPalette'
 import { ComposerEngineSlot, useAnsweredByPWCode } from '../pwcode/NewChatModel'
-import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwCodeOwnModel, useHeldModelCount, useModelHeld } from '../pwcode/ownModel'
+import { CHOOSE_MODEL, HELD_NONE_SAY, HELD_SAY, HELD_TITLE, openModelPicker, PwCodeOwnModel, useHeldModelCount, useModelHeld, usePikoListedCount } from '../pwcode/ownModel'
 import { takeHanded, onFirstMessage } from '../pwcode/firstMessage'
-import { NewChatTargetSlot } from '../pwcode/NewChatTarget'
-import { dropLibraryStart } from '../pwcode/newChatStart'
+import { NewChatTargetSlot, useByComposer } from '../pwcode/NewChatTarget'
+import { dropLibraryStart, onStart, startOf } from '../pwcode/newChatStart'
+import { assistantClosed, closedSaid, LEFT_OUT, noLibrary, sharedLeftOut } from '../assistantFolders'
 import { CHAT_HERE_EVENT } from '../pwcode/chatHere'
-import { setNewChatEngine } from '../chatEngine'
+import { answersNow, setNewChatEngine, useEngine } from '../chatEngine'
 import { MentionPalette } from '../components/MentionPalette'
 import { MentionLinks } from '../components/MentionLinks'
 import { breakable } from '../components/breakable'
 import { NextUp } from '../components/NextUp'
+import { workedFor } from '../workedFor'
 import { VoiceBar, VoiceButton } from '../components/VoiceMode'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { endVoiceMode } from '../voice/mode'
-import { rememberHash } from '../lastLocation'
+import { rememberHash, restoredPlace } from '../lastLocation'
+import { keepOpenChat, keptChat } from '../chat/keptChat'
+import { pagePerson } from '../keptByPerson'
 import {
   ChatProvider, ChatThread, ChatEmptyState, AttachmentManager, useChat, type ChatLinkProps,
 } from '@parallelworks/ui/ai'
 import { StudioChatLayout } from '../components/ChatList'
 import { ChatsManager } from '../components/ChatsManager'
-import { ManageChatsRailItem } from '../components/ManageChatsRailItem'
-import { createStudioAdapter, getChatListFilter, setChatListFilter, setViewerUsername } from '../adapter'
+import { ManageChatsRailItem, SelectChatsIcon } from '../components/ManageChatsRailItem'
+import { createStudioAdapter, getChatListFilter, KEPT_IN_EVENT, type KeptIn, setChatListFilter, setViewerUsername } from '../adapter'
+import { CHAT_GONE, KEPT_MORE_EVENT } from '../chatGone'
+import { carryTypedOnMove } from '../chat/carryKept'
+import { boxHasFocus, followBoxFocus } from '../chat/focusAfterMove'
 import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
-import { api, fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
+import { fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
 import { EFFORT_WORDS, setLabelScope, setPersona } from '../labelScope'
-import { LibraryTicks, scopeLabel } from '../components/LibraryScope'
+import { ChatHeader, ChatHeadRow } from '../components/ChatHeader'
+import { ChatScopeLine, type ChatScopeState } from '../components/ChatScope'
 import { useChatScope } from '../chatScope'
 import { SteerBridge } from './SteerBridge'
 import type { Scope } from '../scope'
 import { useLabelVocabulary } from '../labelVocabulary'
-import { PersonaIcon } from '../components/PersonaIcon'
 import { ConversationScrubber } from '../components/ConversationScrubber'
 import { CHAT_MARKDOWN } from '../chatMarkdown'
 import { SideViewHost } from '../components/RunPane'
-import { PanelToggle } from '../components/StatusPanel'
 import { ModelShare } from '../components/ModelShare'
 import { ToolApproval } from '../components/ToolApproval'
 import { TransferNoteWatcher } from '../components/TransferNoteWatcher'
 import { GUFI_TOOL_RENDERERS, gufiToolPresentation } from '../components/GufiCommands'
 import { EmptyChatBrand } from '../components/EmptyChatBrand'
-import { SaveChatButton } from '../components/SaveChatButton'
-import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeEngine, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher, useSession } from '../components/PWCodeEngine'
-import { fitControls, watchNotices } from '../chatTop'
+import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher, useSession } from '../components/PWCodeEngine'
 import { PWCodeSession } from '../pwcode/PWCodeSession'
 import { CarryOnLeave } from '../pwcode/session/carryComposer'
 import { forgetSentStartDraft } from '../chat/startDraft'
 import { useNames } from '../pwcode/chatNames'
-import { BackgroundCommandHint } from '../pwcode/session/BackgroundCommandHint'
-import { BACKGROUND_TOOL } from '@parallelworks/piko'
+import { PWCODE_TOOL_FOOTERS } from '../pwcode/session/toolFooters'
 
 import { type ChatLink, useChatLink } from '../pwcode/useChatLink'
 import { CitedPaths } from '../citedPaths'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { prefetchChat } from '../chatRecord'
 import { setFrontChat } from '../notices'
+import { PIKO_PERMISSION_WORDS } from '../pwcode/permissionWords'
+import { NEW_CHAT_EVENT, setDrawer, useOneColumn } from '../oneColumn'
 import { chatListPlacement, TOUCH_QUERY, useMediaQuery } from '../phoneLayout'
 import { PWCodeToolsNote } from '../pwcode/ToolsNote'
-
-const PWCODE_TOOL_FOOTERS = { [BACKGROUND_TOOL]: BackgroundCommandHint }
+import { leavePage } from '../unsaved'
 
 /** The held empty state's button while pw code is not signed in: it goes to
  *  the step over the message box. */
@@ -97,6 +103,40 @@ function FilterReloader() {
       window.removeEventListener('ade:chats-changed', on)
     }
   }, [loadConversations])
+  return null
+}
+
+/** Reads the open chat again when another message is kept in it
+ *  (KEPT_MORE_EVENT), so it shows there, not sent, with Retry: once a
+ *  reply being written ends, so the reply goes on as it is; what is typed
+ *  in the box stays. */
+function KeptReloader() {
+  const { activeConversationId, isStreaming, loadConversation } = useChat()
+  // Each message kept, numbered, so every one is read for, and the last
+  // number read for.
+  const [kept, setKept] = useState<{ id: string; n: number } | null>(null)
+  const readFor = useRef(0)
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<{ conversationId?: string }>).detail?.conversationId
+      if (id) setKept(k => ({ id, n: (k?.n ?? 0) + 1 }))
+    }
+    window.addEventListener(KEPT_MORE_EVENT, on)
+    return () => window.removeEventListener(KEPT_MORE_EVENT, on)
+  }, [])
+  // The provider reads no chat it wrote a reply to until half a second
+  // after the reply ends; one read waiting for a reply waits past that.
+  const waited = useRef(false)
+  useEffect(() => {
+    if (!kept || kept.n === readFor.current) return
+    if (isStreaming) { waited.current = true; return }
+    const later = setTimeout(() => {
+      readFor.current = kept.n
+      waited.current = false
+      if (kept.id === activeConversationId) void loadConversation(kept.id)
+    }, waited.current ? 600 : 0)
+    return () => clearTimeout(later)
+  }, [kept, isStreaming, activeConversationId, loadConversation])
   return null
 }
 
@@ -322,7 +362,7 @@ function SignInToChat({ place, saidBelow }: { place: string; saidBelow: boolean 
         variant="bar"
         tone="info"
         live
-        action={place ? <Button variant="primary" size="sm" href={place} reloadDocument {...(embedded() ? { target: '_blank' as const, rel: 'noopener' } : {})}>Sign in</Button> : undefined}
+        action={place ? <Button variant="primary" size="sm" href={place} reloadDocument onClick={signInClick} {...(embedded() ? { target: '_blank' as const, rel: 'noopener' } : {})}>Sign in</Button> : undefined}
       >
         {place ? SIGN_IN_BODY : `${SIGN_IN_BODY} ${SIGN_IN_ELSEWHERE}`}
       </Callout>
@@ -335,18 +375,35 @@ const SIGN_IN_ELSEWHERE = 'Open this Studio from ACTIVATE to sign in.'
 /** active: the chat is the view on screen. Find in the transcript listens
  *  for ⌘F / Ctrl+F on the whole page, so a hidden chat leaves the key to
  *  the view that is showing. */
-export function ChatView({ active = true }: { active?: boolean } = {}) {
+export function ChatView({ active = true, onShow }: { active?: boolean; onShow?: () => void } = {}) {
   useState(unmarkKeptModel)
   // The open conversation lives in the URL, so a refresh (or a shared link)
-  // returns to the same session instead of an empty chat.
-  const [chosenId, setActiveIdState] = useState<string | null>(() => {
+  // returns to the same session instead of an empty chat. Where the address
+  // names none (another page's, or the app's window started again), the
+  // chat kept for the tab or the window (chat/keptChat.ts). One put back
+  // from what was kept, not from an address someone gave, has the person it
+  // was kept for: it is read before it shows, and where it is gone, or not
+  // this person's, New chat shows, with nothing said.
+  const [first] = useState<{ id: string | null; by?: string; kept?: boolean }>(() => {
     const m = location.hash.match(/^#chat=([0-9a-f-]{8,})$/i)
-    return m ? m[1] : null
+    if (m) {
+      const put = restoredPlace()
+      if (put?.hash === location.hash) return { id: m[1], by: put.by }
+      // The tab's own chat, as a reload finds it in the address.
+      const k = keptChat()
+      return k?.chat === m[1] ? { id: m[1], by: k.by } : { id: m[1] }
+    }
+    const k = keptChat()
+    return k ? { id: k.chat, by: k.by, kept: true } : { id: null }
   })
+  const [chosenId, setActiveIdState] = useState<string | null>(first.id)
+  const [checking, setChecking] = useState<string | null>(first.by !== undefined ? first.id : null)
   // A visitor who has not signed in opens no chat: a link to one keeps its
   // address, for after the sign-in, and the page asks them to sign in.
-  const visitor = !!useAppConfig().signedOut
+  const appCfg = useAppConfig()
+  const visitor = !!appCfg.signedOut
   const activeId = visitor ? null : chosenId
+  useEffect(() => { if (!visitor) keepOpenChat(chosenId) }, [chosenId, visitor])
   const setActiveId = useCallback((id: string | null) => {
     setActiveIdState(id)
     const next = id ? `#chat=${id}` : ''
@@ -357,6 +414,43 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     // hash, so the open conversation is remembered separately.
     rememberHash(next)
   }, [])
+  // The kept chat shows in the address, as one picked does, where the page
+  // opened on the chat (a bare address).
+  useEffect(() => {
+    if (!first.kept || !first.id || (location.hash && location.hash !== '#')) return
+    history.replaceState(null, '', `${location.pathname}${location.search}#chat=${first.id}`)
+    rememberHash(`#chat=${first.id}`)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const id = checking
+    if (!id || !appCfg.loaded || visitor) return
+    // New chat in its place, in the address only where it was this chat's.
+    const drop = () => {
+      setChecking(null)
+      setActiveIdState(cur => (cur === id ? null : cur))
+      if (location.hash === `#chat=${id}`) {
+        history.replaceState(null, '', `${location.pathname}${location.search}`)
+        rememberHash('')
+      }
+    }
+    const person = pagePerson()
+    if (first.by && person !== undefined && person !== first.by) { drop(); return }
+    let on = true
+    // Shown as it is, where the Studio is slow to say.
+    const late = setTimeout(() => { if (on) setChecking(null) }, 5000)
+    // The open takes this read, so the chat is asked for once.
+    prefetchChat(id).then(() => { if (on) setChecking(null) }, (e: unknown) => {
+      if (!on) return
+      if (e instanceof Error && e.message === CHAT_GONE) drop()
+      else setChecking(null)
+    })
+    return () => { on = false; clearTimeout(late) }
+  }, [checking, appCfg.loaded, visitor]) // eslint-disable-line react-hooks/exhaustive-deps
+  // The one-column layout opens chats from every page: the chat page comes
+  // to the front with them.
+  const oneColumn = useOneColumn()
+  const toFront = useRef(() => {})
+  toFront.current = () => { if (oneColumn && !active) onShow?.() }
   const [showAttachments, setShowAttachments] = useState(false)
   const [showManage, setShowManage] = useState(false)
   // In a narrow window (a phone, or a desktop window under the phone
@@ -409,8 +503,6 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // a reload keeps the chosen one.
   const [personaList, setPersonaList] = useState<{ name: string; description: string; shared: boolean; icon: string }[]>([])
   const [persona, setPersonaState] = useState<string | null>(() => localStorage.getItem('ade-persona'))
-  const [personaOpen, setPersonaOpen] = useState(false)
-  const [personaFilter, setPersonaFilter] = useState('')
   useEffect(() => {
     fetch('/api/extensions').then(r => r.json()).then(d => setPersonaList(d.personas ?? [])).catch(() => {})
   }, [])
@@ -455,7 +547,6 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     window.addEventListener('ade-chat-insert', onInsert)
     return () => window.removeEventListener('ade-chat-insert', onInsert)
   }, [])
-  const [scopeFilter, setScopeFilter] = useState('')
 
   // What the listing says, applied wherever it came from: the banner above
   // the thread, and, when the set of marked models changes, the picker's
@@ -580,10 +671,6 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     })
   }
 
-  const visibleVocab = scopeFilter
-    ? vocab.filter(v => v.tag.toLowerCase().includes(scopeFilter.toLowerCase()))
-    : vocab
-
   // The package's default link is a real anchor (/chat/<id>) meant for a
   // routed host; without interception it full-page navigates and loses the
   // SPA state, which read as "sessions do not load".
@@ -605,6 +692,11 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     setNewChatEngine('')
     openNewChat()
   }, [openNewChat])
+  useEffect(() => {
+    const on = () => { toFront.current(); startNewChat() }
+    window.addEventListener(NEW_CHAT_EVENT, on)
+    return () => window.removeEventListener(NEW_CHAT_EVENT, on)
+  }, [startNewChat])
   // New pw code chat here, in the Library (pwcode/chatHere.ts).
   useEffect(() => {
     const on = (e: Event) => {
@@ -617,27 +709,31 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
     return () => window.removeEventListener(CHAT_HERE_EVENT, on)
   }, [openNewChat])
   const signInHere = useRef('')
-  const LinkComponent = useCallback(function StudioChatLink({ target, className, title, onClick, children }: ChatLinkProps) {
+  const LinkComponent = useCallback(function StudioChatLink({ target, className, title, onClick, children, ...rest }: ChatLinkProps & Omit<ComponentPropsWithRef<'a'>, keyof ChatLinkProps>) {
     return (
       <a
+        // What a tooltip around it gives its anchor (ChatList.tsx).
+        {...rest}
         href="#"
         className={className}
         title={title}
         // A chat the pointer rests on is read ahead, so it opens from what
         // is known (chatRecord.ts).
-        onPointerEnter={target.kind === 'conversation' ? () => prefetchChat(target.id) : undefined}
-        onFocus={target.kind === 'conversation' ? () => prefetchChat(target.id) : undefined}
+        onPointerEnter={e => { rest.onPointerEnter?.(e); if (target.kind === 'conversation') prefetchChat(target.id) }}
+        onFocus={e => { rest.onFocus?.(e); if (target.kind === 'conversation') prefetchChat(target.id) }}
         onClick={e => {
           e.preventDefault()
           onClick?.(e)
+          if (target.kind !== 'external') toFront.current()
           if (target.kind === 'conversation') { setActiveId(target.id); setShowAttachments(false); setShowManage(false) }
           else if (target.kind === 'newChat') startNewChat()
           else if (target.kind === 'attachments') { setShowAttachments(true); setShowManage(false) }
           else if (target.kind === 'external' && target.href === CHOOSE_MODEL) openModelPicker(canvasRef.current)
           else if (target.kind === 'external' && target.href === SIGN_PWCODE_IN) focusSignIn(canvasRef.current)
           else if (target.kind === 'external' && target.href.startsWith('#')) location.hash = target.href
-          // The sign-in comes back to this place, so it takes this tab.
-          else if (target.kind === 'external' && target.href === signInHere.current && !embedded()) location.assign(target.href)
+          // The sign-in comes back to this place, so it takes this tab, once
+          // text not saved in the Library is saved or discarded (asked).
+          else if (target.kind === 'external' && target.href === signInHere.current && !embedded()) { const to = target.href; void leavePage().then(go => { if (go) location.assign(to) }) }
           else if (target.kind === 'external') window.open(target.href, '_blank', 'noopener')
         }}
       >{breakable(children)}</a>
@@ -650,69 +746,75 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // Signed in and only a model missing, with models to choose: the empty
   // state's button opens the picker in the box, not Accounts.
   const heldCount = useHeldModelCount()
+  // piko's own count, where its picker has read it: an endpoint set in
+  // piko itself is one to choose, whatever the Studio assistant lists.
+  const pikoCount = usePikoListedCount()
+  // piko answers the open chat: the Studio assistant's listing, and its
+  // want of a model, are not this chat's.
+  const engineNow = useEngine(activeId)
+  const pikoAnswers = !!engineNow.info?.pwcode && answersNow(engineNow) === 'pwcode'
   const pwSignInFirst = useSignInFirst()
-  const choose = held && heldCount !== 0
+  const choose = held && (pikoCount >= 0 ? pikoCount !== 0 : heldCount !== 0)
   const keptSessions = useKeptSessions(activeId, pw)
   // The chat open now, read as a thread goes (session/carryComposer.ts).
   const openRef = useRef(activeId)
   openRef.current = activeId
+  // The piko session whose view the open chat shows, whose box is its own.
+  const shownSession = useRef<string | undefined>(undefined)
+  shownSession.current = pw.shown ? pw.link?.session : undefined
   const openChat = useCallback(() => openRef.current, [])
+  // A message sent to a chat the Studio no longer has is kept in a new chat
+  // of the person's: that chat is opened, where they are still in the one
+  // they sent to, and the list shows it; where it is open already (one
+  // sent after another), it is read again, to show this one too.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const kept = (e as CustomEvent<KeptIn>).detail
+      if (!kept || !/^[0-9a-f-]{8,}$/i.test(kept.to)) return
+      // After the send's failure is settled in the chat left.
+      setTimeout(() => {
+        if (kept.from && kept.from === openRef.current) {
+          // What was typed in its box meanwhile comes along (carryKept.ts),
+          // and the focus too, where the box had it.
+          carryTypedOnMove(kept, shownSession.current)
+          if (boxHasFocus()) followBoxFocus(kept.to)
+          setActiveId(kept.to)
+        }
+        else if (kept.to === openRef.current) window.dispatchEvent(new CustomEvent(KEPT_MORE_EVENT, { detail: { conversationId: kept.to } }))
+        window.dispatchEvent(new Event('ade:chats-changed'))
+        toast.info(kept.said)
+      }, 0)
+    }
+    window.addEventListener(KEPT_IN_EVENT, on)
+    return () => window.removeEventListener(KEPT_IN_EVENT, on)
+  }, [setActiveId])
   // The libraries the chat searches are part of its scope, ticked in the
-  // same menu as the labels: every library until the user narrows it. The
-  // button names the choice when there is more than one library.
+  // same menu as the labels: every library until the user narrows it.
   const libraries = useMemo(() => cfg.libraries ?? [], [cfg.libraries])
-  const hasLibraries = libraries.length > 1
+  // Said above the attachments before one is added, where the viewer's go
+  // into the shared library and its folder permissions close them.
+  const attachClosed = closedSaid(libraries, 'attachments')
   const [chatScope, setChatScope] = useChatScope(cfg.libraries)
-  const libLabel = scopeLabel(libraries, chatScope, cfg.signIn)
+  // Where a message would read a library the assistant does not read now
+  // (the shared library while it follows its folders' permissions), the
+  // empty chat says so in place of its starters, which would be refused.
+  // Where the chat goes on without it, it says that: with no library, for
+  // someone whose only library it is, and left out of all libraries.
+  const startLibrary = useSyncExternalStore(onStart, () => startOf(null).library?.id)
+  const closed = assistantClosed(libraries, chatScope, startLibrary)
+  const none = closed ? null : noLibrary(libraries)
+  const leftOut = closed ? null : sharedLeftOut(libraries, chatScope)
+  const emptyLine = closed ?? none ?? leftOut
+  const scopeNow: ChatScopeState = {
+    libraries, value: chatScope, onChange: setChatScope, signIn: cfg.signIn, none: !!none,
+    vocab, labels: scope, onLabel: toggleScope, onClearLabels: () => { setScope(new Set()); setLabelScope([]) },
+  }
 
   const canvasRef = useRef<HTMLDivElement>(null)
-  // The Persona and Scope buttons float over the top right of the thread,
-  // where the package puts the end of its find bar (the count, the steps
-  // and Close). The bar stops short of them, or, where that leaves it too
-  // narrow, sits below them (styles.css, .chat-canvas main search). On a
-  // phone the package's own header row already puts the bar below them.
-  useEffect(() => {
-    const canvas = canvasRef.current
-    const controls = canvas?.querySelector<HTMLElement>(':scope > .chat-controls')
-    if (!canvas || !controls || typeof ResizeObserver === 'undefined') return
-    const phone = matchMedia(PHONE_QUERY)
-    // Where the thread is too narrow for the buttons' labels (a narrow
-    // window, or the Status panel open), the labels drop to icons, the
-    // engine's last, so the row never runs over the conversations list.
-    const measure = () => {
-      const main = canvas.querySelector('main')?.getBoundingClientRect()
-      fitControls(controls, main && !phone.matches ? main.width - 24 : null)
-      const c = controls.getBoundingClientRect()
-      const beside = main && c.width > 0 && !phone.matches && main.width - c.width - 40 >= 280
-      const below = main && c.width > 0 && !phone.matches && !beside
-      canvas.style.setProperty('--chat-find-pad', beside ? `${Math.ceil(c.width) + 24}px` : '0px')
-      canvas.style.setProperty('--chat-find-top', below ? `${Math.ceil(c.bottom - main.top) + 6}px` : '0px')
-    }
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(controls)
-    ro.observe(canvas)
-    // A label that changes while hidden (a persona chosen, the engine's
-    // model) does not resize the row, so the fit is checked again then.
-    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(measure)
-    mo?.observe(controls, { subtree: true, childList: true, characterData: true })
-    return () => { ro.disconnect(); mo?.disconnect() }
-  }, [cfg.loaded, chatEpoch])
-
-  // A notice over the top of the thread (pw code's model, the Studio
-  // assistant answering, a missing key) sits over the thread, not the
-  // conversations list, and pushes the start of the conversation below it
-  // rather than covering it: the band at the top of the thread
-  // (styles.css) grows to the notice's foot.
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas || typeof ResizeObserver === 'undefined' || typeof MutationObserver === 'undefined') return
-    return watchNotices(canvas)
-  }, [cfg.loaded, chatEpoch])
-
   // The empty state freezes its greeting and starter prompts at mount, so
   // wait for the deployment config before mounting the chat tree.
-  if (!cfg.loaded) return <div className="chat-wrap"><div className="chat-canvas card" /></div>
+  // Nor while the chat put back is read: not New chat before it.
+  if (!cfg.loaded || (checking && !visitor)) return <div className="chat-wrap"><div className="chat-canvas card" /></div>
 
   setViewerUsername(cfg.user?.username ?? '')
   const signInFirst = !!cfg.signInFirst && noCredential !== false
@@ -726,7 +828,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
   // it goes to the button instead.
   const keepUnsent = (e: React.SyntheticEvent) => {
     // Nor is it sent while pw code where it would go is not signed in.
-    if (!signedOut && holdForSignIn(canvasRef.current)) { e.preventDefault(); e.stopPropagation(); return }
+    if (!signedOut && holdForSignIn(canvasRef.current, e.target)) { e.preventDefault(); e.stopPropagation(); return }
     if (!signedOut || activeId) return
     e.preventDefault()
     e.stopPropagation()
@@ -750,12 +852,12 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
       onDrawerOpenChange={setRailOpen}
       currentUser={cfg.user}
       navigation={{
-        toConversation: id => { setActiveId(id); setShowAttachments(false); setShowManage(false) },
+        toConversation: id => { toFront.current(); setActiveId(id); setShowAttachments(false); setShowManage(false) },
         toNewChat: startNewChat,
       }}
       activeConversationId={activeId}
       config={{
-        suggestedPrompts: cfg.suggestedPrompts,
+        suggestedPrompts: closed || none ? [] : cfg.suggestedPrompts,
         LinkComponent,
         // The model picker's Manage link and the no-model empty state's button.
         extraLinks: { manageProviders: '#view=settings:access', addProvider: signedOut ? place || undefined : held && pwSignInFirst ? SIGN_PWCODE_IN : choose ? CHOOSE_MODEL : accountsHref(held ? undefined : signInFirst || stopped ? 'activate' : 'endpoint') },
@@ -774,8 +876,9 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         strings: {
           effort: EFFORT_WORDS,
           thinking: {
-            thoughtFor: (duration: string) => `Worked for ${duration}`,
+            thoughtFor: workedFor,
           },
+          permissions: PIKO_PERMISSION_WORDS,
           agentTranscript: {
             // A pw code chat answers a plan under the transcript
             // (pwcode/session/PlanAnswer.tsx); the Studio has no terminal.
@@ -785,6 +888,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
             feedbackPlaceholder: 'Tell the assistant what to do instead…',
           },
           emptyState: {
+            ...(emptyLine ? { modernSubtitle: emptyLine } : {}),
             noProvidersTitle: signedOut ? 'Sign in to chat' : stopped ? SIGN_IN_STOPPED : signInFirst && !held ? 'Sign in with ACTIVATE first' : held && pwSignInFirst ? 'Sign piko in first' : held ? HELD_TITLE : 'A model is needed',
             noProvidersBody: signedOut ? (place ? 'Each chat belongs to the person who started it.' : SIGN_IN_ELSEWHERE) : held && pwSignInFirst ? 'The one step it needs is over the message box.' : held ? (choose ? HELD_SAY : HELD_NONE_SAY) : noModelsBody(cfg, noCredential !== false),
             addProvider: signedOut ? 'Sign in' : held && pwSignInFirst ? 'Sign piko in' : choose ? 'Choose a model' : stopped ? SIGN_IN_AGAIN : 'Open Accounts',
@@ -797,7 +901,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
             viewOnly: 'You can read this chat but not add to it',
           },
           input: {
-            ...(signedOut ? { placeholder: 'Sign in to chat' } : {}),
+            placeholder: signedOut ? 'Sign in to chat' : activeId ? (pikoAnswers ? 'Reply to piko' : 'Reply') : libraries.length && !none && !closed ? 'Ask anything about your files' : 'Ask anything',
             placeholderNoProviders: signedOut ? 'Sign in to chat' : stopped ? 'Sign in again to start chatting' : held && pwSignInFirst ? 'Sign piko in to start chatting' : held ? 'Choose a model to start chatting' : signInFirst ? 'Sign in with ACTIVATE to start chatting' : 'Add a model under Settings, Accounts to start chatting',
           },
         },
@@ -807,23 +911,12 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
         <div ref={canvasRef} className={`chat-canvas card${railOpen ? ' rail-open' : ''}`}
           onKeyDownCapture={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.target instanceof HTMLTextAreaElement) keepUnsent(e) }}
           onClickCapture={e => { if ((e.target as Element).closest?.('button')?.getAttribute('aria-label')?.startsWith('Send message')) keepUnsent(e) }}>
-          {signedOut && !showAttachments && !showManage && <SignInToChat place={place} saidBelow={!activeId} />}
-          {credNote && !signedOut && (
-            <CredBanner note={credNote} onDismiss={dismissNote} row={signInFirst || stopped ? 'activate' : undefined} stopped={stopped}
-              saidBelow={!!noCredential && !held && !activeId && !showAttachments && !showManage} />
-          )}
           {!showAttachments && !showManage && !pw.shown && <PWCodeApprovals conversationId={activeId} />}
-          {!showAttachments && !showManage && !pw.shown && <ModelNotOffered conversationId={activeId} />}
-          {!showAttachments && !showManage && <PWCodeNotice conversationId={activeId} />}
-          {!showAttachments && !showManage && <PWCodeModelNotice conversationId={activeId} />}
-          {!showAttachments && !showManage && <PWCodeGoneNotice conversationId={activeId} said={pw.gone} moved={pw.moved} />}
-          {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
-          {activeId && !signedOut && pw.shown && <OwnChat conversationId={activeId}><SignInAtOpen key={`${activeId}/${pw.machine}`} conversationId={activeId} machine={pw.machine} /></OwnChat>}
-          {!showAttachments && !showManage && !pw.shown && <PWCodeUnsentDetail conversationId={activeId} />}
-          {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /><PikoMissingNotice conversationId={activeId} /><EndpointStopNotice conversationId={activeId} /></OwnChat>}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
+          {!showAttachments && !showManage && !pw.shown && <ChatScopeSlot conversationId={activeId} scope={scopeNow} canvas={canvasRef} />}
           <FilterReloader />
           <ModelsReloader />
+          <KeptReloader />
           <TransferNoteWatcher />
           <EngineNoteReader />
           {!pw.shown && <PWCodeWatcher />}
@@ -833,7 +926,15 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           <VoiceChatAnswerer activeId={activeId} enabled={!pw.shown} />
           <ModelShare key={activeId ?? ''} conversationId={activeId} onScreen={active} known={pw.known} sessionShown={pw.shown} />
           <StudioChatLayout
-            sidebarMode={chatListPlacement(phone, touch)}
+            sidebarMode={oneColumn ? 'inline' : chatListPlacement(phone, touch)}
+            column={{
+              onScreen: active && !showManage && !showAttachments,
+              onAttachments: () => { toFront.current(); setShowAttachments(true); setShowManage(false) },
+              menu: [
+                ...(multiUser && sharedHistory ? ([['mine', 'My chats'], ['all', 'All chats']] as const).map(([of, label]) => ({ label, checked: chatFilter === of, onClick: () => changeChatFilter(of) })) : []),
+                { label: 'Select chats', icon: <SelectChatsIcon />, onClick: () => { toFront.current(); setDrawer(false); setShowManage(true); setShowAttachments(false) } },
+              ],
+            }}
             sidebarTop={({ collapsed }) => (
               <>
                 <ManageChatsRailItem
@@ -857,6 +958,33 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
               </>
             )}
           >
+            {showManage || showAttachments ? <ChatHeadRow /> : (
+              <ChatHeader conversationId={activeId} username={cfg.user?.username ?? ''}
+                session={pw.shown && pw.link?.session ? { machine: pw.machine, sessionId: pw.link.session } : null}
+                persona={persona} personas={personaList} onPersona={setPersonaState} scope={scopeNow} />
+            )}
+            {/* Under the header, over the thread: what a person has to know
+                or do here. Each takes its own room, so the thread starts
+                below it. */}
+            <div className="chat-notices">
+              {signedOut && !showAttachments && !showManage && <SignInToChat place={place} saidBelow={!activeId} />}
+              {credNote && !signedOut && !(pikoAnswers && credNote === errorNote.current) && (
+                <CredBanner note={credNote} onDismiss={dismissNote} row={signInFirst || stopped ? 'activate' : undefined} stopped={stopped}
+                  saidBelow={!!noCredential && !held && !activeId && !showAttachments && !showManage} />
+              )}
+              {!showAttachments && !showManage && !pw.shown && <ModelNotOffered conversationId={activeId} />}
+              {/* The empty chat says it in its line; a chat says it over the thread. */}
+              {activeId && leftOut && !showAttachments && !showManage && (
+                <div className="cred-banner shared-left-out"><Callout variant="bar" tone="muted" icon={<InfoIcon />}>{LEFT_OUT}</Callout></div>
+              )}
+              {!showAttachments && !showManage && <PWCodeNotice conversationId={activeId} />}
+              {!showAttachments && !showManage && <PWCodeModelNotice conversationId={activeId} />}
+              {!showAttachments && !showManage && <PWCodeGoneNotice conversationId={activeId} said={pw.gone} moved={pw.moved} />}
+              {!showAttachments && !showManage && <PWCodeSignInNotice conversationId={activeId} />}
+              {activeId && !signedOut && pw.shown && <OwnChat conversationId={activeId}><SignInAtOpen key={`${activeId}/${pw.machine}`} conversationId={activeId} machine={pw.machine} /></OwnChat>}
+              {!showAttachments && !showManage && !pw.shown && <PWCodeUnsentDetail conversationId={activeId} />}
+              {!showAttachments && !showManage && !pw.shown && <OwnChat conversationId={activeId}><PWCodePlatformNotice conversationId={activeId} /><PikoMissingNotice conversationId={activeId} /><EndpointStopNotice conversationId={activeId} /></OwnChat>}
+            </div>
             {showManage ? (
               <ChatsManager
                 activeId={activeId}
@@ -864,7 +992,9 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
                 onActiveDeleted={() => setActiveId(null)}
                 onClose={() => setShowManage(false)}
               />
-            ) : showAttachments ? <AttachmentManager /> : activeId ? (<>
+            ) : showAttachments ? (attachClosed
+              ? <div className="attachments-closed-page"><Callout tone="info" className="attachments-closed">{attachClosed}</Callout><div className="attachments-closed-rest"><AttachmentManager /></div></div>
+              : <AttachmentManager />) : activeId ? (<>
               {/* The pw code chats opened last stay drawn, hidden, so going
                   back to one shows it as it was, and its feed picks up
                   after its last event; hidden, nothing of one runs. */}
@@ -882,7 +1012,8 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
             </>) : (
               // Read live, so a theme toggle swaps a light and a dark icon.
               <EmptyChatBrand cfg={cfg} dark={effectiveTheme === 'dark'}>
-                <ChatEmptyState />
+                {/* It picks its starters as it mounts: drawn again as the line comes or goes. */}
+                <ChatEmptyState key={closed ? 'closed' : none ? 'none' : leftOut ? 'left-out' : 'open'} />
                 <CarryOnLeave conversationId={null} open={openChat} />
               </EmptyChatBrand>
             )}
@@ -896,121 +1027,7 @@ export function ChatView({ active = true }: { active?: boolean } = {}) {
           <MentionLinks canvas={canvasRef} libraries={libraries} />
           {!showAttachments && !showManage && <NextUp canvas={canvasRef} />}
           {!showManage && !showAttachments && <VoiceBar canvas={canvasRef} />}
-          <div className="chat-controls" hidden={showManage}>
-            <Popover
-              open={personaOpen}
-              onOpenChange={setPersonaOpen}
-              title="Persona for this conversation"
-              align="end"
-              // A long list opens on its filter, which takes focus itself;
-              // otherwise focus moves to the panel, which scrolls nothing.
-              initialFocus={personaList.length > 8 ? 'none' : 'popup'}
-              className="scope-menu persona-menu"
-              trigger={
-                <button
-                  className={`scope-btn ${persona ? 'active' : ''}`}
-                  title="The standing persona for this conversation, from the shared library"
-                >
-                  {persona
-                    ? <PersonaIcon icon={personaList.find(p => p.name === persona)?.icon} name={persona} size={16} />
-                    : <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.6 14c.6-3 2.8-4.5 5.4-4.5s4.8 1.5 5.4 4.5"/></svg>}
-                  <span className="persona-label">{persona ? personaList.find(p => p.name === persona)?.name ?? persona : 'Persona'}</span>
-                </button>
-              }
-            >
-              <button className={`persona-row ${!persona ? 'on' : ''}`} onClick={() => { setPersonaState(null); setPersonaOpen(false) }}>
-                <span className="persona-name">Default</span>
-                <span className="muted">how this workspace normally answers</span>
-              </button>
-              {personaList.length > 8 && (
-                <SearchInput
-                  size="sm"
-                  label={`Filter ${personaList.length} personas`}
-                  value={personaFilter}
-                  onValueChange={setPersonaFilter}
-                  autoFocus
-                />
-              )}
-              {personaList.length === 0 && (
-                <EmptyState variant="bare" title="No personas yet. Add one in the Agents tab and it appears here." />
-              )}
-              {personaList
-                .filter(p => {
-                  const q = personaFilter.trim().toLowerCase()
-                  return !q || p.name.toLowerCase().includes(q) || (p.description ?? '').toLowerCase().includes(q)
-                })
-                .map(p => (
-                <button key={p.name} className={`persona-row ${persona === p.name ? 'on' : ''}`}
-                  onClick={() => { setPersonaState(p.name); setPersonaOpen(false) }}>
-                  <span className="persona-name"><PersonaIcon icon={p.icon} name={p.name} size={18} />{p.name}{p.shared && <span className="persona-shared">shared</span>}</span>
-                  {p.description && <span className="muted">{p.description}</span>}
-                </button>
-              ))}
-            </Popover>
-            {(hasLibraries || vocab.length > 0) && (
-            <Popover
-              aria-label="Chat scope"
-              align="end"
-              initialFocus="popup"
-              className="scope-menu chat-scope-menu"
-              trigger={
-                <button
-                  className={`scope-btn ${scope.size || (hasLibraries && chatScope !== 'all') ? 'active' : ''}`}
-                  title="What the assistant searches in this chat: which libraries, and which labels"
-                >
-                  <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M1.5 3h13l-5 5.5V13l-3 1.5V8.5z"/></svg>
-                  <span className="persona-label">Scope{hasLibraries && <span className="scope-sub">{libLabel}</span>}</span>
-                  {scope.size > 0 && <span className="scope-count">{scope.size}</span>}
-                </button>
-              }
-            >
-              {hasLibraries && (
-                <>
-                  <div className="scope-menu-head">Libraries</div>
-                  <LibraryTicks className="scope-libs" libraries={libraries} value={chatScope} onChange={setChatScope} />
-                </>
-              )}
-              {vocab.length > 0 && (
-                <>
-                  <div className="scope-menu-head">Labels</div>
-                  {vocab.length > 8 && (
-                    <SearchInput size="sm" label="Filter labels" value={scopeFilter} onValueChange={setScopeFilter} />
-                  )}
-                  <div className="scope-list">
-                    {visibleVocab.map(v => (
-                      <label key={v.tag} className="scope-item">
-                        <Checkbox
-                          checked={scope.has(v.tag)}
-                          onCheckedChange={() => toggleScope(v.tag)}
-                        />
-                        <span className="scope-tag">{v.tag}</span>
-                        <span className="scope-n">{v.count}</span>
-                      </label>
-                    ))}
-                    {visibleVocab.length === 0 && <EmptyState variant="bare" title="No labels match." />}
-                  </div>
-                </>
-              )}
-              <div className="scope-menu-foot">
-                {vocab.length > 0
-                  ? <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={!scope.size}
-                      onClick={() => { setScope(new Set()); setLabelScope([]) }}
-                    >Clear labels</Button>
-                  : <span />}
-                <PopoverClose render={<Button variant="secondary" size="sm" />}>Done</PopoverClose>
-              </div>
-            </Popover>
-            )}
-            {!showAttachments && <OwnChat conversationId={activeId}><PWCodeEngine conversationId={activeId} /></OwnChat>}
-            <EngineMarks />
-            {activeId && !showAttachments && <OwnChat conversationId={activeId}><SaveChatButton conversationId={activeId} /></OwnChat>}
-            <PanelToggle className="chat-panel-toggle" />
-          </div>
-          {/* Managing chats hides the controls above; the panel toggle stays. */}
-          {showManage && <div className="chat-controls"><PanelToggle className="chat-panel-toggle" /></div>}
+          <EngineMarks />
         </div>
         <SideViewHost />
         <ChatImageViewer />
@@ -1043,6 +1060,15 @@ function VoiceChatAnswerer({ activeId, enabled }: { activeId: string | null; ena
   })
   useEffect(() => () => releaseAnswerer('studio', mine.current), [])
   return null
+}
+
+/** Under the box of a chat the Studio's assistant, or an outside harness,
+ *  answers: what it searches. Not before it is known that piko does not. */
+function ChatScopeSlot({ conversationId, scope, canvas }: { conversationId: string | null; scope: ChatScopeState; canvas: React.RefObject<HTMLElement | null> }) {
+  const engine = useEngine(conversationId)
+  const on = engine.info !== undefined && answersNow(engine) !== 'pwcode'
+  const host = useByComposer(canvas, on, 'under')
+  return on ? createPortal(<OwnChat conversationId={conversationId}><ChatScopeLine scope={scope} /></OwnChat>, host) : null
 }
 
 /** What changes the open chat, for the one who may: another person's is

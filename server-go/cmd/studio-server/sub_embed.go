@@ -8,6 +8,7 @@ func init() {
 	registerSubcommand("embed", subcommand{
 		Run:     embedcli.Main,
 		Summary: "the index's meaning phase (indexer/embed.py): passages, embeddings, vec0 tables",
+		Net:     true, // a library's embeddings endpoint
 	})
 	registerSubcommand("embed-query", subcommand{
 		Run:     embedcli.QueryMain,

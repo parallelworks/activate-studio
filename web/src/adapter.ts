@@ -19,12 +19,16 @@ import { firstMessagePick } from './pwcode/newChatPick'
 import { handFirstMessage } from './pwcode/firstMessage'
 import { holdModels, modelHeld, PWCODE_MODEL, pwCodeStandsIn } from './pwcode/ownModel'
 import { firstMessageStart } from './pwcode/newChatStart'
-import { askedAgent, askedEngine, newConversation, pwcodeAnswers } from './chatEngine'
+import { askedAgent, askedEngine, knownEngine, newConversation, pwcodeAnswers } from './chatEngine'
+import { CHAT_GONE, chatGoneFromList, chatRequestError, KEPT_IN_EVENT, type KeptIn } from './chatGone'
 import { chatMade } from './pwcode/session/carryComposer'
 import { firstFromStart, forgetSoon, keptFromStart, madeFromStart } from './chat/startDraft'
-import { foldRecovered, recoveryTracker } from './recoveredSteps'
+import { failedByResult, foldRecovered, recoveryTracker } from './recoveredSteps'
+import { withStepOutcomes } from './pwcode/stepFailed'
 import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
 import { markPikoGone, saysPikoGone } from './pwcode/pikoGoneMark'
+import { limitRefused } from './pwcode/pikoLimit'
+import { chatTurned } from './chatTurn'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
@@ -168,6 +172,9 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
       // What answers is the conversation's, which the server keeps; the
       // last choice made here is for a chat nothing has answered yet.
       newChatEngine: getLastEngine() || null,
+      // What answers this chat as the page knows it: the Studio reads it
+      // only for a chat no longer there, whose message a new chat keeps.
+      chatEngine: knownEngine(req.conversationId) || null,
       // A chat started from the Library is pw code's, or says why not.
       ...askedEngine(req.conversationId),
       // The way an outside harness works in this chat, where one answers.
@@ -189,7 +196,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
   // The second the Studio answered: a reply to this message stored at or
   // after it is this stream's (storedReply).
   const since = Date.parse(res.headers?.get('Date') ?? '')
-  if (!res.ok || !res.body) throw new Error(`chat stream: ${res.status} ${await res.text()}`)
+  if (!res.ok || !res.body) throw new Error(await streamRefusal(res, req.conversationId))
   // The Studio keeps the message from here, sent or not.
   if (fromStart) {
     const last = [...req.messages].reverse().find(m => m.role === 'user')
@@ -368,6 +375,9 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
           setRefused(ofChat(req.conversationId), platform)
           if (canRestart(platform)) errorMessage = `${errorMessage} Restart piko below, then try again.`
         }
+        // Not sent: a mode above piko's limit on this computer as piko gave
+        // it then. The list narrows to it at once (pikoLimit.ts).
+        if ('pikoLimit' in payload) limitRefused(payload.pikoLimit)
         if (payload.kind === 'credential') {
           window.dispatchEvent(new CustomEvent('ade-credential-error', { detail: errorMessage }))
         }
@@ -401,6 +411,8 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
     throw new Error(content ? CUT_SHORT : CUT_OFF)
   }
   let cut: StoredReply | null = null
+  // The server keeps the person's message before the stream's first word.
+  let turned = false
   for (;;) {
     let chunk: ReadableStreamReadResult<Uint8Array>
     try { chunk = await reader.read() } catch (e) {
@@ -412,6 +424,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
       break
     }
     const { done, value } = chunk
+    if (!turned && req.conversationId) { turned = true; chatTurned(req.conversationId) }
     if (done) break
     buf += decoder.decode(value, { stream: true })
     let sep
@@ -474,7 +487,7 @@ const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
 }
 
 async function json<T>(res: Response): Promise<T> {
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  if (!res.ok) throw chatRequestError(res.status, await res.text())
   return res.json()
 }
 
@@ -489,7 +502,8 @@ let chatFilter: 'all' | 'mine' = (localStorage.getItem('ade-chat-filter') as 'al
 let viewerUsername = ''
 export function setChatListFilter(f: 'all' | 'mine'): void {
   chatFilter = f
-  localStorage.setItem('ade-chat-filter', f)
+  // A storage that is full or off keeps the choice for this page only.
+  try { localStorage.setItem('ade-chat-filter', f) } catch { /* full or off */ }
 }
 export function getChatListFilter(): 'all' | 'mine' { return chatFilter }
 export function setViewerUsername(u: string): void {
@@ -533,11 +547,13 @@ interface NoteMessage { id: string; role?: string; error?: string; install?: boo
  *  styles.css hides Regenerate in the message holding that link. Notes
  *  saved before this are marked too. */
 export const CONTINUED_NOTE_MARK = 'note=continued'
-// It also settles the failed steps a later call recovered (recoveredSteps.ts),
+// It also marks a stored call that failed as failed, a piko step by
+// piko's words (pwcode/stepFailed.ts), settles the failed steps a later
+// call recovered (recoveredSteps.ts),
 // and marks a reply ended by Stop as stopped.
 export function markNotes<T extends { id?: string; messages?: NoteMessage[] }>(c: T): T {
   for (const m of c.messages ?? []) {
-    if (Array.isArray(m.parts)) m.parts = foldRecovered(m.parts)
+    if (Array.isArray(m.parts)) m.parts = foldRecovered(failedByResult(withStepOutcomes(m.parts)))
     // A reply ended by Stop is stored so; the chat marks it Stopped.
     if (m.finishReason === 'stopped') m.stopped = true
     if (m.id.startsWith('note-continued-') && m.content && !m.content.includes(CONTINUED_NOTE_MARK)) {
@@ -662,11 +678,21 @@ export function createStudioAdapter(): ChatAdapter {
         if (c?.id) { newConversation(c.id); chatMade(c.id); madeFromStart(c.id) }
         return c
       }),
-      rename: async (id, title) => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title }),
-      }).then(r => json<{ sessionKeeps?: string }>(r)).then(a => { if (a.sessionKeeps) toast.warning(a.sessionKeeps) }) },
+      rename: async (id, title) => {
+        forgetChat(id)
+        try {
+          await fetch(`/api/chat/conversations/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title }),
+          }).then(r => json<{ sessionKeeps?: string }>(r)).then(a => { if (a.sessionKeeps) toast.warning(a.sessionKeeps) })
+        } catch (e) {
+          // A chat no longer there: said once, its dialog closes, and the
+          // list is read again, without it.
+          if (!(e instanceof Error && e.message === CHAT_GONE)) throw e
+          chatGoneFromList()
+        }
+      },
       remove: async id => { forgetChat(id); await fetch(`/api/chat/conversations/${id}`, { method: 'DELETE' }).then(r => r.status === 404 ? undefined : json(r)) },
     },
     models: { list: listModels },
@@ -721,4 +747,25 @@ export function createStudioAdapter(): ChatAdapter {
       downloadUrl: attachmentDownloadUrl,
     } as ChatAdapter['attachments'],
   }
+}
+
+export { KEPT_IN_EVENT, type KeptIn } from './chatGone'
+
+/** What a stream the Studio did not open says: a refusal by the shared
+ *  library's folder permissions in its own words, which say what to do; a
+ *  message to a chat no longer there, kept in a new chat, in the Studio's
+ *  words, said with KEPT_IN_EVENT so the page opens that chat; anything
+ *  else as it always did. */
+async function streamRefusal(res: Response, conversationId?: string): Promise<string> {
+  const text = await res.text().catch(() => '')
+  try {
+    const b = JSON.parse(text) as { error?: unknown; folderPermissions?: unknown; keptIn?: unknown } | null
+    if (b?.folderPermissions === true && typeof b.error === 'string' && b.error) return b.error
+    if (res.status === 404 && typeof b?.keptIn === 'string' && b.keptIn && typeof b.error === 'string' && b.error) {
+      const detail: KeptIn = { from: conversationId, to: b.keptIn, said: b.error }
+      window.dispatchEvent(new CustomEvent(KEPT_IN_EVENT, { detail }))
+      return b.error
+    }
+  } catch { /* not JSON */ }
+  return `chat stream: ${res.status} ${text}`
 }

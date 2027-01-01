@@ -2,6 +2,8 @@ package pikoinstall
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,8 +42,18 @@ func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 // installing is a module on s, and a mux serving its routes.
 func installing(t *testing.T, s *stand) (*Module, *http.ServeMux) {
 	t.Helper()
+	return installingWith(t, s, nil)
+}
+
+// installingWith is installing with more of the environment.
+func installingWith(t *testing.T, s *stand, env map[string]string) (*Module, *http.ServeMux) {
+	t.Helper()
 	s.trust(t)
-	m := testModule(t, map[string]string{"STUDIO_PIKO_SETUP": "on"})
+	all := map[string]string{"STUDIO_PIKO_SETUP": "on"}
+	for k, v := range env {
+		all[k] = v
+	}
+	m := testModule(t, all)
 	m.sourceFor = func() (*Source, error) { return s.src, nil }
 	mux := http.NewServeMux()
 	m.Routes(mux)
@@ -234,7 +246,7 @@ func TestInstallIsAskedByThisStudioAlone(t *testing.T) {
 	skipWindows(t)
 	s := newStand(t, []byte("pw"))
 	m, mux := installing(t, s)
-	for _, h := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Sec-Fetch-Site", "same-site"}, {"Origin", "https://evil.example"}} {
+	for _, h := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Sec-Fetch-Site", "same-site"}, {"Origin", "https://other.example"}} {
 		if w := call(mux, "POST", "/api/piko/install", `{"install":true}`, h...); w.Code != http.StatusForbidden {
 			t.Errorf("POST from %v: %d", h, w.Code)
 		}
@@ -454,6 +466,67 @@ func TestStallBeforeTheFirstByte(t *testing.T) {
 	call(mux, "POST", "/api/piko/install", `{"install":true}`)
 	if p := wait(t, m); p.Error != "the download stalled: nothing arrived for a minute" || p.Step != PhaseDownload {
 		t.Errorf("%+v", p)
+	}
+}
+
+// answers is a transport that answers with f.
+type answers func(*http.Request) (*http.Response, error)
+
+func (f answers) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// endsWith is a body that ends, empty, once ctx is done.
+type endsWith struct{ ctx context.Context }
+
+func (b endsWith) Read([]byte) (int, error) { <-b.ctx.Done(); return 0, io.EOF }
+
+// An answer that comes as the download is ended here (an empty 200, a
+// refusal, or a body that ends then) is not what ended it: a stall says
+// so, and so does a stop.
+func TestAnAnswerAfterTheDownloadWasEnded(t *testing.T) {
+	skipWindows(t)
+	old := StallAfter
+	t.Cleanup(func() { StallAfter = old })
+	late := map[string]func(*http.Request) *http.Response{
+		"an empty 200": func(r *http.Request) *http.Response {
+			<-r.Context().Done()
+			return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{}, Body: http.NoBody}
+		},
+		"a refusal": func(r *http.Request) *http.Response {
+			<-r.Context().Done()
+			return &http.Response{StatusCode: 502, Status: "502 Bad Gateway", Header: http.Header{}, Body: http.NoBody}
+		},
+		"a body that ends": func(r *http.Request) *http.Response {
+			return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{}, Body: io.NopCloser(endsWith{r.Context()})}
+		},
+		"a gzip body that ends": func(r *http.Request) *http.Response {
+			return &http.Response{StatusCode: 200, Status: "200 OK", Header: http.Header{"Content-Encoding": {"gzip"}}, Body: io.NopCloser(endsWith{r.Context()})}
+		},
+	}
+	for name, answer := range late {
+		for want, stall := range map[string]time.Duration{
+			"the download stalled: nothing arrived for a minute": 20 * time.Millisecond,
+			"the install was stopped":                            time.Minute,
+		} {
+			t.Run(name+", "+want, func(t *testing.T) {
+				StallAfter = stall
+				s := newStand(t, []byte("pw"))
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				s.src.Client.Transport = answers(func(r *http.Request) (*http.Response, error) {
+					if stall == time.Minute {
+						time.AfterFunc(20*time.Millisecond, stop)
+					}
+					return answer(r), nil
+				})
+				dir := t.TempDir()
+				if _, err := Install(ctx, s.src, s.man, dir, func(Progress) {}); err == nil || err.Error() != want {
+					t.Errorf("says %v", err)
+				}
+				if es, _ := os.ReadDir(dir); len(es) != 0 {
+					t.Errorf("left %v", es)
+				}
+			})
+		}
 	}
 }
 

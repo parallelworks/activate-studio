@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ADD_LIBRARY_HASH } from '../src/components/UploadMenu'
 import { INDEXING_TABS, SettingsView, settingsSections, settingsTarget } from '../src/views/SettingsView'
+import { IndexStorageSettings } from '../src/components/IndexingSection'
+import { holdUnsaved } from '../src/unsaved'
 
 // A switch or checkbox forwards its press to its hidden input as a
 // PointerEvent, which jsdom does not define.
@@ -33,7 +35,7 @@ const EFFECTIVE = {
   sections: [], aiEnabled: true,
 }
 
-const SETTINGS = { threads: null, depth: 'text', documents: true, pdfReader: 'auto', ocr: false, imageDescriptions: false, legacyOffice: false, meaning: 'off', meaningSpeed: 'standard' }
+const SETTINGS = { threads: null as number | null, depth: 'text', documents: true, pdfReader: 'auto', ocr: false, imageDescriptions: false, legacyOffice: false, meaning: 'off', meaningSpeed: 'standard' }
 const INDEX_INFO = {
   settings: SETTINGS, defaults: SETTINGS, single: true, cpus: 8, threads: 8,
   readers: { extractors: [], formats: [{ formats: 'PDF', readers: ['pdftotext'], ok: true, note: '' }], missing: [], install: { platform: 'linux', brew: null, apt: true, items: [] } },
@@ -147,6 +149,76 @@ describe('Settings, Indexing', () => {
     expect(s.puts.at(-1)?.searchEngine).toBe('parallel')
   })
 
+  // The number field gives null for text it can't read ("12,5" in English)
+  // and keeps that text, marked invalid. Save settings saves nothing then
+  // and says which field, never 0 (which pauses the sync), 12 (read before
+  // the comma) or 125. An emptied box is still 0.
+  it('a number field holding text it can\'t read keeps it, and Save waits for it', async () => {
+    const s = stub()
+    at('#view=settings:sync-search')
+    render(<SettingsView />)
+    await screen.findByRole('tab', { name: 'Sync and search' })
+    const box = within(panel()).getByRole('textbox', { name: 'Background sync interval (seconds, 0 pauses)' })
+    // Typed a key at a time, as a person does: "12" reads before the comma.
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box, { target: { value: text } })
+    fireEvent.blur(box)
+    expect(box).toHaveValue('12,5')
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(saveButton()!)
+    expect(await within(panel()).findByText('Background sync interval is not a number as typed, so nothing was saved.')).toBeInTheDocument()
+    expect(s.puts).toHaveLength(0)
+    fireEvent.change(box, { target: { value: '600' } })
+    fireEvent.blur(box)
+    expect(box).not.toHaveAttribute('aria-invalid')
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(s.puts).toHaveLength(1))
+    expect(s.puts[0].sweepIntervalSec).toBe(600)
+    fireEvent.change(box, { target: { value: '' } })
+    fireEvent.blur(box)
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(s.puts).toHaveLength(2))
+    expect(s.puts[1].sweepIntervalSec).toBe(0)
+  })
+
+  // Another tab or section and back: what was typed is shown again, still
+  // marked, as Save still refuses it. A "Saved." from before goes once a
+  // box is red.
+  it('text it can\'t read stays shown and marked over a tab or section change', async () => {
+    const s = stub()
+    at('#view=settings:sync-search')
+    render(<SettingsView />)
+    await screen.findByRole('tab', { name: 'Sync and search' })
+    const box = () => within(panel()).getByRole('textbox', { name: 'Background sync interval (seconds, 0 pauses)' })
+    fireEvent.change(box(), { target: { value: '600' } })
+    fireEvent.blur(box())
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(s.puts).toHaveLength(1))
+    expect(await within(panel()).findByText('Saved.')).toBeInTheDocument()
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box(), { target: { value: text } })
+    fireEvent.blur(box())
+    expect(within(panel()).queryByText('Saved.')).toBeNull()
+    fireEvent.click(tabNamed('Building'))
+    await screen.findByRole('heading', { level: 2, name: 'How the index is built' })
+    fireEvent.click(tabNamed('Sync and search'))
+    expect(box()).toHaveValue('12,5')
+    expect(box()).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'General' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Indexing' }))
+    fireEvent.click(tabNamed('Sync and search'))
+    expect(box()).toHaveValue('12,5')
+    expect(box()).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.click(saveButton()!)
+    expect(await within(panel()).findByText('Background sync interval is not a number as typed, so nothing was saved.')).toBeInTheDocument()
+    expect(s.puts).toHaveLength(1)
+    // Changed to a number there, it saves.
+    fireEvent.change(box(), { target: { value: '900' } })
+    fireEvent.blur(box())
+    expect(box()).not.toHaveAttribute('aria-invalid')
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(s.puts).toHaveLength(2))
+    expect(s.puts[1].sweepIntervalSec).toBe(900)
+  })
+
   it('the rail opens the section on Libraries, and each tab has its own address', async () => {
     stub()
     at('#view=settings:general')
@@ -179,6 +251,14 @@ describe('Settings, Indexing', () => {
     fireEvent.click(screen.getByRole('switch', { name: /LibreOffice/ }))
     await waitFor(() => expect(s.indexPuts).toContainEqual({ legacyOffice: true }))
     expect(s.puts).toEqual([])
+  })
+
+  it('Building says when a file of what is indexed cannot be read, and that nothing is indexed until it can', async () => {
+    const unread = '/data/index/indexing.json cannot be read (permission denied), so nothing is indexed until it can be read, and the Studio does not write over it. Make it readable by the Studio\'s account.'
+    stub({ ...INDEX_INFO, unread } as typeof INDEX_INFO)
+    at('#view=settings:building')
+    render(<SettingsView />)
+    expect(await screen.findByText(unread)).toBeInTheDocument()
   })
 
   it('Storage and logs holds where the index is kept and the GUFI command log, which Save settings saves', async () => {
@@ -270,6 +350,33 @@ describe('Settings, Indexing', () => {
   })
 })
 
+describe('Settings, Indexing, Threads', () => {
+  // Text the number field can't read stays in the box, marked invalid, and
+  // its Save waits for it: never 12, read before the comma.
+  it('keeps text it can\'t read, and Save waits for a number', async () => {
+    // Saved as 8: null, the default, is not what was typed either.
+    const s = stub({ ...INDEX_INFO, settings: { ...SETTINGS, threads: 8 } })
+    at('#view=settings:building')
+    render(<SettingsView />)
+    const box = await screen.findByRole('textbox', { name: 'Threads' })
+    const save = within(box.closest('.ix-inline') as HTMLElement).getByRole('button', { name: 'Save' })
+    for (const text of ['1', '12', '12,', '12,5']) fireEvent.change(box, { target: { value: text } })
+    fireEvent.blur(box)
+    expect(box).toHaveValue('12,5')
+    expect(box).toHaveAttribute('aria-invalid', 'true')
+    expect(save).toBeDisabled()
+    // The greyed Save says why, beside it.
+    const row = box.closest('.ix-threads') as HTMLElement
+    expect(within(row).getByText('Threads is not a number as typed.')).toBeInTheDocument()
+    fireEvent.change(box, { target: { value: '4' } })
+    fireEvent.blur(box)
+    expect(save).not.toBeDisabled()
+    expect(within(row).queryByText('Threads is not a number as typed.')).toBeNull()
+    fireEvent.click(save)
+    await waitFor(() => expect(s.indexPuts).toEqual([{ threads: 4 }]))
+  }, 15000)
+})
+
 describe('Settings, Indexing, Memory limit', () => {
   it('shows the limit, where it came from and what the Studio holds, and saves a new one', async () => {
     const s = stub()
@@ -321,4 +428,31 @@ describe('Settings, Indexing, Memory limit', () => {
     const field = await screen.findByRole('textbox', { name: 'Memory limit' }, { timeout: 5000 })
     expect(field).not.toBeDisabled()
   }, 15000)
+})
+
+describe('Moving the index with text in the Library not saved', () => {
+  it('asks first: Keep editing moves nothing; Save or Discard moves it once', async () => {
+    stub({ ...INDEX_INFO, location: { ...INDEX_INFO.location, current: '/data/elsewhere' } })
+    const base = globalThis.fetch as unknown as (input: string, init?: RequestInit) => Promise<Response>
+    const moves: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (String(input) === '/api/index/location') { moves.push(JSON.parse(String(init?.body))); return reply({ moved: true, restarting: false, note: 'Moved.' }) }
+      return base(input, init)
+    }))
+    const asks: { then: () => void; o?: { stay?: () => void } }[] = []
+    const drop = holdUnsaved({ path: 'notes/plan.md', ask: (then, o) => asks.push({ then, o }) })
+    try {
+      render(<IndexStorageSettings />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Back to the default' }))
+      await waitFor(() => expect(asks).toHaveLength(1))
+      asks[0].o?.stay?.()
+      await new Promise(r => setTimeout(r, 20))
+      expect(moves).toEqual([])
+      fireEvent.click(screen.getByRole('button', { name: 'Back to the default' }))
+      await waitFor(() => expect(asks).toHaveLength(2))
+      drop()
+      asks[1].then()
+      await waitFor(() => expect(moves).toEqual([{ path: '' }]))
+    } finally { drop() }
+  })
 })

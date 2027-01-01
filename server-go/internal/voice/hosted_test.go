@@ -118,7 +118,7 @@ func TestHostedServiceIsAWorkflowRun(t *testing.T) {
 	if err := h.Remove(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(l.did, []string{"workflows runs cancel calm-otter", "endpoints delete speakrail-calm-otter"}) || *on || h.record() != nil {
+	if rec, err := h.record(); !slices.Equal(l.did, []string{"workflows runs cancel calm-otter", "endpoints delete speakrail-calm-otter"}) || *on || rec != nil || err != nil {
 		t.Errorf("removing did %q, voice on %v", l.did, *on)
 	}
 }
@@ -138,7 +138,8 @@ func TestHostedServiceThatFails(t *testing.T) {
 	}
 	h2, l2, _, on := hostedFixture(t)
 	l2.err = errors.New("no")
-	if err := h2.Setup(ctx, ""); err == nil || *on || h2.record() != nil {
+	err := h2.Setup(ctx, "")
+	if rec, _ := h2.record(); err == nil || *on || rec != nil {
 		t.Errorf("a launch that fails: %v, voice on %v", err, *on)
 	}
 }

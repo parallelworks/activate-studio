@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,7 +33,7 @@ const canaryMark = "zqcanary"
 // open page (internal/live).
 var canaryLivePaths = []string{"/healthz", "/api/ai/health", "/api/chat/pwcode/here", "/api/chat/pwcode/names", "/api/delegated", "/api/fleet",
 	"/api/index/status", "/api/kb/stat", "/api/kb/stats", "/api/kb/tree", "/api/libraries", "/api/me/platform-sign-in", "/api/notices", "/api/runs",
-	"/api/sessions", "/api/settings/mcp-servers", "/api/transfers", "/api/transfers/summary", "/api/user-libraries", "/api/version", "/api/whoami",
+	"/api/sessions", "/api/settings/mcp-servers", "/api/transfers", "/api/transfers/summary", "/api/user-libraries", "/api/user-libraries/known", "/api/version", "/api/whoami",
 	"/api/workflows/runs", "/api/workflows/collection"}
 
 // TestCanaryWithFolderPermissions: marked names and text in the shared
@@ -246,6 +248,13 @@ func TestCanaryOpenToThePerson(t *testing.T) {
 	t.Logf("boss's sync: %d %.300s", code, out)
 	code, out = adminDo("POST", "/api/index/job", `{"path":"`+closed+`-a"}`)
 	t.Logf("boss's job: %d %.300s", code, out)
+	// Its id, and those beside it: a start begins its ids at a place of
+	// its own, so 1, 2 and 3 are no job of this one's.
+	var bossJob struct{ ID int }
+	if err := json.Unmarshal([]byte(out), &bossJob); err != nil || bossJob.ID == 0 {
+		t.Fatalf("the boss's job: %v %.300s", err, out)
+	}
+	jobIDs := []string{strconv.Itoa(bossJob.ID - 1), strconv.Itoa(bossJob.ID), strconv.Itoa(bossJob.ID + 1)}
 	_, out = adminDo("GET", "/api/index/status", "")
 	if !strings.Contains(out, closed) {
 		t.Logf("the index's status names no closed folder even to an administrator: %.600s", out)
@@ -303,12 +312,12 @@ func TestCanaryOpenToThePerson(t *testing.T) {
 			live += "p=" + url.QueryEscape(p)
 		}
 		ask("GET /api/live/read (every path the socket reads)", live)
-		for _, id := range []string{"1", "2", "3"} {
+		for _, id := range jobIDs {
 			ask("GET /api/index/job/"+id, "/api/index/job/"+id)
 		}
 		// What changes the index, asked by the person: refused, and naming
 		// nothing.
-		for _, u := range []string{"/api/index/sweep", "/api/index/cancel", "/api/index/job/2/cancel"} {
+		for _, u := range []string{"/api/index/sweep", "/api/index/cancel", "/api/index/job/" + jobIDs[1] + "/cancel"} {
 			r := auth.WithUser(httptest.NewRequest("POST", u, strings.NewReader("{}")), &auth.User{ID: "ada", Username: "ada"})
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()

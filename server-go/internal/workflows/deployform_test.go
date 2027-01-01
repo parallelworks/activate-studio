@@ -274,8 +274,14 @@ func TestDeployFormReachesTheLoginNodeContainer(t *testing.T) {
 	needBash(t)
 	work, home := runAppScript(t, "container", nil)
 	stub(t, filepath.Join(home, ".local/bin/apptainer"), runtimeArgs)
+	// The endpoint says its address; the container cannot see its log.
+	stub(t, filepath.Join(home, "bin/pw"), `[ "$1 $2" = "endpoints http" ] && echo "Endpoint ready at https://tide-1.sessions.example.com."`+"\n")
 	os.WriteFile(filepath.Join(work, ".image"), []byte("studio.sif"), 0o644)
-	bash(t, work, "bash run/run_app.sh", "HOME="+home)
+	os.MkdirAll(filepath.Join(work, "data/index"), 0o755)
+	bash(t, work, "bash run/run_app.sh", "HOME="+home, "PATH="+filepath.Join(home, "bin")+":"+os.Getenv("PATH"))
+	if got := waitFile(t, filepath.Join(work, "data/index/self-url")); !strings.Contains(got, "https://tide-1.sessions.example.com") {
+		t.Errorf("self-url: %q", got)
+	}
 	env := envArgs(t, filepath.Join(work, "runtime.args"))
 	for k, want := range wantAccess {
 		if env[k] != want {
@@ -298,7 +304,7 @@ func TestDeployFormReachesTheSchedulerJob(t *testing.T) {
 	// pw endpoints run starts the command after --, with the port it gives.
 	stub(t, filepath.Join(bin, "pw"), `[ "$1 $2" = "endpoints run" ] || exit 0
 while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done; shift
-PORT=8123 exec "$@"
+PORT=8123 PW_ENDPOINT_URL=https://tide-2.sessions.example.com/ exec "$@"
 `)
 	os.MkdirAll(filepath.Join(work, "compute-run"), 0o755)
 	path := "PATH=" + bin + ":" + os.Getenv("PATH")
@@ -310,6 +316,10 @@ PORT=8123 exec "$@"
 	args := filepath.Join(work, "runtime.args")
 	bash(t, work, "bash compute-run/job.sh", "HOME="+home, path, "RUNTIME_ARGS="+args)
 	env := envArgs(t, args)
+	// The endpoint's address, which pw gives the command it starts.
+	if env["PW_ENDPOINT_URL"] != "https://tide-2.sessions.example.com/" {
+		t.Errorf("--env PW_ENDPOINT_URL = %q", env["PW_ENDPOINT_URL"])
+	}
 	for k, want := range wantAccess {
 		if k == "STUDIO_SELF_URL" {
 			want = strings.TrimSuffix(exSelf, "/")

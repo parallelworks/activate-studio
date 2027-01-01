@@ -73,6 +73,26 @@ describe('When the Studio assistant answers in piko\'s place', () => {
     expect(chat.loadConversation).toHaveBeenCalledTimes(1)
     vi.useRealTimers()
   })
+
+  it('gives the box the focus back after that read, where the person was typing', async () => {
+    vi.useFakeTimers()
+    document.body.insertAdjacentHTML('beforeend', '<div class="chat-canvas"><div class="chat-composer-dock"><textarea id="box"></textarea></div></div>')
+    const box = document.getElementById('box') as HTMLTextAreaElement
+    // The box is disabled while the chat loads, and a browser drops the focus.
+    chat.loadConversation.mockImplementationOnce(async () => { box.blur(); box.disabled = true })
+    chat.streaming = false
+    render(<EngineNoteReader />)
+    box.focus()
+    act(() => { window.dispatchEvent(new CustomEvent('ade:engine-fallback', { detail: { conversationId: 'c9', note: 'n' } })) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100) })
+    expect(chat.loadConversation).toHaveBeenCalledWith('c9')
+    expect(document.activeElement).toBe(document.body)
+    box.disabled = false
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    expect(document.activeElement).toBe(box)
+    vi.useRealTimers()
+    box.closest('.chat-canvas')?.remove()
+  })
 })
 
 // Opened by a person pw code is not for here, a chat pw code answered is

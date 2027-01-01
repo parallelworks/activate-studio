@@ -37,6 +37,34 @@ func (m *Module) opPlace(r *http.Request, tctx ToolCtx, args map[string]any, pat
 	return p, out, nil
 }
 
+// fromPlace is opPlace for a copy or a move: a library the person may
+// only read, named at the front of the first path, is where the files
+// are, not a refusal; whether the call may change it, or where it goes, is
+// refusal's to say.
+func (m *Module) fromPlace(r *http.Request, tctx ToolCtx, args map[string]any, paths []string) (place, []string, error) {
+	p, out, err := m.opPlace(r, tctx, args, paths)
+	if err == nil || len(paths) == 0 || strings.TrimSpace(argString(args, "library")) != "" {
+		return p, out, err
+	}
+	q, qerr := m.readOnlyAt(r, paths[0], false)
+	if qerr == nil {
+		return p, out, err
+	}
+	out = make([]string, 0, len(paths))
+	for _, rel := range paths {
+		if x, e := m.readOnlyAt(r, rel, false); e != nil && x.id() == q.id() {
+			_, rest, _ := strings.Cut(strings.Trim(rel, "/"), "/")
+			out = append(out, rest)
+			continue
+		}
+		if _, _, ok := m.splitNamed(r, rel); ok {
+			return place{}, nil, &toolError{"One call works in one library: " + paths[0] + " and " + rel + " are in different ones. To move or copy between libraries, use transfer_files."}
+		}
+		out = append(out, rel)
+	}
+	return q, out, nil
+}
+
 // destIn is a destination folder in p, its library's name taken off; a
 // folder in another library is refused.
 func (m *Module) destIn(r *http.Request, p place, raw string) (string, error) {
@@ -56,7 +84,56 @@ func (m *Module) destIn(r *http.Request, p place, raw string) (string, error) {
 		}
 		return rest, nil
 	}
+	// A Read only library named as the destination: refused, not made as
+	// a folder of this library.
+	if _, err := m.readOnlyAtIn(r, p, t, true); err != nil {
+		return "", err
+	}
 	return raw, nil
+}
+
+// destPlace is the library a destination names, and whether it is another
+// than p's, by the names destIn takes off.
+func (m *Module) destPlace(r *http.Request, p place, raw string) (place, bool) {
+	t := edgeSlashes.ReplaceAllString(jsTrim(raw), "")
+	if t == "" {
+		return place{}, false
+	}
+	if q, ok := m.libraryNameAt(r, t); ok && !q.folderAt(t) {
+		return q, q.id() != p.id()
+	}
+	if q, _, ok := m.splitNamed(r, t); ok {
+		return q, q.id() != p.id()
+	}
+	if q, err := m.readOnlyAtIn(r, p, t, true); err != nil {
+		return q, q.id() != p.id()
+	}
+	return place{}, false
+}
+
+// refusal is why a copy, or a move where move says so, from p into raw may
+// not be made for the libraries' access, naming the library that stops
+// it: for a copy, the one it would write in (a copy out of a library that
+// may only be read is allowed); for a move, either side, or both. nil
+// where none does.
+func (m *Module) refusal(r *http.Request, p place, raw string, move bool) error {
+	q, other := m.destPlace(r, p, raw)
+	switch {
+	case !other && move:
+		return p.writable()
+	case !other:
+		return p.addable()
+	case !move:
+		return q.addable()
+	}
+	dst, src := q.writable(), p.writable()
+	switch {
+	case dst != nil && src != nil:
+		return &toolError{dst.Error() + " " + src.Error()}
+	case dst != nil:
+		return dst
+	}
+	return src
 }
 
 func (m *Module) moveInSpace(r *http.Request, tctx ToolCtx, p place, paths []string, name, rawDest string, hasDest bool) (*Outcome, error) {
@@ -88,11 +165,17 @@ func (m *Module) moveInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 			return &Outcome{Result: "Could not rename " + p.shown(paths[0]) + ": " + err.Error(), Summary: "error", Failed: true}, nil
 		}
 		moved = []kb.Moved{{From: paths[0], To: to}}
+	} else if sk := noneThere(p, paths); sk != nil {
+		skipped = sk
 	} else {
-		if err := p.mkdirs(dest); err != nil {
+		undo, err := p.mkdirsUndo(dest)
+		if err != nil {
 			return nil, err
 		}
 		mv, sk, err := fs.Move(r, p.lib, paths, dest)
+		if err != nil || len(mv) == 0 {
+			undo()
+		}
 		if err != nil {
 			return &Outcome{Result: "Could not move: " + err.Error(), Summary: "error", Failed: true}, nil
 		}
@@ -156,7 +239,17 @@ func (m *Module) copyInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 			}
 			in = append(in, rel)
 		}
-		copied, skipped, err := c.Copy(r, p.lib, in, dest)
+		var copied []kb.Moved
+		skipped := noneThere(p, in)
+		var err error
+		if skipped == nil {
+			var undo func()
+			if undo, err = p.mkdirsUndo(dest); err == nil {
+				if copied, skipped, err = c.Copy(r, p.lib, in, dest); len(copied) == 0 {
+					undo()
+				}
+			}
+		}
 		for _, cp := range copied {
 			made = append(made, cp.To)
 			files = append(files, p.file(cp.To))

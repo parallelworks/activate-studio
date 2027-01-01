@@ -65,6 +65,12 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("STUDIO_EXTRACT_BIN", wrapper)
 	os.Setenv("STUDIO_EMBED_BIN", filepath.Join(tools, "no-embedder"))
+	// A record of the setting not written or read in config.RecordWait is
+	// taken as a folder that does not answer, which refuses turning the
+	// setting on. A slow runner can take the product's 2 s for a folder
+	// that answers, so the tests that are not about the limit wait longer;
+	// those that are (TestARecordReadThatHangs) set their own.
+	config.RecordWait = time.Minute
 	code := offlinetest.Run(m)
 	os.RemoveAll(tools)
 	if mine != "" {
@@ -415,7 +421,8 @@ func TestBuildSyncAndDelete(t *testing.T) {
 
 	// The log names the jobs.
 	_, _, log := f.do("GET", "/api/index/log?lines=200", nil)
-	if !strings.Contains(log, "[1 build] Building the index: started on") || !strings.Contains(log, "] Syncing changes: done in") {
+	// The job's id is where this start's ids began (jobIDStart).
+	if !strings.Contains(log, " build] Building the index: started on") || !strings.Contains(log, "] Syncing changes: done in") {
 		t.Fatalf("log:\n%s", log)
 	}
 
@@ -857,5 +864,28 @@ func TestPruneLeftOut(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, rel)); (err == nil) != want {
 			t.Errorf("%s there: %v", rel, err == nil)
 		}
+	}
+}
+
+// A write refused in a library a sync holds says why it is held: its
+// folder empty and not the one indexed, most likely a drive not connected.
+// "Read only" is for a library the person may not change.
+func TestAHeldLibraryRefusesWithItsHeldSentence(t *testing.T) {
+	f := newFixture(t)
+	const why = "/media/disk is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press Rebuild to use the folder as it is."
+	quoted, _ := json.Marshal(why)
+	f.a.Providers.Libraries = func(*http.Request, string, string) ([]json.RawMessage, error) {
+		return []json.RawMessage{
+			json.RawMessage(`{"id":"kb","label":"My library","writable":true}`),
+			json.RawMessage(`{"id":"disk","label":"Disk","writable":false,"heldWhy":` + string(quoted) + `}`),
+			json.RawMessage(`{"id":"ro","label":"Papers","writable":false}`),
+		}, nil
+	}
+	code, body, _ := f.do("POST", "/api/index/job", map[string]any{"path": "alpha", "library": "disk"})
+	if code != 403 || body["error"] != why {
+		t.Fatalf("an index job in a held library: %d %v", code, body)
+	}
+	if code, body, _ = f.do("POST", "/api/index/job", map[string]any{"path": "alpha", "library": "ro"}); code != 403 || body["error"] != "Papers is read only" {
+		t.Fatalf("an index job in a read only library: %d %v", code, body)
 	}
 }

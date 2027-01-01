@@ -235,7 +235,8 @@ func TestANewPWCodeChatOnTheStudiosMachineStartsInTheModePicked(t *testing.T) {
 	if f, _ := first(t, map[string]string{"PWCODE_PERMISSION_MODE": "accept-edits"}, nil); len(f.created) != 1 || f.created[0]["permissionMode"] != "accept-edits" {
 		t.Errorf("no pick: %v", f.created)
 	}
-	for _, mode := range []string{"plan", "everything"} {
+	// Plan is taken where piko takes it (pwcodeplanstart_test.go).
+	for _, mode := range []string{"everything"} {
 		if f, sse := first(t, nil, map[string]any{"pwcodeMode": mode}); len(f.created) != 0 || !strings.Contains(sse, "does not start a session in "+mode+" mode") {
 			t.Errorf("%s: created %v, %s", mode, f.created, sse)
 		}

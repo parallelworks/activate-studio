@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
@@ -31,8 +32,32 @@ func (b *builds) skipTypesFile(id string) string {
 // its own skip file's, which follows the main folder's until someone
 // changes it.
 func (b *builds) skipDirs(id string) []string {
-	names, _ := skipfile.Follow(b.skipFile(id), b.ix().SkipDirs(), skipfile.Earlier)
+	names, _ := b.follow(b.skipFile(id), b.ix().P.SkipFile, b.ix().SkipDirs(), skipfile.Earlier)
 	return names
+}
+
+// follow is skipfile.Follow, but where the list for all (allFile) is
+// there and cannot be read, the library's is read as it is and never
+// written from it (index/unread.go): own then says it does not follow.
+func (b *builds) follow(file, allFile string, all []string, earlier [][]string) ([]string, bool) {
+	if index.UnreadFile(allFile, nil) != nil {
+		if names, err := skipfile.Read(file); err == nil {
+			return names, true
+		}
+		return all, false
+	}
+	return skipfile.Follow(file, all, earlier)
+}
+
+// unreadAll is the refusal to write a library's list from the lists for
+// all while one of them is there and cannot be read.
+func (b *builds) unreadAll() error {
+	for _, f := range []string{b.ix().P.SkipFile, b.ix().P.SkipTypesFile} {
+		if err := index.UnreadFile(f, nil); err != nil {
+			return index.Unread(err)
+		}
+	}
+	return nil
 }
 
 // noTypes is what a types file written before seeds were kept lists when
@@ -42,7 +67,7 @@ var noTypes = [][]string{{}}
 // skipTypes are the file types a build or sync of library id does not
 // read, as skipDirs follows the main folder's.
 func (b *builds) skipTypes(id string) []string {
-	names, _ := skipfile.Follow(b.skipTypesFile(id), b.ix().SkipTypes(), noTypes)
+	names, _ := b.follow(b.skipTypesFile(id), b.ix().P.SkipTypesFile, b.ix().SkipTypes(), noTypes)
 	return skipfile.CleanTypes(names)
 }
 
@@ -55,6 +80,9 @@ type skipLists struct {
 	OwnDirs  bool     `json:"ownDirs"`
 	OwnTypes bool     `json:"ownTypes"`
 	All      allSkip  `json:"all"`
+	// Unread: one of its lists, or of the lists for all, is there and
+	// cannot be read; nothing is indexed and it is not written over.
+	Unread string `json:"unread,omitempty"`
 }
 
 type allSkip struct {
@@ -64,9 +92,16 @@ type allSkip struct {
 
 func (b *builds) skipListsOf(id string) skipLists {
 	all := allSkip{Dirs: b.ix().SkipDirs(), Types: b.ix().SkipTypes()}
-	dirs, ownDirs := skipfile.Follow(b.skipFile(id), all.Dirs, skipfile.Earlier)
-	types, ownTypes := skipfile.Follow(b.skipTypesFile(id), all.Types, noTypes)
-	return skipLists{Dirs: dirs, Types: skipfile.CleanTypes(types), OwnDirs: ownDirs, OwnTypes: ownTypes, All: all}
+	dirs, ownDirs := b.follow(b.skipFile(id), b.ix().P.SkipFile, all.Dirs, skipfile.Earlier)
+	types, ownTypes := b.follow(b.skipTypesFile(id), b.ix().P.SkipTypesFile, all.Types, noTypes)
+	out := skipLists{Dirs: dirs, Types: skipfile.CleanTypes(types), OwnDirs: ownDirs, OwnTypes: ownTypes, All: all}
+	for _, f := range []string{b.skipFile(id), b.skipTypesFile(id), b.ix().P.SkipFile, b.ix().P.SkipTypesFile} {
+		if err := index.UnreadFile(f, nil); err != nil {
+			out.Unread = index.UnreadWait(err)
+			break
+		}
+	}
+	return out
 }
 
 // leftOutLibrary is the library of a folder here (or a copy) that the
@@ -121,6 +156,23 @@ func (s *Service) skipPut(w http.ResponseWriter, r *http.Request) error {
 		return apierr.New(400, "dirs or types: a list of names; or follow: true")
 	}
 	b := s.builds
+	// A list that cannot be read is not written over, nor written from a
+	// list for all that cannot be read (index/unread.go).
+	if follow {
+		if err := b.unreadAll(); err != nil {
+			return err
+		}
+	}
+	for _, f := range []struct {
+		file string
+		set  bool
+	}{{b.skipFile(d.ID), follow || hasDirs}, {b.skipTypesFile(d.ID), follow || hasTypes}} {
+		if f.set {
+			if err := index.UnreadSkip(f.file); err != nil {
+				return err
+			}
+		}
+	}
 	if follow {
 		if err := skipfile.Reset(b.skipFile(d.ID), b.ix().SkipDirs()); err != nil {
 			return err
@@ -160,6 +212,11 @@ func (b *builds) leaveOut(id string, body reqbody.Body) error {
 	types, _, err := strList(more, "types")
 	if err != nil {
 		return err
+	}
+	if len(skipfile.CleanDirs(dirs))+len(skipfile.CleanTypes(types)) > 0 {
+		if err := b.unreadAll(); err != nil {
+			return err
+		}
 	}
 	if dirs = skipfile.CleanDirs(dirs); len(dirs) > 0 {
 		all := b.ix().SkipDirs()

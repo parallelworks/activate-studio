@@ -1,4 +1,4 @@
-import { ALL_LIBRARIES, LibrarySwitch, libraryReadOnlyWhy, libraryAddOnly, libraryWritable } from '../components/LibrarySwitch'
+import { ALL_LIBRARIES, LibrarySwitch, libraryReadOnlyText, libraryReadOnlyWhy, libraryAddOnly, libraryWritable } from '../components/LibrarySwitch'
 import { currentLibrary, libraryOf, onLibraryChange, warmRemoteHosts, type PublicLibrary } from '../api'
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -10,7 +10,7 @@ import type { Display } from '../App'
 import { api } from '../api'
 import { onLibrariesChanged } from '../libraryWatch'
 import { NoAnswer, statusOf } from '../requestErrors'
-import { Explorer, visibleRowPaths, type DragKind, type DropKind } from '../components/Explorer'
+import { DRAG_TYPE, Explorer, visibleRowPaths, type DragKind, type DropKind } from '../components/Explorer'
 import { Viewer } from '../components/Viewer'
 import { DagViewer } from '../components/DagViewer'
 import { ADD_LIBRARY_HASH, LibraryAddMenu } from '../components/UploadMenu'
@@ -39,6 +39,7 @@ import { RenameLibraryDialog } from '../components/RenameLibrary'
 import { ResultsTransferDialog, useTransfersShown, type ResultItem } from '../components/ResultsTransfer'
 import { destinationWhy, libraryLocation, transferApi } from '../transferApi'
 import { LockedButton } from '../components/LockedButton'
+import { useNarrowColumn } from '../oneColumn'
 import { MID_QUERY, useMediaQuery, usePhoneLayout } from '../phoneLayout'
 import { TreeResize, clampTree, treeMax } from '../components/TreeResize'
 
@@ -46,8 +47,14 @@ import { TreeResize, clampTree, treeMax } from '../components/TreeResize'
 const FILE_MIN = 480
 /** The divider between the tree and the file. */
 const DIVIDER = 5
+/** The one notice a refused drop shows: another replaces it. */
+const DROP_REFUSED_TOAST = 'library-drop-refused'
 /** Said before a delete in the main library of a Studio people sign in to. */
 const SHARED_DELETE = 'This is the shared main library: it goes for everyone who uses this Studio, and cannot be restored.'
+/** What a delete in libraries of folders on this computer says first: which
+ *  library it is in, since the files go from the disk itself. */
+const localDelete = (labels: string[]) =>
+  `${labels.length === 1 ? 'It is' : 'They are'} deleted from ${labels.length === 1 ? labels[0] : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`}, ${labels.length === 1 ? 'a folder' : 'folders'} on this computer, and cannot be restored.`
 
 /** How many objects a delete in bucket libraries removes, said before it
  *  runs: a folder there is every object whose name starts with it. */
@@ -97,6 +104,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // selected, the primary library's.
   const [targetDir, setTargetDir] = useState(() => (currentLibrary() === ALL_LIBRARIES ? 'kb/uploads' : 'uploads'))
   const [refreshKey, setRefreshKey] = useState(0)
+  // Bumped with refreshKey by the Refresh button alone: the tree's reads
+  // then are the person's, and every other read again the page's own.
+  const [personTick, setPersonTick] = useState(0)
   const [railWidth, setRailWidth] = useState(() => Number(localStorage.getItem('ade-rail-width')) || 320)
   const [railCollapsed, setRailCollapsed] = useState(() => localStorage.getItem('ade-rail-collapsed') === '1')
   const [multiSel, setMultiSel] = useState<Set<string>>(new Set())
@@ -227,8 +237,10 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       const error = e instanceof TextConflict && e.state === 'exists'
         ? `There is already something named ${d.value.trim()} in this folder. Choose another name.`
         : String((e as Error).message ?? e)
-      // A proxy gave up waiting; the folder shows whether it was done.
-      if (e instanceof NoAnswer) { setRefreshKey(k => k + 1); libraryWritten(lib) }
+      // A proxy gave up waiting; the folder shows whether it was done. What
+      // a Rename found not there (moved or deleted elsewhere) goes from the
+      // tree as it is read again.
+      if (e instanceof NoAnswer || (d.mode === 'rename' && statusOf(e) === 404)) { setRefreshKey(k => k + 1); libraryWritten(lib) }
       setNameDialog(cur => cur && { ...cur, busy: false, error })
     }
   }
@@ -282,8 +294,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // except where the viewer may not change the library at all (labelsLockedAt).
   const readOnlyAt = (p: string): string | null => {
     if (writableAt(p)) return null
-    const id = libraryAt(p)
-    return libraryReadOnlyWhy(cfg.libraries, id) ?? `${cfg.libraries?.find(l => l.id === id)?.label ?? 'This library'} is read only`
+    return libraryReadOnlyText(cfg.libraries, libraryAt(p))
   }
   // Why labels cannot be set at a path: the main library on a shared
   // Studio where Settings leaves it read only for this person.
@@ -305,6 +316,11 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // writable, and in the main library on a shared Studio where Settings
   // lets this person add to it (addOnly), though not change what is there.
   const addableAt = (p: string) => writableAt(p) || (!(inAll && !p.replace(/^\/+/, '')) && libraryAddOnly(cfg.libraries, libraryAt(p)))
+  // The names of the libraries of folders on this computer that paths are
+  // in (PublicLibrary.writeChoice), for the delete's question.
+  const localLabels = (paths: string[]) => [...new Set(paths.map(libraryAt))]
+    .map(id => cfg.libraries?.find(l => l.id === id))
+    .filter(l => !!l?.writeChoice).map(l => l!.label)
   // Whether a path is in the main library of a Studio people sign in to,
   // which everyone there shares: a delete there is everyone's loss.
   const sharedAt = (p: string) => !!cfg.signIn && libraryAt(p) === primaryId
@@ -339,13 +355,14 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   })
   // Which libraries a transfer can write in, as Transfers lists them: this
   // follows who reaches the files, which can differ from the Library's own
-  // writes (a library on this computer with sign-in off takes a transfer,
-  // and only the main library and spaces take the Library's edits).
+  // writes (a library on another host reached with sign-in off takes a
+  // transfer; a folder on this computer only where its card says Read and
+  // write).
   const [xferInto, setXferInto] = useState<Set<string> | null>(null)
   useEffect(() => {
     if (!canCopyOut) return
     let live = true
-    transferApi.locations().then(locs => {
+    transferApi.locations(true).then(locs => {
       if (live) setXferInto(new Set(locs.filter(l => l.kind === 'library' && !destinationWhy(l)).map(l => l.id)))
     }, () => {})
     return () => { live = false }
@@ -383,6 +400,20 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     if (!writableAt(dir) || paths.some(p => p === dir || dir.startsWith(`${p}/`))) return 'none'
     return paths.every(p => writableAt(p)) ? 'move' : 'none'
   }
+  // Why a folder does not take what is dragged onto it (paths, or files
+  // from the desktop as null), in Paste's words: the library a copy would
+  // add to, and for a move either side. null where it takes it, or where
+  // there is no library to name (a folder into itself).
+  const dropWhy = (dir: string, paths: string[] | null): string | null => {
+    if (paths === null) return addWhyAt(dir)
+    if (dropKind(dir, paths) !== 'none' || (inAll && !dir)) return null
+    if (paths.some(p => libOf(p) !== libOf(dir))) return addWhyAt(dir)
+    return readOnlyAt(dir) ?? paths.map(readOnlyAt).find(Boolean) ?? null
+  }
+  // What a drop that did nothing says, in a notice over the page, as other
+  // refusals here do: a line above the tree moved every row down under the
+  // pointer.
+  const sayRefused = (why: string | null) => { if (why) toast.info(/[.!?]$/.test(why) ? why : `${why}.`, { id: DROP_REFUSED_TOAST }) }
   // A selection in a read-only library can be labeled but not moved or deleted.
   const selLocked = selPaths.map(p => readOnlyAt(p)).find(Boolean) ?? null
   const selLabelsLocked = selPaths.map(p => labelsLockedAt(p)).find(Boolean) ?? null
@@ -606,8 +637,12 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
     // The reason it cannot is written in the entry: a tip does not open on
     // touch. A bucket's, and a library's read only to the person, is known
     // here; the rest the Studio finds as the menu opens.
-    const here = (why?: string): MenuEntry => ({ label: CHAT_HERE, disabled: !!why, description: why, onClick: () => void chatHere(itemAt(path), cfg.libraries ?? []) })
     const held = cfg.libraries?.find(l => l.id === libraryAt(path))
+    // A folder on this computer left Read only: the Studio and its assistant
+    // do not change its files; piko works with the person's own account, as
+    // its permission mode allows.
+    const roFolder = held?.writeChoice && !held.writable ? "The Studio and its assistant do not change files here. piko works with your own account's rights, as its permission mode allows." : undefined
+    const here = (why?: string): MenuEntry => ({ label: CHAT_HERE, disabled: !!why, description: why ?? roFolder, onClick: () => void chatHere(itemAt(path), cfg.libraries ?? []) })
     // A folder shared to read says it as the Studio would (userlibs
     // folderat.go), without a request that is refused.
     const noChat = held?.fromBucket || held?.access?.where === 'bucket' ? 'A bucket has no folder a piko session can work in.'
@@ -715,7 +750,8 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       }
     }
     if (addableAt(dir)) await uploadItems(dir, files)
-  }, [libOffer.allowed, uploadItems, addableAt])
+    else sayRefused(addWhyAt(dir))
+  }, [libOffer.allowed, uploadItems, addableAt, addWhyAt, sayRefused])
 
   const uploadTo = useCallback(async (dir: string, items: DataTransferItemList) => {
     await dropped(dir, await collectDropped(items))
@@ -759,7 +795,9 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
   // phone's file app does: the tree until a file opens, then the file, with a
   // way back to the tree above it. Side by side, the file had no width left.
   // The tree cannot be collapsed there, since it is the page.
-  const phone = usePhoneLayout()
+  // The one-column layout does the same up to the width its column needs.
+  const small = usePhoneLayout()
+  const phone = useNarrowColumn() || small
   // Between the phone width and 1200px, where the tree at its width would
   // leave the open file narrower than FILE_MIN, the tree folds to its strip.
   // » brings it back beside that file; « or opening another file folds it
@@ -804,7 +842,14 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
       className={`library${display ? ' has-open' : ''}${dropOver ? ' drop-over' : ''}`}
       onDragOver={e => { e.preventDefault(); setDropOver(true) }}
       onDragLeave={() => setDropOver(false)}
-      onDrop={e => { e.preventDefault(); setDropOver(false); if (addableAt(targetDir) || libOffer.allowed) void uploadTo(targetDir, e.dataTransfer.items) }}
+      onDrop={e => {
+        e.preventDefault()
+        setDropOver(false)
+        // A row dragged in the tree and let go beside it adds nothing.
+        if (e.dataTransfer.types.includes(DRAG_TYPE)) return
+        if (addableAt(targetDir) || libOffer.allowed) void uploadTo(targetDir, e.dataTransfer.items)
+        else sayRefused(addWhyAt(targetDir))
+      }}
     >
       <div ref={cardRef} className="library-card card">
         {collapsed && (
@@ -838,7 +883,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                     onClick={() => { setSelectMode(m => !m); setMultiSel(new Set()); setTagMenuOpen(false); setConfirmDelete(false) }}
                     icon={<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="2" y="2" width="8" height="8" rx="2"/><path d="M4.5 6l1.6 1.6L9 4.7"/><path d="M12.5 6.5v5a1.5 1.5 0 0 1-1.5 1.5H6"/></svg>}
                   />
-                  <RefreshButton iconOnly size="sm" onRefresh={() => setRefreshKey(k => k + 1)} />
+                  <RefreshButton iconOnly size="sm" onRefresh={() => { setRefreshKey(k => k + 1); setPersonTick(k => k + 1) }} />
                   <LibraryAddMenu
                     openFiles={openFiles}
                     onAddLibrary={libOffer.allowed ? () => setAddingLibrary(true) : undefined}
@@ -896,12 +941,14 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                     onConfirm={bulkDelete}
                   >
                     {selPaths.some(sharedAt) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
+                    {confirmDelete && localLabels(selPaths).length > 0 && <Callout tone="warning" size="sm" testId="delete-local">{localDelete(localLabels(selPaths))}</Callout>}
                     {confirmDelete && bucketGroups(selPaths).length > 0 && <BucketObjects groups={bucketGroups(selPaths)} />}
                   </ConfirmModal>
                 </div>
               )}
               <Explorer
                 refreshTick={refreshKey}
+                personTick={personTick}
                 onOpen={p => { anchor.current = p; onDisplay({ kind: 'file', target: p }) }}
                 onDirFocus={dir => { anchor.current = dir; setRevealed(null); setTargetDir(dir || uploadsDir); selectLibraryEntry({ path: dir, isDir: true }) }}
                 selected={selectedFile}
@@ -912,12 +959,14 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
                   : 'Nothing here yet.'}
                 multiSelected={multiSel}
                 onToggleMulti={toggleMulti}
-                onDropInto={(dir, items) => { if (addableAt(dir) || libOffer.allowed) void uploadTo(dir, items) }}
+                onDropInto={(dir, items) => { if (addableAt(dir) || libOffer.allowed) void uploadTo(dir, items); else sayRefused(addWhyAt(dir)) }}
                 onSelectRange={selectRange}
                 onMoveInto={(dir, paths) => void moveInto(dir, paths)}
                 onCopyInto={copyInto}
                 dragKind={dragKind}
                 dropKind={dropKind}
+                dropWhy={dropWhy}
+                onRefused={sayRefused}
                 onLabel={p => { setMultiSel(new Set([p])); setTagMenuOpen(true); setSelectMode(true) }}
                 onContext={openContextMenu}
                 selectMode={selectMode}
@@ -1083,6 +1132,7 @@ export function LibraryView({ display, onDisplay, reveal, replaced, onReplacedRe
         onConfirm={ctxDelete}
       >
         {deleteTarget && sharedAt(deleteTarget.path) && <Callout tone="warning" size="sm" testId="delete-shared">{SHARED_DELETE}</Callout>}
+        {deleteTarget && localLabels([deleteTarget.path]).length > 0 && <Callout tone="warning" size="sm" testId="delete-local">{localDelete(localLabels([deleteTarget.path]))}</Callout>}
         {deleteTarget?.isDir && bucketAt(deleteTarget.path) && <BucketObjects groups={bucketGroups([deleteTarget.path])} />}
         {deleteTarget?.error ? <Callout tone="error" size="sm">{deleteTarget.error}</Callout> : undefined}
       </ConfirmModal>

@@ -14,7 +14,7 @@ How a change gets into `main`, and how `main` reaches installed apps and deploym
 2. One pull request per change. A further fix to the same files goes on the open pull request's branch, not in a second pull request: two on the same lines conflict, and each costs a full CI run.
 3. Title it as a [Conventional Commit](https://www.conventionalcommits.org/) (`fix: …`, `feat(scope): …`, `docs: …`). The title becomes the squashed commit's subject, and GitHub ends that subject with ` (#N)`; the release scripts find pull requests by that suffix, so never edit it off.
 4. Write the description as the change note a reader will see: what was wrong or missing, what changed, how you verified it. The change log entry is made from it.
-5. Documentation goes in the same pull request as the change people will see: `docs/HELP.md`, the topic document it touches (`docs/REFERENCE.md`, `docs/LIBRARIES.md`, …), and `README.md` when it adds or removes a part of the app or changes how to get started ([`CONTRIBUTING.md`](../CONTRIBUTING.md), "The user guide"). `docs/HELP.md`'s paragraphs are single long lines: edit only the paragraph about your change, and never re-wrap, reorder or retitle the ones around it. Leave `CHANGELOG.md` to the release.
+5. Documentation goes in the same pull request as the change people will see: `docs/HELP.md`, the topic document it touches (`docs/REFERENCE-*.md`, `docs/LIBRARIES.md`, …), and `README.md` when it adds or removes a part of the app or changes how to get started ([`CONTRIBUTING.md`](../CONTRIBUTING.md), "The user guide"). `docs/HELP.md`'s paragraphs are single long lines: edit only the paragraph about your change, and never re-wrap, reorder or retitle the ones around it. Leave `CHANGELOG.md` to the release.
 6. Wait for the required checks. They are `build-and-test`, `macos` (ci.yml), `build-test` (container.yaml; skipped, which counts as passing, when only `web/` or `docs/` changed) and `zizmor`, set by the ruleset "main: required checks" and listed in `REQUIRED_CHECKS` in [`deploy/release_common.sh`](../deploy/release_common.sh); keep the two the same. `go` (with its GUFI from `gufi`), `go-crossvet`, `mac-app` and `windows-app` (on a change to `server-go`, `desktop/wails`, `deploy/mac`, `deploy/windows` or `deploy/common`) are not required, but a red one is a bug to fix before merging.
 
    ```
@@ -45,7 +45,7 @@ Preview is the integration channel. Merged work goes out as Previews for the tea
 
 - **Who is on Preview:** everyone who merges to `main` or tests it. Everyone else stays on Stable.
 - **Switching channel, going back:** Settings, General, Updates. What each choice does (the channel, Install a version, Move to Stable, Roll back) is in [`UPDATES.md`](UPDATES.md), "Channels", "Which versions install" and "The copy kept beside the app, and Roll back".
-- **Before a group of Previews goes to Stable:** run the libraries bed and the multi-user bed on the newest Preview's Linux build ([`UPDATES.md`](UPDATES.md), "Publishing a Preview release").
+- **Before a group of Previews goes to Stable:** run the libraries bed and the multi-user bed on the newest Preview's Linux build ([Before a Preview goes to Stable](#before-a-preview-goes-to-stable)).
 - **Hosted deployments that run the release payload** ([`DEPLOY.md`](DEPLOY.md), "On ACTIVATE"): one launched from a GitHub release with Release `main` takes the newest Stable Linux app (the `linux` release) at its next relaunch; one pinned to a tag keeps that tag. The person who launched it can also update it in place from Settings, General, Updates, on either channel. Bundle and container deployments change only when relaunched with a new bundle (`deploy/make_bundle.sh`) or image.
 
 ## A Preview release
@@ -55,7 +55,21 @@ DRY_RUN=1 deploy/release_preview.sh    # the checks, and what it would do
 WAIT=1 deploy/release_preview.sh       # origin/main's tip as the next vX.Y.N, then wait for its builds
 ```
 
-It refuses a commit whose required checks have not passed, tags it, publishes the prerelease with standard notes (`PREVIEW_NOTES` adds text above them), and builds the macOS, Linux and Windows apps for the Preview channel. No change log pull request. The script's header lists its options; [`UPDATES.md`](UPDATES.md), "Publishing a Preview release", says what each step guarantees. Tell the team the version and the pull requests in it.
+`deploy/release_preview.sh [COMMIT] [VERSION]` releases a commit on `main` (default `origin/main`; `PREVIEW_BRANCH` names another branch). It checks that the commit is on the branch and builds the Go version, that its required checks passed, that the version is free, and that the signing and notary secrets are set. The version is the next `vX.Y.N` after the newest Stable release (`v1.188.1` after `v1.188`): the Node updaters of v1.180 to v1.188 and the Go one compare MAJOR, MINOR and PATCH as numbers, so it orders after `v1.188` and before `v1.189`. It then pushes an annotated tag, creates the release with `--prerelease --latest=false` and standard notes (`PREVIEW_NOTES` adds text above them), checks that "latest" did not move, and dispatches `linux-app`, `mac-app` and `windows-app` with `release=VERSION` and `channel=preview`. Those runs sign the manifests with `STUDIO_RELEASE_CHANNEL=preview`, sign and notarize the macOS app, and leave the fixed `linux`, `macos` and `windows` releases (the addresses new installs come from) at the newest Stable build. When `linux-app` has attached the Linux app it starts `container-go.yml`, which publishes the image tagged with the version and leaves `:latest` alone for a prerelease. `DRY_RUN=1` prints the steps after the checks; `WAIT=1` waits for the runs and then runs `deploy/mark_preview.sh VERSION --check`. No change log pull request. The script's header lists its other options. Tell the team the version and the pull requests in it.
+
+By hand, the same release is:
+
+1. Build each platform as usual, and sign each manifest with `STUDIO_RELEASE_CHANNEL=preview` (and `STUDIO_STATE_FORMAT` and `STUDIO_REQUIRES_RELAUNCH=1` where they apply).
+2. Publish the GitHub release as a prerelease, not marked latest.
+3. Run `deploy/mark_preview.sh vX.Y.N`, which checks that every attached manifest says `preview` and sets the prerelease flag if it is missing; `--check` only checks.
+
+A Preview must always be a GitHub prerelease: versions before channels go by the flag alone ([`UPDATES.md`](UPDATES.md#channels)). Promoting a Preview to Stable is a new release with a new version, signed without the channel or with `stable`. A published manifest cannot be edited, since the signature covers its bytes.
+
+### Before a Preview goes to Stable
+
+Run the libraries bed on its Linux build: `testdata/libraries-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/libraries-bed/README.md](../testdata/libraries-bed/README.md)). It adds libraries through the HTTP API as ten people on one cluster, with bash, sh, zsh, csh and tcsh logins, a key the platform refuses, a login that runs only gufi_query, and a person the cluster is not shared with. Every check must pass. CI runs a smaller slice of it, in Go, on every pull request (`server-go/internal/userlibs/matrix_test.go`).
+
+Run the multi-user bed on it too: `testdata/multiuser-bed/run.sh VERSION`, with `WALK=1` for the browser walk ([testdata/multiuser-bed/README.md](../testdata/multiuser-bed/README.md)). Several people are signed in at once, with pw on each machine signed in, not signed in, expired, or signed in after piko's daemon started, and the Studio's address behind TLS that an old OpenSSL or a client-certificate proxy cannot open. They chat through piko, add the Studio's tools, call one, and search and share libraries. No check may fail; one marked as pending may fail until the work it names merges. The workflow `multiuser-bed.yml` runs its fast scenarios on pull requests that touch those paths, and all of them every night.
 
 ## A Stable release
 
@@ -95,9 +109,9 @@ One person releases at a time. Tell the others before you start: nothing else me
    - The heading is `## vX.Y (YYYY-MM-DD)`.
    - Each entry is `### Title (#N)`, or `### Title (#N, #M, …)` for several pull requests under one entry (fixes, dependency bumps). What's new links each pull request the heading names.
    - Every pull request merged since the last Stable release is named in the section (dependency bumps under one entry), and the section has at least one entry. `deploy/release_stable.sh` checks both.
-   - "Change log through …" is never an entry. `server/test/changelog.test.mjs` checks that every `## v` heading parses and that every entry carries a pull request number: `pnpm --filter @activate-studio/server build && node --import ./server/test/setup.mjs --test server/test/changelog.test.mjs`.
+   - "Change log through …" is never an entry. Two tests read the file. `server/test/changelog.test.mjs` checks that every `## v` heading parses and that every entry carries a pull request number: `pnpm --filter @activate-studio/server build && node --import ./server/test/setup.mjs --test server/test/changelog.test.mjs`. `server-go/internal/updates/changelog_test.go` checks that the Go server's parser, which serves What's new, reads the v1.219 and v1.220 sections, whose headings list several pull requests: `cd server-go && go test ./internal/updates -run Changelog`.
 
-3. **Merge it on green, and never ahead of its checks.** Merged up to date with `main`, its commit has the same tree as the pull request's head, so the release script takes the pull request's passed checks and does not wait for `main`'s run.
+3. **Merge it on green, and never ahead of its checks.** Merged up to date with `main`, its commit has the same tree as the pull request's head, so the release script takes the pull request's passed checks and does not wait for `main`'s run. GitHub names the pull request a commit came from only some seconds after the merge; the script asks again each time it looks until it does (`deploy/test_require_ci.sh`).
 
    ```
    gh pr checks N --watch --required && gh pr merge N --squash --admin --delete-branch
@@ -151,7 +165,7 @@ A published tag is never moved or deleted: installs may already have it. A fix i
 
 Where a fix goes to Stable and what `main` holds since does not, the release is cut from a branch of its own:
 
-1. Push `release-X.Y` at the last Stable release's tag, and open the pull request against it: the changes, and the `vX.Y` section of `CHANGELOG.md`.
+1. Push `release-X.Y` at the last Stable release's tag, and open the pull request against it: the changes, and the `vX.Y` section of `CHANGELOG.md`. Where a Preview's commit of `main` goes to Stable, the branch may start at that commit instead. A fix merged to `main` since then comes in first as a pull request of its own, its commit picked from `main`, and the change log's pull request after it names both numbers.
 2. Merge it on green, then run `RELEASE_BRANCH=release-X.Y deploy/release_stable.sh vX.Y notes.md`, with the script as it is on that branch.
 3. Bring the same changes and the same change log section to `main` as a pull request, its number added to the section's headings. The next release from `main` needs that section: `vX.Y` is not an ancestor of `main`, and the script takes what the section names as released.
 

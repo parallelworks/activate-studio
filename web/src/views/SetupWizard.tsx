@@ -24,6 +24,7 @@ import {
 } from '../config'
 import { type ThemeChoice, currentThemeChoice, setThemeChoice } from '../theme'
 import { plural } from '../plural'
+import { endShells, shellsRunning } from '../terminal/socket'
 import type { AiHealth } from '../statusShare'
 
 /**
@@ -57,12 +58,23 @@ export function SidebarSwitches({ value, platform, aiEnabled = true, onChange, d
   const key = (value ?? []).join(',')
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setShown(fromValue()), [key])
-  const toggle = (id: string, on: boolean) => {
-    const next = on ? [...shown, id] : shown.filter(x => x !== id)
+  // Off with shells running in the terminal asks first, as closing the
+  // terminal does: they would go on with no tab to reach them.
+  const [askEnd, setAskEnd] = useState(0)
+  const save = (next: string[]) => {
     setShown(next)
     onChange(sectionsSetting(next))
   }
+  const toggle = (id: string, on: boolean) => {
+    if (id === 'terminal' && !on && shellsRunning() > 0) {
+      setAskEnd(shellsRunning())
+      return
+    }
+    setAskEnd(0)
+    save(on ? [...shown, id] : shown.filter(x => x !== id))
+  }
   return (
+    <>
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '10px 16px' }}>
       {SECTION_SWITCHES.filter(s => aiEnabled || !AI_SECTIONS.includes(s.id)).map(s => (
         <label key={s.id} className="key-persist" style={{ margin: 0, color: 'var(--pw-text)' }}>
@@ -74,6 +86,22 @@ export function SidebarSwitches({ value, platform, aiEnabled = true, onChange, d
         </label>
       ))}
     </div>
+    {askEnd > 0 && (
+      <div role="alertdialog" aria-label="Switch the terminal off" className="sidebar-terminal-ask">
+        <Callout tone="warning">
+          {plural(askEnd, 'shell')} still running in the terminal. Switch it off and end {askEnd === 1 ? 'it' : 'them'}?
+        </Callout>
+        <div className="query-actions">
+          <Button variant="danger" onClick={() => {
+            setAskEnd(0)
+            endShells()
+            save(shown.filter(x => x !== 'terminal'))
+          }}>Switch off and end</Button>
+          <Button variant="outline" onClick={() => setAskEnd(0)}>Keep it on</Button>
+        </div>
+      </div>
+    )}
+    </>
   )
 }
 
@@ -269,7 +297,7 @@ function AiStep({ enabled, sections, me, connected, onSaved, onOpenAccess }: {
 
 const panel: CSSProperties = { width: '100%', maxWidth: 680, padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }
 const row: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }
-const label: CSSProperties = { margin: '0 0 6px', fontSize: 13, fontWeight: 500 }
+const label: CSSProperties = { margin: '0 0 6px', fontSize: 'var(--t-ui)', fontWeight: 500 }
 
 type OtherKind = 'local' | 'ssh' | 'pw'
 const KIND_TAB: Record<OtherKind, string> = { local: 'This computer', ssh: 'Remote computer over ssh', pw: 'On ACTIVATE (pw ssh)' }
@@ -492,11 +520,11 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
     <div className="setup-overlay" role="dialog" aria-modal="true" aria-labelledby="setup-title">
       <div className="card" style={panel}>
         <div>
-          <p className="muted" style={{ margin: 0, fontSize: 12 }}>Step {step + 1} of {STEPS.length}</p>
+          <p className="muted" style={{ margin: 0, fontSize: 'var(--t-meta)' }}>Step {step + 1} of {STEPS.length}</p>
           <div className="setup-progress" aria-hidden="true">
             {STEPS.map((s, i) => <span key={s} className={i <= step ? 'on' : ''} />)}
           </div>
-          <h1 id="setup-title" ref={heading} tabIndex={-1} style={{ margin: '4px 0 0', fontSize: 20, outline: 'none' }}>{STEPS[step]}</h1>
+          <h1 id="setup-title" ref={heading} tabIndex={-1} style={{ margin: '4px 0 0', fontSize: 'var(--t-title)', outline: 'none' }}>{STEPS[step]}</h1>
         </div>
 
         {step === STEP.welcome && (
@@ -605,8 +633,8 @@ export function SetupWizard({ onClose, pollMs = 1000 }: {
           <>
             <p style={{ margin: 0 }}>
               Optional: another folder on this computer to search beside My library, such as one of the suggested folders.
-              It is indexed here, in the background, and the Studio only reads it. Libraries can be added or removed at any
-              time in Settings, Indexing, Libraries.
+              It is indexed here, in the background. Libraries can be added or removed at any time in Settings, Indexing,
+              Libraries.
             </p>
             {fromList ? (
               <>

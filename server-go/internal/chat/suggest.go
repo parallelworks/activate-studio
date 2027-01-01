@@ -100,10 +100,11 @@ func SuggestNext(c *conversations.Conversation, label func(id string) string) *j
 		return *p.Result
 	}
 	// A failed call the turn recovered from, by a later call of the same
-	// tool on the same target that went through, needs no retry.
+	// tool on the same target that went through, needs no retry; nor does
+	// one the chat's own mode refused, which fails the same way again.
 	var failed []conversations.Part
 	for i, p := range calls {
-		if p.Status == "error" && !recovered(calls, i, argsOf) {
+		if p.Status == "error" && !recovered(calls, i, argsOf) && modeRefused(res(p)) == "" {
 			failed = append(failed, p)
 		}
 	}

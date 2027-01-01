@@ -240,6 +240,10 @@ func (m *Module) bridgeRemove(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// That it is out is kept: not while that cannot be read.
+	if err := m.bridgePrefs().readable(); err != nil {
+		return err
+	}
 	site, key, err := m.bridgeSite(r, mach)
 	if err != nil {
 		return err

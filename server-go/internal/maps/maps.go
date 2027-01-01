@@ -87,6 +87,9 @@ type state struct {
 	target         *Target
 	force          bool
 	progress       *jsonv.Object
+	// act is when the latest act that asked for a check began (a map
+	// opened, Refresh): the check tries as that act would (remote.Act).
+	act time.Time
 }
 
 type clusterEntry struct {
@@ -475,7 +478,7 @@ func (m *Module) UserLibrary(event, root string) {
 		if err != nil {
 			return
 		}
-		m.scheduleRemote(t, false, 5*time.Second)
+		m.scheduleRemote(context.Background(), t, false, 5*time.Second)
 	}
 }
 
@@ -653,7 +656,7 @@ func (m *Module) Overview(ctx context.Context, id string, viewer libraries.Viewe
 		return jsonv.NewObject("available", false, "reason", "off", "building", false, "library", lib), nil
 	}
 	if t.Remote != nil {
-		return m.remoteOverview(lib, t, kick), nil
+		return m.remoteOverview(ctx, lib, t, kick), nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -912,7 +915,7 @@ func (m *Module) Refresh(ctx context.Context, id string, viewer libraries.Viewer
 		m.mu.Lock()
 		st.firstTried = true
 		m.mu.Unlock()
-		m.scheduleRemote(t, true, 0)
+		m.scheduleRemote(ctx, t, true, 0)
 	} else {
 		m.Schedule(id, 0)
 	}

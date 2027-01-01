@@ -57,8 +57,9 @@ func TestNotKnownIsTheAdministratorsAlone(t *testing.T) {
 			if code != http.StatusForbidden || !strings.Contains(out, notKnownSays) {
 				t.Errorf("%s by a person who administers nothing, not known: %d %.200s", p, code, out)
 			}
-		} else if strings.Contains(out, "folders' permissions") && !strings.Contains(out, notKnownSays) {
-			// Refused, then, in the words of the setting on.
+		} else if p != "GET /api/changelog" && strings.Contains(out, "folders' permissions") && !strings.Contains(out, notKnownSays) {
+			// Refused, then, in the words of the setting on (which the change
+			// log has too, as the title of the setting's own entry).
 			t.Errorf("%s, not known: %d %.200s", p, code, out)
 		}
 		switch e.Target {

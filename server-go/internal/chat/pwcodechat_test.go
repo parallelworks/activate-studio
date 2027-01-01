@@ -294,6 +294,15 @@ func pwModuleGW(t *testing.T, f *fakePW, env map[string]string) (*Module, string
 
 // pwModuleOn is pwModuleGW with h as the machine's pw code daemon.
 func pwModuleOn(t *testing.T, h http.Handler, env map[string]string) (*Module, string, *fakeGateway) {
+	// The work of the modules made before this one, past their requests,
+	// reads what making this one replaces: pwcode.ClaudeCode, which chat.New
+	// sets, and through it the app app.New builds; and pwSites below. It
+	// ends first (a test that makes a module in a loop).
+	liveModules.Lock()
+	for _, o := range liveModules.ms {
+		settle(o)
+	}
+	liveModules.Unlock()
 	sock := pwcodetest.Socket(t, h)
 	e := map[string]string{"PW_CODE_SOCKET": sock}
 	for k, v := range env {
@@ -312,13 +321,7 @@ func pwModuleOn(t *testing.T, h http.Handler, env map[string]string) (*Module, s
 		pikoinstall.Of(m.A).FindPW = func() string { return standIn }
 	}
 	daemon := pwcode.New(m.pf)
-	// The work of the modules made before this one, past their requests,
-	// reads pwSites: it ends before pwSites names this one's daemon, so it
-	// never reaches this one's (a test that makes a module in a loop).
 	liveModules.Lock()
-	for _, o := range liveModules.ms {
-		settle(o)
-	}
 	liveModules.ms = append(liveModules.ms, m)
 	liveModules.Unlock()
 	was := pwSites

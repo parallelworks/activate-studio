@@ -708,13 +708,26 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 		return err
 	}
 	env := os.Environ()
-	rshErr := ""
+	rshErr, rshSite := "", ""
+	// The remote shell's login is one of the pool's tries, as a command's
+	// is (PoolRunner.Command): ended as rsync ends, once noteRsh has kept
+	// what it said, or where its master listens.
+	var login *remote.Login
+	defer func() { login.End() }()
 	switch r.kind {
 	case "pull", "push":
 		site := r.srcSite
 		far := j.Src
 		if r.kind == "push" {
 			site, far = r.dstSite, j.Dst
+		}
+		rshSite = site
+		if g, ok := m.s.d.Runner.(loginGate); ok {
+			l, err := g.BeginLogin(remote.Auto(ctx), site, r.key)
+			if err != nil {
+				return err
+			}
+			login = l
 		}
 		argv, extra, err := m.s.d.Shell(site, r.key)
 		if err != nil {
@@ -751,8 +764,15 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 	}
 	sc := bufio.NewScanner(out)
 	sc.Split(scanCRLF)
+	// rsync's progress shows the shared connection its remote shell rides
+	// on works (remote.Pool.Heard).
+	moving := func() {}
+	if h, ok := m.s.d.Runner.(heard); ok && rshSite != "" {
+		moving = h.Heard(rshSite)
+	}
 	for sc.Scan() {
 		if b, f, ok := parseProgress(sc.Text()); ok {
+			moving()
 			pj.bytes.Store(base.bytes + b)
 			pj.files.Store(base.files + f)
 		}
@@ -769,17 +789,43 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 		if rshErr != "" {
 			said, _ = os.ReadFile(rshErr)
 		}
+		moved := base.files != 0 || base.bytes != 0 || pj.files.Load() != 0 || pj.bytes.Load() != 0
+		noteRsh(m.s.d.Runner, rshSite, r.key, string(said), moved)
+		if moved {
+			login.Reached()
+		}
+		login.End()
 		err := rsyncFailedWith(stderr.String(), string(said), code)
 		// Nothing moved yet, in this group or before it: another mover
 		// may still carry the transfer (execute tries the next one).
-		if base.files == 0 && base.bytes == 0 && pj.files.Load() == 0 && pj.bytes.Load() == 0 {
+		if !moved {
 			return nothingMoved{err}
 		}
 		return err
 	}
+	login.Reached()
 	pj.files.Store(base.files + int64(len(g.files)))
 	pj.bytes.Store(base.bytes + total)
 	return nil
+}
+
+// noteRsh keeps in the pool's gate what the remote shell said as an rsync
+// failed, where it is ssh refusing the sign-in or not reaching the system.
+// rsync's own exit says nothing of ssh's, so it goes by what can be told
+// is ssh's: the lines the far rsync wrote (beginning "rsync") are left
+// out, and only a run that had moved nothing counts, since one that moved
+// files was signed in.
+func noteRsh(run Runner, site, key, said string, moved bool) {
+	if site == "" || moved {
+		return
+	}
+	var ssh []string
+	for _, l := range strings.Split(said, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(l), "rsync") {
+			ssh = append(ssh, l)
+		}
+	}
+	noteSaid(run, site, key, strings.Join(ssh, "\n"), true, false)
 }
 
 // rshQuote is a path as one word of rsync's --rsh: bare when it has no
@@ -835,6 +881,12 @@ func rsyncFailed(stderr string, code int) error {
 
 var progressRe = regexp.MustCompile(`^\s*([\d,]+)\s+\d+%`)
 var xfrRe = regexp.MustCompile(`xfr#(\d+)`)
+
+// heard is the part of a Runner told that data moves on a site's shared
+// connection (PoolRunner.Heard).
+type heard interface {
+	Heard(site string) func()
+}
 
 // parseProgress reads a --info=progress2 line: bytes so far and files done.
 func parseProgress(line string) (int64, int64, bool) {

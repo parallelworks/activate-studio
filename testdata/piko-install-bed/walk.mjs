@@ -3,8 +3,9 @@
 // written to RESULTS as scenarios.py writes its own: PASS or FAIL, marked
 // new (what installing piko from the Studio adds) or main (what must stay as main is). Every address
 // the page asks for goes to RUN/walk-urls.txt, so that scenarios.py can look
-// for the token in them, and every request that changes something under
-// /api/piko to RUN/walk-piko-writes.txt.
+// for the token in them, every request that changes something under
+// /api/piko to RUN/walk-piko-writes.txt, and every one that changes
+// anything to RUN/walk-writes.txt.
 //
 // Environment: STUDIO, CASE, VARIANT, ENGINE, STEP, WHO (the person signed
 // in on a Studio several people use; empty for a Studio of one), RUN,
@@ -51,6 +52,7 @@ async function open(opts = {}) {
   page.on('request', r => {
     fs.appendFileSync(path.join(run, 'walk-urls.txt'), r.url() + '\n')
     if (r.method() !== 'GET' && new URL(r.url()).pathname.startsWith('/api/piko')) fs.appendFileSync(path.join(run, 'walk-piko-writes.txt'), `${r.method()} ${r.url()}\n`)
+    if (r.method() !== 'GET' && r.method() !== 'HEAD') fs.appendFileSync(path.join(run, 'walk-writes.txt'), `${r.method()} ${r.url()}\n`)
   })
   return { browser, context, page }
 }
@@ -136,9 +138,18 @@ async function installFromMenu(page, primary) {
   }
   if (!check('the dialog opens', await dialog(page).waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) return false
   const t = await dialog(page).innerText()
-  check('the dialog says the version, the size, where from and where to', /8\.3\.0|8\.4\.0/.test(t) && /\d\s*(bytes|B|KB|MB)\b/.test(t) && /platform\.bed/.test(t) && /\.local\/bin/.test(t), t.slice(0, 300))
-  check('the dialog has "Install it yourself" and Details, folded', /Install it yourself/.test(t) && /Details/.test(t), t.slice(0, 300))
+  // The release the offer names: the platform's, or a case's stand-in.
+  const offered = await page.evaluate(async () => (await (await fetch('/api/piko/offer?install=1')).json())?.install?.version || '').catch(() => '')
+  const version = offered.replace(/^v/, '')
+  check('the dialog says the version, the size and where from', (version ? t.includes(version) : /\d+\.\d+\.\d+/.test(t)) && /\d\s*(bytes|B|KB|MB)\b/.test(t) && /platform\.bed/.test(t), t.slice(0, 300))
   await shot(page, 'dialog')
+  // Where it goes, and the command to install it yourself, are under
+  // Details, folded.
+  const folded = /Details/.test(t) && !/What it installs/.test(t)
+  await dialog(page).getByRole('button', { name: 'Details' }).first().click().catch(() => {})
+  await dialog(page).getByText('What it installs').first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+  const d = await dialog(page).innerText()
+  check('Details, folded, says where it goes and has "Install it yourself"', folded && /\.local\/bin/.test(d) && /Install it yourself/.test(d), d.slice(-500))
   let go = dialog(page).getByRole('button', { name: primary }).first()
   if (!check(`its primary button is "${primary}"`, await go.isVisible().catch(() => false), t.slice(-200))) {
     // So that the install's own checks still run: plain Install.
@@ -157,7 +168,7 @@ const steps = {
     try {
       await chatPage(page)
       await page.locator('.chat-canvas textarea').first().fill(TASK).catch(() => {})
-      const f = await installFromMenu(page, /Install and use models\.bed/)
+      const f = await installFromMenu(page, /Install and use my endpoint/)
       if (!f) return
       check('its steps go download, verify, install, then done', f.end === 'done' && ['download', 'verify', 'install'].every(p => f.seen.includes(p)), JSON.stringify(f))
       await dialog(page).getByRole('button', { name: 'Done' }).click().catch(() => {})
@@ -168,6 +179,68 @@ const steps = {
       check('piko answers the draft, having read and edited notes.txt', await page.getByText(ANSWER).first().waitFor({ state: 'visible', timeout: 180000 }).then(() => true, () => false))
       await shot(page, 'answered')
     } finally { await browser.close() }
+    // Another browser, new to this Studio of one, starts its new chats with
+    // piko too: the choice is the Studio's, not that browser's.
+    const other = await open()
+    try {
+      await chatPage(other.page)
+      const what = other.page.locator('button[title^="What answers this conversation"]').first()
+      await what.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+      check('another browser\'s new chat starts with piko', /piko/.test(await what.innerText().catch(() => '')), await what.innerText().catch(() => ''))
+      await shot(other.page, 'other-browser')
+    } finally { await other.browser.close() }
+  },
+  // A chat from before (CHAT, its words SAID and the answer HEARD) opens
+  // with its history.
+  async 'chat-history'() {
+    const { browser, page } = await open()
+    try {
+      await page.goto(`${base}/#chat=${process.env.CHAT}`, { waitUntil: 'domcontentloaded' })
+      const said = await page.getByText(process.env.SAID).first().waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false)
+      const heard = await page.getByText(process.env.HEARD).first().waitFor({ state: 'visible', timeout: 30000 }).then(() => true, () => false)
+      check('the chat from before piko was removed opens with its history', said && heard, `said ${said}, answer ${heard}`)
+      await shot(page, 'chat-history')
+    } finally { await browser.close() }
+  },
+  // Install and use my endpoint pressed in Settings, piko, with no chat
+  // open: a new chat in that window, and in another browser new to this
+  // Studio of one, starts with piko.
+  async 'install-settings'() {
+    const { browser, page } = await open()
+    try {
+      await page.goto(`${base}/#view=settings:piko`, { waitUntil: 'domcontentloaded' })
+      const btn = page.getByRole('button', { name: 'Install piko' }).first()
+      if (!check('Settings, piko has Install piko', await btn.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false))) return
+      await btn.click()
+      if (!check('it opens the dialog', await dialog(page).waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) return
+      const go = dialog(page).getByRole('button', { name: /Install and use my endpoint/ }).first()
+      if (!check('its primary button is "Install and use my endpoint"', await go.isVisible().catch(() => false))) return
+      await go.click()
+      const f = await followSteps(page)
+      check('the install ends done', f.end === 'done', JSON.stringify(f))
+      await shot(page, 'settings-done')
+      await dialog(page).getByRole('button', { name: 'Done' }).click().catch(() => {})
+      await page.goto(`${base}/#view=chat`, { waitUntil: 'domcontentloaded' })
+      await page.getByRole('button', { name: 'New chat' }).first().click().catch(() => {})
+      const what = page.locator('button[title^="What answers this conversation"]').first()
+      await what.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+      await page.waitForTimeout(1500)
+      check('a new chat in the same window starts with piko', /piko/.test(await what.innerText().catch(() => '')), await what.innerText().catch(() => ''))
+      await shot(page, 'settings-same-window')
+    } finally { await browser.close() }
+    const other = await open()
+    try {
+      await chatPage(other.page)
+      const what = other.page.locator('button[title^="What answers this conversation"]').first()
+      await what.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {})
+      await other.page.waitForTimeout(1500)
+      check('a new chat in another browser starts with piko', /piko/.test(await what.innerText().catch(() => '')), await what.innerText().catch(() => ''))
+      const box = other.page.locator('.chat-canvas textarea').first()
+      await box.fill(TASK).catch(() => {})
+      await box.press('Enter').catch(() => {})
+      check('and piko answers it, having read and edited notes.txt', await other.page.getByText(ANSWER).first().waitFor({ state: 'visible', timeout: 180000 }).then(() => true, () => false))
+      await shot(other.page, 'settings-other-browser')
+    } finally { await other.browser.close() }
   },
   async 'install-plain'() {
     const { browser, page } = await open()
@@ -194,7 +267,14 @@ const steps = {
       const b = page.getByRole('button', { name: 'Sign in with ACTIVATE' }).first()
       if (!check('Sign in with ACTIVATE is offered', await b.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false))) return
       await b.click()
-      check('it reaches the page that shows the code to enter (BEDC-0DE1)', await page.getByText('BEDC-0DE1').first().waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false))
+      // It opens Settings, Accounts, ACTIVATE, where the pw CLI on this
+      // computer is signed in to the platform the person names.
+      const host = page.getByLabel('Platform host to sign in to')
+      if (!check('it opens Settings, Accounts, with the platform host to sign in to', await host.waitFor({ state: 'visible', timeout: 15000 }).then(() => true, () => false))) return
+      // It starts at the public platform; the bed's is named.
+      await host.fill('platform.bed:8443')
+      await page.getByRole('button', { name: 'Sign in', exact: true }).first().click()
+      check('Sign in there shows the code to enter (BEDC-0DE1)', await page.getByText('BEDC-0DE1').first().waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false))
       await shot(page, 'signin-code')
     } finally { await browser.close() }
   },
@@ -203,10 +283,65 @@ const steps = {
     try {
       await chatPage(page)
       if (await openMenu(page)) await page.locator('.persona-row', { hasText: 'piko' }).first().click().catch(() => {})
+      // The Studio assistant has no model here; piko's own list has one, the
+      // endpoint added in a terminal, which is chosen for the person.
+      check('the endpoint\'s one model is chosen in the composer', await page.locator('[data-testid=pwcode-new-model] [data-testid=agents-model-chip]', { hasText: /bed-coder/ }).first().waitFor({ state: 'visible', timeout: 20000 }).then(() => true, () => false), await page.locator('[data-testid=agents-model-chip]').allInnerTexts().then(a => a.join(' | '), () => ''))
+      const canvas = await page.locator('.chat-canvas').innerText().catch(() => '')
+      check('the chat does not wait for a model, nor say piko lists none', !/Choose a model to start|piko lists no model/.test(canvas), canvas.slice(0, 300))
+      check('the Studio assistant\'s "No model credential" notice is not over the piko chat', !/No model credential/.test(canvas), canvas.slice(0, 300))
+      await shot(page, 'chat-piko-ready')
       const box = page.locator('.chat-canvas textarea').first()
       await box.fill(TASK).catch(() => {})
       await box.press('Enter').catch(() => {})
       check('a piko chat with the endpoint reads and edits notes.txt', await page.getByText(ANSWER).first().waitFor({ state: 'visible', timeout: 180000 }).then(() => true, () => false))
+      await shot(page, 'chat-piko')
+    } finally { await browser.close() }
+  },
+  async 'give-endpoint'() {
+    const { browser, page } = await open()
+    try {
+      await page.goto(`${base}/#view=settings:piko`, { waitUntil: 'domcontentloaded' })
+      const part = page.locator('[data-testid="piko-give-endpoint"]').first()
+      if (!check('Settings, piko lists the Studio\'s endpoint added after piko', await part.waitFor({ state: 'visible', timeout: 20000 }).then(() => true, () => false))) return
+      check('it names the endpoint\'s host (models.bed:8101)', /models\.bed:8101/.test(await part.innerText().catch(() => '')), await part.innerText().catch(() => ''))
+      await shot(page, 'give-endpoint')
+      const give = part.getByRole('button', { name: 'Give it to piko' })
+      if (!check('with one button, Give it to piko', await give.count() === 1)) return
+      await give.click()
+      check('afterwards it says piko has the endpoint', await page.locator('[data-testid="piko-given"]').first().waitFor({ state: 'visible', timeout: 120000 }).then(() => true, () => false),
+        await part.innerText().catch(() => ''))
+      await shot(page, 'given')
+      // The same page, not read again: a new piko chat's picker offers the
+      // endpoint's model at once, and the chat's own model stays as it was.
+      await page.evaluate(() => { location.hash = '#view=chat' })
+      await page.locator('.chat-canvas textarea').first().waitFor({ timeout: 30000 }).catch(() => {})
+      if (await openMenu(page)) await page.locator('.persona-row', { hasText: 'piko' }).first().click().catch(() => {})
+      const chip = page.locator('[data-testid=pwcode-new-model] [data-testid=agents-model-chip]').first()
+      if (!check('a new piko chat has its model picker', await chip.waitFor({ state: 'visible', timeout: 20000 }).then(() => true, () => false))) return
+      check('which still shows the ACTIVATE model last used (bed-activate)', /bed-activate/.test(await chip.innerText().catch(() => '')), await chip.innerText().catch(() => ''), 'main')
+      await chip.click()
+      check('and offers the endpoint\'s model (bed-coder) without the page read again', await page.getByRole('option', { name: /bed-coder/ }).first().waitFor({ state: 'visible', timeout: 20000 }).then(() => true, () => false),
+        await page.getByRole('option').allInnerTexts().then(a => a.join(' | '), () => ''))
+      check('and still offers ACTIVATE\'s (bed-activate)', await page.getByRole('option', { name: /bed-activate/ }).count() > 0,
+        await page.getByRole('option').allInnerTexts().then(a => a.join(' | '), () => ''), 'main')
+      await shot(page, 'given-picker')
+    } finally { await browser.close() }
+  },
+  async 'chat-endpoint'() {
+    const { browser, page } = await open()
+    try {
+      await chatPage(page)
+      if (await openMenu(page)) await page.locator('.persona-row', { hasText: 'piko' }).first().click().catch(() => {})
+      const chip = page.locator('[data-testid=pwcode-new-model] [data-testid=agents-model-chip]').first()
+      if (!check('a new piko chat has its model picker', await chip.waitFor({ state: 'visible', timeout: 20000 }).then(() => true, () => false))) return
+      await chip.click()
+      await page.getByRole('option', { name: /bed-coder/ }).first().click().catch(() => {})
+      check('the endpoint\'s model is picked', await chip.filter({ hasText: /bed-coder/ }).waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false), await chip.innerText().catch(() => ''))
+      const box = page.locator('.chat-canvas textarea').first()
+      await box.fill(TASK).catch(() => {})
+      await box.press('Enter').catch(() => {})
+      check('a piko chat on the endpoint\'s model reads and edits notes.txt', await page.getByText(ANSWER).first().waitFor({ state: 'visible', timeout: 180000 }).then(() => true, () => false))
+      await shot(page, 'chat-endpoint')
     } finally { await browser.close() }
   },
   async 'settings-found'() {
@@ -227,7 +362,6 @@ const steps = {
       const t = await page.locator('main, body').first().innerText()
       check(`Settings, piko says ${process.env.VERSION} is available`, t.includes(process.env.VERSION) && /available/i.test(t), t.slice(0, 300))
       check('with Update', t.includes(process.env.VERSION) && await page.getByRole('button', { name: 'Update', exact: true }).count() > 0)
-      check('and its release notes linked', await page.getByRole('link', { name: /release notes/i }).count() > 0)
       await shot(page, 'settings-update')
     } finally { await browser.close() }
   },

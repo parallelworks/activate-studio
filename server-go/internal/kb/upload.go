@@ -82,7 +82,29 @@ func (f *Files) TargetDir(ctx context.Context, rel string) (abs, cleaned string,
 	if abs, cleaned, err = f.uploadDir(rel); err != nil {
 		return "", "", err
 	}
-	return abs, cleaned, reach.MkdirAll(f.Roots.KBRoot, abs, 0o777)
+	if err := reach.MkdirAll(f.Roots.KBRoot, abs, 0o777); err != nil {
+		if file := f.fileOnTheWay(cleaned); file != "" {
+			return "", "", Error(409, "%s is a file, so it cannot hold a folder", file)
+		}
+		return "", "", err
+	}
+	return abs, cleaned, nil
+}
+
+// fileOnTheWay is the first of cleaned and the folders above it that is
+// something other than a folder, by its name, or "" where none is.
+func (f *Files) fileOnTheWay(cleaned string) string {
+	parts := strings.Split(cleaned, "/")
+	for i := range parts {
+		abs, err := f.abs(strings.Join(parts[:i+1], "/"))
+		if err != nil {
+			return ""
+		}
+		if st, err := reach.Stat(f.Roots.KBRoot, abs); err == nil && !st.IsDir() {
+			return parts[i]
+		}
+	}
+	return ""
 }
 
 // uploadDir resolves an upload's directory, refusing machinery and hidden
@@ -90,6 +112,9 @@ func (f *Files) TargetDir(ctx context.Context, rel string) (abs, cleaned string,
 func (f *Files) uploadDir(rel string) (abs, cleaned string, err error) {
 	cleaned = trimSlashes(rel)
 	if abs, err = f.abs(cleaned); err != nil {
+		return "", "", err
+	}
+	if err := heldAt(f.libID(), cleaned); err != nil {
 		return "", "", err
 	}
 	for _, part := range strings.Split(cleaned, "/") {
@@ -159,9 +184,16 @@ func (f *Files) upload(r *http.Request, dir string, noReplace bool) (saved []str
 		if err != nil {
 			return saved, cleaned, err
 		}
+		if err := heldAt(f.libID(), path.Join(cleaned, rel)); err != nil {
+			return saved, cleaned, err
+		}
 		dest := filepath.Join(abs, rel)
 		if err := reach.MkdirAll(f.Roots.KBRoot, filepath.Dir(dest), 0o777); err != nil {
 			return saved, cleaned, err
+		}
+		// A folder of that name stays: a file does not take its place.
+		if st, err := os.Lstat(dest); err == nil && st.IsDir() {
+			return saved, cleaned, Error(409, "%s is already there and is a folder", path.Join(cleaned, rel))
 		}
 		rewrote := f.rewriting(path.Join(cleaned, rel), dest)
 		if err := f.change(dest, func(p string) error { return saveLimited(p, part, maxUploadBytes, noReplace) }); err != nil {
@@ -201,7 +233,11 @@ func saveLimited(dest string, r io.Reader, max int64, noReplace bool) error {
 	if noReplace {
 		return placeNew(tmp.Name(), dest)
 	}
-	return os.Rename(tmp.Name(), dest)
+	if err := os.Rename(tmp.Name(), dest); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
 }
 
 // placeNew gives the file at tmp the name dest only where nothing has it,

@@ -6,7 +6,9 @@ One process serves every kind the bed needs, each on a port of its own:
   tools      a model that calls tools: given "bed: read FILE then change OLD
              to NEW", it reads FILE with the read tool it is offered, edits
              it with the edit (or write, or shell) tool, then answers
-             "Done. FILE said: <its first line>".
+             "Done. FILE said: <its first line>". Asked as piko's auto-reviewer
+             (the mode Auto), it allows the action, as a person who asked
+             for that edit would.
   notools    a model served without tool calling, as vLLM answers without
              --enable-auto-tool-choice: a request that offers tools is
              refused with vLLM's 400, a plain chat is answered.
@@ -72,9 +74,17 @@ def tool_named(tools, pattern, avoid=()):
     return None
 
 
+# The auto-reviewer's answer allowing an action (its prompt's "Your answer").
+REVIEW_ALLOWS = json.dumps({"outcome": "allow", "risk_level": "low", "user_authorization": "high",
+                            "rationale": "The person asked for this edit."})
+
+
 def plan(body):
     """The next step: ("text", str) or ("tool", name, args)."""
     msgs = body.get("messages", [])
+    system = " ".join(text_of(m.get("content")) for m in msgs if m.get("role") == "system")
+    if "piko's auto-reviewer" in system:
+        return ("text", REVIEW_ALLOWS)
     tools = body.get("tools") or []
     last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=-1)
     ask = text_of(msgs[last_user].get("content")) if last_user >= 0 else ""
@@ -83,10 +93,21 @@ def plan(body):
         return ("text", "Hello from the bed's model.")
     path, old, new = m.groups()
     results = [text_of(x.get("content")) for x in msgs[last_user + 1:] if x.get("role") == "tool"]
-    read = tool_named(tools, r"^(read|read_file|view|cat)$") or tool_named(tools, r"read", (r"many", r"mcp", r"web", r"url"))
-    edit = tool_named(tools, r"^(edit|edit_file|str_replace|replace)$") or tool_named(tools, r"edit", (r"notebook", r"multi"))
-    write = tool_named(tools, r"^(write|write_file|create)$")
+    # piko's own file tools (ReadFile, EditFile, WriteFile), never another's
+    # with the same word in its name, such as the Studio's
+    # mcp__studio__edit_kb_file, which comes first in some turns' lists.
+    read = tool_named(tools, r"^(read|read_?file|view|cat)$") or tool_named(tools, r"read", (r"many", r"mcp", r"web", r"url"))
+    edit = tool_named(tools, r"^(edit|edit_?file|str_replace|replace)$") or tool_named(tools, r"edit", (r"notebook", r"multi", r"mcp"))
+    write = tool_named(tools, r"^(write|write_?file|create)$")
     shell = tool_named(tools, r"^(bash|shell|run|exec|run_command)$")
+    # In plan mode (piko's instructions then say to call ExitPlanMode with
+    # the plan; the tool is offered in other modes too) the change is put to
+    # the person as a plan after the read, and nothing is edited.
+    exit_plan = tool_named(tools, r"exitplanmode")
+    every = " ".join(text_of(x.get("content")) for x in msgs)
+    if exit_plan and len(results) == 1 and "call ExitPlanMode with the full plan" in every:
+        props = (exit_plan.get("parameters") or {}).get("properties", {})
+        return ("tool", exit_plan["name"], {pick(props, ["plan", "plan_body", "body", "content"]) or "plan": f"Change {old} to {new} in {path}."})
     if len(results) == 0:
         if read:
             props = (read.get("parameters") or {}).get("properties", {})

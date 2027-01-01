@@ -274,7 +274,7 @@ func TestUpdateNotOursToChange(t *testing.T) {
 func TestUpdateAndRemoveAreAskedByThisStudioAlone(t *testing.T) {
 	m, mux, looks, _ := updating(t, "v8.3.0")
 	m.Upgrade = func(context.Context, string, string) (string, error) { t.Error("pw upgrade ran"); return "", nil }
-	for _, h := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Origin", "https://evil.example"}} {
+	for _, h := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Origin", "https://other.example"}} {
 		for _, c := range [][2]string{{"/api/piko/update", `{"update":true}`}, {"/api/piko/update/stop", ""}, {"/api/piko/remove", `{"remove":true}`}} {
 			if w := call(mux, "POST", c[0], c[1], h...); w.Code != http.StatusForbidden {
 				t.Errorf("%s from %v: %d", c[0], h, w.Code)
@@ -326,5 +326,30 @@ func TestPathStateOfTheInstalledPW(t *testing.T) {
 	_ = m2
 	if o := offerOf(t, mux2, ""); o.Path == nil || !o.Path.Added {
 		t.Fatalf("after an install with the line: %+v", o.Path)
+	}
+}
+
+// A development build is never offered a release over it, even one with a
+// higher number, and an update asked for anyway is refused; a release
+// chosen in Settings is offered, marked so the confirm names its file.
+func TestNoUpdateOverADevelopmentBuild(t *testing.T) {
+	m, mux, _, _ := updating(t, "v8.4.0-dev.2")
+	pw := filepath.Join(m.Dir(), "pw")
+	was := pikoIn
+	t.Cleanup(func() { pikoIn = was })
+	pikoIn = func(string) (string, bool) { return "(devel)", true }
+	if o := offerOf(t, mux, "?look=1"); o.Update != nil {
+		t.Fatalf("offered over a development build: %+v", o.Update)
+	}
+	w := call(mux, "POST", "/api/piko/update", `{"update":true}`, "Sec-Fetch-Site", "same-origin")
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "is a development build; the Studio does not replace it with a release.") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	pikoIn = func(string) (string, bool) { return "v0.9.0", true }
+	fakePW(t, pw, "v8.3.0")
+	programChecks.Delete(pw)
+	m.CLIs = &placesStandIn{chosen: pw}
+	if o := offerOf(t, mux, "?look=1"); o.Update == nil || o.Update.Version != "v8.5.0" || !o.Update.Chosen {
+		t.Fatalf("a chosen release: %+v", o.Update)
 	}
 }

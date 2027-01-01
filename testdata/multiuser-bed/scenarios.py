@@ -18,10 +18,14 @@ removes the mark.
 
 Usage: python3 -I scenarios.py [SCENARIO ...]   (default: SET, fast or all)
 Environment (run.sh sets these): BED, STUDIO, RUN (the run's keys), STAND
-(the pw-stand binary), SET, RESULTS (a JSON file for the results).
+(the pw-stand binary), SET, RESULTS (a JSON file for the results),
+BED_STEP_LIMIT (seconds a command may take, default 600), BED_LIMIT (seconds
+the whole run may take, none by default) and BED_LOGS (a folder for the
+folder-permissions Studios' logs, with a goroutine dump of each, kept where
+that scenario fails or the run is stopped).
 """
 import base64
-import json, os, re, shlex, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import json, os, re, shlex, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 
 BED = os.environ.get("BED", "mubed")
 BASE = os.environ.get("STUDIO", "http://127.0.0.1:7945")
@@ -69,9 +73,55 @@ def check(name, ok, detail="", pending=None):
     return ok
 
 
-def sh(*args, input=None):
-    p = subprocess.run(list(args), capture_output=True, text=True, input=input)
+# A command that does not finish in its time fails its scenario, named:
+# a step that hangs says which it is, and does not use up the job's time.
+STEP_LIMIT = int(os.environ.get("BED_STEP_LIMIT") or 600)
+
+
+class StepStuck(Exception):
+    """A command of the bed that did not finish in its time."""
+
+
+class BedStopped(BaseException):
+    """The run was stopped (its time limit, or a signal): no scenario after
+    it runs, and its results so far are written."""
+
+
+def shown(args, hide=()):
+    """args as a step's name: keys, tokens, cookies and the hide ones left
+    out, long ones cut."""
+    secret = [(v, "<key>") for v in set(_tok.values()) | set(KEYS.values()) if v]
+    secret += [(c, "<cookie>") for v in FP_COOKIES.values() for c in [v] + v.split("; ") if c]
+    out = []
+    for a in args:
+        if a in hide:
+            a = "<hidden>"
+        for v, name in secret:
+            a = a.replace(v, name)
+        out.append(a if len(a) <= 80 else a[:40] + "...")
+    return " ".join(out)
+
+
+def sh(*args, input=None, limit=None, hide=()):
+    """args, with input (if any) as their stdin, and no stdin otherwise."""
+    limit = limit or STEP_LIMIT
+    try:
+        p = subprocess.run(list(args), capture_output=True, text=True, timeout=limit,
+                           **({"input": input} if input is not None else {"stdin": subprocess.DEVNULL}))
+    except subprocess.TimeoutExpired:
+        raise StepStuck(f"{shown(args, hide)} did not finish in {limit} s") from None
     return p.returncode, p.stdout, p.stderr
+
+
+def dexec(c, *argv, input=None, opts=(), limit=None):
+    """argv in container c, by docker exec without -i: docker is given no
+    stdin to pass on, so it has none whose end it could lose. input, where
+    there is one, goes in the environment and is piped to argv inside c."""
+    if input is None:
+        return sh("docker", "exec", *opts, c, *argv, limit=limit)
+    env = "BED_IN=" + base64.b64encode(input.encode()).decode()
+    return sh("docker", "exec", *opts, "-e", env, c, "sh", "-c", 'printf %s "$BED_IN" | base64 -d | { unset BED_IN; exec "$@"; }', "sh", *argv,
+              limit=limit, hide={env})
 
 
 def on(host, user, cmd, input=None, shell=None):
@@ -79,8 +129,7 @@ def on(host, user, cmd, input=None, shell=None):
     c = HOSTS[host]
     if shell is None:
         shell = sh("docker", "exec", c, "getent", "passwd", user)[1].strip().split(":")[-1] or "/bin/sh"
-    args = ["docker", "exec", "-i", "-u", user, "-w", f"/home/{user}", "-e", f"HOME=/home/{user}", "-e", f"USER={user}", c, shell, "-c", cmd]
-    return sh(*args, input=input)
+    return dexec(c, shell, "-c", cmd, input=input, opts=("-u", user, "-w", f"/home/{user}", "-e", f"HOME=/home/{user}", "-e", f"USER={user}"))
 
 
 def root(host, cmd):
@@ -123,7 +172,7 @@ def platform(u, method, path, body=None):
     cmd = f"curl -sS -X {method} -H 'Authorization: Bearer {KEYS[u]}' -H 'Content-Type: application/json' http://127.0.0.1:7760{path}"
     if body is not None:
         cmd += " --data-binary @-"
-    _, out, _ = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
+    _, out, _ = dexec(HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
     try:
         return json.loads(out)
     except ValueError:
@@ -1092,7 +1141,7 @@ def ip_call(u, method, path, body=None):
     cmd = f"curl -sS -b {jar} -c {jar} -X {method} -H 'x-pw-user-token: {token(u)}' -H 'Origin: http://127.0.0.1:7790' -H 'Content-Type: application/json' -w '\\n%{{http_code}}' 'http://127.0.0.1:7790{path}'"
     if body is not None:
         cmd += " --data-binary @-"
-    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
+    _, out, err = dexec(HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body) if body is not None else None)
     b, _, st = out.rpartition("\n")
     try:
         return int(st or 0), json.loads(b), b
@@ -1128,7 +1177,7 @@ def ip_text(u, tree, word):
             "        for r in sqlite3.connect('file:' + d + '?mode=ro&immutable=1', uri=True).execute('SELECT fname, wordf FROM words'):\n"
             "            if sys.argv[2] in str(r[1]): print(r[0])\n"
             "    except sqlite3.OperationalError as e: print(d, e, file=sys.stderr)\n")
-    _, out, err = sh("docker", "exec", "-i", "-u", u, HOSTS["teamcluster"], "python3", "-I", "-", tree, word, input=code)
+    _, out, err = dexec(HOSTS["teamcluster"], "python3", "-I", "-c", code, tree, word, opts=("-u", u))
     return out.split()
 
 
@@ -1163,7 +1212,7 @@ def index_permissions():
         check("olivia: not kept in a person's folder", st == 400, f"{st} {b[:200]}")
         st, j, b = ip_call("olivia", "POST", "/api/index/access", {"on": True, "place": "/srv/ip-index", "confirm": True})
         check("olivia: INDEX_BASE on a disk of its own asks a second yes, which says that a start without it opens the library to everyone",
-              st == 409 and "everyone who signs in can open the library" in b and "STUDIO_FOLDER_PERMISSIONS=required" in b and root("teamcluster", f"test -e {IPB}/index-access.json")[0] != 0, f"{st} {b[:300]}")
+              st == 409 and "everyone who signs in opens the whole library" in b and "STUDIO_FOLDER_PERMISSIONS=required" in b and root("teamcluster", f"test -e {IPB}/index-access.json")[0] != 0, f"{st} {b[:300]}")
         st, j, b = ip_call("olivia", "POST", "/api/index/access", {"on": True, "place": "/srv/ip-index", "confirm": True, "confirmMount": True})
         done = ip_job(j["job"]) if st == 200 else {}
         if not check("olivia: it is built with the library's permissions", done.get("state") == "done", f"{st} {b[:200]} {done.get('error')}"):
@@ -1291,10 +1340,25 @@ FP_KINDS = {
 }
 FP_LINES = []
 FP_COOKIES = {}
+# The client reads no stdin: a body comes in FP_BODY. It gives up after
+# FP_LIMIT seconds and says so ("late"); the docker exec it runs in has
+# FP_EXEC_LIMIT. A GET whose exec does not return is asked once more and
+# counted in EXEC_HUNG, and a client that had no answer in its time fails
+# the scenario at once: that one is the Studio's.
+FP_LIMIT = 60
+FP_EXEC_LIMIT = 150
+EXEC_HUNG = []
+
+
+class NoAnswer(Exception):
+    """A request the Studio under test did not answer in FP_LIMIT."""
+
+
 FP_CLIENT = r'''
-import base64, json, sys, urllib.error, urllib.request
-method, url, token, cookie = sys.argv[1:5]
-body = sys.stdin.buffer.read() or None
+import base64, json, os, sys, urllib.error, urllib.request
+method, url, token, cookie, limit = sys.argv[1:6]
+body = base64.b64decode(os.environ["FP_BODY"]) if os.environ.get("FP_BODY") else None
+late = False
 h = {"Origin": url.split("/api")[0].split("/healthz")[0], "x-pw-user-token": token}
 if cookie:
     h["Cookie"] = cookie
@@ -1302,14 +1366,15 @@ if body is not None:
     h["Content-Type"] = "application/json"
 req = urllib.request.Request(url, data=body, method=method, headers=h)
 try:
-    with urllib.request.urlopen(req, timeout=300) as r:
+    with urllib.request.urlopen(req, timeout=float(limit)) as r:
         st, b, hd = r.status, r.read(), r.headers
 except urllib.error.HTTPError as e:
     st, b, hd = e.code, e.read(), e.headers
 except Exception as e:
+    late = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
     st, b, hd = 0, str(e).encode(), {}
 cookies = "; ".join(c.split(";", 1)[0] for c in (hd.get_all("Set-Cookie") or [])) if hd else ""
-print(json.dumps({"status": st, "body": base64.b64encode(b).decode(), "cookie": cookies, "type": hd.get("Content-Type", "") if hd else ""}))
+print(json.dumps({"status": st, "body": base64.b64encode(b).decode(), "cookie": cookies, "type": hd.get("Content-Type", "") if hd else "", "late": late}))
 '''
 
 
@@ -1322,13 +1387,24 @@ def fp_line(line, expects, ok, detail=""):
 
 def fp_call(u, method, path, body=None, port=FP_PORT):
     """u's request to the Studio under test, from inside teamcluster: (status, bytes, content type)."""
-    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "python3", "-I", "-c", FP_CLIENT, method,
-                     f"http://127.0.0.1:{port}{path}", token(u), FP_COOKIES.get((u, port), ""),
-                     input=json.dumps(body) if body is not None else "")
+    env = "FP_BODY=" + (base64.b64encode(json.dumps(body).encode()).decode() if body is not None else "")
+    args = ("docker", "exec", "-e", env, HOSTS["teamcluster"], "python3", "-I", "-c", FP_CLIENT, method,
+            f"http://127.0.0.1:{port}{path}", token(u), FP_COOKIES.get((u, port), ""), str(FP_LIMIT))
+    for again in (False, True):
+        try:
+            _, out, err = sh(*args, limit=FP_EXEC_LIMIT, hide={env})
+            break
+        except StepStuck as e:
+            if method != "GET" or again:
+                raise
+            EXEC_HUNG.append(f"{CURRENT[0]}: {method} {path} as {u}")
+            print(f"   HUNG  {e}; asked once more", flush=True)
     try:
         r = json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
         return 0, (out + err).encode(), ""
+    if r.get("late"):
+        raise NoAnswer(f"{method} {path} as {u} on {port}: the Studio gave no answer in {FP_LIMIT} s")
     if r["cookie"]:
         FP_COOKIES[(u, port)] = r["cookie"]
     return r["status"], base64.b64decode(r["body"]), r["type"]
@@ -1343,7 +1419,7 @@ def fp_json(u, method, path, body=None, port=FP_PORT):
 
 
 def fp_start(server, extra="", port=FP_PORT, name="pid"):
-    env = f"KB_ROOT={FP}/lib INDEX_BASE={FPB} STUDIO_DATA_DIR={FP}/data PORT={port} HOST=127.0.0.1 HOME={FP}/home STUDIO_ORT_LIB=/opt/studio/app/lib/libonnxruntime.so.1 STUDIO_PERSON_LOGIN_SEC={FP_AGE} {extra}"
+    env = f"KB_ROOT={FP}/lib INDEX_BASE={FPB} STUDIO_DATA_DIR={FP}/data PORT={port} HOST=127.0.0.1 HOME={FP}/home STUDIO_ORT_LIB=/opt/studio/app/lib/libonnxruntime.so.1 STUDIO_PERSON_LOGIN_SEC={FP_AGE} GOTRACEBACK=all {extra}"
     root("teamcluster", f"cd {FP} && (setpriv --reuid=olivia --regid=olivia --init-groups env -i $(grep -v -e ^HOME= -e ^PORT= -e ^HOST= /srv/studio/env) {env} "
                         f"{server} >> {FP}/server-{port}.log 2>&1 & echo $! > {FP}/{name})")
     for _ in range(120):
@@ -1360,6 +1436,32 @@ def fp_start(server, extra="", port=FP_PORT, name="pid"):
 def fp_stop(name="pid"):
     root("teamcluster", f"p=$(cat {FP}/{name} 2>/dev/null) && kill $p; for i in $(seq 120); do [ -z \"$p\" ] && break; "
                         f"s=$(awk '{{print $3}}' /proc/$p/stat 2>/dev/null); [ -z \"$s\" ] || [ \"$s\" = Z ] && break; sleep 0.25; done")
+
+
+def fp_keep(why):
+    """The folder-permissions Studios' logs, each with a goroutine dump
+    (SIGQUIT, which ends them), copied to BED_LOGS: where the scenario
+    failed or the run was stopped. It never fails, and nothing stops it."""
+    out = os.environ.get("BED_LOGS")
+    if not out:
+        return
+    term, intr, alarm = signal.signal(signal.SIGTERM, signal.SIG_IGN), signal.signal(signal.SIGINT, signal.SIG_IGN), signal.alarm(0)
+    try:
+        os.makedirs(out, exist_ok=True)
+        print(f"   keeping the Studios' logs and goroutines in {out}: {why}", flush=True)
+        root_ok = lambda cmd: sh("docker", "exec", HOSTS["teamcluster"], "sh", "-c", cmd, limit=30)
+        root_ok(f"for f in {FP}/pid {FP}/pid-b; do p=$(cat $f 2>/dev/null) && kill -QUIT $p 2>/dev/null; done; sleep 3")
+        for port in (FP_PORT, FP_PORT + 1):
+            sh("docker", "cp", f"{HOSTS['teamcluster']}:{FP}/server-{port}.log", os.path.join(out, f"folder-permissions-{port}.log"), limit=30)
+        with open(os.path.join(out, "why.txt"), "w") as f:
+            f.write(why + "\n")
+    except (StepStuck, OSError) as e:
+        print(f"   the logs were not all kept: {e}", flush=True)
+    finally:
+        signal.signal(signal.SIGTERM, term)
+        signal.signal(signal.SIGINT, intr)
+        if alarm:
+            signal.alarm(alarm)
 
 
 def fp_job(j):
@@ -1516,9 +1618,14 @@ def fp_matrix(when, links):
         md = {x.get("ext"): x.get("count") for x in (j or {}).get("byExt", [])} if isinstance(j, dict) else {}
         fp_line(f"{when}, {u}, the library's counts", f"{seen} files, all .md, the files of the folders they may open, and name no file",
                 st == 200 and isinstance(j, dict) and j.get("files") == seen and md.get(".md", md.get("md")) == seen and not any(w in raw for _, w, _ in FP_KINDS.values()), f"{st} {raw[:200]}")
-        st, b, _ = fp_call(u, "POST", "/api/chat/stream", {"conversationId": "fp", "userMessageId": str(uuid.uuid4()), "engine": "pwcode", "pwcodeModel": MODEL,
+        # The assistant goes on with the shared library left out: the turn
+        # answers, or says it has no model, and names nothing of its files.
+        _, made, _ = fp_json(u, "POST", "/api/chat/conversations", {"title": "fp " + uuid.uuid4().hex[:6]})
+        cid = made.get("id", "") if isinstance(made, dict) else ""
+        st, b, _ = fp_call(u, "POST", "/api/chat/stream", {"conversationId": cid, "userMessageId": str(uuid.uuid4()),
                                                          "messages": [{"role": "user", "content": "what is in fp-open.md"}]})
-        fp_line(f"{when}, {u}, the assistant", "refuses with its sentence", st == 403 and b"the assistant does not read it as you yet" in b, f"{st} {b[:200]!r}")
+        fp_line(f"{when}, {u}, the assistant", "goes on with the shared library left out, and names nothing of its files",
+                bool(cid) and st == 200 and b"does not read it" not in b and not any(w.encode() in b for _, w, _ in FP_KINDS.values()), f"{st} {b[:200]!r}")
         st, b, _ = fp_call(u, "GET", "/api/chat/pwcode/start/library")
         fp_line(f"{when}, {u}, pw code (piko)", "refuses with its sentence", st == 403 and b"pw code does not read it as you yet" in b, f"{st} {b[:200]!r}")
 
@@ -1672,8 +1779,15 @@ def folder_permissions():
                 j.get("state") == "on" and not j.get("looking") and "fp-one.md" not in raw and "opens by itself" not in raw and "Only administrators" not in raw
                 and (st == 502 and "could not be read as you just now" in raw or st == 200), f"{str(j)[:200]} | search {st} {raw[:300]}")
         root("teamcluster", f"rm -f {FP}/hold")
-        for _ in range(60):
-            if fp_sees("ada", "fpwordone"):
+        # A search that takes long is said as it ends, and the wait is
+        # bounded: a run that passes takes a second or so here.
+        t0 = time.time()
+        while time.time() - t0 < 120:
+            t1 = time.time()
+            st, _, raw = fp_json("ada", "GET", "/api/search?text=fpwordone")
+            if time.time() - t1 > 10:
+                print(f"      ada's search on the first took {time.time() - t1:.0f} s: {st} {raw[:200]}", flush=True)
+            if "fpwordone" in raw:
                 break
             time.sleep(1)
         fp_line("the first's look over", "on, and ada reads on both Studios again", fp_sees("ada", "fpwordone") and "fp-one.md" in fp_json("ada", "GET", "/api/search?text=fpwordone", port=B)[2], top())
@@ -1754,6 +1868,13 @@ def folder_permissions():
             fp_line(f"off, {u}", "every read answers as before it was on", not diff,
                     "; ".join(f"{p} {fp_where(answers.get('this', {}).get(u, {}).get(p, ''), now[u][p])}" for p in diff[:4]))
         fp_line("off", "the place no longer holds the index", root("teamcluster", f"ls -A {FPP}")[1].strip() == "", root("teamcluster", f"ls -A {FPP}")[1][:200])
+    except BaseException as e:
+        fp_keep(f"{type(e).__name__}: {e}")
+        raise
+    else:
+        failed = [r["check"] for r in RESULTS if r["scenario"] == CURRENT[0] and r["state"] == "FAIL"]
+        if failed:
+            fp_keep(f"{len(failed)} check(s) failed, the first: {failed[0]}")
     finally:
         fp_stop()
         sh("docker", "exec", HOSTS["teamcluster"], "sh", "-c", "mountpoint -q /srv/ip-disk-keep && (umount -l /srv/ip-disk 2>/dev/null; mount --bind /srv/ip-disk-keep /srv/ip-disk; umount -l /srv/ip-disk-keep) || true")
@@ -1763,9 +1884,8 @@ def folder_permissions():
         print(f"\n{sum(1 for x in FP_LINES if x[2])} of {len(FP_LINES)} lines pass")
 
 
-@scenario("gufi-for-people", "the Studio's GUFI in a home closed to others, and the shared library following its folders' permissions: on main bob's search cannot run it; here a copy every account may run is made beside the index, each person finds only what they may, an update of the GUFI between two starts reaches the copy, and turning it off removes it", checks=22)
+@scenario("gufi-for-people", "the Studio's GUFI in a home closed to others, and the shared library following its folders' permissions: a copy every account may run is made beside the index, each person finds only what they may, an update of the GUFI between two starts reaches the copy, and turning it off removes it", checks=20)
 def gufi_for_people():
-    main_server = os.environ.get("MAIN_SERVER", "")
     branch = "/opt/studio/app/bin/studio-server"
     own = f"{FP}/home/gufi"
     copy = f"{FPP}/gufi-bin"
@@ -1798,16 +1918,6 @@ def gufi_for_people():
         return (j or {}).get("state") == "on"
 
     try:
-        if main_server and sh("docker", "cp", main_server, f"{HOSTS['teamcluster']}:/srv/fp-main-server")[0] == 0:
-            root("teamcluster", "chmod 755 /srv/fp-main-server")
-            if check("main: turned on, and on after a start", turned_on("/srv/fp-main-server")):
-                st, j, b = fp_json("bob", "GET", "/api/search?text=fpwordopen")
-                check("main: bob's search cannot run the Studio's GUFI, and finds nothing", "fp-open.md" not in b and "GUFI could not be run as you" in b, b[:300])
-            fp_stop()
-        else:
-            check("main's server is there to compare with (MAIN_SERVER)", False, main_server)
-            check("main: bob's search cannot run the Studio's GUFI", False)
-
         if not check("turned on, and on after a start", turned_on(branch), root("teamcluster", f"tail -c 600 {FP}/server-{FP_PORT}.log")[1]):
             return
         _, out, _ = root("teamcluster", f"stat -c '%U %a %n' {FPP} {copy} {copy}/bin {copy}/lib {copy}/bin/gufi_query && find {copy} -type f -perm /022 && find {copy} ! -user olivia")
@@ -2585,7 +2695,7 @@ def new_studio(env=""):
 def new_call(u, method, path, body=None):
     cmd = (f"curl -sS -X {method} -H 'x-pw-user-token: {token(u)}' -H 'Origin: http://127.0.0.1:7791' -H 'Content-Type: application/json' -w '\\n%{{http_code}}' "
            f"--data-binary @- 'http://127.0.0.1:7791{path}'")
-    _, out, err = sh("docker", "exec", "-i", HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body or {}))
+    _, out, err = dexec(HOSTS["teamcluster"], "sh", "-c", cmd, input=json.dumps(body or {}))
     b, _, st = out.rpartition("\n")
     return int(st or 0), b + err
 
@@ -2748,8 +2858,20 @@ def main():
     run = [s for s in SCENARIOS if (s[0] in names if names else (SET == "all" or s[2]))]
     if names and "setup" not in names:
         run.insert(0, next(s for s in SCENARIOS if s[0] == "setup"))
+    # What does not run is named, so a run that passes says what it left out.
+    not_run = [{"scenario": s[0], "why": "not named" if names else "not in the fast set"} for s in SCENARIOS if s not in run]
     started = time.time()
-    for sid, title, _, fn, checks in run:
+
+    def stop(why):
+        def raise_it(*_):
+            raise BedStopped(why)
+        return raise_it
+    signal.signal(signal.SIGTERM, stop("the run was stopped (SIGTERM)"))
+    limit = int(os.environ.get("BED_LIMIT") or 0)
+    if limit:
+        signal.signal(signal.SIGALRM, stop(f"the run's time limit ({limit} s) was reached"))
+        signal.alarm(limit)
+    for i, (sid, title, _, fn, checks) in enumerate(run):
         CURRENT[0] = sid
         t0 = time.time()
         print(f"== {sid}: {title}", flush=True)
@@ -2757,15 +2879,25 @@ def main():
             fn()
         except Exception as e:  # a scenario that crashed is a failure
             check("ran to the end", False, f"{type(e).__name__}: {e}")
+        except (BedStopped, KeyboardInterrupt) as e:
+            # No scenario after it runs; what ran is written below.
+            check("ran to the end", False, f"{type(e).__name__}: {e}")
+            not_run += [{"scenario": s[0], "why": "the run was stopped"} for s in run[i + 1:]]
+            break
         ran = sum(1 for r in RESULTS if r["scenario"] == sid and r["check"] != "ran to the end")
         if ran < checks or not checks:
             check(f"made all its checks ({checks})", False, f"{ran} made: it stopped early" if checks else f"{ran} made; the scenario does not say how many it has")
         print(f"   ({time.time() - t0:.1f}s)", flush=True)
+    signal.alarm(0)
     counts = {k: sum(1 for r in RESULTS if r["state"] == k) for k in ("PASS", "FAIL", "XFAIL", "XPASS")}
     print(f"== {counts['PASS']} passed, {counts['FAIL']} failed, {counts['XFAIL']} expected to fail (pending), "
           f"{counts['XPASS']} pass now and need their mark removed, in {time.time() - started:.0f}s", flush=True)
+    if not_run:
+        print("== not run: " + ", ".join(f"{n['scenario']} ({n['why']})" for n in not_run), flush=True)
+    if EXEC_HUNG:
+        print(f"== {len(EXEC_HUNG)} docker exec(s) did not return and were asked once more: " + ", ".join(EXEC_HUNG), flush=True)
     if os.environ.get("RESULTS"):
-        json.dump({"counts": counts, "results": RESULTS, "seconds": round(time.time() - started)}, open(os.environ["RESULTS"], "w"), indent=1)
+        json.dump({"counts": counts, "results": RESULTS, "notRun": not_run, "hung": EXEC_HUNG, "seconds": round(time.time() - started)}, open(os.environ["RESULTS"], "w"), indent=1)
     sys.exit(1 if counts["FAIL"] or counts["XPASS"] else 0)
 
 

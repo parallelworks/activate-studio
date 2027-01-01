@@ -66,6 +66,12 @@ type DaemonError struct {
 	// NotSent: the connection itself was not made (refused, or no
 	// socket), so nothing of the request went out.
 	NotSent bool
+	// kept: a page's read refused at once, as its daemon is kept as
+	// silent (silent.go); nothing was asked.
+	kept bool
+	// NotStarted: this computer's daemon was not reached, and the Studio
+	// starts none here; Message says why (Service.NotStarted).
+	NotStarted bool
 }
 
 // notReached is a dial that found no daemon: refused, or no socket.
@@ -199,6 +205,7 @@ type Service struct {
 	ownFields
 	endpointFields
 	reapFields
+	silentFields
 }
 
 type startFlight struct {
@@ -269,23 +276,65 @@ func (l *localClient) gone(err error) error {
 	}
 	if f, _ := l.s.p.FindCLI(); f != "" {
 		l.s.pwGone.Store(false)
-		return err
+		return l.notStarted(err, de)
 	}
 	if !l.s.pwGone.Load() && !l.s.p.CLIFoundOnce() {
-		return err
+		return l.notStarted(err, de)
 	}
 	return Gone()
 }
 
+// notStarted is err, a daemon of this computer's not reached, or where the
+// Studio starts none here (Service.NotStarted) the reason, so each page says
+// the same as the chat. The endpoint daemon is not one of these.
+func (l *localClient) notStarted(err error, de *DaemonError) error {
+	if l.at == endpoints || de.Late || de.Site != "" {
+		return err
+	}
+	why := l.s.NotStarted()
+	if why == nil {
+		return err
+	}
+	return &DaemonError{Message: why.Error(), Status: http.StatusConflict, Unreached: true, NotSent: de.NotSent, NotStarted: true}
+}
+
+// NotStarted is why the Studio starts no daemon on this computer for the
+// chats (the account's or its own), in the words the chat says it with:
+// what start finds (platform.DaemonTarget). nil where it would start one.
+func (s *Service) NotStarted() error {
+	if s.AccountsKeyOn() {
+		// The Studio's own starts with the key saved under Accounts.
+		return nil
+	}
+	_, err := s.p.DaemonTarget()
+	return err
+}
+
+// NotStartedWhy is why no daemon was started on this computer where err
+// is a daemon not reached for that reason, "" otherwise.
+func NotStartedWhy(err error) string {
+	var de *DaemonError
+	if errors.As(err, &de) && de.NotStarted {
+		return de.Message
+	}
+	return ""
+}
+
 // call is Call without the endpoint daemon's rules.
 func (l *localClient) call(ctx context.Context, method, route string, body any, timeout time.Duration) (any, error) {
-	if path, _, _ := strings.Cut(route, "?"); l.at == routed && method == http.MethodGet && path == "/v1/sessions" && l.s.ranOwn() {
+	if method == http.MethodGet {
+		ctx = pageRead(ctx)
+	}
+	path, _, _ := strings.Cut(route, "?")
+	if l.at == routed && method == http.MethodGet && path == "/v1/sessions" && l.s.ranOwn() {
 		return l.s.listBoth(ctx, route, timeout)
 	}
 	tr, used := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
+	asked := time.Now()
 	v, err := Request(ctx, client, method, route, body, timeout)
+	l.s.noteAnswer(ctx, used(), path, err, time.Since(asked))
 	if err == nil && used() == studios {
 		l.s.madeOwn(method, route, v)
 	}
@@ -521,6 +570,7 @@ func (c cancelOnClose) Close() error {
 
 // GetStream hands on a GET's answer from this host's daemon as it arrives.
 func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, error) {
+	ctx = pageRead(ctx)
 	tr, _ := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
 	st, err := RequestStream(ctx, client, route)
@@ -528,6 +578,7 @@ func (l *localClient) GetStream(ctx context.Context, route string) (*Stream, err
 }
 
 func (l *localClient) GetBytes(ctx context.Context, route string, max int64) (*Bytes, error) {
+	ctx = pageRead(ctx)
 	tr, _ := l.s.transport(l.at, route)
 	client := &http.Client{Transport: tr}
 	defer client.CloseIdleConnections()
@@ -547,6 +598,9 @@ func transportError(ctx context.Context, err error) error {
 	}
 	if pe := OnAnotherPlatform(err); pe != nil {
 		return pe
+	}
+	if w := OwnWaits(err); w != nil {
+		return w
 	}
 	var ee *EndpointDaemonError
 	if errors.As(err, &ee) {
@@ -686,7 +740,13 @@ func (s *Service) EnsureDaemon(ctx context.Context) (*jsonv.Object, error) {
 }
 
 func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
-	st := s.Status(ctx, s.account)
+	if s.AccountsKeyOn() {
+		// The key saved under Settings, Accounts turns piko on: the
+		// Studio's own daemon has it (accountskey.go).
+		s.settleOwnKey(ctx, true)
+		return s.ensureOwn(ctx)
+	}
+	st, statusErr := s.statusOf(ctx, s.account)
 	if st == nil && s.p.Stopped() {
 		return nil, errStopped()
 	}
@@ -711,6 +771,11 @@ func (s *Service) ensure(ctx context.Context) (*jsonv.Object, error) {
 	}
 	if refused != nil {
 		return nil, refused
+	}
+	if Stalled(statusErr) {
+		// It took the request and did not answer: start would ask it its
+		// status again and say the same, answerWait later.
+		return nil, statusErr
 	}
 	st, err := s.start(ctx, s.account, nil)
 	if err != nil {
@@ -744,7 +809,12 @@ func (s *Service) start(ctx context.Context, c *localClient, env map[string]stri
 		// say so in its own words.
 		return nil, err
 	}
-	args := append([]string{"code", "daemon", "start"}, s.p.DaemonTarget()...)
+	target, err := s.p.DaemonTargetWith(env["PW_API_KEY"])
+	if err != nil {
+		s.logRefused(err)
+		return nil, &DaemonError{Message: err.Error()}
+	}
+	args := append([]string{"code", "daemon", "start"}, target...)
 	// pw waits out a daemon that is still stopping before it starts one.
 	if err := s.startCommand(ctx, args, platform.ExecOptions{Timeout: 30*time.Second + stopLimit, Env: env}); err != nil {
 		if IsGone(err) {
@@ -994,4 +1064,19 @@ func SetSessionModel(ctx context.Context, c Client, id, model string) (any, erro
 func Reauthenticate(ctx context.Context, c Client, id string) error {
 	_, err := c.Call(ctx, http.MethodPost, sid(id)+"/reauthenticate", jsonv.NewObject(), 0)
 	return err
+}
+
+// logRefused logs, once until it changes, why the Studio does not start a
+// daemon on this computer.
+func (s *Service) logRefused(err error) {
+	if s.ownLog == nil {
+		return
+	}
+	s.refusedMu.Lock()
+	said := s.refusedSaid == err.Error()
+	s.refusedSaid = err.Error()
+	s.refusedMu.Unlock()
+	if !said {
+		s.ownLog.Warn("piko: no daemon started on this computer", "why", err.Error())
+	}
 }

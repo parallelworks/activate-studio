@@ -36,6 +36,10 @@ export function LibraryAccessSection({ id, name, who, files, opens, shares, onCh
   onChanged: () => void
 }) {
   const [saving, setSaving] = useState(false)
+  // While the library follows its folders' permissions, or that is not
+  // known, only administrators change files, whatever is chosen here: the
+  // choice is kept, and back once it is off.
+  const [gated, setGated] = useState(false)
   const save = async (v: MainLibraryAccess) => {
     setSaving(true)
     try {
@@ -47,10 +51,12 @@ export function LibraryAccessSection({ id, name, who, files, opens, shares, onCh
   return (
     <div className="lib-who">
       <p>{who}</p>
-      {opens && <LibraryOpens main={name} running={opens.running} />}
+      {opens && <LibraryOpens main={name} running={opens.running} onGate={setGated} onChanged={onChanged} />}
       {files && (
-        <Field label="Who may change files" description="Administrators always may. Each change is in the app log with the account that made it.">
-          <Select items={CHOICES} value={files.value} disabled={saving} size="sm" width="content" aria-label={`Who may change files in ${name}`}
+        <Field label="Who may change files" description={gated
+          ? `While ${name} follows its folders’ permissions, only administrators change files. The choice here, ${CHOICES.find(c => c.value === files.value)?.label ?? files.value}, is back once that is off.`
+          : 'Administrators always may. Each change is in the app log with the account that made it.'}>
+          <Select items={CHOICES} value={gated ? 'admins' : files.value} disabled={saving || gated} size="sm" width="content" aria-label={`Who may change files in ${name}`}
             onValueChange={v => { if (v && v !== files.value) void save(v) }} />
         </Field>
       )}
@@ -65,7 +71,10 @@ function Shares({ id, name, onChanged }: { id: string; name: string; onChanged: 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [sharing, setSharing] = useState(false)
-  const load = () => api.spaceShares(id).then(r => { setList(r.shares); setError('') }, e => setError(errText(e)))
+  const [trying, setTrying] = useState(false)
+  // Asked by the page itself as the card opens; Try again asks as the
+  // person, which tries a computer that refused the sign-in once.
+  const load = (auto = true) => api.spaceShares(id, auto).then(r => { setList(r.shares); setError('') }, e => setError(errText(e)))
   useEffect(() => { void load() }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
   const stop = async (s: FolderShare) => {
     setBusy(s.id)
@@ -89,7 +98,11 @@ function Shares({ id, name, onChanged }: { id: string; name: string; onChanged: 
           ))}
         </ul>
       )}
-      {error && <p className="muted">What is shared from it could not be read: {error}</p>}
+      {error && (
+        <p className="muted">What is shared from it could not be read: {error}{' '}
+          <Button variant="ghost" size="sm" loading={trying} disabled={trying} onClick={() => { setTrying(true); void load(false).finally(() => setTrying(false)) }}>Try again</Button>
+        </p>
+      )}
       <div><Button variant="secondary" size="sm" aria-label={`Share ${name}…`} onClick={() => setSharing(true)}>Share…</Button></div>
       {sharing && <ShareDialog open library={id} path="" onClose={() => { setSharing(false); void load(); onChanged() }} />}
     </>

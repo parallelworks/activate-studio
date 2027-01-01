@@ -128,8 +128,8 @@ describe('the label', () => {
     expect(images()[0]).toContain('google')
   })
   it('stands in a library\'s access and before a transfer\'s end', () => {
-    const { container } = render(<><p><AccessText text="Read/write (on labcluster)" machine={{ name: 'labcluster' }} /></p><em><TransferEnd location="cluster:labcluster">labcluster: /data</TransferEnd></em></>)
-    expect(container.querySelector('p')).toHaveTextContent('Read/write (on labcluster)')
+    const { container } = render(<><p><AccessText text="Read and write (on labcluster)" machine={{ name: 'labcluster' }} /></p><em><TransferEnd location="cluster:labcluster">labcluster: /data</TransferEnd></em></>)
+    expect(container.querySelector('p')).toHaveTextContent('Read and write (on labcluster)')
     expect(container.querySelectorAll('p .machine-label')).toHaveLength(1)
     expect(container.querySelector('em')).toHaveTextContent('labcluster: /data')
     expect(container.querySelectorAll('em .machine-glyph')).toHaveLength(1)
@@ -140,7 +140,9 @@ describe('the machine of a library and of a transfer\'s location', () => {
   const lib = (o: Partial<PublicLibrary>) => o as PublicLibrary
   it('is its cluster, its ssh host as it is, or none', () => {
     expect(libraryMachine(lib({ site: 'pw://alex/labcluster', access: { where: 'system', system: 'labcluster', via: 'pw' } as never }))).toEqual({ name: 'pw://alex/labcluster' })
-    expect(libraryMachine(lib({ site: 'ssh://box', access: { where: 'system', system: 'me@box', via: 'ssh' } as never }))).toEqual({ name: 'me@box', kind: 'ssh' })
+    expect(libraryMachine(lib({ site: 'me@box', access: { where: 'system', system: 'me@box', via: 'ssh' } as never }))).toEqual({ name: 'me@box', kind: 'ssh' })
+    // Added by a name of ~/.ssh/config and a port: shown so, the address ssh reaches in its title.
+    expect(libraryMachine(lib({ site: 'me@10.0.0.5', access: { where: 'system', system: 'lab:2222', via: 'ssh' } as never }))).toEqual({ name: 'lab:2222', kind: 'ssh', hostname: 'me@10.0.0.5' })
     expect(libraryMachine(lib({ host: 'labcluster' }))).toEqual({ name: 'labcluster' })
     expect(libraryMachine(lib({ access: { where: 'bucket' } as never, site: 'x' }))).toBeNull()
     expect(libraryMachine(lib({}))).toBeNull()

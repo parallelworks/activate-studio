@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { shownInterval } from '../live'
+import { AUTO_REQUEST, OWN_REQUEST } from '../ownRequest'
 import { Callout, Loader, RefreshButton, StatTile, StatTileGroup, Table } from '@parallelworks/ui'
 import { api, type FormatReadiness } from '../api'
 import { useLabelVocabulary } from '../labelVocabulary'
@@ -12,6 +13,7 @@ import type { LibraryStats } from '../api'
 import { LibrarySwitch } from '../components/LibrarySwitch'
 import { aiOn, useAppConfig } from '../config'
 import { plural } from '../plural'
+import { closedSaid } from '../assistantFolders'
 import { MachineLabel } from '../components/MachineLabel'
 
 interface ExtRow { ext: string; count: number; bytes: number }
@@ -64,7 +66,7 @@ function jumpToQuery(filters: { field: string; op: string; value: string }[], so
 }
 
 export function OverviewView({ active = true, onOpen }: { active?: boolean; onOpen: (path: string) => void }) {
-  const [stats, setStats] = useState<{ files?: number; dirs?: number; totalBytes?: number; byExt?: ExtRow[]; libraries?: LibraryStats[] } | null>(null)
+  const [stats, setStats] = useState<{ files?: number; dirs?: number; totalBytes?: number; byExt?: ExtRow[]; libraries?: LibraryStats[]; nested?: string } | null>(null)
   const cfg = useAppConfig()
   // The index status every view shows; the page follows a running job.
   const idx = useIndexStatus()
@@ -83,6 +85,11 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
   // The library the page shows, which the maps follow and which decides
   // whether the main library's index runs belong here.
   const [pageLib, setPageLib] = useState(currentLibrary)
+  // Whether the next load is for Refresh pressed: only such a load may
+  // sign in again to a computer that refused it. Opening the page, the
+  // library set (which the Studio also does as it starts), or a change
+  // elsewhere reads by itself (AUTO_REQUEST).
+  const byPerson = useRef(false)
   useEffect(() => {
     const bump = () => setEpoch(e => e + 1)
     const off = onLibraryChange(() => { setPageLib(currentLibrary()); bump() })
@@ -97,23 +104,36 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
   // it: a refusal of the shared library's folder permissions (on, or not
   // known). Nothing is left loading then; any other error is as before.
   const [refused, setRefused] = useState<string | null>(null)
+  // The counts' own refusal: the tiles and Storage by file type follow the
+  // counts alone, loading until they answer, whatever the lists were told.
+  const [countsRefused, setCountsRefused] = useState(false)
+  // What the page says before anything is asked for, where its lists and
+  // the meaning map read the shared library and its folder permissions
+  // close them: the same as a refusal would, naming both.
+  const closed = pageLib === 'kb' || pageLib === 'all' ? closedSaid(cfg.libraries ?? [], 'stats') : null
   const waiters = useRef<(() => void)[]>([])
   useEffect(() => {
     let live = true
     const keep = <T,>(set: (v: T) => void) => (v: T) => { if (live) set(v) }
-    setStats(null); setLargest(null); setRecent(null); setLoading(true); setRefused(null)
+    setStats(null); setLargest(null); setRecent(null); setLoading(true); setRefused(null); setCountsRefused(false)
     const refusal = (status: number, said: unknown, folders: unknown) => {
-      if (live && folders === true && (status === 403 || status === 503) && typeof said === 'string' && said) setRefused(said)
+      const is = live && folders === true && (status === 403 || status === 503) && typeof said === 'string' && !!said
+      if (is) setRefused(said)
+      return is
     }
-    api.stats().then(keep(setStats)).catch((e: { status?: number; message?: string; folderPermissions?: boolean }) => refusal(e.status ?? 0, e.message, e.folderPermissions)).finally(() => {
+    api.stats().then(keep(setStats)).catch((e: { status?: number; message?: string; folderPermissions?: boolean }) => {
+      if (refusal(e.status ?? 0, e.message, e.folderPermissions)) setCountsRefused(true)
+    }).finally(() => {
       if (!live) return
       setLoading(false)
       setUpdatedAt(Date.now())
       for (const done of waiters.current.splice(0)) done()
     })
     api.extractors().then(r => { if (live) setMissing(r.missing ?? []) }).catch(() => {})
+    const asked = byPerson.current
+    byPerson.current = false
     const q = (body: unknown, set: (r: QueryResult) => void) =>
-      fetch('/api/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(body as object), ...(currentLibrary() !== 'kb' ? { library: currentLibrary() } : {}) }) })
+      fetch('/api/query', { method: 'POST', headers: { ...(asked ? OWN_REQUEST : AUTO_REQUEST), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(body as object), ...(currentLibrary() !== 'kb' ? { library: currentLibrary() } : {}) }) })
         // An error payload parses as JSON too; only a shape with rows is a result.
         .then(async r => {
           const body = await r.json()
@@ -133,7 +153,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
     let live = true
     Promise.all([
       fetch('/api/chat/conversations').then(r => r.json()).catch(() => []),
-      fetch('/api/kb/tree?path=chat-sessions').then(r => r.json()).catch(() => []),
+      fetch('/api/kb/tree?path=chat-sessions', { headers: AUTO_REQUEST }).then(r => r.json()).catch(() => []),
       fetch('/api/chat/attachments?limit=1&offset=0').then(r => r.json()).catch(() => ({ total: 0 })),
     ]).then(([convs, transcripts, atts]) => {
       if (!live) return
@@ -166,7 +186,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
     }, 5000)
   }, [running, active])
   // Resolves once the counts are back, so the button spins until then.
-  const refresh = () => new Promise<void>(resolve => { waiters.current.push(resolve); setEpoch(e => e + 1) })
+  const refresh = () => new Promise<void>(resolve => { waiters.current.push(resolve); byPerson.current = true; setEpoch(e => e + 1) })
   const ix = indexSummary(idx, stats?.files)
 
   const byExt = [...(stats?.byExt ?? [])].filter(e => e.ext !== "(none)").sort((a, b) => b.bytes - a.bytes).slice(0, 12)
@@ -191,10 +211,10 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
             : idx.scan && <IndexScanView scan={idx.scan} />}
         </section>
       )}
-      <StatTileGroup>
-        <StatTile value={refused && !stats ? 'n/a' : stats?.files ?? 0} loading={!stats && !refused} label="files indexed" />
-        <StatTile value={refused && !stats ? 'n/a' : stats?.dirs ?? 0} loading={!stats && !refused} label="directories" />
-        <StatTile value={refused && !stats ? 'n/a' : stats?.totalBytes ? fmtBytes(stats.totalBytes) : 0} loading={!stats && !refused} label="corpus size" />
+      <StatTileGroup className="ov-tiles">
+        <StatTile value={countsRefused && !stats ? 'n/a' : stats?.files ?? 0} loading={!stats && !countsRefused} label="files indexed" />
+        <StatTile value={countsRefused && !stats ? 'n/a' : stats?.dirs ?? 0} loading={!stats && !countsRefused} label="directories" />
+        <StatTile value={countsRefused && !stats ? 'n/a' : stats?.totalBytes ? fmtBytes(stats.totalBytes) : 0} loading={!stats && !countsRefused} label="corpus size" />
         <StatTile
           value={<span title={ix.detail ?? undefined}>{ix.running ? (phaseLine(idx?.job) ?? 'indexing') : ix.tone === 'success' ? 'healthy' : ix.tone === 'muted' ? 'not built' : 'attention'}</span>}
           label={ix.running ? 'indexing now' : `index · sync ${ago(idx?.lastSweepAt ?? null)}`}
@@ -202,6 +222,8 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
         />
         <StatTile value={tags.length} label="labels in use" />
       </StatTileGroup>
+      {/* Across libraries, one inside another's folder: its files are counted once in the totals, though each line below keeps its own count. */}
+      {stats?.nested && <p className="muted ov-nested">{stats.nested}</p>}
       {stats?.libraries && (
         <Table density="compact" wrapperClassName="ov-libraries">
           <Table.Header>Library</Table.Header>
@@ -219,7 +241,7 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
         </Table>
       )}
 
-      {refused && <Callout tone="info">{refused}</Callout>}
+      {(closed ?? refused) && <Callout tone="info">{closed ?? refused}</Callout>}
 
       {idx?.lastError && !idx.running && (
         <Callout tone="error">Last index job reported: {idx.lastError.slice(0, 300)}</Callout>
@@ -251,13 +273,15 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
               </div>
             ))}
           </div>
+          {countsRefused && !stats && <p className="muted pad">Not available.</p>}
         </section>
 
         <section className="card ov-list">
           <h3>Largest files</h3>
           {largest ? fileRows(largest).map(f => (
-            <div className="ov-row" key={f.key} onClick={() => onOpen(f.open)} title={f.library ?? undefined}>
+            <div className="ov-row" key={f.key} onClick={() => onOpen(f.open)} title={f.library ? `${f.library}: ${f.path}` : undefined}>
               <span className="ov-row-path">{f.path}</span>
+              {f.library && <span className="ov-row-library">{f.library}</span>}
               <span className="ov-row-meta">{fmtBytes(f.bytes)}</span>
             </div>
           )) : refused ? <p className="muted pad">Not available.</p> : <Loader size={24} />}
@@ -267,8 +291,9 @@ export function OverviewView({ active = true, onOpen }: { active?: boolean; onOp
           <h3>Changed in the last 7 days</h3>
           {recent?.rows.length === 0 && <p className="muted pad">No changes recorded.</p>}
           {recent ? fileRows(recent).map(f => (
-            <div className="ov-row" key={f.key} onClick={() => onOpen(f.open)} title={f.library ?? undefined}>
+            <div className="ov-row" key={f.key} onClick={() => onOpen(f.open)} title={f.library ? `${f.library}: ${f.path}` : undefined}>
               <span className="ov-row-path">{f.path}</span>
+              {f.library && <span className="ov-row-library">{f.library}</span>}
               <span className="ov-row-meta">{f.modified.slice(0, 10)}</span>
             </div>
           )) : refused ? <p className="muted pad">Not available.</p> : <Loader size={24} />}

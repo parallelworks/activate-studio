@@ -7,10 +7,22 @@ package main
 // that process dies without stopping it. The server is created suspended,
 // put in the job, then resumed, so not even its first child can start
 // outside the job.
+//
+// The stop is the end of a pipe: the server's stdin is the read end, with
+// STUDIO_STOP_ON_STDIN=1, and the shell closes its write end to stop it. The
+// server drains as it does on SIGTERM elsewhere and writes its stage, and the
+// shell waits for it as on Linux and macOS (waitStopped), then ends the job.
+// The pipe is made with handles no process inherits: a copy of the write end
+// in another program (WebView2's processes, a terminal started from the
+// Studio, anything started with inheritance on and no handle list) would keep
+// the pipe open, and the stop would never come. Go's exec gives the server a
+// copy of the read end, and only the server.
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -18,13 +30,70 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// stopOnStdinEnv tells the server to stop when its stdin ends
+// (server-go/cmd/studio-server, stopstdin.go).
+const stopOnStdinEnv = "STUDIO_STOP_ON_STDIN"
+
 type serverProcess struct {
 	cmd  *exec.Cmd
 	job  windows.Handle
 	done chan struct{}
+	// stdin is the pipe's write end; closing it is the stop.
+	stdin     *os.File
+	closeOnce sync.Once
+	// stage is the file the server says its stop in (stopstage.go), and
+	// since when the process was started.
+	stage string
+	since time.Time
 }
 
-func startServerProcess(cmd *exec.Cmd) (*serverProcess, error) {
+// stopPipe is a pipe whose two handles no process inherits.
+func stopPipe() (r, w *os.File, err error) {
+	var rh, wh windows.Handle
+	if err := windows.CreatePipe(&rh, &wh, nil, 0); err != nil {
+		return nil, nil, fmt.Errorf("CreatePipe: %w", err)
+	}
+	return os.NewFile(uintptr(rh), "|0"), os.NewFile(uintptr(wh), "|1"), nil
+}
+
+// inherited: a process started with inheritance on would get a copy of h.
+func inherited(h windows.Handle) bool {
+	var flags uint32
+	r, _, _ := procGetHandleInformation.Call(uintptr(h), uintptr(unsafe.Pointer(&flags)))
+	return r == 0 || flags&windows.HANDLE_FLAG_INHERIT != 0
+}
+
+var procGetHandleInformation = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetHandleInformation")
+
+func startServerProcess(cmd *exec.Cmd, stage string) (*serverProcess, error) {
+	r, w, err := stopPipe()
+	if err != nil {
+		return nil, err
+	}
+	if inherited(windows.Handle(w.Fd())) {
+		r.Close()
+		w.Close()
+		return nil, fmt.Errorf("the stop pipe's write end would be inherited")
+	}
+	cmd.Stdin = r
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(envWithout(cmd.Env, stopOnStdinEnv), stopOnStdinEnv+"=1")
+	p, err := startInJob(cmd)
+	// The server has its copy of the read end now; this one would only
+	// keep the pipe from breaking if the server died.
+	r.Close()
+	if err != nil {
+		w.Close()
+		return nil, err
+	}
+	p.stdin, p.stage = w, stage
+	return p, nil
+}
+
+func startInJob(cmd *exec.Cmd) (*serverProcess, error) {
+	since := time.Now()
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("CreateJobObject: %w", err)
@@ -51,7 +120,7 @@ func startServerProcess(cmd *exec.Cmd) (*serverProcess, error) {
 		windows.CloseHandle(job)
 		return nil, err
 	}
-	p := &serverProcess{cmd: cmd, job: job, done: make(chan struct{})}
+	p := &serverProcess{cmd: cmd, job: job, done: make(chan struct{}), since: since}
 	pid := uint32(cmd.Process.Pid)
 	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, pid)
 	if err == nil {
@@ -103,21 +172,28 @@ func resumeProcess(pid uint32) error {
 
 func (p *serverProcess) exited() { close(p.done) }
 
-// stop: Windows has no TERM for a console-less child, so the job is
-// terminated, which ends the server and everything it started at once. A
-// graceful stop would need the server to offer one (an endpoint, or
-// exiting when its stdin closes).
-func (p *serverProcess) stop(timeout time.Duration) {
+// stop closes the pipe (the server drains and stops), then ends what is
+// left: after stopNoStage where the server wrote no stage by then, else
+// after stopStaged (waitStopped), as on Linux and macOS.
+func (p *serverProcess) stop() {
+	term := time.Now()
+	p.closeStdin()
+	waitStopped(p.done, p.stage, p.since, term)
 	p.killTree()
-	select {
-	case <-p.done:
-	case <-time.After(timeout):
-	}
+}
+
+func (p *serverProcess) closeStdin() {
+	p.closeOnce.Do(func() {
+		if p.stdin != nil {
+			p.stdin.Close()
+		}
+	})
 }
 
 func (p *serverProcess) killTree() { _ = windows.TerminateJobObject(p.job, 1) }
 
 func (p *serverProcess) close() {
+	p.closeStdin()
 	if p.job != 0 {
 		windows.CloseHandle(p.job)
 		p.job = 0

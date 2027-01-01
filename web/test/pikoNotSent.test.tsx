@@ -102,6 +102,33 @@ describe("a piko chat's message that did not reach piko", () => {
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Not sent' })).toBeNull())
   }, 15000)
 
+  it('that piko had and stopped answering, keeping nothing of it, says so, not that it was not sent', async () => {
+    const sent = studio([
+      msg('f1', 'user', 'fail-me alpha', null, { unsent: true, pikoMessage: 'pm-1' }),
+      msg('pwc-0', 'assistant', 'piko did not finish this reply: the connection to piko ended.', 'f1', { model: 'piko', finishReason: 'unfinished' }),
+      msg('b1', 'user', 'bravo after it', 'pwc-0'),
+      msg('pwc-1', 'assistant', 'Bravo answered.', 'b1', { model: 'piko' }),
+    ])
+    view()
+    const card = await screen.findByRole('group', { name: 'Stopped while answering' }, { timeout: 5000 })
+    expect(within(card).getByText('fail-me alpha')).toBeInTheDocument()
+    expect(within(card).getByText('piko stopped while answering this and kept nothing of it. Retry sends it again at the end of this session.')).toBeInTheDocument()
+    expect(within(card).queryByText(/Not sent/)).toBeNull()
+    fireEvent.click(within(card).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(sent).toEqual(['fail-me alpha']))
+  }, 15000)
+
+  it('that piko had, where the chat kept no unfinished reply for it, says not sent, as before', async () => {
+    studio([
+      msg('f1', 'user', 'fail-me alpha', null, { unsent: true, pikoMessage: 'pm-1' }),
+      msg('b1', 'user', 'bravo after it', 'f1'),
+      msg('pwc-1', 'assistant', 'Bravo answered.', 'b1', { model: 'piko' }),
+    ])
+    view()
+    const card = await screen.findByRole('group', { name: 'Not sent' }, { timeout: 5000 })
+    expect(within(card).getByText('Not sent. Retry sends it at the end of this session.')).toBeInTheDocument()
+  }, 15000)
+
   it('a steer piko lost whose picture the Studio did not keep says Retry sends its words without it', async () => {
     const sent = studio([
       msg('b1', 'user', 'bravo after it', null),

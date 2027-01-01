@@ -106,7 +106,8 @@ func (m *Module) FactsOf(r *http.Request) Facts {
 	localCode := a.Providers.LocalCode != nil && a.Providers.LocalCode(r)
 	if f.Single {
 		f.Platform = (a.Providers.PlatformAvailable != nil && a.Providers.PlatformAvailable(r, "")) || localCode
-		f.Activate = f.Platform
+		// pw signed in to another platform is not a sign-in here.
+		f.Activate = a.Providers.PlatformAvailable != nil && a.Providers.PlatformAvailable(r, "")
 	} else {
 		f.Platform = p.Origin() != "" || localCode
 		f.PersonalOffered = os.Getenv("DISABLE_PERSONAL_KEYS") != "1"

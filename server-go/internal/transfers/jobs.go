@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // run is a running job's handle.
@@ -29,6 +30,9 @@ const (
 // its own goroutine, apart from the request, so a reply that ends or a page
 // that closes does not stop it.
 func (s *Service) Start(ctx context.Context, v Viewer, planID, startedBy, conversationID string) (Transfer, error) {
+	if err := s.activeReadable(ctx); err != nil {
+		return Transfer{}, err
+	}
 	old, err := s.takePlan(v, planID, true)
 	if err != nil {
 		return Transfer{}, err
@@ -45,7 +49,7 @@ func (s *Service) Start(ctx context.Context, v Viewer, planID, startedBy, conver
 	s.store.saveActiveLocked(true, s.now())
 	t := r.view(false)
 	s.store.mu.Unlock()
-	s.launch(r)
+	s.launch(ctx, r)
 	return t, nil
 }
 
@@ -53,6 +57,9 @@ func (s *Service) Start(ctx context.Context, v Viewer, planID, startedBy, conver
 // person's approval in the chat: it appears in the list as
 // awaiting-approval with its conversation, and Approve or Deny settles it.
 func (s *Service) Hold(ctx context.Context, v Viewer, planID, conversationID string) (Transfer, error) {
+	if err := s.activeReadable(ctx); err != nil {
+		return Transfer{}, err
+	}
 	p, err := s.takePlan(v, planID, true)
 	if err != nil {
 		return Transfer{}, err
@@ -94,7 +101,7 @@ func (s *Service) Approve(ctx context.Context, v Viewer, id string) (Transfer, e
 	s.store.saveActiveLocked(true, s.now())
 	t := r.view(false)
 	s.store.mu.Unlock()
-	s.launch(r)
+	s.launch(ctx, r)
 	return t, nil
 }
 
@@ -281,9 +288,11 @@ func (s *Service) Stop() int {
 	return len(s.runs)
 }
 
-// launch runs the job on its own goroutine, after at most two others.
-func (s *Service) launch(r *rec) {
-	ctx, cancel := context.WithCancel(context.Background())
+// launch runs the job on its own goroutine, after at most two others. It
+// tries other computers as from, the request that started it, may
+// (remote.Carry): both ends were asked with from as the plan was confirmed.
+func (s *Service) launch(from context.Context, r *rec) {
+	ctx, cancel := context.WithCancel(remote.Carry(context.Background(), from))
 	h := &run{cancel: cancel}
 	s.mu.Lock()
 	s.runs[r.ID] = h
@@ -308,6 +317,42 @@ func (s *Service) launch(r *rec) {
 		}
 		s.execute(ctx, r, h)
 	}()
+}
+
+// stillWritable is why a transfer that waited in the queue may no longer
+// run: its destination library, or the library a move takes from, is read
+// only now (a folder library made Read only on its card meanwhile). ""
+// where both still may be written. A copy library's own pull (Request.into)
+// names no library here.
+func (s *Service) stillWritable(ctx context.Context, r *rec, p *planRec) string {
+	s.store.mu.Lock()
+	v := r.viewer
+	s.store.mu.Unlock()
+	check := func(l *loc) string {
+		if l == nil || l.Kind != KindLibrary || s.d.Libraries == nil {
+			return ""
+		}
+		for _, now := range s.all(ctx, v, KindLibrary) {
+			if now.ID == l.ID {
+				if now.Writable {
+					return ""
+				}
+				return now.Label + " is read only" + readOnlyWhy(now)
+			}
+		}
+		return l.Label + " is no longer a library here"
+	}
+	if p.req.into == nil {
+		if why := check(p.dst); why != "" {
+			return why
+		}
+	}
+	if p.Action == ActionMove {
+		if why := check(p.src); why != "" {
+			return why + ", so nothing can be moved out of it"
+		}
+	}
+	return ""
 }
 
 func (s *Service) set(r *rec, fn func()) {
@@ -365,13 +410,17 @@ func (s *Service) execute(ctx context.Context, r *rec, h *run) {
 			mover = m
 		}
 	}
+	if why := s.stillWritable(ctx, r, p); why != "" {
+		s.finish(r, StateFailed, why)
+		return
+	}
 	dst := p.dst.fs
 	s.set(r, func() {
 		r.State, r.StartedAt = StateRunning, iso(s.now())
 		r.event(s.now(), "Started with %s: %s", p.Mover, p.MoverWhy)
 	})
 	cleanup := func() {
-		c, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		if err := dst.RemoveStaging(c, r.Stage); err != nil {
 			s.set(r, func() { r.event(s.now(), "The staging folder %s could not be removed: %s", r.Stage, messageOf(err)) })

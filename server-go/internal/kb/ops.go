@@ -2,13 +2,16 @@ package kb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/links"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/staging"
@@ -26,6 +29,36 @@ type Files struct {
 	// FoldersOn is whether the shared library follows its folders'
 	// permissions, or it is not known whether it does; nil for neither.
 	FoldersOn func() bool
+	// Lib is the library these write in, by its id, and Cache its
+	// extracted text: "" for the main library and its own cache. Set for a
+	// library built here that is written here (LocalFiles).
+	Lib, Cache string
+}
+
+// libID is the library's id, as links name it.
+func (f *Files) libID() string {
+	if f.Lib == "" {
+		return PrimaryID
+	}
+	return f.Lib
+}
+
+// stateKey is the library as what is kept for it is named: "" for the main
+// library (Renderings).
+func (f *Files) stateKey() string { return f.Lib }
+
+func (f *Files) extractCache() string {
+	if f.Cache != "" {
+		return f.Cache
+	}
+	return f.Roots.ExtractCache()
+}
+
+func (f *Files) extractPath(rel string) string {
+	if f.Cache != "" {
+		return filepath.Join(f.Cache, ExtractRel(rel))
+	}
+	return f.Roots.ExtractPath(rel)
 }
 
 // reach is nil, or the refusal where ctx may not reach the shared library
@@ -33,6 +66,33 @@ type Files struct {
 // whatever its caller checked before.
 func (f *Files) reach(ctx context.Context) error {
 	return foldergate.Require(ctx, f.FoldersOn != nil && f.FoldersOn())
+}
+
+// Keep is nil, or why rel may not be renamed, moved or deleted here: an
+// app's own store (appstore.Keep, 403), or a folder that is or holds the
+// folder of another library of this Studio, or a link that folder was
+// given through (LocalHooks.Holds, 409), named where the person in ctx
+// sees it. Each rename, move and delete asks, whatever way it came in;
+// moves inside such a folder, and of what is in it, are not refused.
+func (f *Files) Keep(ctx context.Context, rel string) error { return f.keeper(ctx)(rel) }
+
+// keeper is Keep for the paths of one call, which reads the libraries'
+// folders once, and only for a folder or a link.
+func (f *Files) keeper(ctx context.Context) func(rel string) error {
+	k := &keeping{id: f.libID(), who: auth.UserFromContext(ctx)}
+	return func(rel string) error {
+		// By the path alone, not by what the library follows: a link it
+		// does not follow is still deleted as the link it is (linkOr), and
+		// a path it does not reach the call itself refuses.
+		abs, err := resolvePath(rel, f.Roots.KBRoot)
+		if err != nil {
+			return nil
+		}
+		if why, code := k.why(abs); why != "" {
+			return Error(code, "%s", why)
+		}
+		return nil
+	}
 }
 
 // Moved is one item a move, copy or rename did.
@@ -104,10 +164,27 @@ func (f *Files) change(abs string, fn func(p string) error) error {
 	return reach.Change(f.Roots.KBRoot, abs, fn)
 }
 
-func (f *Files) rename(from, to string) error {
+// renameFile is os.Rename; the tests make it refuse across devices.
+var renameFile = os.Rename
+
+// renameHere renames from to to, both in the library, as the device does.
+func (f *Files) renameHere(from, to string) error {
 	return f.change(from, func(a string) error {
-		return f.change(to, func(b string) error { return os.Rename(a, b) })
+		return f.change(to, func(b string) error { return renameFile(a, b) })
 	})
+}
+
+func (f *Files) rename(from, to string) error {
+	err := f.renameHere(from, to)
+	if f.Lib != "" && errors.Is(err, syscall.EXDEV) {
+		// A library built here may hold more than one device (the home
+		// folder, a synced drive that refuses such a rename): there the
+		// move is a whole copy, then the delete.
+		if err = f.copyWhole(from, to); err == nil {
+			err = f.change(from, os.RemoveAll)
+		}
+	}
+	return err
 }
 
 // linkOr is abs, also for a link the library does not follow, which is
@@ -153,21 +230,21 @@ func (f *Files) moveCaches(from, to string, st os.FileInfo) {
 		os.Rename(a, b)
 	}
 	if st.IsDir() {
-		mv(filepath.Join(f.Roots.ExtractCache(), from), filepath.Join(f.Roots.ExtractCache(), to))
+		mv(filepath.Join(f.extractCache(), from), filepath.Join(f.extractCache(), to))
 		for _, kind := range renderingKinds {
-			mv(f.Roots.rendering("", kind, from), f.Roots.rendering("", kind, to))
+			mv(f.Roots.rendering(f.stateKey(), kind, from), f.Roots.rendering(f.stateKey(), kind, to))
 		}
 		return
 	}
 	if !st.Mode().IsRegular() {
 		return
 	}
-	mv(f.Roots.ExtractPath(from), f.Roots.ExtractPath(to))
-	ff, fp := f.Previews.PreviewPaths(from)
-	tf, tp := f.Previews.PreviewPaths(to)
+	mv(f.extractPath(from), f.extractPath(to))
+	ff, fp := f.Previews.PreviewPathsIn(f.stateKey(), from)
+	tf, tp := f.Previews.PreviewPathsIn(f.stateKey(), to)
 	mv(ff, tf)
 	mv(fp, tp)
-	mv(f.Roots.ModelCachePath("", from), f.Roots.ModelCachePath("", to))
+	mv(f.Roots.ModelCachePath(f.stateKey(), from), f.Roots.ModelCachePath(f.stateKey(), to))
 }
 
 func skipReason(err error) string { return errMessage(err) }
@@ -184,6 +261,9 @@ func (f *Files) checkDest(destRaw string) (string, error) {
 	}
 	abs, err := f.abs(dest)
 	if err != nil {
+		return "", err
+	}
+	if err := heldAt(f.libID(), dest); err != nil {
 		return "", err
 	}
 	if st, err := os.Stat(abs); err != nil || !st.IsDir() {
@@ -210,12 +290,13 @@ func (f *Files) Move(ctx context.Context, paths []string, destRaw string, progre
 		return nil, err
 	}
 	out := newOutcome()
+	keep := f.keeper(ctx)
 	for done, rel := range paths {
 		cleaned := trimSlashes(rel)
 		if progress != nil {
 			progress(done, cleaned)
 		}
-		if err := f.moveOne(cleaned, dest, out); err != nil {
+		if err := f.moveOne(keep, cleaned, dest, out); err != nil {
 			out.Skipped = append(out.Skipped, Skipped{cleaned, skipReason(err)})
 		}
 		if progress != nil {
@@ -225,9 +306,12 @@ func (f *Files) Move(ctx context.Context, paths []string, destRaw string, progre
 	return out, nil
 }
 
-func (f *Files) moveOne(cleaned, dest string, out *Outcome) error {
+func (f *Files) moveOne(keep func(string) error, cleaned, dest string, out *Outcome) error {
 	if protected(cleaned) {
 		return Error(400, "protected path")
+	}
+	if err := keep(cleaned); err != nil {
+		return err
 	}
 	abs, err := f.abs(cleaned)
 	if err != nil {
@@ -262,7 +346,7 @@ func (f *Files) moveOne(cleaned, dest string, out *Outcome) error {
 		return err
 	}
 	f.moveCaches(cleaned, target, st)
-	f.Links.Moved("", PrimaryID, cleaned, target)
+	f.Links.Moved("", f.libID(), cleaned, target)
 	out.Moved = append(out.Moved, Moved{cleaned, target})
 	out.touch(cleaned)
 	out.touch(target)
@@ -289,6 +373,9 @@ func (f *Files) Rename(ctx context.Context, rel, nameRaw string) (*Outcome, erro
 	if protected(cleaned) {
 		return nil, Error(400, "protected path")
 	}
+	if err := f.Keep(ctx, cleaned); err != nil {
+		return nil, err
+	}
 	parent := ""
 	if i := strings.LastIndexByte(cleaned, '/'); i >= 0 {
 		parent = cleaned[:i]
@@ -310,6 +397,9 @@ func (f *Files) Rename(ctx context.Context, rel, nameRaw string) (*Outcome, erro
 		return nil, err
 	}
 	st, err := os.Stat(abs)
+	if missing(err) {
+		return nil, notThere(cleaned)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +410,7 @@ func (f *Files) Rename(ctx context.Context, rel, nameRaw string) (*Outcome, erro
 		return nil, err
 	}
 	f.moveCaches(cleaned, target, st)
-	f.Links.Moved("", PrimaryID, cleaned, target)
+	f.Links.Moved("", f.libID(), cleaned, target)
 	out.Moved = append(out.Moved, Moved{cleaned, target})
 	if parent != "" {
 		out.Roots = append(out.Roots, strings.SplitN(parent, "/", 2)[0])
@@ -417,7 +507,7 @@ func (f *Files) copyOne(cleaned, dest string, out *Outcome) error {
 	if err != nil {
 		return err
 	}
-	if err := copyTree(f.Roots.KBRoot, abs, targetAbs); err != nil {
+	if err := f.copyWhole(abs, targetAbs); err != nil {
 		return err
 	}
 	out.Moved = append(out.Moved, Moved{cleaned, target})
@@ -526,6 +616,10 @@ type Deleted struct {
 
 // DeletePaths is the routes' deletePaths: files only, with their caches.
 func (f *Files) DeletePaths(ctx context.Context, paths []string, progress ProgressFunc) (*Deleted, error) {
+	return f.deletePaths(ctx, paths, progress, f.keeper(ctx))
+}
+
+func (f *Files) deletePaths(ctx context.Context, paths []string, progress ProgressFunc, keep func(string) error) (*Deleted, error) {
 	if err := f.reach(ctx); err != nil {
 		return nil, err
 	}
@@ -536,7 +630,7 @@ func (f *Files) DeletePaths(ctx context.Context, paths []string, progress Progre
 		if progress != nil {
 			progress(i, cleaned)
 		}
-		reason, err := f.deleteOne(cleaned)
+		reason, err := f.deleteOne(keep, cleaned)
 		if err != nil {
 			out.Skipped = append(out.Skipped, Skipped{cleaned, reason})
 			continue
@@ -548,9 +642,16 @@ func (f *Files) DeletePaths(ctx context.Context, paths []string, progress Progre
 	return out, nil
 }
 
-func (f *Files) deleteOne(cleaned string) (string, error) {
+// goneReason is a delete's skip reason for a path that is not there.
+// The page reads the word (web/src/transfers.ts), so it stays as it is.
+const goneReason = "not found"
+
+func (f *Files) deleteOne(keep func(string) error, cleaned string) (string, error) {
 	if protected(cleaned) {
 		return "protected path", Error(400, "protected path")
+	}
+	if err := keep(cleaned); err != nil {
+		return errMessage(err), err
 	}
 	abs, link, err := f.linkOr(cleaned)
 	if err != nil {
@@ -558,38 +659,60 @@ func (f *Files) deleteOne(cleaned string) (string, error) {
 	}
 	st, err := os.Stat(abs)
 	if err != nil && !link {
-		return "not found", err
+		// Exactly "not found": the page reads this word and takes a path a
+		// delete finds gone as done (web/src/transfers.ts), since an
+		// earlier delete answered too late took it. The path is beside it
+		// in the answer.
+		return goneReason, err
 	}
 	if !link && !st.Mode().IsRegular() {
 		e := Error(400, "directories are not deletable here")
 		return errMessage(e), e
 	}
 	if err := f.change(abs, os.Remove); err != nil {
-		return "not found", err
+		if missing(err) {
+			return goneReason, err
+		}
+		return errMessage(err), err
 	}
 	f.dropCaches(cleaned)
-	f.Links.Deleted("", PrimaryID, cleaned)
+	f.Links.Deleted("", f.libID(), cleaned)
 	return "", nil
 }
 
 func (f *Files) dropCaches(rel string) {
-	f.Roots.DropExtract(rel)
-	f.Previews.RemovePreview(rel)
-	os.Remove(f.Roots.ModelCachePath("", rel))
+	os.Remove(f.extractPath(rel))
+	f.Previews.RemovePreviewIn(f.stateKey(), rel)
+	os.Remove(f.Roots.ModelCachePath(f.stateKey(), rel))
 }
 
 // DeleteDir is DELETE /api/kb/dir's removal: the subtree, its caches and
 // its slice of the index, then the caches built from the index are told.
 func (f *Files) DeleteDir(ctx context.Context, cleaned, abs string) error {
+	return f.deleteDir(ctx, cleaned, abs, f.keeper(ctx))
+}
+
+// deleteDir is DeleteDir with the call's keep, nil where the caller has
+// asked it already.
+func (f *Files) deleteDir(ctx context.Context, cleaned, abs string, keep func(string) error) error {
 	if err := f.reach(ctx); err != nil {
 		return err
+	}
+	if keep != nil {
+		if err := keep(cleaned); err != nil {
+			return err
+		}
 	}
 	if err := f.change(abs, os.RemoveAll); err != nil {
 		return err
 	}
-	f.Links.Deleted("", PrimaryID, trimSlashes(cleaned))
-	os.RemoveAll(filepath.Join(f.Roots.IndexBase, "extract", cleaned))
-	f.Roots.RemoveFolderRenderings(cleaned)
+	f.Links.Deleted("", f.libID(), trimSlashes(cleaned))
+	if f.Cache != "" {
+		os.RemoveAll(filepath.Join(f.Cache, cleaned))
+	} else {
+		os.RemoveAll(filepath.Join(f.Roots.IndexBase, "extract", cleaned))
+	}
+	f.Roots.RemoveFolderRenderingsIn(f.stateKey(), cleaned)
 	os.RemoveAll(filepath.Join(f.Roots.GufiIndex, cleaned))
 	f.Indexer.Changed(ctx, "dbList", "context")
 	return nil
@@ -601,10 +724,13 @@ func (f *Files) DeleteFile(ctx context.Context, rel, abs string) error {
 	if err := f.reach(ctx); err != nil {
 		return err
 	}
+	if err := f.Keep(ctx, rel); err != nil {
+		return err
+	}
 	if err := f.change(abs, os.Remove); err != nil {
 		return err
 	}
 	f.dropCaches(rel)
-	f.Links.Deleted("", PrimaryID, trimSlashes(rel))
+	f.Links.Deleted("", f.libID(), trimSlashes(rel))
 	return nil
 }

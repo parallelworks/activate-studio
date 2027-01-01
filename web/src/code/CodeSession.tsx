@@ -1,11 +1,12 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { type PwCodeMachine, sessionLabel, sessionRowState, useResumeClock } from '@parallelworks/piko'
-import { Button, IconButton, Loader, statusTextClass } from '@parallelworks/ui'
-import { CloseIcon } from '@parallelworks/ui/icons'
+import { ActionMenu, Button, IconButton, Loader, Popover, statusTextClass } from '@parallelworks/ui'
+import { CloseIcon, MoreIcon, TerminalIcon } from '@parallelworks/ui/icons'
 import { SWRConfig } from 'swr'
 import { useTranslations } from 'use-intl'
 import { clearOpenPane, setOpenPane } from '../pwcode/api'
-import { PWCodeSession } from '../pwcode/PWCodeSession'
+import { PWCodeSession, PwCodeWords } from '../pwcode/PWCodeSession'
+import { TerminalCommands } from '../pwcode/session/TerminalHandoff'
 import type { PageSession } from './api'
 import type { Starting } from './CodeStart'
 import { type Delegated, DelegatedNote } from './LinkedSession'
@@ -78,6 +79,7 @@ export function CodeSession({ session, machine, pane, sessionId, first, where, u
       >
         {onContinue && <Button variant="secondary" size="sm" data-testid="code-continue" onClick={onContinue} disabled={!!why} title={why || undefined}>{assistantLabel(inChat)}</Button>}
         {url && <Button variant="ghost" size="sm" href={url} target="_blank" rel="noopener noreferrer">Open in ACTIVATE</Button>}
+        <SWRConfig value={paneCache}><SessionMore machine={pane.machine} sessionId={sessionId} username={username} /></SWRConfig>
       </SessionHead>
       {session?.archivedAt && <p className="muted code-session-note">This session is archived. Restore it from its menu in the list to go on with it.</p>}
       {delegated && <div className="code-session-note"><DelegatedNote d={delegated} /></div>}
@@ -87,6 +89,25 @@ export function CodeSession({ session, machine, pane, sessionId, first, where, u
           notes={elsewhere && pane.conversationId ? <PaneTools conversationId={pane.conversationId} /> : undefined} />
       </SWRConfig>
     </section>
+  )
+}
+
+/** The session's menu: the commands that go on with it in any terminal. */
+function SessionMore({ machine, sessionId, username }: { machine: string; sessionId: string; username: string }) {
+  const more = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => setOpen(false), [sessionId])
+  return (
+    <>
+      <ActionMenu label="More for this session" align="end" tooltip
+        items={[{ label: 'Continue in a terminal', icon: <TerminalIcon />, onClick: () => setOpen(true) }]}
+        trigger={<IconButton ref={more} size="sm" icon={<MoreIcon aria-hidden />} label="More for this session" data-testid="code-session-more" />} />
+      {open && more.current && (
+        <Popover at={more.current} open onOpenChange={setOpen} align="end" sheet finalFocus={more} title="Continue in a terminal" className="pwcode-handoff-popover">
+          <PwCodeWords><TerminalCommands machine={machine} sessionId={sessionId} username={username} /></PwCodeWords>
+        </Popover>
+      )}
+    </>
   )
 }
 

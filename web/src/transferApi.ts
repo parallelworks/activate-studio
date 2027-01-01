@@ -19,6 +19,9 @@ export interface TransferLocation {
   browsable: boolean
   available: boolean
   why?: string
+  /** What to do about a saved location whose computer refused or did not
+   *  answer, as its pane says it. */
+  todo?: string
   /** Why a reachable library is read only for transfers. */
   readOnly?: string
   /** For a library whose files Studio cannot reach or write, with sign-in
@@ -28,6 +31,43 @@ export interface TransferLocation {
   /** For such a library with sign-in on, where saved locations are off:
    *  what can be written instead. */
   hint?: string
+  /** A location on another computer the list has no answer from yet: it
+   *  is neither reachable nor gone, and can be chosen; its first listing
+   *  asks its computer. */
+  unasked?: boolean
+}
+
+/** What a chooser says of a location on another computer the list has no
+ *  answer from yet: neither reachable nor gone. */
+export const NOT_ASKED = 'Not checked yet; choosing it asks its computer'
+
+/** What a location's first listing found of its computer. */
+export interface Heard { available: boolean; why?: string; todo?: string }
+
+/** What a failed listing says of its computer, as the server tells it:
+ *  away, it refused or did not answer, so it is not available; any other
+ *  answer is about the folder, from a computer that answered, so it is.
+ *  null where the Studio itself did not answer, or failed, and nothing was
+ *  heard of the computer. */
+export function heardOf(e: TransferError): Heard | null {
+  if (e.away) return { available: false, why: e.message, ...(e.todo ? { todo: e.todo } : {}) }
+  if (e.status === 0 || (e.status >= 500 && e.status !== 502)) return null
+  return { available: true }
+}
+
+/** A saved location, or a library host's home folder: on another
+ *  computer, which only a press that names it asks again once it refused
+ *  or did not answer, so it can always be chosen. */
+export function isRemoteLocation(l: TransferLocation | null | undefined): boolean {
+  return !!l && (l.kind === 'saved' || l.kind === 'host')
+}
+
+/** The list with location id as a listing found its computer: a location
+ *  not checked yet, or one on another computer (isRemoteLocation). */
+export function heardAt(locations: TransferLocation[], id: string, heard: Heard): TransferLocation[] {
+  return locations.map(l => (l.id === id && (l.unasked || isRemoteLocation(l))
+    ? { ...l, available: heard.available, why: heard.why, todo: heard.todo, unasked: false, ...(heard.available ? { browsable: true } : {}) }
+    : l))
 }
 
 export interface LocationSuggest { label: string; host?: string; root?: string; port?: number; sshOptions?: string }
@@ -65,8 +105,8 @@ export interface Plan {
   mover: string
   moverWhy: string
   movers: { name: string; ok: boolean; why?: string }[]
-  source: { location: string; label: string; paths: string[] }
-  destination: { location: string; label: string; path: string }
+  source: { location: string; label: string; which?: string; paths: string[] }
+  destination: { location: string; label: string; which?: string; path: string }
   files: number
   dirs: number
   bytes: number
@@ -92,8 +132,8 @@ export interface Transfer {
   label: string
   action: TransferAction
   mover: string
-  source: { location: string; label: string; paths: string[] }
-  destination: { location: string; label: string; path: string }
+  source: { location: string; label: string; which?: string; paths: string[] }
+  destination: { location: string; label: string; which?: string; path: string }
   state: TransferState
   /** `library`: Studio, bringing a copy library in step with its location. */
   startedBy: 'user' | 'assistant' | 'library'
@@ -167,6 +207,8 @@ export interface TransferSettings {
     /** The rsync program found here, and which transfers it is used for. */
     rsyncPath?: string; rsyncText?: string
     clusters: number; libraryHosts: string[]
+    /** How Settings shows a library host added by another name than the address ssh reaches, by that address. */
+    libraryHostShown?: Record<string, string>
     rclone?: RcloneDetected
   }
   /** The home folder of each host a remote library uses, offered as a
@@ -224,7 +266,10 @@ export function fieldError(message: string): { field: string; text: string } | n
 
 /** A refused request, with the server's reason and its status. */
 export class TransferError extends Error {
-  constructor(message: string, readonly status: number) { super(message) }
+  /** away: the location's own computer refused or did not answer (a
+   *  browse says so); any other failure is about what was asked for. todo:
+   *  what to do about a saved location away, as its pane says it. */
+  constructor(message: string, readonly status: number, readonly away = false, readonly todo?: string) { super(message) }
 }
 
 const BASE = '/api/transfers'
@@ -243,18 +288,21 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   } catch (e) {
     throw new TransferError(`Studio did not answer: ${(e as Error).message}`, 0)
   }
-  const body = await res.json().catch(() => ({})) as { error?: string; message?: string; reason?: string; why?: string }
-  if (!res.ok) throw new TransferError(body.error ?? body.message ?? body.reason ?? body.why ?? `The request failed (HTTP ${res.status})`, res.status)
+  const body = await res.json().catch(() => ({})) as { error?: string; message?: string; reason?: string; why?: string; away?: boolean; todo?: string }
+  if (!res.ok) throw new TransferError(body.error ?? body.message ?? body.reason ?? body.why ?? `The request failed (HTTP ${res.status})`, res.status, body.away === true, typeof body.todo === 'string' ? body.todo : undefined)
   return body as T
 }
 
 const post = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
 export const transferApi = {
-  locations: () => call<{ locations: TransferLocation[] }>(`${BASE}/locations`).then(r => r.locations ?? []),
+  /** `auto` for a read the page makes by itself (what a transfer may
+   *  write in, the ready summary): it signs in to no library host that
+   *  refused the sign-in (AUTO_REQUEST). */
+  locations: (auto = false) => call<{ locations: TransferLocation[] }>(`${BASE}/locations`, auto ? { headers: AUTO_REQUEST } : undefined).then(r => r.locations ?? []),
   /** A folder's listing; with no path, where browsing starts (a cluster's home folder). */
-  browse: (location: string, path: string | null) =>
-    call<BrowseResult>(`${BASE}/browse?${new URLSearchParams(path === null ? { location } : { location, path })}`),
+  browse: (location: string, path: string | null, auto = false) =>
+    call<BrowseResult>(`${BASE}/browse?${new URLSearchParams(path === null ? { location } : { location, path })}`, auto ? { headers: AUTO_REQUEST } : undefined),
   plan: (req: PlanRequest) => call<{ plan: Plan }>(`${BASE}/plan`, post(req)).then(r => ends(r.plan)),
   start: (planId: string) => call<{ transfer: Transfer }>(BASE, post({ planId })).then(r => ends(r.transfer)),
   list: (query: ListQuery) => {
@@ -273,9 +321,9 @@ export const transferApi = {
    *  answer is the summary as it now is. */
   seen: (id?: string) => call<TransferSummary>(`${BASE}/seen`, post(id ? { id } : {})),
   /** Which movers can reach between two locations, in that direction. */
-  movers: (source: string, destination: string) =>
-    call<{ movers?: MoverChoice[] }>(`${BASE}/movers?${new URLSearchParams({ source, destination })}`).then(r => r.movers ?? []),
-  settings: () => call<TransferSettings>(`${BASE}/settings`),
+  movers: (source: string, destination: string, auto = false) =>
+    call<{ movers?: MoverChoice[] }>(`${BASE}/movers?${new URLSearchParams({ source, destination })}`, auto ? { headers: AUTO_REQUEST } : undefined).then(r => r.movers ?? []),
+  settings: (auto = false) => call<TransferSettings>(`${BASE}/settings`, auto ? { headers: AUTO_REQUEST } : undefined),
   saveSettings: (s: TransferSettingsInput) =>
     call<TransferSettings>(`${BASE}/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(s) }),
   testSetting: (body: SettingTestBody | { conduit: string }) => call<SettingTest>(`${BASE}/settings/test`, post(body)),
@@ -294,7 +342,9 @@ export const transferApi = {
  *  the page and its error. */
 let probe: Promise<boolean> | null = null
 export function transfersPresent(): Promise<boolean> {
-  probe ??= fetch(`${BASE}/locations`).then(
+  // The page's own probe (AUTO_REQUEST): it signs in to no library host
+  // that refused the sign-in.
+  probe ??= fetch(`${BASE}/locations`, { headers: AUTO_REQUEST }).then(
     async r => {
       if (r.status === 404) return false
       if (!r.ok) return true
@@ -380,13 +430,17 @@ export function baseName(p: string): string {
   return parts[parts.length - 1] ?? ''
 }
 
+/** A transfer's end by name, with what it is and its computer where the
+ *  server says another place has that name too (`which`). */
+export const endName = (e: { label: string; which?: string }) => (e.which ? `${e.label} (${e.which})` : e.label)
+
 /** Where a transfer reads from, in one line. */
-export function sourceLine(s: { label: string; paths: string[] }): string {
-  if (!s.paths.length) return s.label
+export function sourceLine(s: { label: string; which?: string; paths: string[] }): string {
+  if (!s.paths.length) return endName(s)
   const first = s.paths[0] || '/'
-  return s.paths.length === 1 ? `${s.label}: ${first}` : `${s.label}: ${first} and ${s.paths.length - 1} more`
+  return s.paths.length === 1 ? `${endName(s)}: ${first}` : `${endName(s)}: ${first} and ${s.paths.length - 1} more`
 }
-export const destLine = (d: { label: string; path: string }) => `${d.label}: ${d.path || '/'}`
+export const destLine = (d: { label: string; which?: string; path: string }) => `${endName(d)}: ${d.path || '/'}`
 
 /** A size the way the list shows it. */
 export function bytesText(n: number): string {
@@ -410,6 +464,7 @@ export function durationText(seconds: number): string {
  *  it must be reachable, and writable for a move. */
 export function sourceWhy(action: TransferAction, loc: TransferLocation | null): string | null {
   if (!loc) return 'Choose a location to send from.'
+  if (loc.unasked) return `${loc.label} is not checked yet.`
   if (!loc.available) return `${loc.label} is not reachable${loc.why ? `: ${loc.why.replace(/\.$/, '')}` : ''}.`
   if (action === 'move' && !loc.writable) return `${loc.label} is read only, so nothing can be moved out of it.`
   return null
@@ -468,6 +523,7 @@ export function libraryRelative(p: string): string | null {
 /** Why a pane cannot receive, or null when it can. */
 export function destinationWhy(loc: TransferLocation | null): string | null {
   if (!loc) return 'Choose a location to send to.'
+  if (loc.unasked) return `${loc.label} is not checked yet.`
   if (!loc.available) return `${loc.label} is not reachable${loc.why ? `: ${loc.why.replace(/\.$/, '')}` : ''}.`
   if (!loc.writable) return `${loc.label} is read only.`
   return null
@@ -497,12 +553,60 @@ export interface PlacesReady {
   /** rclone remotes listed as places. */
   rclone: number
   rsync: { found: boolean; version?: string; text?: string } | null
+  /** Saved locations, library hosts and libraries on a computer that could
+   *  not be used just now, those with the same reason together. */
+  notNow: { why: string; labels: string[] }[]
+  /** Places on other computers not checked yet: neither ready nor gone. */
+  unasked: string[]
   /** Why rclone offers no remotes (not installed, none configured), when it is on. */
   rcloneWhy: string | null
 }
 
-export function placesReady(locations: TransferLocation[], settings: TransferSettings | null): PlacesReady {
-  const on = locations.filter(l => l.available)
+const computersOf = (l: TransferLocation) => l.detail.split(', ').slice(0, -1)
+
+/** What a location of each kind is called (server-go/internal/transfers/which.go). */
+const KIND_WORDS: Record<LocationKind, string> = {
+  library: 'library', computer: 'folder', cluster: 'cluster', saved: 'saved location', host: 'home folder', conduit: 'CONDUIT mount', rclone: 'rclone remote',
+}
+
+/** A place's name. One another place has too (a saved place and the copy
+ *  library made of it) is said with what it is and its computer. */
+export function placeName(l: TransferLocation, locations: readonly TransferLocation[]): string {
+  if (!locations.some(o => o.id !== l.id && o.label.trim().toLowerCase() === l.label.trim().toLowerCase())) return l.label
+  const at = l.kind === 'cluster' || l.kind === 'rclone' || l.kind === 'conduit' ? undefined : computersOf(l)[0]?.replace(/^on /, '')
+  return `${l.label} (${KIND_WORDS[l.kind]}${at ? ` on ${at}` : ''})`
+}
+
+const CHECK_ON_CARD = "Check on its library's card in Settings, Indexing asks it again."
+
+/** `known`: what the Studio knows of the libraries on other computers
+ *  (libraryState.ts). The list has such a library as available: its files
+ *  are read there, and its computer is not asked for the list. */
+export function placesReady(locations: TransferLocation[], settings: TransferSettings | null, known: LibrariesKnown | null = null): PlacesReady {
+  // A place's detail begins with its computer, by each name it was added
+  // under. One that refused a library's sign-in, or did not answer, is no
+  // more use to the other places on it.
+  const names = computersOf
+  const lost = new Map((known?.gone ?? []).filter(g => g.unreached).map(g => [`library:${g.id}`, g.unreached]))
+  const hosts = new Map<string, string>()
+  for (const l of locations) {
+    const how = lost.get(l.id)
+    if (how) for (const n of names(l)) hosts.set(n, `${n} ${how === 'sign-in' ? 'refused the sign-in' : 'could not be reached'}. ${CHECK_ON_CARD}`)
+  }
+  const whyNot = (l: TransferLocation): string | undefined => {
+    const remote = l.kind === 'saved' || l.kind === 'host' || lost.has(l.id)
+    return remote ? names(l).map(n => hosts.get(n)).find(Boolean) ?? (l.available || l.unasked ? undefined : l.why) : undefined
+  }
+  const named = (l: TransferLocation): string => placeName(l, locations)
+  const away = new Set<string>()
+  const notNow = new Map<string, string[]>()
+  for (const l of locations) {
+    const why = whyNot(l)
+    if (!why) continue
+    away.add(l.id)
+    notNow.set(why, [...notNow.get(why) ?? [], named(l)])
+  }
+  const on = locations.filter(l => l.available && !away.has(l.id))
   const by = (k: LocationKind) => on.filter(l => l.kind === k).length
   // Library hosts are listed as `host` locations once offered, so they are
   // counted from the list, as the rest are.
@@ -510,6 +614,8 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
   const rc = settings?.detected?.rclone
   return {
     ...r,
+    notNow: [...notNow].map(([why, labels]) => ({ why, labels })),
+    unasked: locations.filter(l => l.unasked && !away.has(l.id)).map(named),
     total: r.libraries + r.folders + r.clusters + r.saved + r.hosts + r.rclone,
     rsync: settings?.detected ? { found: settings.detected.rsyncLocal, version: settings.detected.rsyncVersion, text: settings.detected.rsyncText } : null,
     rcloneWhy: rc?.enabled && !r.rclone ? rcloneMissing(rc) : null,
@@ -519,6 +625,8 @@ export function placesReady(locations: TransferLocation[], settings: TransferSet
 /** A count and its noun: "1 file", "3 files", "2 libraries". */
 export { plural } from './plural'
 import { plural } from './plural'
+import { AUTO_REQUEST } from './ownRequest'
+import type { LibrariesKnown } from './libraryState'
 
 /** The ready summary's parts, as short phrases. */
 export function readyParts(p: PlacesReady): string[] {

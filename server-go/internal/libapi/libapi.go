@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Service is the track's state, one per server.
@@ -68,6 +70,9 @@ func Register(mux *http.ServeMux, a *app.App) {
 	}
 	libraries.CheckDest = remote.SSHDest
 	kb.LibraryResolver = kbResolver{s}
+	// A library's own files are named on the Notices page by the name it
+	// is shown by now.
+	unread.LibraryName = s.builds.shownName
 	kb.SharedAsPerson = s.sharedAsPerson
 	kb.AsPersonErr = s.asPersonErr
 	kb.FilesAsPerson = s.filesAsPerson
@@ -76,6 +81,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 	a.Providers.SharedReadCheck = s.sharedReadCheck
 	s.Reg.Users().Shared = s.sharedReading
 	kb.BucketFiles, kb.BucketText = bucketFiles{s}, bucketFiles{s}
+	s.wireLocalWrite()
 	kb.BucketWritable = func(id string) (bool, string) {
 		if d := s.Reg.BuiltDef(id); d != nil && d.Bucket != nil {
 			return s.bucketWritable(*d)
@@ -99,16 +105,35 @@ func Register(mux *http.ServeMux, a *app.App) {
 	users.OnRemoved(func(root string) { kb.ForgetRemoteStats(a.Cfg.IndexBase, root) })
 	kb.LoadRemoteStats(a.Cfg.IndexBase)
 	s.Reg.OnRemoved(func(id string) { kb.LinkStore().DropLibrary("", id) })
+	s.Reg.OnRemoved(func(id string) {
+		if s.builds != nil {
+			s.builds.forgetUnread(id)
+		}
+	})
 	a.Providers.Libraries = func(r *http.Request, kbLabel, viewer string) ([]json.RawMessage, error) {
 		v := libraries.ViewerOf(viewer)
 		if r != nil {
 			s.bucketVisit(r)
 		}
 		var out []json.RawMessage
-		for _, l := range s.Reg.List(kbLabel, v) {
+		listed := s.Reg.List(kbLabel, v)
+		for _, l := range listed {
 			p := libraries.Public(s.forRequest(r, l))
 			p.FullExport = s.mayFullExport(r, l, v)
 			p.FullDownload = p.FullExport && !s.authEnabled(r)
+			if l.ID == libraries.PrimaryID && a.FolderGateOn() {
+				admin := false
+				if r != nil {
+					admin, _ = mainlib.AdminRequest(a, r)
+				}
+				notKnown := a.FolderState() == app.FoldersNotKnown
+				p.AssistantWhy = foldergate.AssistantWhy(true, notKnown, admin, len(listed) == 1)
+				// An administrator's attachments go into the shared library
+				// where they have no My library of their own (chat
+				// attachSpace); everyone else's are theirs, or refused as
+				// they are with the setting off.
+				p.ClosedWhy = foldergate.PagesWhy(notKnown, admin, admin && !slices.ContainsFunc(listed, func(o libraries.Library) bool { return o.Space && o.SharedFrom == "" }))
+			}
 			b, err := json.Marshal(p)
 			if err != nil {
 				return nil, err
@@ -180,6 +205,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		mux.HandleFunc("POST /api/libraries/suggestions/full-disk-access", h(s.openFullDiskAccess))
 		mux.HandleFunc("POST /api/libraries/{id}/rebuild", manage(s.rebuild))
 		mux.HandleFunc("PUT /api/libraries/{id}/download", manage(s.setDownload))
+		mux.HandleFunc("PUT /api/libraries/{id}/write", manage(s.setWrite))
 		mux.HandleFunc("GET /api/libraries/{id}/skip", manage(s.skipGet))
 		mux.HandleFunc("PUT /api/libraries/{id}/skip", manage(s.skipPut))
 		mux.HandleFunc("GET /api/libraries/{id}/log", manage(s.libraryLog))
@@ -324,6 +350,14 @@ type searchAnswer struct {
 	// library asked for, the main library alone, as on every route; a caller
 	// asks for library=all to search every library it can read.
 	Searched []string `json:"searched"`
+	// LastSearch is, for each library on another computer in scope, what
+	// its card in Settings says of its last search; null for nothing.
+	LastSearch map[string]*libraries.LastSearch `json:"lastSearch,omitempty"`
+	// Notes are the lines the search says besides its hits, in search_kb's
+	// words (search.PageNotes): that a library's files listed came by
+	// meaning, none holding the one word or phrase searched, and that an
+	// excluded number left files out.
+	Notes []string `json:"notes,omitempty"`
 }
 
 func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
@@ -376,8 +410,6 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 	slow := []string{}
 	started := time.Now()
 	ctx, commands := gufitrace.Start(s.personReason(r.Context(), r), "search")
-	hits := s.Engine.SearchScope(ctx, libs, text, n, search.ScopeOpts{Semantic: semantic, Slow: &slow, Omitted: om, Refine: refine})
-	cmds := commands()
 	var filter []string
 	if t := first(qs, "tags"); t != "" {
 		for _, x := range strings.Split(t, ",") {
@@ -386,11 +418,22 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
+	// Labels are each library's own: with a label filter, a file two
+	// nested libraries found is joined after the filter, so one labelled
+	// in the outer library alone keeps its hit there.
+	later := len(filter) > 0
+	var noWords []string
+	hits := s.Engine.SearchScope(ctx, libs, text, n, search.ScopeOpts{Semantic: semantic, Slow: &slow, Omitted: om, Refine: refine, JoinLater: later, NoWords: &noWords})
+	cmds := commands()
 	hits = s.Engine.AnnotateOmitting(ctx, hits, filter, om, started)
+	if later {
+		hits = s.Engine.JoinNested(libs, hits, n)
+	}
 	if cmds == nil {
 		cmds = []gufitrace.Command{}
 	}
-	apierr.JSON(w, 200, searchAnswer{Hits: hits, Gufi: cmds, Slow: slow, Omitted: om.Items(), Searched: searchedOf(libs, om.Items())})
+	notes := search.PageNotes(hits, noWords, libs, text, refine)
+	apierr.JSON(w, 200, searchAnswer{Hits: hits, Gufi: cmds, Slow: slow, Omitted: om.Items(), Searched: searchedOf(libs, om.Items()), LastSearch: s.lastSearches(libs), Notes: notes})
 	return nil
 }
 
@@ -403,7 +446,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	out := make([]libraries.SettingsLibrary, 0, len(libs))
 	auth := s.authEnabled(r)
 	for _, l := range libs {
-		v := s.Reg.SettingsView(s.forRequest(r, l))
+		v := s.withPlace(r.Context(), s.withOverlap(s.Reg.SettingsView(s.forRequest(r, l))))
 		// Where people sign in, the deployment's libraries are removed by
 		// its administrators.
 		if auth && !l.Primary && !l.Pinned {
@@ -483,6 +526,18 @@ func (s *Service) authEnabled(r *http.Request) bool {
 		return v.AuthEnabled
 	}
 	return s.a.Cfg.AuthEnabled()
+}
+
+// lastSearches is what the last search of each library on another computer
+// came to, so a page that shows its card need not ask.
+func (s *Service) lastSearches(libs []libraries.Library) map[string]*libraries.LastSearch {
+	out := map[string]*libraries.LastSearch{}
+	for _, l := range libs {
+		if l.Remote() {
+			out[l.ID] = s.Reg.LastSearch(l.IndexRoot)
+		}
+	}
+	return out
 }
 
 // searchedOf is the libraries a search covered: those in scope, less one

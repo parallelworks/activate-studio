@@ -130,8 +130,10 @@ func (s *Service) transport(at place, route string) (tr *http.Transport, used fu
 		} else if !openRoute(route) {
 			conn, err = s.dialCheckedAt(ctx, at)
 		}
-		// What asks nothing of the daemon's platform goes to it anyway.
-		if conn == nil && openRoute(route) {
+		// What asks nothing of the daemon's platform goes to it anyway,
+		// unless the daemon took the connection and did not answer its
+		// status on it (silent.go): asking again would wait as long.
+		if conn == nil && openRoute(route) && !timedOut(err) && !keptSilent(err) {
 			if at == routed {
 				to = accounts
 			}

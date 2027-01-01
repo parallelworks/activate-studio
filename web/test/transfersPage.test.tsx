@@ -11,12 +11,12 @@ vi.mock('../src/transferApi', async (orig) => {
   return { ...real, transferTitle: titled.fn }
 })
 import { TransfersView } from '../src/views/TransfersView'
-import { TransferPane, type PaneState } from '../src/components/TransferPane'
+import { TransferPane, locationLines, type PaneState } from '../src/components/TransferPane'
 import { TransferActivity, progressText } from '../src/components/TransferActivity'
 import { TransferPlanDialog } from '../src/components/TransferPlanDialog'
 import {
-  confirmText, plural, rangeSelect, resetTransfersProbe, sourcePaths, touchesMainLibrary, transferTitle, transfersPresent,
-  type Plan, type Transfer,
+  confirmText, placeName, plural, rangeSelect, resetTransfersProbe, sourcePaths, touchesMainLibrary, transferTitle, transfersPresent,
+  type Plan, type Transfer, type TransferLocation,
 } from '../src/transferApi'
 import { MOCK_LOCATIONS, createTransfersMock, mockTransfers, type MockOptions } from './transfersMock'
 
@@ -59,6 +59,33 @@ function PaneHarness({ start, onState }: { start: PaneState; onState?: (s: PaneS
 }
 
 const rowNames = (region: HTMLElement) => within(region).getAllByRole('row').slice(1).map(r => within(r).getAllByRole('cell')[1].textContent)
+
+describe('a place named in the panes', () => {
+  const place = (over: Partial<TransferLocation>): TransferLocation => ({ id: 'saved:a', kind: 'saved', label: 'Lab seals', detail: 'ada@storage-lab1, /home/ada/seals', writable: true, indexed: false, browsable: true, available: true, ...over })
+  const copy = place({ id: 'library:a', kind: 'library', detail: 'this computer, /home/ada/copy', writable: false, indexed: true })
+
+  it('is told from another of its name, as the list tells it, and is said alone where its name is', () => {
+    const all = [place({}), copy, place({ id: 'saved:b', label: 'Scratch' })]
+    expect(all.map(l => placeName(l, all))).toEqual(['Lab seals (saved location on ada@storage-lab1)', 'Lab seals (library on this computer)', 'Scratch'])
+  })
+
+  it('has the whole width for why it is read only or away, with its marks before it', () => {
+    expect(locationLines(copy)).toEqual({ description: 'this computer, /home/ada/copy', hint: 'Indexed, read only' })
+    expect(locationLines(place({}))).toEqual({ description: 'ada@storage-lab1, /home/ada/seals' })
+    const why = 'The Library does not write in it here: /srv can be written by every account.'
+    expect(locationLines({ ...copy, detail: `ada@storage-lab1, /srv/a; ${why}`, readOnly: why })).toEqual({ description: `Indexed, read only. ada@storage-lab1, /srv/a; ${why}` })
+    expect(locationLines(place({ available: false, writable: false, detail: '', why: 'the cluster is stopped' }))).toEqual({ description: 'Read only. Unavailable: the cluster is stopped' })
+  })
+
+  it('names the sides of a narrow page so', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} }))
+    serve({ locations: [place({}), copy] })
+    history.replaceState(null, '', `${location.pathname}#view=transfers:new`)
+    render(<TransfersView />)
+    expect(await screen.findByRole('button', { name: 'From Lab seals (saved location on ada@storage-lab1)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'From Lab seals (library on this computer)' })).toBeInTheDocument()
+  })
+})
 
 describe('keeping a local copy', () => {
   it('is offered on the activity page where libraries are built here, and opens the copy form', async () => {
@@ -402,6 +429,21 @@ describe('activity', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: 'Finished' }))
     expect(screen.queryByRole('region', { name: 'Active' })).toBeNull()
+  })
+
+  it('gives the title and the places of one name their whole words, and each its own line', async () => {
+    const m = serve()
+    const t = m.transfers.find(x => x.state === 'succeeded') as unknown as Transfer
+    Object.assign(t, { label: 'Update Lab seals (library on this computer)' })
+    Object.assign(t.source, { label: 'Lab seals', which: 'saved location on ada@storage-lab1' })
+    Object.assign(t.destination, { label: 'Lab seals', which: 'library on this computer' })
+    history.replaceState(null, '', `${location.pathname}#view=transfers`)
+    render(<TransfersView />)
+    const title = await screen.findByText('Update Lab seals (library on this computer)')
+    const row = title.closest('li')!
+    expect(row).toHaveClass('xfer-line-whole')
+    expect(row).toHaveTextContent('Lab seals (saved location on ada@storage-lab1): ')
+    expect(document.querySelectorAll('.xfer-line:not(.xfer-line-whole)').length).toBeGreaterThan(0)
   })
 
   it('reads the active list every 2 seconds while one runs', async () => {

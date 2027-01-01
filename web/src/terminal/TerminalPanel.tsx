@@ -1,16 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ActionMenu, NumberInput, SegmentedControl, SettingRow, Tooltip, type MenuEntry } from '@parallelworks/ui'
 import {
-  AddIcon, ChevronDownIcon, CloseIcon, ClusterIcon, ExpandIcon, MinimizeIcon, MoreIcon, NodeIcon,
+  AddIcon, ChevronDownIcon, CloseIcon, ClusterIcon, ExpandIcon, KeyboardIcon, MinimizeIcon, MoreIcon, NodeIcon,
   FolderIcon, RenameIcon, ResetIcon, SettingsIcon, ShrinkIcon, SplitIcon, TerminalIcon, UnsplitIcon,
 } from '@parallelworks/ui/icons'
 import { api, type PwSystem, type PwSystems, type UserLibrary } from '../api'
 import { systemImage } from '../code/machineIcon'
+import { takeTouches } from '../edgeTouch'
 import { useShared } from '../statusShare'
+import { useTouchDevice } from '../textSize'
 import { useEffectiveTheme } from '../theme'
-import { Terminal } from './Terminal'
-import { checkTerminal, openTerminal, type TerminalLink, type TerminalState } from './socket'
-import { libraryPicks, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
+import { Terminal, type TermHandle } from './Terminal'
+import { TouchKeys, touchKeysShown } from './TouchKeys'
+import { termLook, type TermThemeChoice } from './palettes'
+import { checkTerminal, END_SHELLS_EVENT, OPEN_PIKO_EVENT, openTerminal, setRunningShells, STUDIO_RESTARTED, STUDIO_STOPPED, type OpenPikoDetail, type TerminalLink, type TerminalState } from './socket'
+import { libraryPicks, LOCAL_PICK, PIKO_LIST_PICK, pikoPick, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunnelFailure, WORKSPACE_PICK, type TerminalLibrary, type TerminalPick } from './targets'
 
 /**
  * The terminal panel: a shell pulled up from the bottom of whatever page is
@@ -26,9 +30,22 @@ import { libraryPicks, terminalLibraries, terminalTargets, TUNNEL_MESSAGE, tunne
  * sidebar's terminal icon or Ctrl+`. The panel is the only owner of its
  * state; the sidebar asks it to toggle with an `ade:toggle-terminal` event
  * and reads `ade:terminal-open` to light the icon.
+ *
+ * Hide only hides it: each view stays, with its output, scrollback and
+ * size, and goes on taking the shell's output, drawing nothing until it is
+ * shown. Gone from the page (the terminal switched off), it ends its shells.
+ *
+ * The Terminal page (#view=terminal) is this same panel given the page's
+ * place (`page`): the same tabs, panes, shells and focus, never a second
+ * panel and never made anew. Open as a page and Show as a drawer ask the
+ * app to change place (`onPlace`); the drawer's own open or closed state is
+ * kept apart, so leaving the page leaves the drawer as it was.
  */
 
 const HEIGHT_KEY = 'ade-terminal-height'
+/** A piko tab whose piko ended, as a shell's end is said: the chat itself
+ *  goes on. */
+export const PIKO_ENDED = 'piko has ended here. The chat goes on in the Studio.'
 const SETTINGS_KEY = 'ade-terminal-settings'
 const DEFAULT_HEIGHT = 320
 const MIN_HEIGHT = 120
@@ -36,10 +53,15 @@ const MIN_FONT = 8
 const MAX_FONT = 48
 const DEFAULT_FONT = 14
 
+/** The settings as they are stored, written whole on every change. v is 2
+ *  from the release that added Match Studio; a record without it was
+ *  written when Dark was the default (see readSettings). */
 interface TermSettings {
-  theme: 'dark' | 'light'
+  theme: TermThemeChoice
   fontSize: number
+  v?: number
 }
+const SETTINGS_VERSION = 2
 
 interface Pane {
   id: number
@@ -61,7 +83,16 @@ interface Tab {
   name?: string
 }
 
-export function TerminalPanel() {
+export function TerminalPanel({ page = false, onPlace, lead, tail }: {
+  /** Shown as the Terminal page, in the page's place, not as the drawer. */
+  page?: boolean
+  /** Asks the app for the page (true) or the drawer (false). */
+  onPlace?: (page: boolean) => void
+  /** The app's own buttons at the two ends of the bar, where the bar is the
+   *  page's header. */
+  lead?: ReactNode
+  tail?: ReactNode
+} = {}) {
   const [open, setOpen] = useState(false)
   const [tabs, setTabs] = useState<Tab[]>([])
   // The tabs as they are now, for the code that runs after an await: a tab
@@ -69,11 +100,12 @@ export function TerminalPanel() {
   const tabsRef = useRef<Tab[]>(tabs)
   tabsRef.current = tabs
   const [active, setActive] = useState<number | null>(null)
-  const [maximized, setMaximized] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
   const [libraries, setLibraries] = useState<UserLibrary[] | null>(null)
   const [termLibs, setTermLibs] = useState<TerminalLibrary[]>([])
+  // Whether piko opens in the terminal here, as the server says.
+  const [pikoHere, setPikoHere] = useState(false)
   const [systems, setSystems] = useState<PwSystem[]>([])
   const [pw, setPw] = useState<PwSystems | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -87,21 +119,34 @@ export function TerminalPanel() {
   const clearSeq = useRef(0)
   const authOn = useShared().authEnabled
   const signedIn = authOn === true
-  const dark = useEffectiveTheme() === 'dark'
+  const pageTheme = useEffectiveTheme()
+  // The whole panel, its menus and its views follow the setting's look.
+  const look = termLook(settings.theme, pageTheme)
+  const dark = look === 'dark'
   const nextPane = useRef(0)
   const nextTab = useRef(0)
   const autoTried = useRef(false)
+  const pikoOpening = useRef(new Set<string>())
   const drag = useRef<{ y: number; h: number } | null>(null)
   // What each pane's shell has said, for the connection failures worth
   // naming; capped, since only the start of the output matters.
   const output = useRef(new Map<number, string>())
-  // The panel's open state, readable after an await. A close while the
-  // target check is in flight must not be undone by its answer.
+  // Whether the panel is on screen (the drawer open, or the page), readable
+  // after an await. A close while the target check is in flight must not be
+  // undone by its answer.
   const openRef = useRef(false)
+  const pageRef = useRef(page)
+  pageRef.current = page
+  openRef.current = open || page
   const setPanelOpen = useCallback((v: boolean) => {
-    openRef.current = v
+    openRef.current = v || pageRef.current
     setOpen(v)
   }, [])
+  const shown = open || page
+  // The active pane's view, for the row of keys on a touch screen.
+  const handles = useRef(new Map<number, TermHandle>())
+  const touch = useTouchDevice()
+  const [keysShown, setKeysShown] = useState(touchKeysShown)
 
   const pwUsable = pw?.usable === true
   const targets = useMemo(() => terminalTargets(libraries, systems, signedIn, pwUsable), [libraries, systems, signedIn, pwUsable])
@@ -125,14 +170,16 @@ export function TerminalPanel() {
       if (!tunnelFailure(seen)) return
       setTabs(ts => ts.map(t => {
         const p = t.panes.find(x => x.id === paneId)
-        if (!p || p.link !== link || p.pick.target.kind !== 'pw' || p.reason === TUNNEL_MESSAGE) return t
+        // A cluster's shell, or piko on a chat there, over pw ssh.
+        if (!p || p.link !== link || (p.pick.target.kind !== 'pw' && p.pick.target.kind !== 'piko') || p.reason === TUNNEL_MESSAGE) return t
         return { ...t, panes: t.panes.map(x => (x.id === paneId ? { ...x, reason: TUNNEL_MESSAGE } : x)) }
       }))
     })
   }, [])
 
-  /** Opens a shell in a tab of its own, or beside the panes of `into`. */
-  const openPick = useCallback(async (pick: TerminalPick, into: number | null = null) => {
+  /** Opens a shell in a tab of its own, or beside the panes of `into`; a
+   *  tab of its own may be given its name (piko's, the chat's). */
+  const openPick = useCallback(async (pick: TerminalPick, into: number | null = null, name?: string) => {
     setError(null)
     const tabAt = into
     let why: string | null = null
@@ -159,12 +206,54 @@ export function TerminalPanel() {
       return
     }
     const tabId = ++nextTab.current
-    setTabs(ts => [...ts, { id: tabId, panes: [pane], activePane: id }])
+    setTabs(ts => [...ts, { id: tabId, panes: [pane], activePane: id, name }])
     setActive(tabId)
     watch(link, id)
   }, [watch])
 
   const activeTab = tabs.find(t => t.id === active) ?? null
+
+  /** A pane's shell started again in place: Reconnect, and for piko Open
+   *  piko again. */
+  const reopen = useCallback((p: Pane) => {
+    p.link.close()
+    output.current.delete(p.id)
+    // In place of a shell the Studio's stop ended: the new one says so.
+    const link = openTerminal(p.pick.target, 80, 24, { afterStop: p.reason === STUDIO_RESTARTED || p.reason === STUDIO_STOPPED })
+    setTabs(ts => ts.map(x => ({ ...x, panes: x.panes.map(y => (y.id === p.id ? { ...y, link, state: 'connecting', reason: null, exited: false } : y)) })))
+    watch(link, p.id)
+  }, [watch])
+
+  /** A chat's Open in the Studio's terminal (and the + arrow's piko): the
+   *  panel comes up, and piko opens in a tab named after the chat, which
+   *  takes the keyboard; a tab already open on that chat is shown instead,
+   *  piko opened again in it where it had ended. */
+  const openPiko = useCallback((detail: OpenPikoDetail) => {
+    const pick = detail.session ? pikoPick(detail.session, detail.label) : PIKO_LIST_PICK
+    // Coming up for piko, the panel opens no shell of its own first. On the
+    // page, its tab shows there; the drawer stays as it was.
+    autoTried.current = true
+    if (!pageRef.current) setPanelOpen(true)
+    for (const t of tabsRef.current) {
+      const p = t.panes.find(x => x.pick.key === pick.key)
+      if (!p || !detail.session) continue
+      setActive(t.id)
+      setTabs(ts => ts.map(x => (x.id === t.id ? { ...x, activePane: p.id } : x)))
+      if (p.exited) reopen(p)
+      return
+    }
+    // A second press while the first is still being checked opens no
+    // second tab.
+    if (pikoOpening.current.has(pick.key)) return
+    pikoOpening.current.add(pick.key)
+    void openPick(pick, null, detail.session ? detail.label : undefined).finally(() => pikoOpening.current.delete(pick.key))
+  }, [openPick, reopen, setPanelOpen])
+
+  useEffect(() => {
+    const on = (e: Event) => openPiko((e as CustomEvent<OpenPikoDetail>).detail)
+    window.addEventListener(OPEN_PIKO_EVENT, on)
+    return () => window.removeEventListener(OPEN_PIKO_EVENT, on)
+  }, [openPiko])
 
   /** `+`: a shell on this computer, or signed in, on the viewer's own
    *  ACTIVATE workspace. */
@@ -176,8 +265,10 @@ export function TerminalPanel() {
   const splitActive = useCallback(() => {
     if (!activeTab) return
     const pane = activeTab.panes.find(p => p.id === activeTab.activePane)
-    if (pane) void openPick(pane.pick, activeTab.id)
-  }, [activeTab, openPick])
+    // Beside piko, a shell, the one + opens: a second piko on the same
+    // session helps nobody.
+    if (pane) void openPick(pane.pick.target.kind === 'piko' ? (localPick ?? LOCAL_PICK) : pane.pick, activeTab.id)
+  }, [activeTab, openPick, localPick])
 
   /** Unsplit moves the active pane into a tab of its own, leaving the rest. */
   const unsplitActive = useCallback(() => {
@@ -223,9 +314,23 @@ export function TerminalPanel() {
     setActive(null)
     setConfirmClose(false)
     setError(null)
-    setMaximized(false)
     setPanelOpen(false)
   }, [tabs, setPanelOpen])
+
+  // Settings asks before it switches the terminal off with shells running,
+  // and reads how many there are from here; on yes it asks for them ended.
+  const running = tabs.reduce((n, t) => n + t.panes.filter(p => !p.exited).length, 0)
+  useEffect(() => { setRunningShells(running) }, [running])
+  useEffect(() => {
+    window.addEventListener(END_SHELLS_EVENT, closeAll)
+    return () => window.removeEventListener(END_SHELLS_EVENT, closeAll)
+  }, [closeAll])
+  // Gone from the page, the panel leaves no shell running that nothing
+  // could reach.
+  useEffect(() => () => {
+    tabsRef.current.forEach(t => t.panes.forEach(p => p.link.close()))
+    setRunningShells(0)
+  }, [])
 
   const requestClose = useCallback(() => {
     if (tabs.some(t => t.panes.some(p => !p.exited))) {
@@ -235,7 +340,23 @@ export function TerminalPanel() {
     closeAll()
   }, [tabs, closeAll])
 
+  /** Show as a drawer: back to the page the person came from, the drawer
+   *  open with the same tabs. */
+  const toDrawer = useCallback(() => {
+    setPanelOpen(true)
+    onPlace?.(false)
+  }, [onPlace, setPanelOpen])
+  const toPage = useCallback(() => {
+    setConfirmClose(false)
+    onPlace?.(true)
+  }, [onPlace])
+
   const toggle = useCallback(() => {
+    // On the page, the sidebar's icon and Ctrl+` show it as the drawer.
+    if (page) {
+      toDrawer()
+      return
+    }
     if (!open) {
       setPanelOpen(true)
       return
@@ -245,13 +366,11 @@ export function TerminalPanel() {
       return
     }
     requestClose()
-  }, [open, confirmClose, requestClose, setPanelOpen])
-
-  const toggleMaximize = useCallback(() => setMaximized(m => !m), [])
+  }, [page, toDrawer, open, confirmClose, requestClose, setPanelOpen])
 
   const changeSettings = useCallback((next: Partial<TermSettings>) => {
     setSettings(s => {
-      const merged = { ...s, ...next }
+      const merged = { ...s, ...next, v: SETTINGS_VERSION }
       merged.fontSize = Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(merged.fontSize)))
       try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged)) } catch { /* private mode */ }
       return merged
@@ -318,10 +437,11 @@ export function TerminalPanel() {
     void fetch('/api/terminal/workspace/start', { method: 'POST' }).catch(() => {})
   }, [signedIn])
 
-  // The sidebar lights its terminal icon from this.
+  // The sidebar lights its terminal icon from this: the drawer, open on
+  // another page.
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('ade:terminal-open', { detail: { open } }))
-  }, [open])
+    window.dispatchEvent(new CustomEvent('ade:terminal-open', { detail: { open: open && !page } }))
+  }, [open, page])
 
   // What the panel offers is read whenever it opens and whenever the ssh
   // menu opens: a cluster that came up, or a pw CLI installed, since the last
@@ -330,7 +450,8 @@ export function TerminalPanel() {
     const [libs, sys, here] = await Promise.allSettled([api.userLibraries(), api.pwSystems(), terminalLibraries()])
     if (libs.status === 'fulfilled') setLibraries(libs.value.libraries ?? [])
     else setLibraries([])
-    setTermLibs(here.status === 'fulfilled' ? here.value : [])
+    setTermLibs(here.status === 'fulfilled' ? here.value.libraries : [])
+    setPikoHere(here.status === 'fulfilled' && here.value.piko)
     if (sys.status === 'fulfilled') {
       setPw(sys.value)
       setSystems(sys.value.systems ?? [])
@@ -339,29 +460,29 @@ export function TerminalPanel() {
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!shown) return
     // A fresh read: the auto-open below waits for this one, not a stale list.
     setLoaded(false)
     void refreshTargets()
-  }, [open, refreshTargets])
+  }, [shown, refreshTargets])
 
   // Pulling the panel up with no shell in it opens the first one offered,
   // so it is ready to type into; if that is refused, the panel says why.
   useEffect(() => {
-    if (!open) autoTried.current = false
-  }, [open])
+    if (!shown) autoTried.current = false
+  }, [shown])
   useEffect(() => {
     // Wait for the footer to say whether people sign in: until then a local
     // shell looks offered on a Studio that would refuse it.
-    if (!open || !loaded || authOn === null || tabs.length > 0 || autoTried.current) return
+    if (!shown || !loaded || authOn === null || tabs.length > 0 || autoTried.current) return
     const first = targets[0]
     if (!first) return
     autoTried.current = true
     void openPick(first)
-  }, [open, loaded, authOn, tabs.length, targets, openPick])
+  }, [shown, loaded, authOn, tabs.length, targets, openPick])
 
   const onGripDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (maximized) return
+    if (page) return
     e.preventDefault()
     drag.current = { y: e.clientY, h: height }
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -383,6 +504,11 @@ export function TerminalPanel() {
       return h
     })
   }
+  const onGripTwice = () => {
+    const h = Math.min(DEFAULT_HEIGHT, Math.max(180, Math.round(window.innerHeight * 0.8)))
+    setHeight(h)
+    try { localStorage.setItem(HEIGHT_KEY, String(h)) } catch { /* private mode */ }
+  }
   const onGripKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
     e.preventDefault()
@@ -394,31 +520,31 @@ export function TerminalPanel() {
     })
   }
 
-  if (!open) return null
+  // Hidden with shells, the panel stays, out of sight, so their views keep
+  // what they show.
+  if (!shown && tabs.length === 0) return null
 
-  const running = tabs.reduce((n, t) => n + t.panes.filter(p => !p.exited).length, 0)
   const activePane = activeTab?.panes.find(p => p.id === activeTab.activePane) ?? null
   const showList = tabs.length > 1 || tabs.some(t => t.panes.length > 1)
 
   // ACTIVATE's SSH menu: the places a shell starts on another machine, each
   // row with the platform's provider icon where it has one, after the
   // libraries, each of which opens in its own folder. A shell on this
-  // computer is the plus, not a row here.
-  const menuItems: MenuEntry[] = [
-    ...(libPicks.length > 0
-      ? [{
-          group: 'Open in a library',
-          items: libPicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
-        }]
-      : []),
-    ...(remotePicks.length > 0
-      ? [{
-          group: 'Start SSH session',
-          items: remotePicks.map(p => ({ label: p.label, description: p.detail, icon: pickIcon(p, dark), onClick: () => void openPick(p) })),
-        }]
-      : []),
-  ]
-  const menuOffered = libPicks.length > 0 || remotePicks.length > 0
+  // computer is the plus, not a row here. piko's list of chats on this
+  // computer, as `activate-studio piko` opens it: a Studio of one person's,
+  // as a shell here is, and only where the server says piko opens (not on
+  // Windows yet).
+  const offered: { group: string; picks: TerminalPick[] }[] = [
+    { group: 'Open in a library', picks: libPicks },
+    { group: 'Start SSH session', picks: remotePicks },
+    { group: 'piko', picks: !signedIn && pikoHere ? [PIKO_LIST_PICK] : [] },
+  ].filter(g => g.picks.length > 0)
+  const iconOf = (p: TerminalPick) => (p.key === PIKO_LIST_PICK.key ? <TerminalIcon /> : pickIcon(p, dark))
+  const menuItems: MenuEntry[] = offered.map(g => ({
+    group: g.group,
+    items: g.picks.map(p => ({ label: p.label, description: p.detail, icon: iconOf(p), onClick: () => void openPick(p) })),
+  }))
+  const menuOffered = offered.length > 0
 
   const actions: MenuEntry[] = [
     { label: 'Split terminal', icon: <SplitIcon />, disabled: !activePane, onClick: splitActive },
@@ -434,6 +560,9 @@ export function TerminalPanel() {
       onClick: () => { if (activePane) setClear({ pane: activePane.id, tick: ++clearSeq.current }) },
     },
     { label: 'Terminal settings', icon: <SettingsIcon />, onClick: () => setSettingsOpen(true) },
+    ...(touch && !keysShown
+      ? [{ label: 'Show the row of keys', icon: <KeyboardIcon />, onClick: () => setKeysShown(touchKeysShown(true)) } satisfies MenuEntry]
+      : []),
     { divider: true },
     {
       label: 'Close terminal',
@@ -445,8 +574,9 @@ export function TerminalPanel() {
   ]
 
   return (
-    <section className={`terminal-panel${maximized ? ' maximized' : ''}`} style={maximized ? undefined : { height }} aria-label="Terminal">
-      <div
+    <section className={`terminal-panel theme-${look}${page ? ' as-page' : ''}`} hidden={!shown} style={page ? undefined : { height }} aria-label="Terminal">
+      {!page && <div
+        ref={takeTouches}
         className="terminal-panel-grip"
         role="separator"
         aria-orientation="horizontal"
@@ -454,23 +584,25 @@ export function TerminalPanel() {
         aria-valuemin={MIN_HEIGHT}
         aria-valuemax={Math.max(180, Math.round(window.innerHeight * 0.8))}
         aria-valuenow={height}
-        tabIndex={maximized ? -1 : 0}
+        tabIndex={0}
         onPointerDown={onGripDown}
         onPointerMove={onGripMove}
         onPointerUp={onGripUp}
         onPointerCancel={onGripUp}
+        onDoubleClick={onGripTwice}
         onKeyDown={onGripKey}
-      />
+      />}
       <div
         className="terminal-panel-head"
         onDoubleClick={e => {
-          // Anywhere on the header but its controls and tabs: ACTIVATE's
-          // header toggles on a double-click the same way.
+          // Anywhere on the header but its controls and tabs: the drawer
+          // opens as the page, the page shows as the drawer.
           const el = e.target as HTMLElement
           if (el.closest('button, [role="tab"], [role="menu"], a, input, [data-no-maximize]')) return
-          toggleMaximize()
+          if (page) toDrawer(); else toPage()
         }}
       >
+        {page && lead}
         <div className="terminal-panel-title">
           <TerminalIcon />
           <span>Terminal</span>
@@ -529,7 +661,7 @@ export function TerminalPanel() {
                 align="end"
                 side="top"
                 size="sm"
-                popupClassName="terminal-menu-popup"
+                popupClassName={`terminal-menu-popup theme-${look}`}
                 empty="No clusters or ssh hosts"
                 onOpenChange={o => { if (o) void refreshTargets() }}
                 trigger={
@@ -565,24 +697,26 @@ export function TerminalPanel() {
             align="end"
             side="top"
             size="sm"
-            popupClassName="terminal-menu-popup"
+            popupClassName={`terminal-menu-popup theme-${look}`}
             triggerClassName="terminal-head-btn"
             items={actions}
           >
             <MoreIcon />
           </ActionMenu>
-          <Tooltip content={maximized ? 'Restore' : 'Maximize'}>
-            <button
-              type="button"
-              className="terminal-head-btn"
-              aria-label={maximized ? 'Restore' : 'Maximize'}
-              data-testid="maximize-terminal"
-              onClick={toggleMaximize}
-            >
-              {maximized ? <ShrinkIcon /> : <ExpandIcon />}
-            </button>
-          </Tooltip>
-          <Tooltip content="Hide terminal (Ctrl+`)">
+          {onPlace && (
+            <Tooltip content={page ? 'Show as a drawer, back on the page you came from' : 'Open as a page'}>
+              <button
+                type="button"
+                className="terminal-head-btn"
+                aria-label={page ? 'Show as a drawer' : 'Open as a page'}
+                data-testid="terminal-place"
+                onClick={page ? toDrawer : toPage}
+              >
+                {page ? <ShrinkIcon /> : <ExpandIcon />}
+              </button>
+            </Tooltip>
+          )}
+          {!page && <Tooltip content="Hide terminal (Ctrl+`)">
             <button
               type="button"
               className="terminal-head-btn"
@@ -592,7 +726,8 @@ export function TerminalPanel() {
             >
               <MinimizeIcon />
             </button>
-          </Tooltip>
+          </Tooltip>}
+          {page && tail}
         </div>
       </div>
       {confirmClose && (
@@ -635,7 +770,7 @@ export function TerminalPanel() {
             <SegmentedControl
               label="Terminal theme"
               size="sm"
-              options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]}
+              options={[{ value: 'studio', label: 'Match Studio' }, { value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }]}
               value={settings.theme}
               onValueChange={v => changeSettings({ theme: v })}
             />
@@ -670,22 +805,20 @@ export function TerminalPanel() {
                     connection={p.link}
                     title={p.pick.label}
                     connecting={p.state === 'connecting'}
-                    closedText={p.reason ?? (p.state === 'failed' ? 'The terminal did not open.' : undefined)}
+                    closedText={p.reason ?? (p.state === 'failed' ? 'The terminal did not open.' : p.pick.target.kind === 'piko' ? PIKO_ENDED : undefined)}
+                    reconnectLabel={p.pick.target.kind === 'piko' ? 'Open piko again' : undefined}
                     clearTick={clear?.pane === p.id ? clear.tick : 0}
                     fontSize={settings.fontSize}
-                    termTheme={settings.theme}
+                    termTheme={look}
                     onTitle={title => setTabs(ts => ts.map(x => ({
                       ...x,
                       panes: x.panes.map(y => (y.id === p.id && y.title !== title ? { ...y, title } : y)),
                     })))}
-                    onReconnect={() => {
-                      p.link.close()
-                      output.current.delete(p.id)
-                      const link = openTerminal(p.pick.target, 80, 24)
-                      setTabs(ts => ts.map(x => ({ ...x, panes: x.panes.map(y => (y.id === p.id ? { ...y, link, state: 'connecting', reason: null, exited: false } : y)) })))
-                      watch(link, p.id)
-                    }}
+                    onReconnect={() => reopen(p)}
                     autoFocus={t.id === active && p.id === t.activePane}
+                    shown={shown}
+                    place={page ? 'page' : 'drawer'}
+                    onHandle={h => { if (h) handles.current.set(p.id, h); else handles.current.delete(p.id) }}
                   />
                 </div>
               ))}
@@ -703,6 +836,28 @@ export function TerminalPanel() {
               )}
               {pw && !pw.usable && pw.why && <p className="terminal-note">{pw.why}</p>}
               {pw?.error && <p className="terminal-note">{pw.error}</p>}
+              {/* Where no shell opens by itself, or the one it opened was
+                  refused, what can be opened: +'s shell and the list
+                  beside it. */}
+              {loaded && (!targets[0] || error) && (localPick || menuOffered) && (
+                <div className="terminal-chooser-list" role="group" aria-label="Open a shell">
+                  {localPick && (
+                    <button type="button" className="terminal-chooser-pick" onClick={newLocal}>
+                      {iconOf(localPick)}<span>{localPick.label}</span><span className="terminal-chooser-detail">{localPick.detail}</span>
+                    </button>
+                  )}
+                  {offered.map(g => (
+                    <div key={g.group} className="terminal-chooser-group">
+                      <h3>{g.group}</h3>
+                      {g.picks.map(p => (
+                        <button key={p.key} type="button" className="terminal-chooser-pick" onClick={() => void openPick(p)}>
+                          {iconOf(p)}<span>{p.label}</span><span className="terminal-chooser-detail">{p.detail}</span>
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -792,6 +947,11 @@ export function TerminalPanel() {
           </aside>
         )}
       </div>
+      {/* On a touch screen, the keys its keyboard lacks, for the pane in
+          front. Put away (a keyboard attached), it stays away. */}
+      {touch && keysShown && activePane && (
+        <TouchKeys pane={activePane.id} handleOf={id => handles.current.get(id)} onPutAway={() => setKeysShown(false)} />
+      )}
     </section>
   )
 }
@@ -831,15 +991,22 @@ function readHeight(): number {
   }
 }
 
+/** The stored settings. A stored Light stays Light. A Dark stored before
+ *  Match Studio (no v) reads as Match Studio: the settings are written
+ *  whole, so changing only the font size stored the Dark default, and Dark
+ *  could not be chosen apart from it without first choosing Light. A Dark
+ *  chosen since (v 2) stays Dark. */
 function readSettings(): TermSettings {
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '') as Partial<TermSettings> | null
     const n = Number(raw?.fontSize)
+    const chosen = raw?.v === SETTINGS_VERSION
     return {
-      theme: raw?.theme === 'light' ? 'light' : 'dark',
+      theme: raw?.theme === 'light' ? 'light' : chosen && raw?.theme === 'dark' ? 'dark' : 'studio',
       fontSize: Number.isFinite(n) ? Math.min(MAX_FONT, Math.max(MIN_FONT, Math.round(n))) : DEFAULT_FONT,
+      v: SETTINGS_VERSION,
     }
   } catch {
-    return { theme: 'dark', fontSize: DEFAULT_FONT }
+    return { theme: 'studio', fontSize: DEFAULT_FONT, v: SETTINGS_VERSION }
   }
 }

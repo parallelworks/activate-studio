@@ -26,7 +26,17 @@ import WebKit
 let launcher = Bundle.main.resourceURL!.appendingPathComponent("launcher.sh")
 
 // `ACTIVATE Studio --install`, `--stop`, `--uninstall` and `--help` from a
-// terminal go to the launcher, with no window.
+// terminal go to the launcher, with no window. `ACTIVATE Studio piko` too,
+// and there the launcher takes this process's place, so piko owns the
+// terminal with nothing between.
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "piko" {
+  let words: [String] = ["/bin/bash", launcher.path] + CommandLine.arguments.dropFirst()
+  var argv: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) }
+  argv.append(nil)
+  execv("/bin/bash", &argv)
+  perror("piko could not be started")
+  exit(1)
+}
 let passThrough: Set<String> = ["--install", "--stop", "--uninstall", "--help", "-h"]
 if CommandLine.arguments.count > 1, passThrough.contains(CommandLine.arguments[1]) {
   let p = Process()
@@ -609,6 +619,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     case "chooseFolder":
       chooseFolder(start: body["start"] as? String, message: body["message"] as? String,
                    prompt: body["prompt"] as? String, in: message.webView, reply: replyHandler)
+    case "chooseFile":
+      chooseFile(start: body["start"] as? String, message: body["message"] as? String,
+                 in: message.webView, reply: replyHandler)
     case "studioMoved":
       // The server saved another port and is restarting on it: follow it,
       // to the page the request names. The load retries until it answers.
@@ -648,6 +661,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     // After the reply reaches the page.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
     return true
+  }
+
+  /// Opens the system file chooser for one file of any name: a program
+  /// built from source is often not called as the release is. Answers the
+  /// file's path, or nil when the person cancels.
+  func chooseFile(start: String?, message: String?, in view: WKWebView?,
+                  reply: @escaping (Any?, String?) -> Void) {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    panel.allowsMultipleSelection = false
+    panel.showsHiddenFiles = true
+    panel.treatsFilePackagesAsDirectories = true
+    panel.message = message ?? "Choose a file."
+    panel.prompt = "Choose"
+    if let start, !start.isEmpty {
+      panel.directoryURL = URL(fileURLWithPath: (start as NSString).expandingTildeInPath, isDirectory: true)
+    }
+    panel.beginSheetModal(for: view?.window ?? window) { result in
+      reply(result == .OK ? panel.url?.path : nil, nil)
+    }
   }
 
   /// The system folder chooser, as a sheet on the page's window; replies

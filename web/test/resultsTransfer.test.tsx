@@ -1,12 +1,13 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as ui from '@parallelworks/ui'
 import { SearchView } from '../src/views/SearchView'
 import { QueryView } from '../src/views/QueryView'
 import userEvent from '@testing-library/user-event'
-import { defaultDestination, groupByLibrary, groupsText, itemKey, keyItem, keyPaths } from '../src/components/ResultsTransfer'
+import { defaultDestination, groupByLibrary, groupsText, itemKey, keyItem } from '../src/components/ResultsTransfer'
 import { libraryRelative, resetTransfersProbe } from '../src/transferApi'
-import { resetScopesForTests } from '../src/scope'
+import { resetScopesForTests, saveScope } from '../src/scope'
+import { setLibrary } from '../src/api'
 import { MOCK_LOCATIONS, createTransfersMock, type MockLocation } from './transfersMock'
 
 // A checkbox forwards its press to its hidden input as a PointerEvent, which
@@ -40,11 +41,13 @@ interface Serve {
   sections?: string[]
 }
 let mock: ReturnType<typeof createTransfersMock>
-let tagPosts: unknown[] = []
+let tagPosts: { library?: string; paths: string[]; add: string[] }[] = []
+let tagReads: string[] = []
 
 function serve(o: Serve = {}) {
   mock = createTransfersMock({ locations: LOCATIONS, locationsStatus: o.transfers === false ? 404 : 200 })
   tagPosts = []
+  tagReads = []
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input)
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
@@ -57,8 +60,8 @@ function serve(o: Serve = {}) {
     if (url.startsWith('/api/search')) return json({ hits: o.hits ?? [] })
     if (url === '/api/query' && init?.method === 'POST') return json(o.query ?? { columns: [], rows: [], elapsedMs: 1, truncated: false })
     if (url === '/api/query/saved') return json([])
-    if (url === '/api/kb/tags' && init?.method === 'POST') { tagPosts.push(body); return json({ updated: {} }) }
-    if (url.startsWith('/api/kb/tags')) return json({ own: [], inherited: [] })
+    if (url === '/api/kb/tags' && init?.method === 'POST') { tagPosts.push(body); return json({ updated: Object.fromEntries(body.paths.map((p: string) => [p, body.add])) }) }
+    if (url.startsWith('/api/kb/tags')) { tagReads.push(decodeURIComponent(url.split('?')[1])); return json({ own: [], inherited: [] }) }
     if (url.startsWith('/api/tags')) return json({ tags: [] })
     return json({})
   }))
@@ -147,7 +150,7 @@ describe('the Transfer button', () => {
     expect(screen.queryByRole('button', { name: /^Labels…/ })).toBeNull()
   })
 
-  it('in Query, a row totalled over all libraries is labeled but not transferred, and says why', async () => {
+  it('in Query, a row totalled over all libraries is neither labeled nor transferred, and says why', async () => {
     serve({ query: { columns: ['directory', 'bytes'], rows: [['reports', '10'], ['datasets', '20']], rowLibraries: ['kb', 'all'], elapsedMs: 1, truncated: false } })
     render(<QueryView onOpen={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
@@ -158,7 +161,9 @@ describe('the Transfer button', () => {
     fireEvent.click(within(totalled).getByRole('checkbox'))
     expect(b).toHaveAttribute('aria-disabled', 'true')
     expect(b.getAttribute('title')).toMatch(/1 selected row names no single file or folder in one library/)
-    expect(screen.getByRole('button', { name: /^Labels…/ })).toBeEnabled()
+    const labels = screen.getByRole('button', { name: /^Labels…/ })
+    expect(labels).toHaveAttribute('aria-disabled', 'true')
+    expect(labels.getAttribute('title')).toMatch(/1 selected row names no single file or folder in one library/)
     fireEvent.click(within(screen.getByText('reports').closest('tr')!).getByRole('checkbox'))
     expect(transferButton()).toHaveTextContent('Transfer… (1)')
     const dialog = await openDialog()
@@ -180,20 +185,81 @@ describe('the selection', () => {
     expect(screen.getByRole('button', { name: 'Clear selection' })).toBeInTheDocument()
   })
 
-  it('still labels: the labels panel gets each path once', async () => {
-    await search([hit('kb', 'Projects', 'shared/plan.md'), hit('archive', 'Archive', 'shared/plan.md'), hit('kb', 'Projects', 'notes.md')])
+})
+
+// Labels went by the path alone, so with All libraries open the first folder
+// of a row's path was read as its library: "no library named exports", or a
+// label on a file of the library that has that id.
+describe('labels go to the library of each row', () => {
+  afterEach(() => act(() => setLibrary('kb')))
+  const label = async (name: string, n: number) => {
     fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Labels… (3)' }))
-    expect(await screen.findByText('Labels for 2 items')).toBeInTheDocument()
-    const input = screen.getByPlaceholderText('e.g. validated, research, experiment')
-    fireEvent.change(input, { target: { value: 'checked' } })
+    fireEvent.click(screen.getByRole('button', { name: `Labels… (${n})` }))
+    const input = await screen.findByPlaceholderText('e.g. validated, research, experiment')
+    fireEvent.change(input, { target: { value: name } })
     fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(tagPosts).toEqual([{ paths: ['shared/plan.md', 'notes.md'], add: ['checked'], remove: [] }]))
+    await waitFor(() => expect(tagPosts).toHaveLength(1))
+  }
+  const query = async (rows: string[][], rowLibraries?: string[]) => {
+    serve({ query: { columns: ['path', 'bytes'], rows, ...(rowLibraries ? { rowLibraries } : {}), elapsedMs: 1, truncated: false } })
+    render(<QueryView onOpen={() => {}} />)
+    await act(async () => { await Promise.resolve() })
+    fireEvent.click(screen.getByRole('button', { name: 'Run query' }))
+    await screen.findAllByText(rows[0][0])
+  }
+  // The library open elsewhere changes nothing.
+  for (const open of ['all', 'kb', 'reference']) {
+    it(`in Query, from one library's rows and from two, with ${open} open`, async () => {
+      act(() => setLibrary(open))
+      await query([['archive/a.csv', '1']], ['kb'])
+      await label('checked', 1)
+      expect(tagReads).toEqual(['path=archive/a.csv&library=kb'])
+      expect(tagPosts).toEqual([{ library: 'kb', paths: ['archive/a.csv'], add: ['checked'], remove: [] }])
+      cleanup()
+      await query([['archive/a.csv', '1'], ['a.csv', '2'], ['archive/a.csv', '3']], ['kb', 'archive', 'archive'])
+      await label('checked', 3)
+      expect(tagReads).toEqual(['path=archive/a.csv&library=kb', 'path=a.csv&library=archive', 'path=archive/a.csv&library=archive'])
+      expect(tagPosts).toEqual([{ library: 'all', paths: ['kb/archive/a.csv', 'archive/a.csv', 'archive/archive/a.csv'], add: ['checked'], remove: [] }])
+    })
+    it(`in Search, from one library's results and from two, with ${open} open`, async () => {
+      act(() => setLibrary(open))
+      await search([hit('archive', 'Archive', 'shared/plan.md')])
+      await label('checked', 1)
+      expect(tagReads).toEqual(['path=shared/plan.md&library=archive'])
+      expect(tagPosts).toEqual([{ library: 'archive', paths: ['shared/plan.md'], add: ['checked'], remove: [] }])
+      expect(await within(rowOf('shared/plan.md')).findByText('checked')).toBeInTheDocument()
+      cleanup()
+      await search([hit('kb', 'Projects', 'shared/plan.md'), hit('archive', 'Archive', 'shared/plan.md'), hit('kb', 'Projects', 'notes.md')])
+      tick(rowOf('notes.md'))
+      tick(rowOf('notes.md'))
+      await label('checked', 3)
+      expect(screen.getByText('Labels for 3 items')).toBeInTheDocument()
+      expect(tagPosts).toEqual([{ library: 'all', paths: ['kb/shared/plan.md', 'archive/shared/plan.md', 'kb/notes.md'], add: ['checked'], remove: [] }])
+    })
+  }
+
+  it('from rows that name no library, as those of the one library asked', async () => {
+    act(() => { setLibrary('all'); saveScope('query', ['archive']) })
+    await query([['kb/a.csv', '1']])
+    await label('checked', 1)
+    expect(tagPosts).toEqual([{ library: 'archive', paths: ['kb/a.csv'], add: ['checked'], remove: [] }])
   })
 
+  it('shows the new label on that library’s result and not on another’s of the same path', async () => {
+    await search([hit('kb', 'Projects', 'shared/plan.md'), hit('archive', 'Archive', 'shared/plan.md')])
+    tick(rowOf('shared/plan.md', 'Archive'))
+    fireEvent.click(screen.getByRole('button', { name: 'Labels… (1)' }))
+    const input = await screen.findByPlaceholderText('e.g. validated, research, experiment')
+    fireEvent.change(input, { target: { value: 'checked' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await within(rowOf('shared/plan.md', 'Archive')).findByText('checked')).toBeInTheDocument()
+    expect(within(rowOf('shared/plan.md', 'Projects')).queryByText('checked')).toBeNull()
+  })
+})
+
+describe('the helpers', () => {
   it('has helpers that key, group and name by library', () => {
     expect(keyItem(itemKey('kb', 'a/b.txt'))).toEqual({ library: 'kb', path: 'a/b.txt' })
-    expect(keyPaths([itemKey('kb', 'x'), itemKey('archive', 'x'), itemKey('kb', 'y')])).toEqual(['x', 'y'])
     const groups = groupByLibrary(
       [{ library: 'kb', path: 'a' }, { library: 'archive', path: 'b' }, { library: 'kb', path: 'c' }],
       id => ({ kb: 'Projects', archive: 'Archive' })[id] ?? id,
@@ -240,6 +306,36 @@ describe('the dialog', () => {
       destination: { location: 'cluster:gpu-cluster', path: 'scratch' },
       options: { replace: false, mover: 'auto' },
     })
+  })
+
+  it('keeps what was typed or chosen: Escape closes the dialog only while nothing is', async () => {
+    await search([hit('kb', 'Projects', 'datasets/labels.json')])
+    tick(rowOf('datasets/labels.json'))
+    const u = userEvent.setup()
+    // Nothing typed or chosen yet: Escape closes it, as before.
+    let dialog = await openDialog()
+    await destListed(dialog, 'dataset-v2.tar.gz')
+    await u.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Transfer / })).toBeNull())
+    // A folder typed, then Escape on the picker, closed, twice, and once in
+    // the folder box: the dialog, the folder and the location all stay.
+    dialog = await openDialog()
+    await destListed(dialog, 'dataset-v2.tar.gz')
+    const path = within(dialog).getByRole('textbox', { name: 'Destination: path' })
+    await u.type(path, '/projects')
+    const picker = within(dialog).getByRole('combobox', { name: 'Destination: location' })
+    await u.click(picker)
+    await u.keyboard('{Escape}')
+    await u.keyboard('{Escape}')
+    await u.click(path)
+    await u.keyboard('{Escape}')
+    await act(async () => { await new Promise(r => setTimeout(r, 50)) })
+    expect(screen.getByRole('dialog', { name: /^Transfer / })).toBeInTheDocument()
+    expect(path).toHaveValue('/projects')
+    expect(picker).toHaveValue('Downloads')
+    // Cancel still closes it.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Transfer / })).toBeNull())
   })
 
   it('steps through one plan per library, "1 of 2", and Cancel stops the rest', async () => {
@@ -348,6 +444,8 @@ describe('the destination it starts at', () => {
     // Only libraries take files: another library, never the items' own.
     const libs = [loc('library:kb', 'library'), loc('library:ro', 'library', false), loc('library:archive', 'library')]
     expect(defaultDestination(libs, items)?.id).toBe('library:archive')
+    // Copy to another library: a folder library left Read only, listed first, is passed over.
+    expect(defaultDestination([loc('library:old-ro', 'library', false), ...libs, loc('computer:x', 'computer')], items, 'library')?.id).toBe('library:archive')
     // Items in both writable libraries: nothing else takes files.
     expect(defaultDestination(libs, [...items, { library: 'archive', path: 'b.txt' }])).toBeNull()
     expect(defaultDestination([loc('library:kb', 'library'), loc('computer:x', 'computer', true, false)], items)).toBeNull()

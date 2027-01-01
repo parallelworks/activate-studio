@@ -2,8 +2,10 @@ package kb
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -35,6 +37,9 @@ type Library struct {
 	ReadThrough bool
 	// Site is the system a viewer's own library lives on; "" for one here.
 	Site string
+	// SSHSite is Site over plain ssh as its owner typed it, with its port
+	// (libraries.Library.SSHSite): the name it is shown by.
+	SSHSite string
 	// Space: the viewer's own space, whose files are read and written as
 	// them through SpaceFiles.
 	Space bool
@@ -59,6 +64,14 @@ type Library struct {
 	// change what is there (the main library, mainlib); ReadOnlyWhy then
 	// says why the rest is refused.
 	AddOnly bool
+	// Local: a library built here of a folder on this computer, which the
+	// person chose to write in, on a Studio nobody signs in to: written
+	// through LocalFiles, never through the main library's Files.
+	Local bool
+	// Held: its folder is held by a sync (LocalHooks.Held), and ReadOnlyWhy
+	// is the hold's sentence, which a refusal gives alone: the library is
+	// not read only, its folder is empty or not there.
+	Held bool
 }
 
 // Elsewhere: the library's files are not on this host, so they are
@@ -111,8 +124,13 @@ func (l *Libraries) loadAdded() []libraryDef {
 	if stamp == l.stamp && l.added != nil {
 		return l.added
 	}
+	b, err := os.ReadFile(f)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Read again at the next use: a mode put right leaves the stamp.
+		stamp = ""
+	}
 	l.stamp = stamp
-	l.added = parseDefs(readFileOr(f))
+	l.added = parseDefs(b)
 	return l.added
 }
 
@@ -149,8 +167,8 @@ func (l *Libraries) primary() Library {
 	if label == "" {
 		label = settings.MainLabelFor(l.AuthEnabled)
 	}
-	return Library{ID: PrimaryID, Label: label, IndexRoot: l.Roots.GufiIndex, SourceRoot: l.Roots.KBRoot,
-		Writable: true, Primary: true, Pinned: true, Indexed: true}
+	return withHeld(Library{ID: PrimaryID, Label: label, IndexRoot: l.Roots.GufiIndex, SourceRoot: l.Roots.KBRoot,
+		Writable: true, Primary: true, Pinned: true, Indexed: true})
 }
 
 func fromDef(d libraryDef, pinned bool) Library {
@@ -178,7 +196,17 @@ func fromDef(d libraryDef, pinned bool) Library {
 			lib.Writable, lib.ReadOnlyWhy = BucketWritable(d.ID)
 		}
 	}
-	return lib
+	if !pinned && !lib.Bucket && !lib.ReadThrough && lib.SourceRoot != "" && localWritable(d.ID) {
+		lib.Writable, lib.Local = true, true
+	}
+	return withHeld(lib)
+}
+
+// localWritable says whether a library added here (by id) is one the
+// person writes in (Library.Local): LocalHooks.Writable.
+func localWritable(id string) bool {
+	h := hooks()
+	return h.Writable != nil && h.Writable(id)
 }
 
 // BucketWritable says whether the Library may write in a bucket library
@@ -257,7 +285,7 @@ func RequireWritable(lib Library) error {
 	if lib.ReadOnlyWhy != "" {
 		return Error(403, "%s", lib.ReadOnlyWhy)
 	}
-	if !lib.Writable || lib.Site != "" || lib.Space || lib.Mine || lib.Bucket {
+	if !lib.Writable || lib.Site != "" || lib.Space || lib.Mine || lib.Bucket || lib.Local {
 		return Error(403, "%s is read only", lib.Label)
 	}
 	return nil
@@ -279,22 +307,37 @@ func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 func (l Library) AsViewer() bool { return l.Space || l.Mine }
 
 // WrittenThrough: the Library writes the library's files through a SpaceFS
-// as the viewer: AsViewer, or the viewer's own bucket library, written in
-// its bucket with their own sign-in (BucketFiles).
-func (l Library) WrittenThrough() bool { return l.AsViewer() || l.Bucket && l.Writable }
+// as the viewer: AsViewer, the viewer's own bucket library, written in
+// its bucket with their own sign-in (BucketFiles), or a library built
+// here that the person writes in (LocalFiles).
+func (l Library) WrittenThrough() bool {
+	return l.AsViewer() || l.Bucket && l.Writable || l.Local && l.Writable
+}
 
 // FilesOf is the SpaceFS a library's writes go through, nil when none.
 func FilesOf(l Library) SpaceFS {
-	if l.Bucket {
+	switch {
+	case l.Bucket:
 		return BucketFiles
+	case l.Local:
+		if LocalFiles == nil {
+			return nil
+		}
+		return LocalFiles
 	}
 	return SpaceFiles
 }
 
 // TextOf is the TextFS a library's text is edited through, nil when none.
 func TextOf(l Library) TextFS {
-	if l.Bucket {
+	switch {
+	case l.Bucket:
 		return BucketText
+	case l.Local:
+		if LocalFiles == nil {
+			return nil
+		}
+		return LocalFiles
 	}
 	return SpaceText
 }

@@ -1,6 +1,8 @@
-import type { ReactElement } from 'react'
-import { CopyCodeBlock, Disclosure, formatBytes } from '@parallelworks/ui'
-import { toolSummary, useChatConfig, type ToolCallPart, type ToolPresentation, type ToolRendererProps } from '@parallelworks/ui/ai'
+import { useState, type ReactElement } from 'react'
+import { CopyCodeBlock, Disclosure, formatBytes, useStrings } from '@parallelworks/ui'
+import { shownResult, toolSummary, useChatConfig, type ChatMessage, type ToolCallPart, type ToolPresentation, type ToolRendererProps } from '@parallelworks/ui/ai'
+import { useAppConfig } from '../config'
+import { labelOfId } from '../libraryLabel'
 import { buildOpenHash } from '../nav'
 import { MODE_LABEL, findFor, foundBy, type HitKind } from '../foundBy'
 
@@ -143,6 +145,8 @@ export interface SearchHits {
     library?: string
     kinds?: HitKind[]
     snippet?: string
+    /** The file's passages after the snippet, where several were asked for. */
+    passages?: string[]
   }[]
 }
 
@@ -196,8 +200,11 @@ function searchedWords(args: string): string {
 }
 
 /** What a search call found: each file, which opens in the viewer, how it
- *  was found, its folder and the passage that matched. */
-function ToolHits({ hits, words }: { hits: SearchHits; words: string }): ReactElement {
+ *  was found, its library by name and its folder, and the passage that
+ *  matched; where the search gave several of a file, the others folded
+ *  under it. */
+function ToolHits({ hits, words, more = 0 }: { hits: SearchHits; words: string; more?: number }): ReactElement {
+  const cfg = useAppConfig()
   return (
     <ol className="gufi-hits">
       {hits.entries.map(h => {
@@ -211,12 +218,21 @@ function ToolHits({ hits, words }: { hits: SearchHits; words: string }): ReactEl
             </a>
             {kinds.length > 0 && <span className="muted" title={foundBy({ kinds })}> · {kinds.map(k => MODE_LABEL[k] ?? k).join(', ')}</span>}
             {(cut > 0 || h.library) && (
-              <div className="gufi-hit-where muted">{[h.library, cut > 0 ? h.path.slice(0, cut) : ''].filter(Boolean).join(': ')}</div>
+              <div className="gufi-hit-where muted">{[h.library && labelOfId(h.library, cfg.libraries, cfg.signIn), cut > 0 ? h.path.slice(0, cut) : ''].filter(Boolean).join(': ')}</div>
             )}
             {h.snippet && <div className="gufi-hit-snippet">{h.snippet}</div>}
+            {h.snippet && !!h.passages?.length && (
+              <details className="gufi-hit-more">
+                <summary>{h.passages.length === 1 ? '1 more passage' : `${h.passages.length} more passages`}</summary>
+                <ol className="gufi-hit-passages" start={2}>
+                  {h.passages.map((p, i) => <li key={i} className="gufi-hit-snippet">{p}</li>)}
+                </ol>
+              </details>
+            )}
           </li>
         )
       })}
+      {more > 0 && <li className="muted">and {more.toLocaleString()} more</li>}
     </ol>
   )
 }
@@ -250,29 +266,193 @@ export function GufiToolCommands({ part }: ToolRendererProps): ReactElement | nu
   )
 }
 
-export const GUFI_TOOL_RENDERERS = Object.fromEntries(GUFI_TOOLS.map(n => [n, GufiToolCommands]))
+/** A tool's own name, as the Studio's loop calls it or piko calls the
+ *  Studio's tools (mcp__studio__show_in_viewer). */
+const bareName = (name: string) => name.replace(/^mcp__[^_]+(?:[-_][^_]+)*?__/, '')
+
+/** The prefixes of the Studio's tools as piko calls them: its entry is
+ *  "studio", or "studio-relay" for a Studio reached over a relay
+ *  (toolsrelay.go, toolPrefixes). */
+const STUDIO_TOOLS = ['mcp__studio__', 'mcp__studio-relay__']
+
+/** The Studio tool a piko call is of, by its name, or ''. */
+function studioTool(name: string): string {
+  const prefix = STUDIO_TOOLS.find(p => name.startsWith(p))
+  return prefix ? name.slice(prefix.length) : ''
+}
+
+/** What the block of each tool's answer may hold (mcprow.go, rowBlock). */
+const BLOCK_KEYS: Record<string, string[]> = {
+  search_kb: ['summary', 'hits'],
+  list_kb_dir: ['summary', 'library'],
+  read_kb_file: ['summary'],
+  query_corpus: ['summary'],
+}
+
+/** The row's block of a Studio tool's answer to piko: its summary, the
+ *  library a listing listed, and the files a search found, as many as fit
+ *  with how many more. */
+export interface StudioBlock {
+  summary: string
+  library?: string
+  hits?: SearchHits & { more?: number }
+}
+
+/** pw's note after an answer it cut (over 50 KB it keeps the head and the
+ *  tail, the block in it, with "... N bytes omitted ..." between them), as
+ *  pw 8.6 writes it. */
+const PW_CUT = /\n\n\.\.\. output truncated to \d+KB \.\.\.\n\nFull output saved to: [^\n]+\nUse ReadFile with offset\/limit to inspect it\.$/
+
+const HIT_KINDS = new Set<string>(['fts', 'name', 'path', 'vector'])
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const onlyKeys = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).every(k => keys.includes(k))
+const isWord = (v: unknown): v is string => typeof v === 'string' && v !== ''
+
+/**
+ * A piko call of a Studio tool, split into the text its model read and the
+ * block the Studio's tool server gave for its row (server-go/internal/chat/
+ * mcprow.go): pw appends a tool's structuredContent to its text as one
+ * compact JSON object after a blank line, and keeps that as the call's
+ * result. Taken only where the text's last part is an object of exactly the
+ * block's shape for that tool, or the last before pw's note on an answer it
+ * cut (PW_CUT); otherwise undefined, and the row is as it was before the
+ * Studio gave one.
+ */
+export function studioBlock(name: string, result: string): { text: string; block: StudioBlock } | undefined {
+  const keys = BLOCK_KEYS[studioTool(name)]
+  const cut = PW_CUT.exec(result)
+  const whole = cut ? result.slice(0, cut.index) : result
+  // Compact JSON has no line break, so the block is all after the last
+  // blank line.
+  const at = whole.lastIndexOf('\n\n')
+  if (!keys || at < 0) return undefined
+  const tail = whole.slice(at + 2)
+  if (!tail.startsWith('{') || !tail.endsWith('}')) return undefined
+  let v: unknown
+  try { v = JSON.parse(tail) } catch { return undefined }
+  if (!isRecord(v) || !onlyKeys(v, keys) || !isWord(v.summary)) return undefined
+  if ('library' in v && !isWord(v.library)) return undefined
+  if ('hits' in v) {
+    const h = v.hits
+    if (!isRecord(h) || !onlyKeys(h, ['entries', 'more']) || !Array.isArray(h.entries) || h.entries.length === 0) return undefined
+    if ('more' in h && !(typeof h.more === 'number' && Number.isInteger(h.more) && h.more > 0)) return undefined
+    for (const e of h.entries as unknown[]) {
+      if (!isRecord(e) || !onlyKeys(e, ['path', 'library', 'kinds']) || !isWord(e.path)) return undefined
+      if ('library' in e && !isWord(e.library)) return undefined
+      if ('kinds' in e && !(Array.isArray(e.kinds) && e.kinds.length > 0 && e.kinds.every(k => typeof k === 'string' && HIT_KINDS.has(k)))) return undefined
+    }
+  }
+  return { text: whole.slice(0, at) + (cut ? cut[0] : ''), block: v as unknown as StudioBlock }
+}
+
+const LISTED_DIR = /^d (.+)\/$/
+const LISTED_FILE = /^- (.+) \((\d+)b\)$/
+/** The most entries a listing's row draws, as the Studio's (ListedMax). */
+const LISTED_MAX = 200
+
+/**
+ * The folder a list_kb_dir answer lists, read from its text, which is the
+ * listing (searchtools.go, toolListKBDir): a line "d path/" for a folder and
+ * "- path (12b)" for a file, then, each after a blank line, the Studio's
+ * notes and the links to cite. Only where every line
+ * reads so and there are as many as the block's summary counts; else
+ * undefined, and the row opens on the text.
+ */
+export function listedFolder(text: string, block: StudioBlock): FolderListing | undefined {
+  const total = /^(\d+) entries$/.exec(block.summary)
+  if (!total) return undefined
+  const n = Number(total[1])
+  // The listing is the text up to its first blank line: the Studio's notes
+  // and the links to cite come after it, each a paragraph of its own.
+  const body = text.split('\n\n')[0]
+  if (n === 0 || body === '(empty)') return undefined
+  const lines = body.split('\n')
+  if (lines.length !== n) return undefined
+  const entries: FolderListing['entries'] = []
+  for (const line of lines) {
+    const dir = LISTED_DIR.exec(line)
+    const file = dir ? null : LISTED_FILE.exec(line)
+    if (dir) entries.push({ path: dir[1], dir: true })
+    else if (file) entries.push({ path: file[1], size: Number(file[2]) })
+    else return undefined
+  }
+  return { ...(block.library ? { library: block.library } : {}), total: n, entries: entries.slice(0, LISTED_MAX) }
+}
+
+/** The lines of a result shown before "more lines", as the package's. */
+const TEXT_LINES = 12
+
+/** A call's text, as the package shows a result: its first lines, with
+ *  the rest a click away. */
+function ToolText({ part, text }: { part: ToolCallPart; text: string }): ReactElement {
+  const { strings } = useChatConfig()
+  const { common } = useStrings()
+  const [all, setAll] = useState(false)
+  const shown = shownResult(part.name, part.args, text, strings.tools)
+  if (shown.trim() === '') return <div className="text-xs theme-muted-text">{strings.agentTranscript.noOutput}</div>
+  const lines = shown.replace(/\n+$/, '').split('\n')
+  const kept = all ? lines : lines.slice(0, TEXT_LINES)
+  return (
+    <div className="space-y-1">
+      <pre className="overflow-x-auto rounded-md border theme-border p-2 font-mono text-xs leading-5 whitespace-pre">{kept.join('\n')}</pre>
+      {lines.length > kept.length && <button type="button" onClick={() => setAll(true)} className="text-xs text-(--theme-link) hover:underline">{strings.agentTranscript.moreLines(lines.length - kept.length)}</button>}
+      {all && lines.length > TEXT_LINES && <button type="button" onClick={() => setAll(false)} className="text-xs text-(--theme-link) hover:underline">{common.showLess}</button>}
+    </div>
+  )
+}
+
+
+/**
+ * Drawn in the row of a piko call of a Studio tool when it is opened: with
+ * the Studio's block, its summary, the files a search found or the folder a
+ * listing listed, each file opening in the viewer, and then the text the
+ * model read without the block; without one, the text, as the row was.
+ */
+export function PikoStudioTool({ part }: ToolRendererProps): ReactElement {
+  const split = part.status === 'running' ? undefined : studioBlock(part.name, part.result ?? '')
+  if (!split) return <ToolText part={part} text={part.result ?? ''} />
+  const { text, block } = split
+  const listing = studioTool(part.name) === 'list_kb_dir' ? listedFolder(text, block) : undefined
+  return (
+    <div className="gufi-tool">
+      <span className="gufi-tool-summary">{block.summary}</span>
+      {listing && <ToolListing listing={listing} />}
+      {block.hits && <ToolHits hits={block.hits} words={searchedWords(part.args)} more={block.hits.more} />}
+      <ToolText part={part} text={text} />
+    </div>
+  )
+}
+
+export const GUFI_TOOL_RENDERERS = Object.fromEntries([
+  ...GUFI_TOOLS.map(n => [n, GufiToolCommands]),
+  ...STUDIO_TOOLS.flatMap(p => GUFI_TOOLS.map(n => [p + n, PikoStudioTool])),
+])
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** How each GUFI tool's calls read, one and folded together. A call still
  *  running reads in the present ("Searching for ..."), one finished in the
  *  past. */
-const WORDS: Record<string, { label: (a: Record<string, unknown>, running: boolean) => string; rollup: (n: number) => string }> = {
+const WORDS: Record<string, { label: (a: Record<string, unknown>, running: boolean) => string; rollup: (n: number) => string; tried: (n: number) => string }> = {
   search_kb: {
     label: (a, running) => { const q = a.query || a.text || a.name; const verb = running ? 'Searching' : 'Searched'; return q ? `${verb} for ${String(q)}` : verb },
     rollup: n => `ran ${count(n, 'search', 'searches')}`,
+    tried: n => `tried ${count(n, 'search', 'searches')}`,
   },
   query_corpus: {
     label: (a, running) => { const verb = running ? 'Querying the index' : 'Queried the index'; return a.canned ? `${verb}: ${String(a.canned)}` : verb },
     rollup: n => `ran ${count(n, 'index query', 'index queries')}`,
+    tried: n => `tried ${count(n, 'index query', 'index queries')}`,
   },
   list_kb_dir: {
     label: (a, running) => `${running ? 'Listing' : 'Listed'} ${a.path ? String(a.path) : 'the top folder'}`,
     rollup: n => `listed ${count(n, 'folder', 'folders')}`,
+    tried: n => `tried to list ${count(n, 'folder', 'folders')}`,
   },
   read_kb_file: {
     label: (a, running) => (a.path ? `${running ? 'Reading' : 'Read'} ${String(a.path)}` : running ? 'Reading a file' : 'Read a file'),
     rollup: n => `read ${count(n, 'file', 'files')}`,
+    tried: n => `tried to read ${count(n, 'file', 'files')}`,
   },
   // Its own words, so a running call is not its raw arguments.
   show_in_viewer: {
@@ -283,6 +463,7 @@ const WORDS: Record<string, { label: (a: Record<string, unknown>, running: boole
       return `${running ? 'Opening' : 'Opened'} ${name || 'a file'}`
     },
     rollup: n => `opened ${count(n, 'file', 'files')}`,
+    tried: n => `looked for ${count(n, 'file', 'files')}`,
   },
 }
 
@@ -317,18 +498,18 @@ function viewerOutcome(part: ToolCallPart): { shown: boolean; summary: string } 
   return { shown, summary: view }
 }
 
-/** A tool's own name, as the Studio's loop calls it or piko calls the
- *  Studio's tools (mcp__studio__show_in_viewer). */
-const bareName = (name: string) => name.replace(/^mcp__[^_]+(?:[-_][^_]+)*?__/, '')
-
-/** The prefixes of the Studio's tools as piko calls them: its entry is
- *  "studio", or "studio-relay" for a Studio reached over a relay
- *  (toolsrelay.go, toolPrefixes). */
-const STUDIO_TOOLS = ['mcp__studio__', 'mcp__studio-relay__']
-
 /** A call's arguments, which are partial while they stream. */
 function argsOf(json: string): Record<string, unknown> {
   try { const v = JSON.parse(json) as unknown; return v && typeof v === 'object' ? v as Record<string, unknown> : {} } catch { return {} }
+}
+
+/** The n calls of one tool a folded row counts, from its first on. The row
+ *  gives only that call, its message and n. */
+function callsFrom(part: ToolCallPart, message: ChatMessage | undefined, n: number): ToolCallPart[] {
+  const parts = message?.parts ?? []
+  const at = parts.findIndex(p => p.kind === 'tool_call' && p.id === part.id)
+  if (at < 0) return [part]
+  return parts.slice(at).filter((p): p is ToolCallPart => p.kind === 'tool_call' && p.name === part.name).slice(0, n)
 }
 
 /**
@@ -338,7 +519,7 @@ function argsOf(json: string): Record<string, unknown> {
  * and a reply's calls made a long list. Only a finished call folds: a running
  * one and a failed one keep their own rows.
  */
-export function gufiToolPresentation(part: ToolCallPart): ToolPresentation | undefined {
+export function gufiToolPresentation(part: ToolCallPart, message?: ChatMessage): ToolPresentation | undefined {
   // piko's calls of the Studio's tools are named for their server, and
   // read as the Studio's own ("Searched for pdf", not "Called studio 1
   // time"); another server's tool of the same name keeps piko's row.
@@ -349,15 +530,22 @@ export function gufiToolPresentation(part: ToolCallPart): ToolPresentation | und
   if (!words) return undefined
   const running = part.status === 'running'
   let label = words.label(argsOf(part.args), running)
-  let rollup = words.rollup
-  let summary = name === 'show_in_viewer' ? '' : toolSummary(part.name, part.args, part.result ?? '', false)
+  // A piko call's row has the Studio's summary where its answer has the
+  // block.
+  const block = name !== part.name && !running ? studioBlock(part.name, part.result ?? '')?.block : undefined
+  let summary = name === 'show_in_viewer' ? '' : block?.summary ?? toolSummary(part.name, part.args, part.result ?? '', false)
   if (name === 'show_in_viewer' && !running) {
     const viewer = viewerOutcome(part)
     summary = viewer.summary
     if (!viewer.shown) {
       label = label.replace(/^Opened /, 'Looked for ')
-      rollup = n => `looked for ${count(n, 'file', 'files')}`
     }
+  }
+  // A row of n calls says what was done of them; how many failed is said
+  // after it. Where none went through, it says only what was tried.
+  const rollup = (n: number) => {
+    const failed = callsFrom(part, message, n).filter(p => name === 'show_in_viewer' ? p.status !== 'running' && !viewerOutcome(p).shown : p.status === 'error').length
+    return failed >= n ? words.tried(n) : words.rollup(n - failed)
   }
   return {
     label,

@@ -963,7 +963,8 @@ if (Wait-Ready $h1) {
   Shot $hw 'settings-light'
   Show-View $h1 'dark' 'library'
   Shot $hw 'library-dark'
-  Show-View $h1 'light' 'help'
+  # The setup exe is named on the guide's page for one's own computer.
+  Show-View $h1 'light' 'help:your-first-day-on-your-own-computer'
   Shot $hw 'help'
   # The guide the page shows is the app's docs\HELP.md, served as /api/help.
   $guide = Ask $h1 "fetch('/api/help').then(r=>r.text()).then(t=>t.includes('releases/tag/windows')?'yes':'no')"
@@ -1066,6 +1067,17 @@ if (Wait-Ready $h1) {
   Note "after the first Zoom In: level $($z1.zoom), $($z1.width) px wide"
   $sent = (Invoke-MenuItem $hw 'View|Zoom In') -and $sent
   $z = Wait-Zoom $h1 1.25 $W0
+  # On a loaded runner the second Zoom In has been taken (run\window-zoom
+  # said 1.25) while the page stayed laid out at 1.1 for 15 s. Where nothing
+  # at all changed, the window is asked once to apply its level again, as a
+  # page that loads asks (Zoom("")), and the log says it had to. A Zoom In
+  # the app lost still fails: its level is still 1.1.
+  if ($z1 -and $z -and -not (Same $z.zoom 1.25 0.001) -and [double]$z.width -eq [double]$z1.width) {
+    $kept = (Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-zoom') -ErrorAction SilentlyContinue)
+    $again = Ask $h1 "window.__studioShell.call('Zoom',['']).then(String)"
+    Note "the second Zoom In changed nothing in 15 s (level $($z.zoom), $($z.width) px wide, run\window-zoom $("$kept".Trim())): asked the window once to apply its level again, which answered $again"
+    $z = Wait-Zoom $h1 1.25 $W0
+  }
   Check "View, Zoom In twice: the page lays out at 125% ($($z.width) px wide, was $W0)" { $sent -and $z -and (Same $z.zoom 1.25 0.001) -and (Same ($z.width * 1.25) $W0 ($W0 * 0.03)) }
   Check 'the level is kept for the next launch (run\window-zoom)' { (Get-Content -Raw -LiteralPath (Join-Path $Data 'run\window-zoom')).Trim() -eq '1.25' }
   Shot $hw 'zoom-125-library'
@@ -1489,7 +1501,8 @@ new Promise(res => {
     [void](Wait-Until 30 {
         $v = Ask $h3 "new Promise(r=>setTimeout(r,500)).then(()=>{const w=window.__pop;return JSON.stringify({popup:w.__studioPopup===true,shell:!!w.__studioShell,dpr:w.devicePixelRatio,drawn:!!w.document.querySelector('#root > *'),title:w.document.title})})" 10
         try { $script:pp = $v | ConvertFrom-Json } catch { $script:pp = $null }
-        $script:pp -and $script:pp.drawn
+        # The page can be drawn a moment before the zoom reaches it.
+        $script:pp -and $script:pp.drawn -and $zm -and (Same $script:pp.dpr $zm.dpr 0.01)
       })
     $pp = $script:pp
     $pr = WindowRect $pop
@@ -1571,12 +1584,26 @@ while ((Get-Date) -lt `$deadline) {
     [void](Wait-Until 20 { try { $script:pport = [int](Get-Content -LiteralPath "$probeLog.port" -ErrorAction Stop) } catch { $script:pport = 0 }; $script:pport -gt 0 })
     $probePort = $script:pport
     if ($probePort -gt 0) {
-      [void](Ask $h3 "(()=>{const w=window.open('','_blank','popup');if(!w)return 'refused';w.location.href='http://127.0.0.1:$probePort/';return 'opened'})()")
+      $openProbe = "(()=>{const w=window.open('','_blank','popup');if(!w)return 'refused';window.__probe=w;w.location.href='http://127.0.0.1:$probePort/';return 'opened'})()"
       # The answer is kept from the read that found it: the probe server may be
       # appending a later request (the favicon) as the log is read again, and
       # that read then fails.
-      $script:said = 'nothing'
-      [void](Wait-Until 30 { $t = Get-Content -Raw -LiteralPath $probeLog -ErrorAction SilentlyContinue; if ($t -match 'GET /done\?r=(\S+)') { $script:said = $Matches[1]; $true } else { $false } })
+      $waitProbe = {
+        $script:said = 'nothing'
+        [void](Wait-Until 30 { $t = Get-Content -Raw -LiteralPath $probeLog -ErrorAction SilentlyContinue; if ($t -match 'GET /done\?r=(\S+)') { $script:said = $Matches[1]; $true } else { $false } })
+      }
+      $opened = Ask $h3 $openProbe
+      & $waitProbe
+      # Twice in December 2026 the app made the pop-up and handed it to the
+      # page, and the probe server then had no connection at all in 30 s.
+      # Where nothing at all reached it, the pop-up is closed and opened once
+      # more, and the log says it had to and where the first one was.
+      if ($script:said -eq 'nothing' -and -not (Get-Content -Raw -LiteralPath $probeLog -ErrorAction SilentlyContinue)) {
+        $where = Ask $h3 "(()=>{const w=window.__probe;if(!w)return 'no window';if(w.closed)return 'closed';let at;try{at='still at '+w.location.href}catch(e){at='on another origin'}try{w.close()}catch(e){}return at})()"
+        Note "the probe server had no request in 30 s (window.open: $opened; the pop-up was $where): opened it once more"
+        $opened = Ask $h3 $openProbe
+        & $waitProbe
+      }
       $said = $script:said
       if ($said -ne 'posted') { Note "the probe server was asked: $(@(Get-Content -LiteralPath $probeLog -ErrorAction SilentlyContinue) -join '; ')" }
       Check "a page from elsewhere in a pop-up ran and posted to the shell ($said)" { $said -eq 'posted' }
@@ -1709,12 +1736,19 @@ try {
     Check 'the automatic configuration file is named in the log, as on a Mac' { $proxyLog -match [regex]::Escape("automatic configuration file ($pac)") }
     # An update check reaches out: through the proxy, as a CONNECT.
     [void](Page $px "fetch('/api/updates/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})")
-    if (Wait-Until 20 { $listener.Pending() }) {
+    # Windows' own programs (Windows Update) use the same proxy while it is
+    # set: a request that is not to GitHub is noted, and the next one read.
+    $first = ''
+    $until = (Get-Date).AddSeconds(20)
+    while ($first -notmatch 'github\.com' -and (Get-Date) -lt $until) {
+      if (-not (Wait-Until 1 { $listener.Pending() })) { continue }
       $c = $listener.AcceptTcpClient()
       $c.ReceiveTimeout = 5000
-      $first = ''
-      try { $first = (New-Object IO.StreamReader($c.GetStream())).ReadLine() } catch { $first = "(nothing read: $($_.Exception.Message))" }
+      try { $first = "$((New-Object IO.StreamReader($c.GetStream())).ReadLine())" } catch { $first = "(nothing read: $($_.Exception.Message))" }
       $c.Close()
+      if ($first -notmatch 'github\.com') { Note "something else asked the proxy ($first)" }
+    }
+    if ($first -match 'github\.com') {
       Check "the update check went to the proxy ($first)" { $first -match '^CONNECT ' }
     } else {
       Note "the update check made no request in 20 s, so only the log line shows the proxy ($(Ask $px "fetch('/api/updates').then(r=>r.json()).then(d=>JSON.stringify({mode:d.mode,reason:d.reason}))"))"

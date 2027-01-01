@@ -47,6 +47,9 @@ type Options struct {
 	// Wanted is whether voice is on, through this Speakrail. While it is
 	// not, a running one is stopped.
 	Wanted func() bool
+	// Hold, while true, keeps a running one that is not Wanted: the
+	// settings that say whether voice is on were not read. Nil never holds.
+	Hold func() bool
 	// Installed is called when a setup finished (true) and when it was
 	// removed (false), to turn voice on and off in the settings.
 	Installed func(on bool) error
@@ -283,21 +286,28 @@ func (m *Manager) Cut() int {
 	return n
 }
 
-// WaitCut is Close's second half: up to 5 s for the setup to end and 8 s
-// for the service, side by side.
+// WaitCut is Close's second half: up to 3 s for the setup to end and for
+// the service, side by side. A setup cut off is left unfinished, as one
+// that stops for any other reason, until voice is set up again; a service
+// still ending then, in a group of its own, ends on the TERM it was sent
+// (or, on Linux, the one its parent's end sends), and the next start's
+// Sweep stops one that did not.
 func (m *Manager) WaitCut() {
 	m.mu.Lock()
 	j, r := m.cutJob, m.cutRun
 	m.mu.Unlock()
 	var wg sync.WaitGroup
 	if j != nil {
-		wg.Go(func() { within(j.done, 5*time.Second) })
+		wg.Go(func() { within(j.done, cutWait) })
 	}
 	if r != nil {
-		wg.Go(func() { within(r.done, 8*time.Second) })
+		wg.Go(func() { within(r.done, cutWait) })
 	}
 	wg.Wait()
 }
+
+// cutWait is how long WaitCut waits for each.
+const cutWait = 3 * time.Second
 
 func within(done <-chan struct{}, d time.Duration) bool {
 	select {

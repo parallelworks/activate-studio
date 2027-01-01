@@ -25,7 +25,7 @@ func deployed(t *testing.T, version string) *fixture {
 			t.Fatal(err)
 		}
 	}
-	fx.env["PW_PLATFORM_HOST"] = "platform.example.com"
+	fx.setenv("PW_PLATFORM_HOST", "platform.example.com")
 	fx.u.o.AuthEnabled = true
 	return fx
 }
@@ -60,7 +60,7 @@ func (fx *fixture) administeredBy(names ...string) {
 // payload's own or a workflow's, "window" for the desktop window's).
 func (fx *fixture) inLoop(kind string) {
 	fx.u.o.Getppid = func() int { return 4242 }
-	fx.env["STUDIO_RUN_LOOP"] = strings.TrimSpace("4242 " + kind)
+	fx.setenv("STUDIO_RUN_LOOP", strings.TrimSpace("4242 "+kind))
 }
 
 // readOnly makes the folder holding the app one this account cannot write.
@@ -100,10 +100,10 @@ func TestHostedMode(t *testing.T) {
 		}, "hosted", false, "without its run loop"},
 		{"a run loop that says no process id", func(t *testing.T, fx *fixture) {
 			fx.inLoop("")
-			fx.env["STUDIO_RUN_LOOP"] = "1x"
+			fx.setenv("STUDIO_RUN_LOOP", "1x")
 		}, "hosted", false, "without its run loop"},
 		{"STUDIO_HOSTED_UPDATES, from a workflow before STUDIO_RUN_LOOP", func(t *testing.T, fx *fixture) {
-			fx.env["STUDIO_HOSTED_UPDATES"] = "1"
+			fx.setenv("STUDIO_HOSTED_UPDATES", "1")
 		}, "app", true, ""},
 		{"the desktop window, on the platform", func(t *testing.T, fx *fixture) { fx.inLoop("window") }, "app", false, ""},
 		{"a run loop, the folder not writable", func(t *testing.T, fx *fixture) {
@@ -199,8 +199,8 @@ func TestWhoMayUpdate(t *testing.T) {
 	fx := deployed(t, "v1.188")
 	fx.inLoop("")
 	fx.administeredBy("alice")
-	fx.env["PW_USER"] = "alice"
-	fx.env["STUDIO_UPDATE_OWNERS"] = "user:Dana.Smith, carol"
+	fx.setenv("PW_USER", "alice")
+	fx.setenv("STUDIO_UPDATE_OWNERS", "user:Dana.Smith, carol")
 	for _, c := range []struct {
 		user *auth.User
 		may  bool
@@ -244,11 +244,11 @@ func TestWhoMayUpdateSaysWho(t *testing.T) {
 	if b := said(bob); !strings.Contains(b, "This Studio names no administrator") || !strings.Contains(b, "STUDIO_ADMINS") {
 		t.Fatal(b)
 	}
-	fx.env["STUDIO_ADMINS"] = "cy@example.com"
+	fx.setenv("STUDIO_ADMINS", "cy@example.com")
 	if b := said(bob); !strings.Contains(b, "Only this Studio's administrators install updates; you are signed in as bob.") {
 		t.Fatal(b)
 	}
-	fx.env["PW_USER"] = "alice"
+	fx.setenv("PW_USER", "alice")
 	if b := said(bob); !strings.Contains(b, "Only alice, who runs this Studio, and its other administrators install updates; you are signed in as bob.") {
 		t.Fatal(b)
 	}

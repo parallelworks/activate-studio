@@ -23,6 +23,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // PersonaLabel labels every corpus persona, so retrieval can tell a
@@ -414,6 +415,12 @@ func (e errText) Error() string { return string(e) }
 // Seed is seedExtensions: the starter set copied where no extensions
 // directory exists, and starter files added since copied when absent and
 // not on the ledger (.seeded.json), so a deleted file stays deleted.
+//
+// A ledger that is there but cannot be read seeds nothing and is not
+// written over: it is read again at the next start. One that is empty or
+// not JSON, which no longer says what was deleted, is kept aside
+// (unread.MakeWay) and a new one written of every starter file, none of
+// them copied: a deleted file does not come back.
 func (s *Set) Seed(log func(string)) {
 	if _, err := os.Stat(s.Starter); err != nil {
 		return
@@ -424,9 +431,12 @@ func (s *Set) Seed(log func(string)) {
 		}
 	}
 	ledgerFile := filepath.Join(s.Ext, ".seeded.json")
-	var ledger []string
-	if b, err := os.ReadFile(ledgerFile); err == nil {
-		json.Unmarshal(b, &ledger)
+	ledger, lost, ok := readLedger(filepath.Dir(s.Ext), ledgerFile)
+	if !ok {
+		return
+	}
+	if lost && log != nil {
+		log(ledgerFile + " did not say which starter files were deleted, so none is added this time")
 	}
 	seen := map[string]bool{}
 	for _, l := range ledger {
@@ -456,6 +466,10 @@ func (s *Set) Seed(log func(string)) {
 			if seen[r] {
 				continue
 			}
+			if lost {
+				seen[r] = true
+				continue
+			}
 			if os.MkdirAll(filepath.Dir(dest), 0o755) == nil && copyFile(filepath.Join(dir, e.Name()), dest) == nil {
 				seen[r] = true
 				added = append(added, r)
@@ -463,18 +477,53 @@ func (s *Set) Seed(log func(string)) {
 		}
 	}
 	walk(s.Starter, "")
-	if len(added) > 0 || len(seen) != len(ledger) {
+	if len(added) > 0 || len(seen) != len(ledger) || lost {
 		all := make([]string, 0, len(seen))
 		for k := range seen {
 			all = append(all, k)
 		}
 		sort.Strings(all)
 		b, _ := json.MarshalIndent(all, "", " ")
-		os.WriteFile(ledgerFile, b, 0o644)
+		// Whole or not at all: one cut short would no longer say what
+		// was deleted.
+		tmp := ledgerFile + ".tmp"
+		if os.WriteFile(tmp, b, 0o644) == nil && os.Rename(tmp, ledgerFile) != nil {
+			os.Remove(tmp)
+		}
 	}
 	if len(added) > 0 && log != nil {
 		log("seeded " + itoa(len(added)) + " new starter file(s): " + strings.Join(added, ", "))
 	}
+}
+
+// readLedger is what the ledger at file holds. lost: it is empty or not
+// JSON, so it no longer says which starter files were deleted; it is kept
+// aside first. ok false: it cannot be read, or kept aside, and nothing is
+// seeded (unread.Read says so in the log and to administrators).
+func readLedger(indexBase, file string) (ledger []string, lost, ok bool) {
+	b, err := unread.Read(indexBase, file, false, isLedger)
+	if unread.Refuses(err) {
+		return nil, false, false
+	}
+	if err == nil && b == nil {
+		// There but empty: nothing to keep aside.
+		_, serr := os.Stat(file)
+		return nil, serr == nil, true
+	}
+	if err != nil {
+		if unread.MakeWay(indexBase, file, isLedger, err) != nil {
+			return nil, false, false
+		}
+		return nil, true, true
+	}
+	_ = json.Unmarshal(b, &ledger)
+	return ledger, false, true
+}
+
+// isLedger is whether b is a ledger: a JSON list of names.
+func isLedger(b []byte) bool {
+	var v []string
+	return json.Unmarshal(b, &v) == nil
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }

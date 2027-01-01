@@ -42,6 +42,7 @@ function payload(dir, version, { complete = true, recover = true } = {}) {
 const src = path.join(tmp, 'src', 'activate-studio')
 payload(src, 'v1')
 write(path.join(src, 'install.sh'), fs.readFileSync(path.join(REPO, 'desktop', 'linux', 'install.sh')), 0o755)
+write(path.join(src, 'shortcuts.sh'), fs.readFileSync(path.join(REPO, 'desktop', 'linux', 'shortcuts.sh')))
 write(path.join(src, 'share', 'applications', 'activate-studio.desktop'), 'Exec=@BIN@\n')
 const inst = spawnSync('bash', [path.join(src, 'install.sh'), '--move'], { encoding: 'utf8', env, timeout: 120_000 })
 assert.equal(inst.status, 0, String(inst.stderr) + String(inst.stdout))

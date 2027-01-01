@@ -25,6 +25,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/settings"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // PrimaryID names the main folder's library.
@@ -52,6 +53,7 @@ type KnownCaps struct {
 type Options struct {
 	KBRoot      string
 	IndexBase   string
+	IndexDir    string // INDEX_DIR, where the main index's mark is; IndexBase where ""
 	GufiIndex   string // the main folder's index
 	GufiBin     string
 	AuthEnabled bool
@@ -85,6 +87,10 @@ type Registry struct {
 	mu         sync.Mutex
 	added      []Def
 	addedStamp string
+	// addedErr is what the last read of libraries.json found wrong with
+	// it: a list made from that read is saved only once the file has made
+	// way for it (internal/unread's MakeWay).
+	addedErr   error
 	owned      map[string]ownedList // by the owner's folder
 	ownedHash  map[string]string    // an owned library's id to that folder
 	known      map[string]KnownCaps
@@ -113,6 +119,7 @@ type Registry struct {
 	names         namesStore
 	sharedOutFn   func(owner, id string) bool
 	sharingFn     func(owner, id string) Sharing
+	searches      lastSearches
 }
 
 // SetMapScheduler sets what makes a library's semantic map again after a
@@ -917,8 +924,11 @@ func (r *Registry) loadAddedLocked() []Def {
 	}
 	r.addedStamp = st
 	r.added = []Def{}
-	b, err := os.ReadFile(r.file())
+	b, err := unread.Read(r.o.IndexBase, r.file(), false, unread.Array)
+	r.addedErr = err
 	if err != nil {
+		// Read again at the next use: a mode put right leaves the stamp.
+		r.addedStamp = ""
 		return r.added
 	}
 	r.added = parseDefs(b)
@@ -940,7 +950,12 @@ func parseDefs(b []byte) []Def {
 	return out
 }
 
+// saveAddedLocked saves defs, made from loadAddedLocked under the same
+// hold of mu: where that read found fault, only once the file has made way.
 func (r *Registry) saveAddedLocked(defs []Def) error {
+	if err := unread.MakeWay(r.o.IndexBase, r.file(), unread.Array, r.addedErr); err != nil {
+		return err
+	}
 	os.MkdirAll(filepath.Dir(r.file()), 0o755)
 	b, err := marshalJS(defs, "  ")
 	if err != nil {
@@ -949,9 +964,12 @@ func (r *Registry) saveAddedLocked(defs []Def) error {
 	if err := writeAtomic(r.file(), b); err != nil {
 		return err
 	}
-	r.added, r.addedStamp = defs, fileStamp(r.file())
+	r.added, r.addedStamp, r.addedErr = defs, fileStamp(r.file()), nil
 	return nil
 }
+
+// PinnedDefs are the libraries the deployment gives (STUDIO_LIBRARIES).
+func (r *Registry) PinnedDefs() []Def { return r.pinnedDefs() }
 
 func (r *Registry) pinnedDefs() []Def {
 	raw := r.o.Getenv("STUDIO_LIBRARIES")
@@ -976,9 +994,22 @@ func (r *Registry) primaryLibrary(label string) Library {
 	} else {
 		c = Caps{}
 	}
-	return Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
+	l := Library{ID: PrimaryID, Label: label, IndexRoot: r.o.GufiIndex, SourceRoot: r.o.KBRoot, Writable: true, Primary: true, Pinned: true,
 		Caps: c, Meaning: r.o.Settings.Meaning(PrimaryID), Depth: r.o.Settings.Depth(PrimaryID), Format: r.formatOf(a),
 		ExtText: c.ExtTextOnly, ExtVectorsOnly: c.ExtVectorsOnly}
+	if r.mainGone() {
+		l.Missing = r.o.KBRoot
+	} else if Gone(r.o.KBRoot) {
+		l.NotMade = r.o.KBRoot
+	} else if empty, other := PrimaryEmpty(); empty {
+		l.Empty, l.EmptyOther = r.o.KBRoot, other
+	} else {
+		l.HeldFolders = heldPaths(r.o.KBRoot, PrimaryHeld())
+	}
+	if why := r.heldWhy(l); why != "" {
+		l.Writable, l.HeldWhy = false, why
+	}
+	return l
 }
 
 func (r *Registry) formatOf(a string) *FormatRecord {
@@ -1011,6 +1042,23 @@ func (r *Registry) fromDef(d Def, pinned bool) Library {
 	if d.Build != nil {
 		l.CacheRoot = d.Build.CacheRoot
 		l.Meaning, l.Depth = r.o.Settings.Meaning(d.ID), r.o.Settings.Depth(d.ID)
+		// A copy's folder is the Studio's own, made again by its next look.
+		if l.SourceRoot != "" && d.CopyOf == nil && d.Bucket == nil && Gone(l.SourceRoot) {
+			l.Missing = l.SourceRoot
+		} else if d.Build.FolderEmpty && l.SourceRoot != "" {
+			l.Empty, l.EmptyOther = l.SourceRoot, d.Build.FolderOther
+		} else if l.SourceRoot != "" && d.CopyOf == nil && d.Bucket == nil {
+			l.HeldFolders = heldPaths(l.SourceRoot, d.Build.HeldFolders)
+		}
+	}
+	if l.WriteChoice = r.writeChoice(d, pinned); l.WriteChoice != nil && l.WriteChoice.On && l.WriteChoice.Why == "" {
+		l.Writable, l.Local = true, true
+	}
+	if why := r.heldWhy(l); why != "" {
+		l.Writable, l.Local, l.HeldWhy = false, false, why
+		if l.WriteChoice != nil {
+			l.WriteChoice = &WriteChoice{On: l.WriteChoice.On, Why: why}
+		}
 	}
 	return l
 }
@@ -1044,7 +1092,7 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		}
 		l := Library{ID: d.ID, Label: d.ShownLabel(u.AuthEnabled), DefaultLabel: d.ShownLabel(u.AuthEnabled), IndexRoot: RemoteRootOf(owner, d.ID),
 			Caps: Caps{Index: true, FullText: d.FullText != nil && *d.FullText, Vectors: d.Vectors != nil && *d.Vectors},
-			Site: d.Site, Format: d.IndexFormat, ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log)}
+			Site: d.Site, SSHSite: r.SSHSiteOf(d), Format: d.IndexFormat, ReadThrough: StoredReadThrough(d.ReadThrough, d.ID, r.o.Log)}
 		if lbl := r.ReachedLabelOf(d); lbl != "" {
 			l.Site = lbl
 		}
@@ -1379,7 +1427,8 @@ func (r *Registry) AddBuilt(def Def) (Library, error) {
 	if err := r.CheckNewID(def.ID); err != nil {
 		return Library{}, err
 	}
-	d := Def{ID: def.ID, Label: truncRunes(def.Label, 60), IndexRoot: abs(def.IndexRoot), Build: def.Build, CopyOf: def.CopyOf, Bucket: def.Bucket}
+	d := Def{ID: def.ID, Label: truncRunes(def.Label, 60), IndexRoot: abs(def.IndexRoot), Build: def.Build, CopyOf: def.CopyOf, Bucket: def.Bucket,
+		Write: def.Write && def.Build != nil && def.CopyOf == nil && def.Bucket == nil}
 	if def.SourceRoot != nil && *def.SourceRoot != "" {
 		d.SourceRoot = ptr(abs(*def.SourceRoot))
 	}
@@ -1620,8 +1669,17 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 // SettingsView is settingsLibrary.
 func (r *Registry) SettingsView(l Library) SettingsLibrary {
 	v := SettingsLibrary{PublicLibrary: Public(l), IndexRoot: l.IndexRoot, SourceRoot: strOrNil(l.SourceRoot), ReadThrough: PublicReadThrough(l.ReadThrough)}
+	if l.Site == "" {
+		v.Unreadable = r.DeniedText(l.ID)
+	}
 	if b := l.Build; b != nil {
-		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: b.Error, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID), BuildNotes: b.BuildNotes, Cloud: l.SourceRoot != "" && dataless.CloudFolder(l.SourceRoot)}
+		// A folder put back since the last pass said it was not there: that
+		// line is not shown until the next pass, as it is not so any more.
+		bErr := b.Error
+		if bErr != nil && b.State != "failed" && l.SourceRoot != "" && *bErr == NotAFolderAnyMore(l.SourceRoot) && !Gone(l.SourceRoot) {
+			bErr = nil
+		}
+		v.Build = &PublicBuild{IndexDir: b.IndexDir, Managed: b.Managed, State: b.State, Error: bErr, BuiltAt: b.BuiltAt, Files: b.Files, Dirs: b.Dirs, Progress: r.progressOf(l.ID), BuildNotes: b.BuildNotes, Cloud: l.SourceRoot != "" && dataless.CloudFolder(l.SourceRoot)}
 	}
 	if c := l.CopyOf; c != nil {
 		looking, running := r.copyRunning(l.ID)

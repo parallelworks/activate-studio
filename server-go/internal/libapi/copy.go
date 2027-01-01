@@ -2,6 +2,7 @@ package libapi
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 )
@@ -38,8 +40,12 @@ var copyKinds = []string{transfers.KindSaved, transfers.KindHost, transfers.Kind
 // copyTick is how often the background loop sees which copies are due.
 var copyTick = time.Minute
 
-// copyLook is the look Update now asks for (a variable for the tests).
+// copyLook is the look Update now and the timer ask for (a variable for
+// the tests).
 var copyLook = (*builds).update
+
+// copyPull is pull as a build calls it (a variable for the tests).
+var copyPull = (*builds).pull
 
 // copies is what runs for copy libraries: one look at a time per library,
 // the looks asked for or running, and the transfer of a look that has one.
@@ -100,6 +106,19 @@ func (c *copies) runningOf(id string) (bool, *string) {
 	return c.looking[id] > 0, nil
 }
 
+// copyNamed is c with its location's name as it is read where another place
+// has it too, as the copy library itself may (transfers.Named).
+func (s *Service) copyNamed(ctx context.Context, c *libraries.CopyOf) *libraries.CopyOf {
+	xs := transfers.Of(s.a)
+	v, ok := xs.OwnerViewer()
+	if !ok || c.Label == "" {
+		return c
+	}
+	out := *c
+	out.Label = xs.Named(ctx, v).Label(c.Location, c.Label)
+	return &out
+}
+
 // copyWhere names a copy's source for messages: the location's label and
 // the folder in it.
 func copyWhere(c *libraries.CopyOf) string {
@@ -113,10 +132,45 @@ func copyWhere(c *libraries.CopyOf) string {
 	return where
 }
 
+// copyError is what a copy library's card says of a look that failed. A
+// computer that refused the sign-in is tried by the timed look at most
+// once an hour (remote.Timed), and by Update now each time it is pressed.
+func copyError(c *libraries.CopyOf, err error) string {
+	said := err.Error()
+	if libraries.SignInRefused(said) {
+		where := c.Label
+		if where == "" {
+			where = c.Location
+		}
+		// What ssh said, without the "cannot be reached" a listing puts
+		// first and what a saved location's plan says to do after it: the
+		// card says what to do here.
+		said = transfers.SaidOfUnreached(said)
+		said = strings.TrimSuffix(strings.TrimSpace(said), ".")
+		// One set to look only when asked has no timed look to mention.
+		todo := "The timed look tries it again at most once an hour; press Update now once the sign-in is put right."
+		if c.Every == 0 {
+			todo = "Press Update now once the sign-in is put right."
+		}
+		return truncRunes(fmt.Sprintf("%s refused the sign-in (%s). %s", where, truncRunes(said, 200), todo), 400)
+	}
+	return truncRunes(libraries.PlainBuildError(said), 400)
+}
+
+// copyStepFailed starts a build's error where its first step, the copy
+// from the location, failed: the index is the one before, and a later
+// look that reaches the location (Update now, the timed look) ends it.
+const copyStepFailed = "copying from "
+
 // pull brings a copy library's folder in step with its location and
 // records what it found. With wait it takes its turn behind a look that is
 // running (a build); without, it returns ran false when one is running.
-func (b *builds) pull(ctx context.Context, id string, wait bool, progress progressFn) (res transfers.PullResult, ran bool, err error) {
+// Where the location's folder has no files while the copy has some, most
+// likely a drive not connected there, it sends and deletes nothing and
+// records it (CopyState.SourceEmpty), unless accept, Update now asked
+// after its look said so, lets it empty the copy. look is the Update now
+// look it runs for ("" for any other), recorded with what it found.
+func (b *builds) pull(ctx context.Context, id string, wait, accept bool, look string, progress progressFn) (res transfers.PullResult, ran bool, err error) {
 	d := b.s.Reg.AddedDef(id)
 	if d == nil || d.CopyOf == nil || d.SourceRoot == nil {
 		return res, false, fmt.Errorf("%s is not a copy of a location", id)
@@ -129,7 +183,7 @@ func (b *builds) pull(ctx context.Context, id string, wait bool, progress progre
 	}
 	defer m.Unlock()
 	defer b.copies.setRunning(id, "")
-	c := d.CopyOf
+	c := b.s.copyNamed(ctx, d.CopyOf)
 	err = func() error {
 		xs := transfers.Of(b.s.a)
 		v, ok := xs.OwnerViewer()
@@ -142,6 +196,7 @@ func (b *builds) pull(ctx context.Context, id string, wait bool, progress progre
 		marked := false
 		var e error
 		res, e = xs.Pull(ctx, v, transfers.PullRequest{Location: c.Location, Path: c.Path, LibraryID: id, Label: d.Label, Dir: *d.SourceRoot,
+			EmptyAccepted: accept,
 			Progress: func(t transfers.Transfer) {
 				b.copies.setRunning(id, t.ID)
 				// A look that changes something shows as an update, and the
@@ -169,11 +224,25 @@ func (b *builds) pull(ctx context.Context, id string, wait bool, progress progre
 	now := isoNow()
 	st := b.s.Reg.CopyState(id)
 	st.CheckedAt = &now
+	st.Look = look
 	if err != nil {
-		msg := truncRunes(libraries.PlainBuildError(err.Error()), 400)
+		msg := copyError(c, err)
 		st.Error = &msg
 	} else {
 		st.Error = nil
+		if !wait {
+			// The copy reached its location: a Rebuild that failed at the
+			// copy no longer says the last pass failed.
+			b.s.Reg.UpdateBuild(id, func(lb *libraries.LocalBuild) {
+				if lb.State == "ready" && lb.Error != nil && strings.HasPrefix(*lb.Error, copyStepFailed) {
+					lb.Error = nil
+				}
+			})
+		}
+		if res.SourceEmpty && !st.SourceEmpty {
+			b.logLib(id, fmt.Sprintf("library %s: its location's folder, %s, has no files; the copy's %d files are kept until it has files again or Update now empties the copy", b.libName(id), copyWhere(c), res.Kept))
+		}
+		st.SourceEmpty, st.Kept = res.SourceEmpty, res.Kept
 		if res.Transfer != "" {
 			t := res.Transfer
 			st.ChangedAt, st.Transfer, st.Files, st.Deleted = &now, &t, res.Files, res.Deleted
@@ -186,14 +255,16 @@ func (b *builds) pull(ctx context.Context, id string, wait bool, progress progre
 }
 
 // update looks for changes to a copy library's location now, and indexes
-// what the look brought. Nothing when a look or a build is running.
-func (b *builds) update(ctx context.Context, id string) {
+// what the look brought. Nothing when a look or a build is running. accept
+// lets it empty the copy where the location's folder has no files, and
+// look names an Update now look (pull).
+func (b *builds) update(ctx context.Context, id string, accept bool, look string) {
 	b.copies.look(id, 1)
 	defer b.copies.look(id, -1)
 	if b.jobOf(id) != nil {
 		return
 	}
-	res, ran, err := b.pull(ctx, id, false, nil)
+	res, ran, err := b.pull(ctx, id, false, accept, look, nil)
 	switch {
 	case !ran:
 	case err != nil:
@@ -229,14 +300,21 @@ func (b *builds) startCopies(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		now := time.Now()
-		for _, id := range b.builtIDs() {
-			d := b.s.Reg.AddedDef(id)
-			if d == nil || d.CopyOf == nil || d.Build == nil || d.Build.State != "ready" || !copyDue(d.CopyOf, b.s.Reg.CopyState(id), now) {
-				continue
-			}
-			b.goWork(func() { b.update(b.ctx, id) })
+		b.lookDue(time.Now())
+	}
+}
+
+// lookDue starts the look of each copy library due at now. A look the
+// person set up on a timer tries a computer that refused the sign-in at
+// most once an hour, for the computer, whichever library asks
+// (remote.Timed).
+func (b *builds) lookDue(now time.Time) {
+	for _, id := range b.builtIDs() {
+		d := b.s.Reg.AddedDef(id)
+		if d == nil || d.CopyOf == nil || d.Build == nil || d.Build.State != "ready" || !copyDue(d.CopyOf, b.s.Reg.CopyState(id), now) {
+			continue
 		}
+		b.goWork(func() { copyLook(b, remote.Timed(b.ctx), id, false, "") })
 	}
 }
 
@@ -286,18 +364,17 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return apierr.New(403, singleUserCopy)
 	}
-	var where *transfers.Location
-	for _, l := range xs.Locations(r.Context(), v) {
-		if l.ID == locID {
-			where = &l
-			break
-		}
-	}
-	if where == nil {
+	// Only the computer of the location named is asked.
+	found, err := xs.Location(r.Context(), v, locID)
+	var ae *apierr.Error
+	if errors.As(err, &ae) && ae.Status == 404 {
 		return apierr.New(400, "location: %s is not in Transfers", locID)
+	} else if err != nil {
+		return err
 	}
+	where := &found
 	if !where.Available {
-		return apierr.New(502, "%s cannot be reached: %s", where.Label, where.Why)
+		return transfers.CannotReach(*where, xs.Named(r.Context(), v).Label(where.ID, where.Label), transfers.AgainAdd)
 	}
 	// The folder must be there and listable before anything is kept.
 	if _, err := xs.Browse(r.Context(), v, locID, &path); err != nil {
@@ -342,7 +419,7 @@ func (s *Service) copyAdd(w http.ResponseWriter, r *http.Request) error {
 	if err := s.builds.leaveOut(id, body); err != nil {
 		return err
 	}
-	job, err := s.builds.start(id)
+	job, err := s.builds.start(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -368,10 +445,20 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	if d.Build == nil || d.Build.State != "ready" || s.builds.jobOf(id) != nil {
 		return apierr.New(409, "%s is being built; it looks for changes when the build has finished", d.Label)
 	}
+	// {"empty": true}: this page's last look found the location's folder
+	// with no files, and the person agreed to empty the copy.
+	body, err := reqbody.Read(r)
+	if err != nil {
+		return err
+	}
+	accept := body.Get("empty") == true
+	// The look is named in the answer and in the state it records, so the
+	// page that pressed, and no other, asks on what it found.
+	look := rand.Text()
 	s.builds.copies.look(id, 1)
 	started := s.builds.goWork(func() {
 		defer s.builds.copies.look(id, -1)
-		copyLook(s.builds, s.builds.ctx, id)
+		copyLook(s.builds, remote.Carry(s.builds.ctx, r.Context()), id, accept, look)
 	})
 	if !started {
 		s.builds.copies.look(id, -1)
@@ -383,7 +470,8 @@ func (s *Service) copyUpdate(w http.ResponseWriter, r *http.Request) error {
 	apierr.JSON(w, 200, struct {
 		Library libraries.SettingsLibrary `json:"library"`
 		Started bool                      `json:"started"`
-	}{lib, started})
+		Look    string                    `json:"look"`
+	}{lib, started, look})
 	return nil
 }
 

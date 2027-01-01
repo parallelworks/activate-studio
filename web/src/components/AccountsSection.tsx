@@ -17,6 +17,7 @@ import {
 import { useAppConfig } from '../config'
 import { type AccountRowId, OPEN_ACCOUNT, SIGN_IN_STOPPED, accountInHash, needsActivate } from '../accounts'
 import { NeedsActivate } from './NeedsActivate'
+import { PwProgram } from './PwProgram'
 
 /**
  * Settings, Accounts: the connections the Studio makes for the person, in
@@ -205,7 +206,8 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
       filled.current = true
       // The platform to sign in to: a sign-in under way, the CLI's current
       // context, else the platform the Studio knows (its gateway's).
-      setLoginHost(h => h || a.login?.host || (a.cli?.contexts.find(c => c.name === a.cli?.active)?.server ?? '') || hostOf(a.platformOrigin))
+      // The Studio's own platform first: pw may be signed in to another.
+      setLoginHost(h => h || a.login?.host || hostOf(a.platformOrigin) || (a.cli?.contexts.find(c => c.name === a.cli?.active)?.server ?? ''))
       // Whether the platform takes a key that models take: asked after the
       // page shows, since it can take a moment.
       if (aiEnabled && a.models.source === 'key') void api<Health>(`/api/ai/health${fresh ? '?fresh=1' : ''}`).then(setHealth, () => setHealth(null))
@@ -450,6 +452,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
   // Who the Studio is signed in to ACTIVATE as, said first in its row.
   const who = access.cli?.stopped && !own ? 'Not using the pw CLI. The Studio works as for someone without ACTIVATE; sign in to use the parts below.'
     : stopped ? `${SIGN_IN_STOPPED}: the platform no longer accepts it. Sign in again to use the parts below.`
+    : !connected && access.signedInElsewhere ? `Not signed in. ${access.signedInElsewhere}`
     : !connected ? `Not signed in. ${signInFirst ? 'Sign in with ACTIVATE first: the parts below run with your own sign-in.'
       : single ? 'The Studio works without ACTIVATE; sign in to use the parts below.'
       : 'Browsing and search work without ACTIVATE; sign in to use the parts below.'}`
@@ -572,7 +575,7 @@ export function AccountsSection({ aiEnabled = true }: { aiEnabled?: boolean }) {
             {shownMethod === 'cli' && access.cli && (
               <CliPanel access={access} busy={busy} login={login} loginHost={loginHost} setLoginHost={setLoginHost}
                 onUse={pickContext} onStartLogin={() => void startLogin()} onCancelLogin={() => void cancelLogin()} onDismissLogin={() => setLogin(null)}
-                onChoosePath={x => void chooseCliPath(x)} onUseCli={x => void useCli(x)} />
+                onChoosePath={x => void chooseCliPath(x)} onProgramChanged={() => void load(true)} onUseCli={x => void useCli(x)} />
             )}
 
             {shownMethod === 'signin' && (
@@ -699,7 +702,7 @@ function ActivatePartsTable({ parts }: { parts: ActivatePart[] }) {
   )
 }
 
-function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStartLogin, onCancelLogin, onDismissLogin, onChoosePath, onUseCli, aiEnabled = true }: {
+function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStartLogin, onCancelLogin, onDismissLogin, onChoosePath, onProgramChanged, onUseCli, aiEnabled = true }: {
   access: AccessStatus
   /** Off: the panel speaks of the platform only (Workflows and libraries on
    *  ACTIVATE systems), since no models are in use. */
@@ -713,6 +716,8 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
   onCancelLogin: () => void
   onDismissLogin: () => void
   onChoosePath: (path: string | null) => void
+  /** Another pw chosen in the Program row: the account settings are read again. */
+  onProgramChanged?: () => void
   /** Use it again (true) or Stop using the pw CLI (false). */
   onUseCli: (use: boolean) => void
 }) {
@@ -721,7 +726,7 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
     <div className="access-panel">
       <Callout tone="info" className="rag-banner" title="The Studio is not using the pw CLI"
         action={<Button variant="primary" size="sm" disabled={busy} onClick={() => onUseCli(true)}>Use it again</Button>}>
-        It reads none of this computer's ACTIVATE sign-ins{cli.envKey ? ', nor PW_API_KEY' : ''}, so it works as for someone
+        It reads none of this computer's ACTIVATE sign-ins{cli.envKey ? `, nor ${cli.envKeyName ?? 'PW_API_KEY'}` : ''}, so it works as for someone
         without ACTIVATE: every ACTIVATE part asks to sign in. The pw CLI is still signed in, for the other tools on this computer.
       </Callout>
     </div>
@@ -731,9 +736,13 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
   const overridden = access.platform.source === 'key'
   const following = cli.chosen === null
   const waiting = login?.state === 'waiting' || login?.state === 'starting'
+  const location = <PwProgram fallback={<CliLocation cli={cli} busy={busy} onChoose={onChoosePath} />} onChanged={onProgramChanged} notFound={<>
+    Without it the Studio cannot renew pw CLI sign-ins, show the Workflows page, or reach ACTIVATE systems over
+    pw ssh. If it is installed, choose where it is; <code>command -v pw</code> in Terminal prints it.
+  </>} />
   if (!cli.available && !cli.contexts.length) return (
     <div className="access-panel">
-      <CliLocation cli={cli} busy={busy} onChoose={onChoosePath} />
+      {location}
     </div>
   )
   return (
@@ -743,11 +752,11 @@ function CliPanel({ access, busy, login, loginHost, setLoginHost, onUse, onStart
           ? 'The context in use covers piko, the Workflows page, clusters, runs, libraries on ACTIVATE systems, and the platform\'s models.'
           : 'The context in use covers the Workflows page, clusters, runs, and libraries on ACTIVATE systems.'}
       </p>
-      <CliLocation cli={cli} busy={busy} onChoose={onChoosePath} />
+      {location}
       {overridden && (
         <p className="identity-note access-override">Your ACTIVATE API key is used now. Use on a context removes it.</p>
       )}
-      {cli.envKey && <p className="identity-note">PW_API_KEY is set in the Studio's environment, and it is used before the pw CLI.</p>}
+      {cli.envKey && <p className="identity-note">{cli.envKeyName ?? 'PW_API_KEY'} is set in the Studio's environment, and it is used before the pw CLI.</p>}
       {(cli.contexts.length > 0 || cli.envKey) && (
         <div className="key-row cli-stop">
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => onUseCli(false)}>Stop using the pw CLI</Button>

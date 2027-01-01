@@ -4,7 +4,6 @@ package chat
 
 import (
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -52,13 +51,9 @@ func TestTheEntrySaysWhyTheStudioDidNotAnswer(t *testing.T) {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("curl is not installed")
 	}
-	// A port nothing listens on.
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closed := l.Addr().String()
-	l.Close()
+	// A port nothing listens on. Not one just closed: the servers below can
+	// be given its number.
+	closed := "127.0.0.1:1"
 	tlsSrv := httptest.NewTLSServer(http.NotFoundHandler())
 	defer tlsSrv.Close()
 	status := func(code int) string {

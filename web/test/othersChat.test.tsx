@@ -19,6 +19,7 @@ import { readerItems } from '../src/components/ChatList'
 import { forgetModels } from '../src/api'
 import { reloadAppConfig, useAppConfig } from '../src/config'
 import { signInPlace } from '../src/signIn'
+import { holdUnsaved } from '../src/unsaved'
 import { ChatView } from '../src/views/ChatView'
 
 const ID = '11111111-0000-4000-8000-000000000000'
@@ -58,13 +59,19 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); clearChatRecords(); localSto
 
 vi.setConfig({ testTimeout: 30_000 })
 
+/** What the chat's menu, in the header, offers. */
+const chatMenu = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'More for this chat' }))
+  return (await screen.findAllByRole('menuitem')).map(i => i.querySelector('.truncate')?.textContent ?? i.textContent)
+}
+
 describe("another person's chat, where chats are shared", () => {
   it('is read and not added to, saved or switched', async () => {
     studio(false)
     await open()
     const box = screen.getByPlaceholderText('You can read this chat but not add to it')
     expect(box).toBeDisabled()
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect((await chatMenu()).find(i => i === 'Save chat')).toBeUndefined()
     expect(document.querySelector('.engine-btn')).toBeNull()
     expect(screen.getByTitle('Not your chat')).toBeInTheDocument()
   })
@@ -79,7 +86,7 @@ describe("another person's chat, where chats are shared", () => {
     studio(true)
     await open()
     expect(screen.queryByPlaceholderText('You can read this chat but not add to it')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
+    expect(await chatMenu()).toContain('Save chat')
     expect(document.querySelector('.engine-btn')).not.toBeNull()
   })
 
@@ -96,14 +103,14 @@ describe('a chat with no owner', () => {
     studio(false, false, null)
     await open()
     expect(screen.getByPlaceholderText('You can read this chat but not add to it')).toBeDisabled()
-    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect((await chatMenu()).find(i => i === 'Save chat')).toBeUndefined()
   })
 
   it('is an administrator’s to add to', async () => {
     studio(true, false, null)
     await open()
     expect(screen.queryByPlaceholderText('You can read this chat but not add to it')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument()
+    expect(await chatMenu()).toContain('Save chat')
   })
 
   it('is among one’s own chats, and deleted with them, only as the server says', async () => {
@@ -193,6 +200,28 @@ describe('a visitor who starts a chat', () => {
       cleanup()
       localStorage.clear()
     }
+  })
+
+  it('asks before Sign in takes the tab where text in the Library is not saved', async () => {
+    await openNew(oidc)
+    const asks: { then: () => void; o?: { stay?: () => void } }[] = []
+    const drop = holdUnsaved({ path: 'notes/plan.md', ask: (then, o) => asks.push({ then, o }) })
+    const real = window.location
+    const assign = vi.fn()
+    vi.stubGlobal('location', new Proxy({}, { get: (_, k) => k === 'assign' ? assign : Reflect.get(real, k) }))
+    try {
+      fireEvent.click(button())
+      await waitFor(() => expect(asks).toHaveLength(1))
+      asks[0].o?.stay?.()
+      await new Promise(r => setTimeout(r, 20))
+      expect(assign).not.toHaveBeenCalled()
+      fireEvent.click(button())
+      await waitFor(() => expect(asks).toHaveLength(2))
+      drop()
+      asks[1].then()
+      await waitFor(() => expect(assign).toHaveBeenCalledTimes(1))
+      expect(assign.mock.calls[0][0]).toMatch(/^\/api\/auth\/login\?returnTo=/)
+    } finally { drop() }
   })
 
   it('sends as ever when signed in', async () => {

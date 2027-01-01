@@ -4,9 +4,11 @@
 # that changes how the Studio reaches pw code, its tools or its libraries,
 # or who may open them, or the web code that shows those states, it runs
 # the fast scenarios and a Chromium walk; every night it runs all of them on
-# main, and the walk in WebKit too. It is not a required check: a scenario
-# main does not pass yet is marked in scenarios.py, and its fix removes the
-# mark.
+# main, and the walk in WebKit too, with a server built from main for the
+# folder permissions' comparison (MAIN_SERVER) and the Studio's container
+# allowed to take its volume away (MOUNTS_HERE). It is not a required check:
+# a scenario main does not pass yet is marked in scenarios.py, and its fix
+# removes the mark. The summary names what did not run.
 name: multiuser-bed
 on:
   pull_request:
@@ -54,7 +56,9 @@ concurrency:
 jobs:
   bed:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # All of it took about 22 minutes on 27 December (16 of them the
+    # scenarios); the limit leaves it twice that.
+    timeout-minutes: 45
     env:
       SET: ${{ github.event_name == 'pull_request' && 'fast' || inputs.set || 'all' }}
       ENGINES: ${{ github.event_name == 'pull_request' && 'chromium' || 'chromium,webkit' }}
@@ -63,7 +67,7 @@ jobs:
       # Node's download hosts, the module proxy, npm, Docker Hub (the bed's
       # ubuntu:24.04 and rockylinux:8 images), the Ubuntu mirrors the image
       # installs from, and Playwright's browser downloads.
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -149,6 +153,24 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-ubuntu-24.04-${{ steps.pw.outputs.version }}
+      # A server built from main, which the folder permissions' acceptance
+      # run (all the scenarios only) compares the Studio with, never turned
+      # on. On main's own nightly it is this tree's.
+      - name: main's server
+        if: env.SET == 'all'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: .main-tree
+          persist-credentials: false
+      - name: main's server, built
+        if: env.SET == 'all'
+        run: |
+          bash .github/scripts/go-mod-download.sh .main-tree/server-go
+          (cd .main-tree/server-go && CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/main-server" ./cmd/studio-server)
+          echo "MAIN_SERVER=$RUNNER_TEMP/main-server" >> "$GITHUB_ENV"
+          echo "MOUNTS_HERE=1" >> "$GITHUB_ENV"
+          echo "main's server from $(git -C .main-tree rev-parse --short HEAD)"
       - name: the latest release's Linux build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -161,26 +183,54 @@ jobs:
           (cd "$RUNNER_TEMP/dl" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
           tar -xzf "$RUNNER_TEMP/dl/activate-studio-linux-x86_64.tar.gz" -C "$RUNNER_TEMP/payload"
       - name: the bed
+        id: bed
         env:
           WALK: '1'
           PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
           WALK_OUT: ${{ runner.temp }}/shots
           RESULTS: ${{ runner.temp }}/results.json
+          WALK_RESULTS: ${{ runner.temp }}/walk.json
+          # The scenarios end before the job's limit, and keep logs to see why.
+          BED_LIMIT: '1500'
+          BED_LOGS: ${{ runner.temp }}/bed-logs
         run: SERVER="$RUNNER_TEMP/studio-server" WEB=web/dist REMOTE="$RUNNER_TEMP/remote" testdata/multiuser-bed/run.sh "$RUNNER_TEMP/payload/activate-studio"
+      # What ran, what failed, and what did not run: a scenario outside the
+      # set, the walk, or the bed itself where it did not finish.
       - name: summary
         if: always()
         env:
           RESULTS: ${{ runner.temp }}/results.json
+          WALK_RESULTS: ${{ runner.temp }}/walk.json
+          BED: ${{ steps.bed.outcome }}
         run: |
-          [ -f "$RESULTS" ] || exit 0
-          python3 - "$RESULTS" >> "$GITHUB_STEP_SUMMARY" <<'PY'
-          import json, sys
-          d = json.load(open(sys.argv[1]))
-          c = d["counts"]
-          print(f"### Multi-user bed: {c['PASS']} passed, {c['FAIL']} failed, {c['XFAIL']} pending, {c['XPASS']} pass now and need their mark removed, in {d['seconds']}s\n")
-          print("| Scenario | Check | Result |\n|---|---|---|")
-          for r in d["results"]:
-              if r["state"] != "PASS":
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, os
+          def load(p):
+              try:
+                  return json.load(open(p))
+              except (OSError, ValueError):
+                  return None
+          d, w = load(os.environ["RESULTS"]), load(os.environ["WALK_RESULTS"])
+          if not d:
+              print(f"### Multi-user bed: the scenarios did not finish ({os.environ['BED'] or 'not started'}); none of their results are known\n")
+          else:
+              c = d["counts"]
+              print(f"### Multi-user bed: {c['PASS']} passed, {c['FAIL']} failed, {c['XFAIL']} pending, {c['XPASS']} pass now and need their mark removed, in {d['seconds']}s\n")
+          if w:
+              c = w["counts"]
+              print(f"Walk ({', '.join(w['engines'])}): {c['PASS']} passed, {c['FAIL']} failed, {c['XFAIL']} pending, {c['XPASS']} pass now and need their mark removed\n")
+          not_run = [f"{n['scenario']} ({n['why']})" for n in (d or {}).get("notRun", [])]
+          if not w:
+              not_run.append("the walk (it did not finish)" if d else "the walk")
+          if not_run:
+              print("Not run: " + ", ".join(not_run) + "\n")
+          if (d or {}).get("hung"):
+              print(f"{len(d['hung'])} docker exec(s) did not return and were asked once more: " + ", ".join(d["hung"]) + "\n")
+          rows = [r for r in (d or {}).get("results", []) if r["state"] != "PASS"]
+          rows += [{"scenario": "walk " + r["where"], "check": r["name"], "state": r["state"]} for r in (w or {}).get("results", []) if r["state"] != "PASS"]
+          if rows:
+              print("| Scenario | Check | Result |\n|---|---|---|")
+              for r in rows:
                   print(f"| {r['scenario']} | {r['check']} | {r['state']} |")
           PY
       - name: results
@@ -190,6 +240,8 @@ jobs:
           name: multiuser-bed
           path: |
             ${{ runner.temp }}/results.json
+            ${{ runner.temp }}/walk.json
             ${{ runner.temp }}/shots
+            ${{ runner.temp }}/bed-logs
           if-no-files-found: ignore
           retention-days: 14

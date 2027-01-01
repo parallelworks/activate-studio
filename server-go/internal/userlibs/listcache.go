@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
 // The Library's listings of a person's space (or a folder shared with
@@ -227,10 +228,12 @@ func (s spaceFiles) read(ctx context.Context, k listKey, fs listTwo, rel string)
 	return out, nil
 }
 
-// readBehind reads a kept listing again without the viewer waiting.
-func (s spaceFiles) readBehind(k listKey, fs listTwo, rel string) {
+// readBehind reads a kept listing again without the viewer waiting, as
+// the listing from asked for may try (remote.Carry).
+func (s spaceFiles) readBehind(from context.Context, k listKey, fs listTwo, rel string) {
+	acts := remote.Carry(context.Background(), from)
 	go func() {
-		ctx, cancel := context.WithTimeout(s.m.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(remote.Carry(s.m.Background(), acts), time.Minute)
 		defer cancel()
 		s.read(ctx, k, fs, rel)
 	}()

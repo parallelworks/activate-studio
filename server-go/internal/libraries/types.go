@@ -12,6 +12,7 @@
 package libraries
 
 import (
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"strings"
 
 	"encoding/json"
@@ -57,6 +58,18 @@ type LocalBuild struct {
 	// HasPending says whether the stored entry has the key.
 	Pending    *string `json:"pending"`
 	HasPending bool    `json:"-"`
+	// FolderEmpty: the last sync found nothing at all in the folder while
+	// the index held files, and kept the index as it was (index.HoldOf),
+	// until a sync finds files again or Rebuild empties it. FolderOther:
+	// the folder was another than the one indexed (index.HoldOther), so
+	// nothing is written in it meanwhile (Registry.HeldWhy).
+	FolderEmpty bool `json:"folderEmpty,omitempty"`
+	FolderOther bool `json:"folderOther,omitempty"`
+	// HeldFolders are the folders in it the last sync kept as the last pass
+	// indexed them (index.HeldFolders), until a sync finds files there
+	// again or Rebuild uses the folder as it is; writes in one that is
+	// another folder than the one indexed refuse (Registry.HeldWhyAt).
+	HeldFolders []index.HeldFolder `json:"heldFolders,omitempty"`
 	BuildNotes
 }
 
@@ -90,13 +103,18 @@ type localBuildJSON struct {
 	BuiltAt   *string `json:"builtAt"`
 	Files     *int64  `json:"files"`
 	Dirs      *int64  `json:"dirs"`
+	// FolderEmpty is after them, and left out where false: entries from
+	// before it are written as they were.
+	FolderEmpty bool               `json:"folderEmpty,omitempty"`
+	FolderOther bool               `json:"folderOther,omitempty"`
+	HeldFolders []index.HeldFolder `json:"heldFolders,omitempty"`
 	BuildNotes
 }
 
 // MarshalJSON writes the keys in the order Node's entries have them, with
 // pending last and only where the entry has it.
 func (b LocalBuild) MarshalJSON() ([]byte, error) {
-	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.BuildNotes})
+	base, err := json.Marshal(localBuildJSON{b.IndexDir, b.CacheRoot, b.Managed, b.State, b.Error, b.BuiltAt, b.Files, b.Dirs, b.FolderEmpty, b.FolderOther, b.HeldFolders, b.BuildNotes})
 	if err != nil || !(b.HasPending || b.Pending != nil) {
 		return base, err
 	}
@@ -115,7 +133,7 @@ func (b *LocalBuild) UnmarshalJSON(data []byte) error {
 	}
 	var keys map[string]json.RawMessage
 	json.Unmarshal(data, &keys)
-	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, BuildNotes: j.BuildNotes}
+	*b = LocalBuild{IndexDir: j.IndexDir, CacheRoot: j.CacheRoot, Managed: j.Managed, State: j.State, Error: j.Error, BuiltAt: j.BuiltAt, Files: j.Files, Dirs: j.Dirs, FolderEmpty: j.FolderEmpty, FolderOther: j.FolderOther, HeldFolders: j.HeldFolders, BuildNotes: j.BuildNotes}
 	if raw, ok := keys["pending"]; ok {
 		b.HasPending = true
 		var s *string
@@ -172,6 +190,14 @@ type CopyState struct {
 	Deleted   int     `json:"deleted"`
 	// Error is why the last look failed; nil when it did not.
 	Error *string `json:"error"`
+	// SourceEmpty: the last look found the location's folder with no files
+	// while the copy had Kept, and sent and deleted nothing.
+	SourceEmpty bool `json:"sourceEmpty,omitempty"`
+	Kept        int  `json:"kept,omitempty"`
+	// Look is the Update now look this state is from, as its answer named
+	// it; empty for a timed look and a build's. A page asks about emptying
+	// the copy only where its own press's look found the folder empty.
+	Look string `json:"look,omitempty"`
 }
 
 // BucketOf is where a bucket library's listing comes from: an ACTIVATE
@@ -299,6 +325,11 @@ type Def struct {
 	ReadThrough *ReadThrough `json:"readThrough,omitempty"`
 	CopyOf      *CopyOf      `json:"copyOf,omitempty"`
 	Bucket      *BucketOf    `json:"bucket,omitempty"`
+	// Write: the person chose Read and write for a library built here of a
+	// folder on this computer (WriteChoice). It counts only where that
+	// choice is offered; anywhere else, and with sign-in on, it is read
+	// only whatever this says. An older Studio ignores it.
+	Write bool `json:"write,omitempty"`
 	// Owner is the person whose bucket library it is, on a Studio where
 	// people sign in (owned.go); "" for the Studio's own. It comes from the
 	// folder the definition is in, never from the definition.
@@ -344,8 +375,15 @@ type Library struct {
 	// the Studio's tables where a folder has them, and never taken to lack
 	// text or vectors.
 	ExtCounting bool
-	// Site is the system a user's own library lives on.
-	Site        string
+	// Site is the system a user's own library lives on. Over plain ssh it
+	// is user@host as ssh reaches it once that is known, with no port, and
+	// no ssh:// in front.
+	Site string
+	// SSHSite is the site of a user's library over plain ssh as its owner
+	// typed it (remote.SSHSite), with its port and options: what a person
+	// is told, and what a command for a terminal is made from. "" for a
+	// cluster.
+	SSHSite     string
 	Format      *FormatRecord
 	ReadThrough *ReadThrough
 	// CopyOf is set for a copy library: SourceRoot is its copy here.
@@ -355,6 +393,33 @@ type Library struct {
 	Bucket *BucketOf
 	// Owner is the person whose own bucket library it is (Def.Owner).
 	Owner string
+	// WriteChoice is set for a library built here of a folder on this
+	// computer on a Studio nobody signs in to; Local is that it is written
+	// here now (kb.LocalFiles).
+	WriteChoice *WriteChoice
+	Local       bool
+	// Missing is the folder of a library built here of a folder on this
+	// computer, where it is not there now (moved, renamed or deleted, or on
+	// a drive that is not connected); "" where it is.
+	Missing string
+	// NotMade is the main folder where it is not there and was never
+	// indexed (not mainGone): nothing was lost, it stays writable, and its
+	// first write makes it. "" where it is there, or Missing says it.
+	NotMade string
+	// Empty is the folder of a library built here, or the main folder,
+	// where the last sync found nothing at all in it and kept the index as
+	// it was (index.HoldOf); "" otherwise. EmptyOther: it was another
+	// folder than the one indexed, so nothing is written in it (HeldWhy).
+	Empty      string
+	EmptyOther bool
+	// HeldFolders are the folders in it a sync keeps as the last pass
+	// indexed them (LocalBuild.HeldFolders), by their full paths.
+	HeldFolders []string
+	// HeldWhy is why nothing is written in its folder now (heldWhy): the
+	// folder found empty and another than the one indexed, or the main
+	// folder not there. Writable is false then, whatever the person chose;
+	// ReadOnlyWhy keeps the reasons that are of the person or the library.
+	HeldWhy string
 	// Space: written as the viewer (their own space, or a folder shared
 	// with them for writing).
 	Space bool
@@ -447,6 +512,40 @@ type PublicLibrary struct {
 	// NameBase is the name it is shown by once the viewer's name for it is
 	// cleared: its own, or the one everyone else sees.
 	NameBase string `json:"nameBase,omitempty"`
+	// AssistantWhy, on the shared library while the assistant does not read
+	// it for the viewer (foldergate.AssistantWhy): the line the empty chat
+	// shows where it would read it.
+	AssistantWhy string `json:"assistantWhy,omitempty"`
+	// ClosedWhy, on the shared library while it follows its folders'
+	// permissions (foldergate.PagesWhy): what each page part closed to the
+	// viewer says before anything is tried, by part.
+	ClosedWhy map[string]string `json:"closedWhy,omitempty"`
+	// WriteChoice: a library built here of a folder on this computer, on a
+	// Studio nobody signs in to, which may be made Read and write (or is),
+	// and why it cannot be where it cannot.
+	WriteChoice *WriteChoice `json:"writeChoice,omitempty"`
+	// Missing is the library's folder on this computer where it is not
+	// there any more: its sync waits, and nothing in it is written, until it
+	// is put back or the library is removed.
+	Missing string `json:"missing,omitempty"`
+	// NotMade is the main library's folder where it is not there and was
+	// never indexed: it stays writable and its first write makes it. The
+	// page reads the folder's details again once this goes.
+	NotMade string `json:"notMade,omitempty"`
+	// Empty is the library's folder where the last sync found nothing at
+	// all in it, most likely a drive not connected: the index is kept as
+	// it was until the folder has files again, or Rebuild empties it.
+	Empty string `json:"empty,omitempty"`
+	// EmptyOther: that folder is another than the one indexed, so its
+	// drive is most likely not connected, and nothing is written in it.
+	EmptyOther bool `json:"emptyOther,omitempty"`
+	// HeldFolders are the folders in it a sync keeps as the last pass
+	// indexed them, by their full paths: a line on its card.
+	HeldFolders []string `json:"heldFolders,omitempty"`
+	// HeldWhy is why nothing is written in its folder now, where a sync
+	// holds it (Library.HeldWhy): what the pages say where they would
+	// otherwise call it read only.
+	HeldWhy string `json:"heldWhy,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -460,11 +559,11 @@ func strOrNil(s string) *string {
 
 // Public is publicLibrary.
 func Public(l Library) PublicLibrary {
-	return PublicLibrary{ID: l.ID, Label: l.Label, Primary: l.Primary, Writable: l.Writable, Pinned: l.Pinned,
+	return PublicLibrary{ID: l.ID, NotMade: l.NotMade, Label: l.Label, Primary: l.Primary, Writable: l.Writable, Pinned: l.Pinned,
 		Source: l.SourceRoot != "" || l.Site != "", Caps: l.Caps, Site: strOrNil(l.Site), Meaning: strOrNil(l.Meaning),
 		Depth: strOrNil(l.Depth), FormatNote: FormatNote(l.Format), Space: l.Space, Mine: l.Mine, Own: l.Own, SharedFrom: l.SharedFrom, FromBucket: l.Bucket != nil,
 		Host: localHost(l), Access: accessOf(l), ReadOnlyWhy: l.ReadOnlyWhy, AddOnly: l.AddOnly,
-		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase}
+		DefaultLabel: l.DefaultLabel, OwnerLabel: l.OwnerLabel, NameSeenBy: l.NameSeenBy, NameBase: l.NameBase, WriteChoice: l.WriteChoice, Missing: l.Missing, Empty: l.Empty, EmptyOther: l.EmptyOther, HeldFolders: l.HeldFolders, HeldWhy: l.HeldWhy}
 }
 
 // ReadOnlyFor is l as a viewer who may not change it sees it, and why.
@@ -561,6 +660,25 @@ type SettingsLibrary struct {
 	// deployment's libraries on a Studio with sign-in, for a person who
 	// does not administer it.
 	RemoveWhy string `json:"removeWhy,omitempty"`
+	// Unreadable is what search says of the folders in it its last pass
+	// could not read (Registry.DeniedText), "" for none.
+	Unreadable string `json:"unreadable,omitempty"`
+	// Overlap is, for a library built here of a folder on this computer,
+	// the other libraries here its folder is in or holds, as Add a library
+	// said them (libapi's overlaps).
+	Overlap []Overlap `json:"overlap,omitempty"`
+}
+
+// Overlap is a library here whose folder holds a folder, is inside it, or
+// is it.
+type Overlap struct {
+	Library string `json:"library"`
+	Label   string `json:"label"`
+	// Path is the folder in that library, "" for its own folder; In is
+	// whether the folder is inside it (else it holds it).
+	Path string `json:"path"`
+	In   bool   `json:"in"`
+	Text string `json:"text"`
 }
 
 // PublicCopyOf is what Settings shows of a copy library: where its files
@@ -571,6 +689,9 @@ type PublicCopyOf struct {
 	CopyState
 	Looking bool    `json:"looking"`
 	Running *string `json:"running"`
+	// Which is what the location is and its computer, where another place
+	// has its name too (transfers.Named).
+	Which string `json:"which,omitempty"`
 }
 
 // PublicBucket is what Settings shows of a bucket library: where its

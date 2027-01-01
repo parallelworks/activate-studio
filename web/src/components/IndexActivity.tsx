@@ -330,10 +330,13 @@ export function useIndexControls() {
   }
 }
 
-export function IndexControls({ canDelete, canBuild = true, folder, part = 'all' }: {
+export function IndexControls({ canDelete, canBuild = true, folder, part = 'all', ask }: {
   canDelete: boolean
   canBuild?: boolean
   folder?: string | null
+  /** Asks before the build, given it to run (the main folder held, whose
+   *  index a build would empty); unset, the build starts at once. */
+  ask?: (build: () => Promise<unknown>) => void
   /** In a table row: the build or stop button (`primary`), and the
    *  delete and log controls under the row (`secondary`). */
   part?: 'all' | 'primary' | 'secondary'
@@ -350,7 +353,7 @@ export function IndexControls({ canDelete, canBuild = true, folder, part = 'all'
         {primary && (running ? (
           <Button variant="secondary" size="sm" loading={c.busy === 'stop'} onClick={() => void c.stop()}>Stop indexing</Button>
         ) : canBuild && (
-          <Button variant="secondary" size="sm" loading={c.busy === 'build'} onClick={() => void c.build()}>
+          <Button variant="secondary" size="sm" loading={c.busy === 'build'} onClick={() => (ask ? ask(() => c.build()) : void c.build())}>
             {indexed ? 'Update index' : 'Build index'}
           </Button>
         ))}

@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Callout, type CalloutTone, CopyButton, Loader, NumberInput } from '@parallelworks/ui'
 import { followStudioToPort } from '../nativeShell'
+import { useStudioAddress } from '../studioAddress'
+import { leavePage, unsavedPath } from '../unsaved'
 import { errText, json, post, type SetupStatus } from './PrimaryFolder'
+import { AddressCopy } from './StudioAddress'
+import { askTerminalsEnd, TerminalsEndNote } from '../terminalsEnd'
 
 /**
  * Settings, General, Server: the port the Studio listens on, which its MCP
- * endpoint (/api/mcp) shares. The macOS app saves a new port for its
- * launcher and restarts on it, and its window follows; elsewhere the port
+ * endpoint (/api/mcp) shares, shown at that port (studioAddress.ts). The
+ * macOS app saves a new port for its launcher and restarts on it, and its window follows; elsewhere the port
  * is the PORT environment variable, read at startup. In the macOS app it
  * also says how the app is uninstalled; the page itself never removes it.
  */
@@ -32,8 +36,14 @@ export async function waitForAddress(url: string, pollMs: number, alive: () => b
   return false
 }
 
-export function ServerSection({ pollMs = 1000, navigate = (url: string) => { location.href = url } }: {
+/** The Studio's address on another port of this host, as a person reads it. */
+const shownAddress = (port: number) => addressOn(port).replace(/\/$/, '')
+
+export function ServerSection({ pollMs = 1000, stillHereMs = 3000, navigate = (url: string) => { location.href = url } }: {
   pollMs?: number
+  /** How long the page may still be here after it was sent to the new
+   *  address before it says where the Studio is. */
+  stillHereMs?: number
   /** For tests: how the page moves to the new address. */
   navigate?: (url: string) => void
 }) {
@@ -41,6 +51,9 @@ export function ServerSection({ pollMs = 1000, navigate = (url: string) => { loc
   const [port, setPort] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [moving, setMoving] = useState<number | null>(null)
+  // The new port, once it answers and this page is still here: text not
+  // saved kept it, or the window did not follow.
+  const [moved, setMoved] = useState<number | null>(null)
   const [note, setNote] = useState<{ tone: CalloutTone; text: string } | null>(null)
   const alive = useRef(true)
   useEffect(() => {
@@ -54,24 +67,45 @@ export function ServerSection({ pollMs = 1000, navigate = (url: string) => { loc
   }, [])
 
   const running = status?.port ?? (Number(location.port) || null)
-  const mcp = `${location.origin}/api/mcp`
+  // In the app's window, the Studio's own port, which stays; the window's
+  // own port can change from one start to the next.
+  const own = useStudioAddress(status?.port)
+
+  /** To the new address, asked first where text is not saved. */
+  const goTo = async (to: number) => {
+    if (!(await leavePage())) return
+    if (await followStudioToPort(to, location.hash)) return
+    navigate(`${addressOn(to)}${location.hash}`)
+  }
 
   const save = async () => {
     if (!port) return
-    setBusy(true)
     setNote(null)
+    // The restart takes this page away: text not saved in the Library is
+    // asked about first, and keeping it posts nothing.
+    if (!(await leavePage()) || !alive.current) return
+    if (!(await askTerminalsEnd('A new port', 'Save and restart')) || !alive.current) return
+    setBusy(true)
     try {
       const r = await post<{ saved: boolean; restarting: boolean; port: number; note?: string }>('/api/setup/port', { port })
       if (r.restarting) {
         setMoving(r.port)
         const url = addressOn(r.port)
         // The app's window follows the Studio itself; a browser tab moves
-        // once the new address answers.
-        if (await followStudioToPort(r.port, location.hash)) return
+        // once the new address answers, unless text typed since is not
+        // saved, which the browser would ask about in its own words.
+        const followed = await followStudioToPort(r.port, location.hash)
         const up = await waitForAddress(url, pollMs, () => alive.current)
         if (!alive.current) return
-        if (up) navigate(`${url}${location.hash}`)
-        else { setMoving(null); setNote({ tone: 'error', text: `The Studio did not answer at ${url}. Open the app again.` }) }
+        if (!up) { setMoving(null); setNote({ tone: 'error', text: `The Studio did not answer at ${url}. Open the app again.` }); return }
+        if (followed || unsavedPath() === null) {
+          if (!followed) navigate(`${url}${location.hash}`)
+          await sleep(stillHereMs)
+          if (!alive.current) return
+        }
+        // Still here: say where the Studio is now.
+        setMoving(null)
+        setMoved(r.port)
         return
       }
       if (r.note) setNote({ tone: r.saved ? 'info' : 'warning', text: r.note })
@@ -91,9 +125,15 @@ export function ServerSection({ pollMs = 1000, navigate = (url: string) => { loc
           <p className="muted view-sub">
             The Studio and its MCP endpoint answer on one port of this computer, now {running}. A new port takes a
             restart, after which this window opens the new address. MCP clients set up with the old address need the
-            new one, and choices this window remembers, such as the theme and open panels, start over there.
+            new one, and choices this window remembers, such as the theme, open panels and messages typed and not sent,
+            start over there.
           </p>
-          {moving !== null ? (
+          {moved !== null ? (
+            <Callout tone="info" live>
+              The Studio is now at{' '}
+              <a href={addressOn(moved)} onClick={e => { e.preventDefault(); void goTo(moved) }}>{shownAddress(moved)}</a>.
+            </Callout>
+          ) : moving !== null ? (
             <Loader inline size={16} label={`Restarting the Studio on port ${moving}…`} />
           ) : (
             <div className="key-row">
@@ -104,7 +144,8 @@ export function ServerSection({ pollMs = 1000, navigate = (url: string) => { loc
               </Button>
             </div>
           )}
-          {status.portNext && moving === null && (
+          {moving === null && moved === null && <TerminalsEndNote />}
+          {status.portNext && moving === null && moved === null && (
             <p className="muted key-note">Port {status.portNext} is saved for the next start.</p>
           )}
         </>
@@ -118,8 +159,10 @@ export function ServerSection({ pollMs = 1000, navigate = (url: string) => { loc
       {note && <Callout tone={note.tone} live>{note.text}</Callout>}
       <p className="field-label">MCP endpoint</p>
       <p className="muted view-sub">
-        <code>{mcp}</code><CopyButton text={mcp} label="MCP address" /> Settings, External access has the commands that
-        connect a client to it.
+        {own === null
+          ? <>The Studio&apos;s port is not known now, so its MCP endpoint, <code>/api/mcp</code> on that port, is not shown.</>
+          : <><AddressCopy base={own} path="/api/mcp" label="MCP address" /> Settings, External access has the commands that
+            connect a client to it.</>}
       </p>
       {status?.macApp && <Uninstall app={status.macApp} />}
     </div>

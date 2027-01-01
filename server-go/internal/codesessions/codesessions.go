@@ -41,6 +41,11 @@ type Machine struct {
 	// runs Claude Code, as its status says (localMachineView).
 	ClaudeAllowed   bool `json:"-"`
 	ClaudeInstalled bool `json:"-"`
+	// SessionGroups and ForkMidTurn are whether this computer's pw keeps
+	// sessions in groups and forks one while its turn runs, as its status
+	// says (localMachineView).
+	SessionGroups bool `json:"-"`
+	ForkMidTurn   bool `json:"-"`
 }
 
 // approval is a decision a session is waiting on, as its daemon reports

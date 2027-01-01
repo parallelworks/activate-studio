@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"os"
 	"regexp"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"github.com/parallelworks/activate-studio/server-go/internal/harness"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
@@ -146,6 +146,10 @@ type streamBody struct {
 	// NewChatEngine is the engine last chosen in this browser, which a
 	// chat nothing has answered yet starts with.
 	NewChatEngine *string `json:"newChatEngine"`
+	// ChatEngine is what answers the chat, as the page knows it: read only
+	// for a chat no longer there, whose message a new chat keeps
+	// (gonekept.go), as a new chat's choice.
+	ChatEngine *string `json:"chatEngine"`
 	// HarnessAgent is the way an outside harness works in this chat, as
 	// the person chose it (harness.Info's Agents); the chat's last without
 	// it.
@@ -250,6 +254,12 @@ func lastSeg(model string) string {
 }
 
 func (m *Module) stream(w http.ResponseWriter, r *http.Request) error {
+	// Refused by the folder gate: the message is kept, and nothing is read.
+	if f := foldergate.RefusedBy(r.Context()); f != nil {
+		m.keepGateRefused(r, f)
+		foldergate.WriteRefusal(w, f)
+		return nil
+	}
 	var res *sseWriter
 	err := m.streamTo(w, r, &res)
 	if res == nil {
@@ -294,6 +304,11 @@ func (m *Module) streamTo(w http.ResponseWriter, r *http.Request, out **sseWrite
 		// made under an id the page did not get from the Studio.
 		if c != nil || m.Convs.AuthEnabled() {
 			if _, err := m.ownChat(r, id); err != nil {
+				// Not there for the person: their message is kept in a new
+				// chat of theirs, which the answer names (gonekept.go).
+				if m.keepGone(w, r, id, &body, err) {
+					return nil
+				}
 				return err
 			}
 		}
@@ -321,9 +336,21 @@ func (m *Module) streamTo(w http.ResponseWriter, r *http.Request, out **sseWrite
 		res.event("done", reqbody.O("finishReason", "stop", "model", nil))
 		return nil
 	}
+	convID := deref(body.ConversationID)
+	if why := m.closedTurn(r, &body, convID); why != "" {
+		// The shared library is closed to the person, and this message
+		// would reach it all the same (leftout.go): refused, its words
+		// kept.
+		m.keepRefused(r, convID, &body, why, false)
+		res.event("error", reqbody.O("message", why, "kind", "error"))
+		return nil
+	}
+	// A chat closed to the shared library with no other library chosen
+	// reads none: no tool that reads one is offered to it, whatever
+	// answers it.
+	r = withNoLibrary(r, m.leftOut(r, m.chatLibraries(body.Library, libraries.ViewerOf(userID(r)))))
 	done := m.A.Stream()
 	defer done()
-	convID := deref(body.ConversationID)
 	defer m.Conv.BeginAnswer(convID)()
 	// A transfer's note waits until this reply is stored (transfertools.go).
 	defer m.notes.begin(convID)()
@@ -348,7 +375,7 @@ func (m *Module) streamTo(w http.ResponseWriter, r *http.Request, out **sseWrite
 	// pw code answers where it is chosen or, by default, offered; a
 	// resumed Studio approval is the Studio assistant's.
 	if _, isResume := body.Resume.(map[string]any); !isResume {
-		engine, note, err := m.engineFor(r, deref(body.Engine), deref(body.NewChatEngine), convID)
+		engine, note, err := m.engineForMessage(r, deref(body.Engine), deref(body.NewChatEngine), convID, strings.TrimSpace(deref(body.PWCodeModel)), strings.TrimSpace(deref(body.PWCodeMachine)))
 		if err != nil {
 			said, kind := pwSaid(apiMessage(err)), "pwcode"
 			if m.harnessNamed(deref(body.Engine)) != nil {
@@ -516,8 +543,11 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		scopeNote = "\n\nThe user has scoped this conversation to knowledge base material labeled: " + strings.Join(labelScope, ", ") + ". search_kb is restricted server-side to those labels for this conversation. Ground answers in that material, and say so when the scoped material has nothing relevant rather than answering from outside the scope."
 	}
 	// The libraries the chat's Scope selects, as this user can read them.
-	library := m.chatLibraries(body.Library, libraries.ViewerOf(userID(r)))
-	scopeNote += libraryScopeNote(library)
+	// Where the shared library is closed to the person, the chat goes on
+	// without it (leftout.go).
+	library := m.leftOut(r, m.chatLibraries(body.Library, libraries.ViewerOf(userID(r))))
+	scopeNote += leftOutNote(r, library) + libraryScopeNote(library)
+	r = withNoLibrary(r, library)
 	var userTexts []string
 	for _, mm := range raw {
 		if mm.Role == "user" {
@@ -724,12 +754,11 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 			if reasoningDuration == 0 {
 				reasoningDuration = elapsed
 			}
-			secs := int64(math.Max(1, math.Round(float64(elapsed)/1000)))
 			s := "s"
 			if callCount == 1 {
 				s = ""
 			}
-			finalReasoning = fmt.Sprintf("Ran %d tool call%s in %ds.", callCount, s, secs)
+			finalReasoning = fmt.Sprintf("Ran %d tool call%s%s.", callCount, s, tookWords(time.Duration(elapsed)*time.Millisecond))
 			res.event("reasoning", reqbody.O("text", finalReasoning))
 		}
 		parent := resumedFrom
@@ -784,7 +813,7 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		markThinking: markThinking, flushCites: flushCites, finish: finish, resume: resume, resumedFrom: &resumedFrom,
 		viewer: viewer, changes: changes, kbChanges: kbChanges, changeKey: changeKey, platform: platform, meta: meta, readerTools: readerTools, hasReader: hasReader,
 		activeGroups: activeGroups, groupsMu: &groupsMu, groupList: groupList, labelScope: labelScope, library: library, pwToolKey: pwToolKey,
-		convID: convID, lastUser: lastUserMsg(messages), carried: carried, carriedAt: time.Now(), effort: effortOf(body.Effort),
+		convID: convID, lastUser: cmp.Or(begin.LastUser, lastUserMsg(messages)), carried: carried, carriedAt: time.Now(), effort: effortOf(body.Effort),
 		timing: func(kind string, ms int64, extra string) {
 			switch kind {
 			case "round":
@@ -809,7 +838,9 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 	})
 	if failErr != nil && !recorded {
 		errorID := shortID()
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if e := stopOf(ctx); e != nil {
+			m.A.Log.Info("chat reply ended by the Studio's stop; what it had is stored", "conversation", convID)
+		} else if errors.Is(ctx.Err(), context.Canceled) {
 			// Stop, which the person asked for.
 			m.A.Log.Info("chat reply stopped", "conversation", convID)
 		} else {
@@ -862,6 +893,9 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 						m.Conv.MarkUnsentIn(convID, id, deref(body.UserMessageID))
 					}
 				}
+				// Read again, the message says what the page was told, not
+				// a restart that did not happen (WithUnanswered).
+				m.Conv.MarkRefused(convID, deref(body.UserMessageID), text, false)
 			}
 		}
 	}
@@ -871,13 +905,30 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		finalContent += cites.Flush()
 		citedMu.Unlock()
 	}
+	// Ended by the server's stop (stopreplies.go): stored as it is, with a
+	// notice under it; with nothing said yet, the person's messages are
+	// kept as not sent, with why, as where the model fails first.
+	ended := stopOf(ctx)
+	if !recorded && ended != nil && finalContent == "" && len(finalParts) == 0 {
+		for _, id := range turnIDs {
+			if id != "" {
+				m.Conv.MarkUnsentIn(convID, id, deref(body.UserMessageID))
+			}
+		}
+		m.Conv.MarkRefused(convID, deref(body.UserMessageID), ended.unanswered(), false)
+	}
+	if !recorded && ended != nil && (finalContent != "" || len(finalParts) > 0) {
+		finalContent = withNotice(finalContent, ended)
+	}
 	if !recorded && (finalContent != "" || len(finalParts) > 0) {
 		parent := resumedFrom
 		if parent == nil {
 			parent = body.UserMessageID
 		}
 		fr := ""
-		if ctx.Err() != nil {
+		if ended != nil {
+			fr = ended.reason()
+		} else if ctx.Err() != nil {
 			fr = "stopped"
 		}
 		storedID = srvID()
@@ -892,7 +943,11 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 		// says so, with what was stored, so a page that still reads it, one
 		// whose Stop it was not, ends the reply there rather than taking
 		// it as cut.
-		done := reqbody.O("content", finalContent, "finishReason", "stopped", "model", finalModel)
+		fr := "stopped"
+		if ended != nil {
+			fr = ended.reason()
+		}
+		done := reqbody.O("content", finalContent, "finishReason", fr, "model", finalModel)
 		if storedID != "" {
 			done.SetValue("messageId", storedID)
 		}

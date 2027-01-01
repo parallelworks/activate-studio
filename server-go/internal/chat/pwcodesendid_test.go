@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -240,6 +242,36 @@ func TestTheStudiosMachineSaysItTakesNamesAsItsDaemonDoes(t *testing.T) {
 		_, base, _ := continueModule(t, f, "d1")
 		if d := directMachineOf(t, base); (d["sendIds"] == true) != takes {
 			t.Errorf("daemon takes names %v: machine %v", takes, d)
+		}
+	}
+}
+
+// The Studio's own machine record passes on what a real pw v8.6.0 daemon
+// says it does (testdata/pw-v8.6.0-status.json, from its /v1/status, without
+// this computer's names and the fields the Studio has no use for): session
+// groups, so the Code page's Move to group is not greyed for a pw that has
+// them, and a fork while a turn runs, which the Code page's Fork offers. A
+// daemon that does not say them gets neither.
+func TestTheStudiosMachinePassesOnWhatARealDaemonDoes(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "pw-v8.6.0-status.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var real map[string]any
+	if err := json.Unmarshal(raw, &real); err != nil {
+		t.Fatal(err)
+	}
+	for _, said := range []bool{true, false} {
+		st := map[string]any{"machineId": "d1", "hostname": "gpu-box.example", "version": "v8.5.0"}
+		if said {
+			st = real
+		}
+		_, base, _ := continueModule(t, &fakePW{status: st}, "d1")
+		d := directMachineOf(t, base)
+		for _, k := range []string{"sessionGroups", "forkMidTurn", "sendIds"} {
+			if (d[k] == true) != said {
+				t.Errorf("daemon says it %v: machine %s %v", said, k, d[k])
+			}
 		}
 	}
 }

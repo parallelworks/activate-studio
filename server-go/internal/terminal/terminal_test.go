@@ -21,6 +21,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
+	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
 func TestParseTarget(t *testing.T) {
@@ -68,8 +69,10 @@ func mustQuery(raw string) map[string][]string {
 // connecting anywhere.
 func TestCommandBuildsLoginShell(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	// The app starts from the desktop, where no TERM names a terminal.
+	// The app starts from the desktop, where no TERM names a terminal, or
+	// from a terminal of its own whose COLORTERM is not the page's.
 	t.Setenv("TERM", "dumb")
+	t.Setenv("COLORTERM", "rxvt-xpm")
 	pool := remote.New(remote.Options{
 		Getenv:      os.Getenv,
 		PwCLI:       func() string { return "/bin/echo" },
@@ -125,6 +128,13 @@ func TestCommandBuildsLoginShell(t *testing.T) {
 	}{{"local", local}, {"ssh", ssh}, {"pw", pw}} {
 		if got := envValue(c.cmd, "TERM"); got != "xterm-256color" {
 			t.Errorf("%s shell: TERM is %q, want %q", c.name, got, "xterm-256color")
+		}
+		// xterm.js draws 24-bit color, and a program that is not told so
+		// falls back to the 256-color palette: piko's band behind a message
+		// is then a fixed grey instead of a step off the terminal's own
+		// background.
+		if got := envValue(c.cmd, "COLORTERM"); got != "truecolor" {
+			t.Errorf("%s shell: COLORTERM is %q, want %q", c.name, got, "truecolor")
 		}
 	}
 }
@@ -193,13 +203,45 @@ func TestReadyGatesTheTerminal(t *testing.T) {
 	}
 }
 
-// TestTerminalRefusesARebindingName checks that with sign-in off a request
-// sent to a name (as a page that pointed its own name at this computer
-// sends it) is refused, while an address, localhost or a proxy's request is
-// not; and that a deployment whose pages leave out the terminal refuses it.
-func TestTerminalRefusesARebindingName(t *testing.T) {
+// TestTerminalFollowsTheSections checks that a deployment whose pages
+// leave out the terminal refuses it, and one that lists it does not. (With
+// sign-in off, the server answers only at the Studio's own addresses before
+// any route: sessions.Own.)
+func TestTerminalFollowsTheSections(t *testing.T) {
 	pool := remote.New(remote.Options{Getenv: os.Getenv, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }})
-	open := func(signIn bool, sections []string) *Routes {
+	open := func(sections []string) *Routes {
+		return &Routes{
+			a:        &app.App{Log: slog.Default()},
+			pool:     pool,
+			viewer:   func(*http.Request) (*platform.Viewer, error) { return &platform.Viewer{}, nil },
+			key:      func(*platform.Viewer) (string, error) { return "k", nil },
+			sections: func() []string { return sections },
+		}
+	}
+	ask := func(s *Routes) error {
+		r := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=pw&site=cluster-a", nil)
+		_, err := s.ready(httptest.NewRecorder(), r)
+		return err
+	}
+	if err := ask(open(nil)); err != nil {
+		t.Errorf("refused: %v", err)
+	}
+	if err := ask(open([]string{"search", "settings", "help"})); err == nil {
+		t.Error("a deployment whose pages leave out the terminal must refuse it")
+	}
+	if err := ask(open([]string{"search", "terminal", "settings"})); err != nil {
+		t.Errorf("a deployment that lists the terminal refused it: %v", err)
+	}
+}
+
+// A request the server answered only in warn mode (a Studio the workflow
+// started, or in a container, that knows no address of its own) opens a
+// terminal only as before the server's check: sent to an IP address,
+// localhost or a name under .localhost, or through a proxy that names the
+// host. Any other request was decided by the server's check.
+func TestAWarnedTerminalKeepsItsOwnRule(t *testing.T) {
+	pool := remote.New(remote.Options{Getenv: os.Getenv, PwCLI: func() string { return "/bin/echo" }, GatewayBase: func() string { return "" }})
+	open := func(signIn bool) *Routes {
 		return &Routes{
 			a:    &app.App{Log: slog.Default()},
 			pool: pool,
@@ -210,38 +252,38 @@ func TestTerminalRefusesARebindingName(t *testing.T) {
 				return &platform.Viewer{}, nil
 			},
 			key:      func(*platform.Viewer) (string, error) { return "k", nil },
-			sections: func() []string { return sections },
+			sections: func() []string { return nil },
 		}
 	}
-	ask := func(s *Routes, host, fwd string) error {
+	ask := func(s *Routes, host, fwd string, warned bool) error {
 		r := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=pw&site=cluster-a", nil)
 		r.Host = host
 		if fwd != "" {
 			r.Header.Set("X-Forwarded-Host", fwd)
 		}
+		if warned {
+			r = sessions.MarkWarned(r)
+		}
 		_, err := s.ready(httptest.NewRecorder(), r)
 		return err
 	}
-	alone := open(false, nil)
+	alone := open(false)
 	for _, h := range []string{"127.0.0.1:4100", "localhost:4100", "[::1]:4100", "studio.localhost", "192.168.1.5:4100"} {
-		if err := ask(alone, h, ""); err != nil {
-			t.Errorf("host %s refused: %v", h, err)
+		if err := ask(alone, h, "", true); err != nil {
+			t.Errorf("warned, host %s refused: %v", h, err)
 		}
 	}
-	if err := ask(alone, "attacker.example:4100", ""); err == nil {
-		t.Error("a name with sign-in off must be refused")
+	if err := ask(alone, "studio.example.org:4100", "", true); err == nil {
+		t.Error("warned, a name with no proxy must be refused")
 	}
-	if err := ask(alone, "studio.example", "studio.example"); err != nil {
-		t.Errorf("a proxy's request refused: %v", err)
+	if err := ask(alone, "127.0.0.1:4100", "studio-1.sessions.example.net", true); err != nil {
+		t.Errorf("warned, through the session ingress refused: %v", err)
 	}
-	if err := ask(open(true, nil), "studio.example", ""); err != nil {
+	if err := ask(alone, "workstation:4100", "", false); err != nil {
+		t.Errorf("the server's check let it through: %v", err)
+	}
+	if err := ask(open(true), "studio.example.org", "", false); err != nil {
 		t.Errorf("with sign-in on a name is the deployment's own: %v", err)
-	}
-	if err := ask(open(false, []string{"search", "settings", "help"}), "127.0.0.1:4100", ""); err == nil {
-		t.Error("a deployment whose pages leave out the terminal must refuse it")
-	}
-	if err := ask(open(false, []string{"search", "terminal", "settings"}), "127.0.0.1:4100", ""); err != nil {
-		t.Errorf("a deployment that lists the terminal refused it: %v", err)
 	}
 }
 
@@ -573,5 +615,93 @@ func TestWorkspaceStartsAheadOnlyWhereItIsPlus(t *testing.T) {
 	post(on)
 	if len(asked) != 1 || asked[0] != "own-key" {
 		t.Fatalf("signed in, one start ahead with the viewer's key: %q", asked)
+	}
+}
+
+// While the settings file is not read the terminal is off, whatever the
+// pages say, with a sentence of its own.
+func TestTerminalIsOffWhileTheSettingsAreNotRead(t *testing.T) {
+	s := &Routes{
+		a: &app.App{Log: slog.Default()},
+		viewer: func(*http.Request) (*platform.Viewer, error) {
+			return &platform.Viewer{AuthEnabled: true, User: &platform.User{ID: "u"}}, nil
+		},
+		key:      func(*platform.Viewer) (string, error) { return "k", nil },
+		sections: func() []string { return []string{"chat", "terminal"} },
+		closed:   func() bool { return true },
+	}
+	if s.on() {
+		t.Error("on")
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/terminal/ready?kind=pw&site=cluster-a", nil)
+	if _, err := s.ready(httptest.NewRecorder(), r); err == nil || !strings.Contains(err.Error(), "settings file") {
+		t.Errorf("refusal: %v", err)
+	}
+}
+
+// TestNoticeReachesOnlyAProgramInFront: a notice (mode 2031's report) is
+// written to the PTY while a program the shell started is in front, and
+// dropped while the shell itself is, as after a program that set the mode
+// was killed: it would be typed at the prompt.
+func TestNoticeReachesOnlyAProgramInFront(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	t.Setenv("SHELL", "/bin/sh")
+	s := &Routes{
+		a:          &app.App{Log: slog.Default()},
+		viewer:     func(*http.Request) (*platform.Viewer, error) { return &platform.Viewer{}, nil },
+		key:        func(*platform.Viewer) (string, error) { return "", nil },
+		sameOrigin: func(*http.Request) bool { return true },
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/terminal/socket", s.socket)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ws, err := websocket.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/api/terminal/socket?kind=local", "", srv.URL)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer ws.Close()
+	ws.PayloadType = websocket.BinaryFrame
+	_ = ws.SetReadDeadline(time.Now().Add(20 * time.Second))
+	send := func(kind byte, s string) {
+		t.Helper()
+		if _, err := ws.Write(append([]byte{kind}, s...)); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+	var out bytes.Buffer
+	until := func(mark string) {
+		t.Helper()
+		for !strings.Contains(out.String(), mark) {
+			var b []byte
+			if err := websocket.Message.Receive(ws, &b); err != nil {
+				t.Fatalf("read: %v, waiting for %q in %q", err, mark, out.String())
+			}
+			if len(b) > 0 && b[0] == frameOutput {
+				out.Write(b[1:])
+			}
+		}
+	}
+	// The shell in front: the notice is not typed.
+	send(frameInput, "printf 'SHELL_%s\\n' ready\n")
+	until("SHELL_ready")
+	send(frameNotice, "printf 'NOTE_%s\\n' one\n")
+	// cat in front: the notice reaches it, and it writes the line back.
+	send(frameInput, "printf 'CAT_%s\\n' ready; cat\n")
+	until("CAT_ready")
+	time.Sleep(300 * time.Millisecond)
+	send(frameNotice, "to the program\n")
+	until("to the program")
+	send(frameInput, "\x04")
+	// The shell in front again.
+	send(frameInput, "printf 'BACK_%s\\n' here\n")
+	until("BACK_here")
+	send(frameNotice, "printf 'NOTE_%s\\n' two\n")
+	send(frameInput, "printf 'DONE_%s\\n' now\n")
+	until("DONE_now")
+	if seen := out.String(); strings.Contains(seen, "NOTE_") {
+		t.Fatalf("a notice was typed at the shell's prompt: %q", seen)
 	}
 }

@@ -197,6 +197,13 @@ func WithViewer(r *http.Request, v *Viewer) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), viewerKey{}, v))
 }
 
+// ForgetViewer is r without the viewer ViewerOf kept for it, for a handler
+// that learns who asks only past the front (a piko session's token): what
+// was resolved before then is not theirs.
+func ForgetViewer(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), viewerKey{}, nil))
+}
+
 // ViewerOf resolves the viewer of r once per request: from Node through
 // the bridge while Node holds personal keys, else from the Go front and
 // the vault and key cookies here.

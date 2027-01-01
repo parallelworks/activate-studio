@@ -46,7 +46,7 @@ Without it the Studio opens in a Windows browser. Optionally, `sudo apt install 
 activate-studio
 ```
 
-With WebKitGTK installed, this opens the Studio's window on the Windows desktop. WSLg also lists Linux menu entries in the Windows Start menu, under the distribution's name, so **ACTIVATE Studio** may be started from there *(not yet confirmed on Windows)*. In v1.221 and earlier, a launch from a terminal could wait for the server and show "The Studio's server stopped (exit status -1)" after 90 seconds. Stop the affected launch with `activate-studio --stop` (using the same `STUDIO_DATA_DIR`), then retry with `setsid -f activate-studio`. See [Linux app: Use](LINUX-APP.md#use). Where WSLg has no GPU device, the window turns off WebKit's DMA-BUF renderer, which otherwise can draw a blank window; set `WEBKIT_DISABLE_DMABUF_RENDERER=0` to try it anyway. If the window stays blank, use the browser mode.
+With WebKitGTK installed, this opens the Studio's window on the Windows desktop. WSLg also lists Linux menu entries in the Windows Start menu, under the distribution's name, so **ACTIVATE Studio** may be started from there *(not yet confirmed on Windows)*. The commands and a fix for a launch from a terminal that hangs are in [Linux app: Use](LINUX-APP.md#use). Where WSLg has no GPU device, the window turns off WebKit's DMA-BUF renderer, which otherwise can draw a blank window; set `WEBKIT_DISABLE_DMABUF_RENDERER=0` to try it anyway. If the window stays blank, use the browser mode.
 
 ```
 activate-studio --browser
@@ -68,7 +68,7 @@ A folder in the Linux file system, such as `~/documents`, is indexed and searche
 
 *Speed.* Every file read and every file's details under `/mnt/c` cross a bridge to Windows, which is slow for folders of many small files. The first index takes longer than in Linux.
 
-*Changes made in Windows.* The Studio has no file watcher on any system. The background sync finds changes by reading the time of every folder and file, every 300 seconds by default, and changes made in Windows are found the same way. On a large folder under `/mnt/c` that walk is slow, so set Settings, General, Indexing, **Background sync interval** to 1800 or 3600 seconds, and press **Update index** after large changes.
+*Changes made in Windows.* The Studio has no file watcher on any system. The background sync finds changes by reading the time of every folder and file, every 300 seconds by default, and changes made in Windows are found the same way. On a large folder under `/mnt/c` that walk is slow, so set Settings, Indexing, Sync and search, **Background sync interval** to 1800 or 3600 seconds, and press **Update index** after large changes.
 
 *Threads.* Settings, Indexing, Building sets the threads each indexing phase uses, one per processor core by default. Under `/mnt/c` the time goes mostly to waiting on Windows, and up to twice the number of cores may index faster *(a suggestion, not yet measured on Windows)*.
 
@@ -97,14 +97,7 @@ Settings, Accounts takes any OpenAI-compatible endpoint, as on Linux. A model se
 
 ## Updating and removing
 
-The Studio updates itself as on Linux (Settings, General, Updates), inside `~/.local/lib/activate-studio`. Your data is kept.
-
-```
-activate-studio --uninstall           # removes the program, keeps the data
-activate-studio --uninstall --purge   # also removes the index and settings
-```
-
-Your documents are never removed. To remove the whole Ubuntu installation, and every file in it, run `wsl --unregister Ubuntu-24.04` in PowerShell.
+The Studio updates itself as on Linux (Settings, General, Updates), inside `~/.local/lib/activate-studio`, and is removed as on Linux: see [Linux app: Uninstall](LINUX-APP.md#uninstall). Your documents are never removed. To remove the whole Ubuntu installation, and every file in it, run `wsl --unregister Ubuntu-24.04` in PowerShell.
 
 ## Known limits
 

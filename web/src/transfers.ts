@@ -50,7 +50,7 @@ export function dismissTransfer(id: number): void {
 
 function finish(id: number, p: Partial<Transfer> & Pick<Transfer, 'failed' | 'indexError'>): void {
   update(id, { ...p, phase: 'done', finished: true, cancel: undefined })
-  if (!p.failed.length && !p.indexError) setTimeout(() => dismissTransfer(id), STAYS_MS)
+  if (!p.failed.length && !p.indexError && !p.restarted && !p.indexRestarted) setTimeout(() => dismissTransfer(id), STAYS_MS)
 }
 
 export function useTransfers(): readonly Transfer[] {
@@ -111,11 +111,12 @@ export async function startPathJob(
   }
   publish([...transfers, { ...p, id }])
   // A path a delete finds gone already is done: an earlier delete, answered
-  // too late for (NoAnswer), took it.
+  // too late for (NoAnswer), took it. The server gives exactly "not found"
+  // for it (kb/ops.go goneReason, held by a Go test of its answer).
   const missed = (skipped: { path: string; reason: string }[]) =>
     kind === 'delete' ? skipped.filter(x => x.reason !== 'not found') : skipped
   try {
-    for (let i = 0; i < paths.length && !p.indexError; i += PATHS_PER_JOB) {
+    jobs: for (let i = 0; i < paths.length && !p.indexError; i += PATHS_PER_JOB) {
       let job: Job
       try {
         job = await start(paths.slice(i, i + PATHS_PER_JOB))
@@ -146,7 +147,18 @@ export async function startPathJob(
       let landed = false
       for (;;) {
         await new Promise(r => setTimeout(r, 500))
-        const s = await api.job(job.id)
+        let s: Job
+        try {
+          s = await api.job(job.id)
+        } catch (e) {
+          // The Studio restarted since the job began, and its jobs are
+          // kept only in memory: what it did is in the folder, read again
+          // below. The paths not started yet are left as they are.
+          if (!(e as { restarted?: boolean }).restarted) throw e
+          p.restarted = true
+          p.lookIn = kind === 'delete' ? (paths[0] ?? '').split('/').slice(0, -1).join('/') : dir
+          break jobs
+        }
         p.done = i + s.done
         p.current = s.current
         p.phase = s.phase === 'indexing' ? 'indexing' : 'uploading'
@@ -202,7 +214,9 @@ export async function indexText(path: string, { created, reindexing }: { created
       if (s.state === 'cancelled') { row.indexError = 'indexing was stopped; the next sync picks it up'; break }
     }
   } catch (e) {
-    row.indexError = String((e as Error).message ?? e)
+    const r = e as { restarted?: boolean; synced?: boolean }
+    if (r.restarted) row.indexRestarted = { synced: r.synced === true }
+    else row.indexError = String((e as Error).message ?? e)
   }
   finish(id, row)
   treeChanged()
@@ -211,9 +225,20 @@ export async function indexText(path: string, { created, reindexing }: { created
 /** Tests wait for a saved file's indexing to finish before their page goes. */
 export const textIndexingForTests = (): boolean => transfers.some(t => t.kind === 'text' && t.phase === 'indexing')
 
+/** What becomes of files whose indexing the Studio's restart cut off: the
+ *  background sync takes them up where it runs, else Sync now, which
+ *  shows to those who may change the main library (canSync). */
+export function restartedIndexing({ synced }: { synced: boolean }, canSync: boolean): string {
+  const lead = 'The Studio restarted while this was indexed.'
+  if (synced) return `${lead} The next background sync indexes it.`
+  return canSync ? `${lead} Sync now at the bottom of the navigation indexes it.`
+    : `${lead} Search finds it after the next Sync now, by someone who may change the library.`
+}
+
 /** A text file's row in words. */
-export function textTitle(t: Transfer): string {
+export function textTitle(t: Transfer, canSync = false): string {
   const did = t.created ? 'Made' : 'Saved'
+  if (t.indexRestarted) return `${did}. ${restartedIndexing(t.indexRestarted, canSync)}`
   if (t.indexError) return `${did}, but indexing failed, so search does not have it as it is now: ${t.indexError}`
   if (t.phase !== 'done') return `${did}. Indexing…`
   if (t.reindexing) return `${did}; search finds it once the library's index catches up`

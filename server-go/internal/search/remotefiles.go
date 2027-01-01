@@ -3,6 +3,7 @@ package search
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -110,7 +112,40 @@ func (e *Engine) RemoteTree(ctx context.Context, root, rel string) ([]kb.Entry, 
 			return nil, err
 		}
 	}
+	if err := treeNotThere(t, sub, target, fr.r, dr.r); err != nil {
+		return nil, err
+	}
 	return treeEntries(sub, fr.r.Stdout, dr.r.Stdout), nil
+}
+
+// treeNotThere is why a folder of an index on another system listed
+// nothing, where GUFI said why (with exit 0): the folder, or the index
+// itself, is not there, or its account may not open it. A folder that is
+// there and empty is none of those.
+func treeNotThere(t *libraries.Target, sub, target string, files, dirs remote.Result) error {
+	if t.AsPerson || files.Stdout != "" || dirs.Stdout != "" {
+		return nil
+	}
+	said := files.Stderr + "\n" + dirs.Stderr
+	host := remote.ShortName(t.Site)
+	for _, p := range index.MissingPaths(said) {
+		if p == strings.TrimRight(target, "/") {
+			if sub == "" {
+				return apierr.New(404, "its index is not there on %s (deleted or moved)", host)
+			}
+			return apierr.New(404, "%s is not in its index on %s", sub, host)
+		}
+	}
+	if p := index.DeniedPaths(said); len(p) > 0 {
+		// Named as the card does: its index, or a folder of it.
+		root := strings.TrimSuffix(strings.TrimRight(target, "/"), "/"+sub)
+		what := "its index"
+		if rel, ok := strings.CutPrefix(strings.TrimRight(p[0], "/"), root+"/"); ok {
+			what = rel + " in its index"
+		}
+		return apierr.New(403, "the account on %s may not open %s", host, what)
+	}
+	return nil
 }
 
 // LocalTree is one folder of a library whose index is on this host and
@@ -328,8 +363,16 @@ func staleNote(t *libraries.Target, root string, o *kb.Obj) *kb.Obj {
 }
 
 // noSourceRoot is why a library on another system opens no file: it was
-// connected without the folder its index was built from.
-const noSourceRoot = "the library's folder on that host is not known: remove the library and add it again with its source directory, in Settings, Indexing, Libraries"
+// connected without the folder its index was built from. What the reader
+// can do about it depends on who they are, so libapi adds that
+// (folderUnknown) where it answers a person.
+const noSourceRoot = "the library's folder on that host is not known, so its files cannot be opened here. Search still finds them, from its index."
+
+// NoSourceRoot tells the error noSourceRoot.
+func NoSourceRoot(err error) bool {
+	var ae *apierr.Error
+	return errors.As(err, &ae) && ae.Message == noSourceRoot
+}
 
 // ReadRemoteFile is readRemoteFile: one file under sourceRoot on a host,
 // its size and time from the file itself, and its text when it is a text

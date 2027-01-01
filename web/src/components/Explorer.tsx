@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Checkbox, IconButton } from '@parallelworks/ui'
-import { api, currentLibrary, FOLLOW_MS, KbEntry, treePath } from '../api'
+import { api, currentLibrary, FOLLOW_MS, KbEntry, libraryOf, treePath } from '../api'
+import { onReached } from '../lastSearch'
+import { libraryMachine } from './MachineLabel'
 import { useWatch } from '../live'
 import { useAppConfig } from '../config'
 import { libraryLabel, libraryMark } from '../libraryLabel'
@@ -81,6 +83,12 @@ interface NodeProps {
   /** What dropping these paths on this folder does: none when it cannot
    *  take them (a read-only library, or a folder into itself). */
   dropKind: (dir: string, paths: string[]) => DropKind
+  /** Why this folder does not take what is dragged over it (paths, or
+   *  null for files from the desktop), said on the row while it is over
+   *  it; null where it takes it or there is nothing to say. */
+  dropWhy?: (dir: string, paths: string[] | null) => string | null
+  /** A drag let go over a folder that does not take it: why. */
+  onRefused?: (why: string) => void
   /** The paths being dragged in the tree now, null for none. */
   dragging: string[] | null
   onDragging: (paths: string[] | null) => void
@@ -92,6 +100,9 @@ interface NodeProps {
   tagsTick: number
   /** Bumping re-fetches every open directory without collapsing the tree. */
   refreshTick: number
+  /** Bumped with refreshTick where a person asked (Refresh): the reads it
+   *  makes are theirs. Every other read again is the page's own. */
+  personTick?: number
   tags?: string[]
   /** A folder to open to, with the folders above it, and bring into view. */
   reveal?: { path: string } | null
@@ -99,7 +110,7 @@ interface NodeProps {
 
 /** Corpus paths carried by an internal drag. A drag from the desktop has
  *  no such type, which is how a move is told apart from an upload. */
-const DRAG_TYPE = 'application/x-studio-paths'
+export const DRAG_TYPE = 'application/x-studio-paths'
 
 /** A drag from a row: a move within its library, a copy to another one
  *  (from a read-only library, only that), or either. */
@@ -133,9 +144,22 @@ function startRowDrag(e: React.DragEvent, path: string, multiSelected: Set<strin
   setTimeout(() => chip.remove(), 0)
 }
 
-function endRowDrag(onDragging: (p: string[] | null) => void): void {
+/** The folder row last dragged over that does not take the drag, with
+ *  why and when: the browser fires no drop there, so the drag's end says
+ *  why when it was let go over that row. Any other dragover, and any drop,
+ *  clears it. (WebKit's dragend does not say whether a drop was made: its
+ *  dropEffect is what was allowed.) */
+let refused: { why: string; at: number } | null = null
+/** How long after its last dragover a refused row still counts as where
+ *  the drag was let go (dragover repeats while the pointer rests). */
+const REFUSED_MS = 1000
+
+function endRowDrag(onDragging: (p: string[] | null) => void, e?: React.DragEvent, onRefused?: (why: string) => void): void {
   current = null
   onDragging(null)
+  const r = refused
+  refused = null
+  if (e && onRefused && r && Date.now() - r.at < REFUSED_MS) onRefused(r.why)
 }
 
 /** A drag over a folder row: whether it takes it, with the cursor that
@@ -227,25 +251,59 @@ function DirNode(props: NodeProps) {
     const mark = lib && libraryMark(lib, signIn)
     return lib && mark && mark.kind !== 'on' ? libraryLabel(lib, signIn) : e.name
   }
-  const { path, name, depth, onOpen, onDirFocus, selected, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, tags, dragKind, dropKind, dragging, onDragging, reveal } = props
+  const { path, name, depth, onOpen, onDirFocus, selected, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, personTick = 0, tags, dragKind, dropKind, dragging, onDragging, reveal } = props
   const [open, setOpen] = useState(depth === 0)
   const [entries, setEntries] = useState<KbEntry[] | null>(null)
   // Why the folder could not be listed, said at the top of the tree: an
   // empty tree there would look like an empty library.
   const [failed, setFailed] = useState('')
   const [dropOver, setDropOver] = useState(false)
+  // Why the drag over this row cannot be dropped here, while it is; gone
+  // when the drag ends, which WebKit does not tell the row it refused.
+  const [hoverWhy, setHoverWhy] = useState<string | null>(null)
+  useEffect(() => { if (!props.dragging) setHoverWhy(null) }, [props.dragging])
 
   // Re-fetch on every open and on tagsTick so a just-applied label shows
   // without collapsing the expanded tree.
   // The listing as last shown, to tell a new one from the same again.
   const listed = useRef('')
+  // A folder the person opened (a click, or the keys, which click), Refresh
+  // (personTick) and Show hidden are theirs. The top as the page opens, a
+  // folder opened to show a file, and every read again after a change or a
+  // write are the page's own (AUTO_REQUEST), which try no computer that
+  // refused the sign-in.
+  const opened = useRef(false)
+  const seen = useRef({ personTick, showHidden })
+  // A folder that could not be listed is listed again, by the page, once
+  // its library, or another on the same computer, answers: a Check that
+  // turned its card Ready, a search that went through there, a folder
+  // listed or a file read there. Collapsing and opening it is not needed.
+  const [reached, setReached] = useState(0)
+  const listing = useRef(false)
   useEffect(() => {
+    if (!failed) return
+    const mine = libraryOf(path)
+    const where = (id: string) => libraryMachine(libraries?.find(l => l.id === id))?.name
+    const here = where(mine)
+    return onReached(ids => {
+      // Its own listing under way says so too; that one is the answer.
+      if (listing.current) return
+      if (ids.some(id => id === mine || (!!here && where(id) === here))) setReached(n => n + 1)
+    })
+  }, [failed, path, libraries])
+  useEffect(() => {
+    const was = seen.current
+    seen.current = { personTick, showHidden }
+    const person = opened.current || personTick !== was.personTick || showHidden !== was.showHidden
+    opened.current = false
     if (open) {
-      api.tree(path, showHidden)
+      listing.current = true
+      api.tree(path, showHidden, !person)
         .then(r => { listed.current = JSON.stringify(r.entries); setEntries(r.entries); setFailed('') })
         .catch(e => { listed.current = ''; setEntries([]); setFailed(String((e as Error)?.message ?? e)) })
+        .finally(() => { listing.current = false })
     }
-  }, [open, path, tagsTick, refreshTick, showHidden])
+  }, [open, path, tagsTick, refreshTick, personTick, showHidden, reached])
 
   // The folder that holds the open file (the top one while none is open)
   // follows its listing as the viewer follows the file (live.ts): a file
@@ -290,23 +348,26 @@ function DirNode(props: NodeProps) {
           {...nameTip(name, rowDetail(shown(path)))}
           data-path={path}
           data-drop={takes ?? undefined}
-          className={`tree-row dir ${reveal?.path === path ? 'selected' : ''} ${multiSelected.has(path) ? 'multi' : ''} ${dropOver ? 'drop-target' : ''} ${takes === 'none' ? 'drop-refused' : takes ? 'drop-ok' : ''}`}
+          className={`tree-row dir ${reveal?.path === path ? 'selected' : ''} ${multiSelected.has(path) ? 'multi' : ''} ${dropOver ? 'drop-target' : ''} ${takes === 'none' ? 'drop-refused' : takes ? 'drop-ok' : ''} ${hoverWhy ? 'drop-why-over' : ''}`}
           style={{ paddingLeft: 8 + depth * 14 }}
           draggable={kind !== null}
           onDragStart={e => { e.stopPropagation(); if (kind) startRowDrag(e, path, multiSelected, kind, onDragging); else e.preventDefault() }}
-          onDragEnd={() => endRowDrag(onDragging)}
+          onDragEnd={e => endRowDrag(onDragging, e, props.onRefused)}
           onDragOver={e => {
             e.stopPropagation()
             const over = overRow(e, path, dropKind)
-            if (over === 'none') { setDropOver(false); return }
+            const why = over === 'none' || over === 'upload' ? props.dropWhy?.(path, over === 'upload' ? null : (current ?? [])) ?? null : null
+            setHoverWhy(why)
+            if (over === 'none') { refused = why ? { why, at: Date.now() } : null; setDropOver(false); return }
             e.preventDefault()
             setDropOver(true)
           }}
-          onDragLeave={() => setDropOver(false)}
+          onDragLeave={() => { setDropOver(false); setHoverWhy(null) }}
           onDrop={e => {
             e.preventDefault()
             e.stopPropagation()
             setDropOver(false)
+            setHoverWhy(null)
             const dragged = draggedPaths(e)
             endRowDrag(onDragging)
             if (!dragged.length) { onDropInto(path, e.dataTransfer.items); return }
@@ -317,6 +378,7 @@ function DirNode(props: NodeProps) {
           onClick={e => {
             if (e.shiftKey) { onSelectRange(path); return }
             if (e.ctrlKey || e.metaKey) { onToggleMulti(path); return }
+            opened.current = !open
             setOpen(o => !o)
             onDirFocus(path)
           }}
@@ -329,6 +391,7 @@ function DirNode(props: NodeProps) {
             <span className="tree-label" data-tip-text="">{name}</span>
             <TreeTags tags={tags} show={showLabels} />
           </span>
+          {hoverWhy && <span className="drop-why" role="status">{hoverWhy}</span>}
           <IconButton className="row-tag" data-tip-cover="" size="xs" icon={<TagIcon />} label="Labels for this directory (applies to everything beneath it)"
             onClick={e => { e.stopPropagation(); onLabel(path) }} />
         </div>
@@ -337,6 +400,12 @@ function DirNode(props: NodeProps) {
         failed
           ? <p className="tree-empty" role="alert">This library could not be listed: {failed}</p>
           : <p className="tree-empty">{props.emptyHint ?? 'This library is empty.'}</p>
+      )}
+      {/* A folder below the top, a library of All libraries among them,
+          that could not be listed says why where its rows would be: an
+          empty folder there would look like one with nothing in it. */}
+      {depth > 0 && open && failed && (
+        <p className="tree-empty tree-failed" role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14 }}>Not listed: {failed}</p>
       )}
       {missing && (
         <p className="tree-empty tree-missing" role="status" ref={el => el?.scrollIntoView({ block: 'nearest' })} style={{ paddingLeft: 8 + (depth + 1) * 14 }}>
@@ -362,7 +431,7 @@ function DirNode(props: NodeProps) {
               if (k) startRowDrag(ev, e.path, multiSelected, k, onDragging)
               else ev.preventDefault()
             }}
-            onDragEnd={() => endRowDrag(onDragging)}
+            onDragEnd={ev => endRowDrag(onDragging, ev, props.onRefused)}
             onClick={ev => {
               if (ev.shiftKey) { onSelectRange(e.path); return }
               if (ev.ctrlKey || ev.metaKey) { onToggleMulti(e.path); return }
@@ -386,7 +455,7 @@ function DirNode(props: NodeProps) {
   )
 }
 
-export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, dragKind, dropKind, reveal }: {
+export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, multiSelected, onToggleMulti, onSelectRange, onMoveInto, onCopyInto, onDropInto, onLabel, onContext, selectMode, showLabels, showHidden, tagsTick, refreshTick, personTick, dragKind, dropKind, dropWhy, onRefused, reveal }: {
   onOpen: (path: string) => void
   onDirFocus: (path: string) => void
   selected: string | null
@@ -406,11 +475,27 @@ export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, m
   showHidden: boolean
   tagsTick: number
   refreshTick: number
+  /** Bumped with refreshTick by a person's Refresh. */
+  personTick?: number
   dragKind: (path: string) => DragKind
   dropKind: (dir: string, paths: string[]) => DropKind
+  dropWhy?: (dir: string, paths: string[] | null) => string | null
+  onRefused?: (why: string) => void
   reveal?: { path: string } | null
 }) {
   const [dragging, setDragging] = useState<string[] | null>(null)
+  // A dragover anywhere clears the refused row, and so does a drop; a
+  // refused row's own dragover, which comes after, sets it again.
+  useEffect(() => {
+    if (!dragging) return
+    const clear = () => { refused = null }
+    window.addEventListener('dragover', clear, true)
+    window.addEventListener('drop', clear, true)
+    return () => {
+      window.removeEventListener('dragover', clear, true)
+      window.removeEventListener('drop', clear, true)
+    }
+  }, [dragging])
   const tree = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = tree.current
@@ -441,9 +526,9 @@ export function Explorer({ emptyHint, onOpen, onDirFocus, selected, rootLabel, m
         onOpen={onOpen} onDirFocus={onDirFocus} selected={selected}
         multiSelected={multiSelected} onToggleMulti={onToggleMulti}
         onDropInto={onDropInto} onSelectRange={onSelectRange} onMoveInto={onMoveInto} onCopyInto={onCopyInto}
-        dragKind={dragKind} dropKind={dropKind} dragging={dragging} onDragging={setDragging}
+        dragKind={dragKind} dropKind={dropKind} dropWhy={dropWhy} onRefused={onRefused} dragging={dragging} onDragging={setDragging}
         onLabel={onLabel} onContext={onContext} selectMode={selectMode}
-        showLabels={showLabels} showHidden={showHidden} tagsTick={tagsTick} refreshTick={refreshTick} reveal={reveal}
+        showLabels={showLabels} showHidden={showHidden} tagsTick={tagsTick} refreshTick={refreshTick} personTick={personTick} reveal={reveal}
       />
     </div>
   )

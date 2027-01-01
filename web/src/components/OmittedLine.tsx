@@ -12,6 +12,14 @@ export interface Omission {
   timeLimit?: boolean
 }
 
+/** A time of today, or with its date. */
+function whenText(d: Date): string {
+  const time = { hour: 'numeric', minute: '2-digit' } as const
+  return d.toDateString() === new Date().toDateString()
+    ? d.toLocaleTimeString(undefined, time)
+    : d.toLocaleString(undefined, { month: 'short', day: 'numeric', ...time })
+}
+
 /** Where the search time limit is set. */
 export const TIME_LIMIT_SETTING = '#view=settings:sync-search'
 
@@ -34,9 +42,9 @@ export function openLibraryRow(id: string): void {
  * left out, or searched only in part, with the reason; each name opens the
  * library's row in Settings, Indexing, Libraries. A library stopped at the
  * search time limit adds a button to that setting. Nothing when nothing was
- * left out.
+ * left out. An earlier search's line, met again, says when that was (`at`).
  */
-export function OmittedLine({ omitted, what = 'search' }: { omitted?: Omission[] | null; what?: 'search' | 'query' }) {
+export function OmittedLine({ omitted, what = 'search', at }: { omitted?: Omission[] | null; what?: 'search' | 'query'; at?: Date | null }) {
   if (!omitted?.length) return null
   const out = omitted.filter(o => !o.partial)
   const part = omitted.filter(o => o.partial)
@@ -49,6 +57,7 @@ export function OmittedLine({ omitted, what = 'search' }: { omitted?: Omission[]
   ))
   return (
     <p className="omitted-line" role="status">
+      {at && <>Last search, {whenText(at)}: </>}
       {out.length > 0 && <span>Left out: {list(out)}.</span>}
       {out.length > 0 && part.length > 0 && ' '}
       {part.length > 0 && <span>{what === 'query' ? 'Answered in part' : 'Searched in part'}: {list(part)}.</span>}

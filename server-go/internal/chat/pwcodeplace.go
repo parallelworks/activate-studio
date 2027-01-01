@@ -130,13 +130,33 @@ func (m *Module) sameFolderThere(r *http.Request, home string, f kb.FolderAt) er
 	a, ok := folders.ParseAccess(res.Stdout)
 	switch {
 	case !ok || a.File:
-		return pwErr(409, "Your account on "+name+" cannot open the folder of "+f.Lib.Label+".")
+		return pwErr(409, cannotOpenFolder(name, f.Lib.Label))
 	case f.Ino == "" || a.Ino != f.Ino:
-		return pwErr(409, "The folder of "+f.Lib.Label+" on this Studio is not the one at that path on "+name+".")
+		return pwErr(409, "The folder of "+libInSentence(f.Lib.Label)+" on this Studio is not the one at that path on "+name+".")
 	case !a.Write:
 		return kb.ErrFolderReadOnly("Your account on " + name + " cannot write in this folder")
 	}
 	return nil
+}
+
+// cannotOpenFolder says that the viewer's account on the cluster named
+// cannot open a library's folder, and where a piko chat can start instead.
+func cannotOpenFolder(name, label string) string {
+	instead := "Start the chat in My library, or in a folder you can open."
+	if label == "My library" {
+		instead = "Start the chat in a folder you can open."
+	}
+	return "Your account on " + name + " cannot open the folder of " + libInSentence(label) + ". " + instead
+}
+
+// libInSentence is a library's name inside a sentence: a name that ends in
+// "library", such as Shared library, takes "the"; My library and other names
+// stand as they are.
+func libInSentence(label string) string {
+	if strings.HasSuffix(strings.ToLower(label), "library") && !strings.HasPrefix(label, "My ") {
+		return "the " + label
+	}
+	return label
 }
 
 // sameName: a and b may name one system. pw://<owner>/<name> names one

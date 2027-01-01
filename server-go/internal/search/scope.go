@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/nested"
 )
 
 // ScopedHit is a hit with its library (libraryScope.ts ScopedHit).
@@ -54,6 +56,48 @@ type ScopeOpts struct {
 	Slow       *[]string
 	Omitted    *libraries.Omissions
 	Refine     *gufi.RefineSpec
+	// JoinLater leaves a file two nested libraries found as each one's
+	// hit, as many more as they take, for the caller to join with
+	// JoinNested after it filters by labels: labels are each library's
+	// own, so a file labelled in the outer library alone keeps its hit.
+	JoinLater bool
+	// Passages: above 1, each hit carries up to that many of its file's
+	// passages (SearchHit.Passages), from the same walk; a search asking
+	// for them is a walk of each library, not the gufi_vt statement. 0 or
+	// 1: as before.
+	Passages int
+	// Shown is how many hits the caller shows, where it asks for more to
+	// filter some out (search_kb asks for 5 more); 0 is the limit. The
+	// files that bring passages are counted from it.
+	Shown int
+	// NoWords, when set, is given the libraries whose words were searched,
+	// in full, and found no file (noWords): a caller that lists their
+	// files by meaning says those are the nearest, not matches.
+	NoWords *[]string
+	// heard is what the libraries of this search answered (noteLast).
+	heard *heard
+}
+
+// noWords adds to o.NoWords each library of libs that has a words index
+// and found no file by its words (found), where the search had words to
+// look for and the library was searched whole: one left out, stopped, or
+// searched in part is not said to hold none.
+func (e *Engine) noWords(libs []libraries.Library, q string, refine *gufi.RefineSpec, o ScopeOpts, found func(id string) bool) {
+	if o.NoWords == nil {
+		return
+	}
+	if refine != nil && refine.Text == "" || refine == nil && gufi.FtsExprFor(gufi.ParseSearchQuery(q)) == "" {
+		return
+	}
+	left := map[string]bool{}
+	for _, w := range o.Omitted.Items() {
+		left[w.ID] = true
+	}
+	for _, l := range libs {
+		if e.Reg.WordsSearched(l) && !left[l.ID] && !found(l.ID) {
+			*o.NoWords = append(*o.NoWords, l.ID)
+		}
+	}
 }
 
 // TimeLimitMs is how long each library's search runs before it is
@@ -234,6 +278,9 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	}
 	refine := o.Refine
 	libs = e.withoutGaps(libs, o)
+	o.heard = &heard{}
+	started, asked, h := time.Now(), libs, o.heard
+	defer func() { e.noteLast(asked, h, started) }()
 	// The shared library read as the person, while it follows its folders'
 	// permissions, is never in GUFI's common format (the writer refuses
 	// it): its text and vectors are in its folders' own tables, and no
@@ -258,7 +305,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	extOnly := slices.ContainsFunc(libs, func(l libraries.Library) bool {
 		return l.ExtText || l.Caps.ExtText || l.Caps.ExtVectors || l.ExtCounting
 	})
-	if refine == nil && len(libs) > 1 && !extOnly && !person && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
+	if refine == nil && len(libs) > 1 && !extOnly && !person && o.Passages <= 1 && e.SearchEngine != nil && e.SearchEngine() == "gufi_vt" && e.GufiVtAvailable(ctx) {
 		return e.searchScopeVt(ctx, libs, q, limit, o)
 	}
 	nameLimit := o.NameLimit
@@ -275,12 +322,18 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	keep := func(rel string) bool {
 		return refine == nil || refine.Match != "all" || refine.Text == "" || refine.Name == "" || NamePathMatches(refine.Name, rel)
 	}
-	phrase := q
+	// phrase is what is embedded for the search by meaning: the words
+	// searched, not those excluded, which would pull it towards them.
+	phrase := gufi.WithoutExcluded(q)
+	// excludes: the walk leaves out the files holding an excluded word
+	// (gufi's exclude.go); the meaning a walk could not carry, read
+	// apart, cannot.
+	excludes := refine == nil && gufi.Excludes(q)
 	if refine != nil {
 		phrase = MeaningPhrase(refine.Text)
 	}
 	failed := func(l libraries.Library, err error, partial bool, what string) {
-		o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + e.failureReason(ctx, l, err), Partial: partial})
+		o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + e.failureReason(ctx, l, err), Partial: partial})
 	}
 	wantVec := func(l libraries.Library) bool { return o.Semantic && e.Reg.MeaningSearched(l) }
 	// ownVec: the walk reads the Studio's own vectors (gvec) too, except
@@ -317,17 +370,32 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	commonOnly := func(l libraries.Library) bool {
 		return (l.ExtText || l.Caps.ExtText) && !l.Caps.ExtLegacy && !l.ExtCounting
 	}
+	// mult is the nesting's depth (nested.Nesting): each walk asks for that
+	// many times the rows, so the hits are as many once a file found in
+	// two libraries is given once.
+	mult := 1
 	limitsFor := func(words, vec, guarded, common bool, members []libraries.Library) gufi.WalkLimits {
 		v := 0
 		if len(vectors) > 0 {
-			v = vecLimit
+			v = vecLimit * mult
 		}
 		ext := external
 		if e.personRoot(members[0].IndexRoot) {
 			ext = nil
 		}
-		return gufi.WalkLimits{Names: nameLimit, Paths: nameLimit, Words: limit * 3, WordsPerDir: limit,
-			Vectors: v, VectorsPerDir: 3, StudioText: words, StudioVectors: vec, External: ext, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
+		lim := gufi.WalkLimits{Names: nameLimit * mult, Paths: nameLimit * mult, Words: limit * 3 * mult, WordsPerDir: limit,
+			Vectors: v, VectorsPerDir: 10, StudioText: words, StudioVectors: vec, External: ext, Guard: guarded && (words || vec), CommonOnly: common, DirectEntries: libraries.ReadsEntries(members)}
+		if o.Passages > 1 {
+			// Twice the hits asked for bring passages: the hits fuse
+			// again across walks, so a walk's own order is near the
+			// answer's but not the same; a hit past them gives its snippet.
+			shown := limit
+			if o.Shown > 0 {
+				shown = min(o.Shown, limit)
+			}
+			lim.Passages, lim.PassageFiles = o.Passages, passageFilesFor(shown*mult)
+		}
+		return lim
 	}
 	// The host each remote library reaches, so libraries of one host share a walk.
 	hostKeys := map[string]*string{}
@@ -353,6 +421,8 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		}
 		wg.Wait()
 	}
+	nest := nested.Of(e.libFolders(libs, hostKeys))
+	mult = nest.Depth()
 	var order []string
 	groups := map[string][]libraries.Library{}
 	for _, l := range libs {
@@ -390,7 +460,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 				*o.Slow = append(*o.Slow, l.Label)
 				slowMu.Unlock()
 			}
-			o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: "did not answer within " + deadlineText(deadline), TimeLimit: true})
+			o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: "did not answer within " + deadlineText(deadline), TimeLimit: true})
 		}
 	}
 	results := make([][]gufi.WalkRow, len(order))
@@ -404,6 +474,21 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			done := make(chan []gufi.WalkRow, 1)
 			wctx, stop := context.WithCancel(ctx)
 			defer stop()
+			// Folders of a library on another computer that its account
+			// there may not open: the walk answers without them.
+			var denied *deniedSink
+			if members[0].Remote() && !e.personRoot(members[0].IndexRoot) {
+				wctx, denied = withDeniedSink(wctx)
+			}
+			// A root (or a folder of one) the walk found not there: its
+			// library was not searched, or only in part.
+			wctx, missing := withMissingSink(wctx)
+			// A walk here too long for this computer to start runs
+			// with names and words only, and says so.
+			var meaning *meaningSink
+			if !members[0].Remote() {
+				wctx, meaning = withMeaningSink(wctx)
+			}
 			go func() {
 				var roots []string
 				byRoot := map[string][]libraries.Library{}
@@ -434,12 +519,48 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 							rows = append(rows, c)
 						}
 					}
+					if denied.wasAsked() {
+						for _, l := range members {
+							o.heard.answered(l)
+						}
+					}
+					if paths := denied.list(); len(paths) > 0 {
+						for _, l := range members {
+							root, err := e.RemoteIndexRoot(l.IndexRoot)
+							if err != nil {
+								continue
+							}
+							if why, partial := libraries.RemoteDeniedReason(l, root, paths); why != "" {
+								o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: partial})
+							}
+						}
+					}
+					if paths := missing.list(); len(paths) > 0 {
+						for _, l := range members {
+							root, _ := filepath.Abs(l.IndexRoot)
+							if l.Remote() {
+								var err error
+								if root, err = e.RemoteIndexRoot(l.IndexRoot); err != nil {
+									continue
+								}
+							}
+							if why, partial := libraries.MissingReason(l, root, paths); why != "" {
+								o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: partial})
+							}
+						}
+					}
+				}
+				leftOut := meaning.reason()
+				if leftOut != "" {
+					for _, l := range members {
+						o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: leftOut, Partial: true})
+					}
 				}
 				// Meaning for a library whose walk could not carry it.
 				for _, l := range members {
 					// gvec only: none to read where the vectors are in
 					// external databases alone.
-					if !wantVec(l) || l.Remote() || !ownVec(l) {
+					if !wantVec(l) || l.Remote() || !ownVec(l) || leftOut != "" || excludes {
 						continue
 					}
 					if vec {
@@ -454,7 +575,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 							continue
 						}
 					}
-					hits, err := e.SearchVector(wctx, phrase, vecLimit, l.IndexRoot)
+					hits, err := e.SearchVector(wctx, phrase, vecLimit*mult, l.IndexRoot)
 					if err != nil {
 						if wctx.Err() == nil {
 							failed(l, err, true, "not searched by meaning: ")
@@ -522,15 +643,49 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	for _, l := range libs {
 		byID[l.ID] = l
 	}
+	// A file two libraries found is the closer one's hit (nested.Nesting).
+	if nest != nil && o.JoinLater {
+		total *= mult
+		for k := range caps {
+			caps[k] *= mult
+		}
+	} else if nest != nil {
+		tags := make([]string, len(rows))
+		for i, r := range rows {
+			tags[i] = r.Path
+		}
+		moved := nest.Moves(tags, sep)
+		for i := range rows {
+			if to, ok := moved[rows[i].Path]; ok {
+				rows[i].Path = to
+				rows[i].Root = byID[to[:strings.Index(to, sep)]].IndexRoot
+			}
+		}
+	}
+	e.noWords(libs, q, refine, o, func(id string) bool { return found("fts", id) })
 	out := []ScopedHit{}
+	terms := gufi.QuoteTerms(q)
 	for _, h := range gufi.FuseRows(rows, caps, total) {
 		i := strings.Index(h.Path, sep)
 		l := byID[h.Path[:i]]
 		h.Path = h.Path[i+1:]
+		if o.Passages > 1 {
+			// Quotes of the file's text; where the walk sent none of it,
+			// its snippet as one.
+			h.QuotePassages(terms, o.Passages)
+			if len(h.Passages) == 0 && h.Snippet != "" {
+				h.Passages = []string{gufi.QuoteOfSnippet(h.Snippet)}
+			}
+			h.Passages = h.Passages[:min(len(h.Passages), o.Passages)]
+		}
 		out = append(out, ScopedHit{SearchHit: h, Library: HitLibrary{ID: l.ID, Label: l.Label, key: kb.StateKey(l.ID, l.IndexRoot), root: l.IndexRoot}})
 	}
 	return out
 }
+
+// passageFilesFor is how many files of a walk bring passages, of the hits it
+// is asked for: twice as many, as the hits fuse again across walks.
+var passageFilesFor = func(hits int) int { return 2 * hits }
 
 // labelWait is how long a search without a label to narrow it to waits,
 // past its hits, for the person's labels.

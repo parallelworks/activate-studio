@@ -6,9 +6,12 @@ import {
   formatBytes, formatDateTime,
 } from '@parallelworks/ui'
 import { onUpdatesFocus, openWhatsNew, updatesApi, type UpdatePolicy, type UpdatesStatus, type VersionCheck } from '../api'
-import { installTarget, reloadPage, rollbackFailed, setUpdateFlowOptions, underWay as isUnderWay, updateActions, useUpdateFlow, type UpdateFlow } from '../updateFlow'
+import { installTarget, reloadPage, rollbackFailed, setUpdateFlowOptions, underWay as isUnderWay, updateActions, useUpdateFlow, watchUpdatesClosely, type UpdateFlow } from '../updateFlow'
 import { ReleaseList } from './ChangeList'
 import { ReopenApp } from './ReopenApp'
+import { useUnsavedPath } from '../unsaved'
+import { inWindowsAppWindow } from '../nativeShell'
+import { readTerminals, TerminalsEndNote, terminalsEndText, useTerminalsOpen } from '../terminalsEnd'
 
 export { bare } from '../updateFlow'
 
@@ -64,6 +67,8 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
   const [pick, setPick] = useState<string | null>(null)
   const [picked, setPicked] = useState<VersionCheck | null>(null)
   const [inspecting, setInspecting] = useState(false)
+  // Where the version asked about was picked: Move to Stable, or the list.
+  const [fromMove, setFromMove] = useState(false)
   const section = useRef<HTMLElement>(null)
 
   // The footer's "update available" lands here.
@@ -75,13 +80,29 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
 
   const check = () => updateActions.check()
   const install = () => updateActions.install()
-  const rollback = () => updateActions.rollback()
+  // Roll back and a picked version ask in a dialog of their own, which
+  // says what happens to the open terminals.
+  const rollback = () => updateActions.rollback(true)
+  const terminals = useTerminalsOpen()
+  const endsTerminals = terminalsEndText(terminals)
+  // What an automatic install waits for follows while this is open (the
+  // status is read more often then), and the open terminals with it.
+  useEffect(() => watchUpdatesClosely(), [])
+  const waitsFor = status?.waitingFor?.join('\n') ?? ''
+  const seenWaits = useRef<string | null>(null)
+  useEffect(() => {
+    if (!status) return
+    if (seenWaits.current !== null && seenWaits.current !== waitsFor) void readTerminals(true)
+    seenWaits.current = waitsFor
+  }, [status, waitsFor])
   /** Reads the picked version's signed manifest, then asks before installing. */
-  const inspect = async (version: string) => {
+  const inspect = async (version: string, move = false) => {
+    setFromMove(move)
     setInspecting(true)
     setPolicyError('')
     try {
       const c = await updatesApi.inspect(version)
+      void readTerminals(true)
       if (!c.readable && !c.snapshot) setPolicyError(`${c.version} cannot read this Studio's data, and no saved copy it can read is kept, so it cannot be installed.`)
       else setPicked(c)
     } catch (e) { setPolicyError(errText(e)) } finally { setInspecting(false) }
@@ -126,6 +147,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
     )
   }
   const underWay = isUnderWay(flow)
+  const pickNotStarted = flow.notStarted?.kind === 'version' && <NotStarted flow={flow} />
   const checking = busy === 'check' || status.state === 'checking'
   const error = flow.error || policyError
   // Roll back's failure is said beside Roll back, not at the top.
@@ -151,16 +173,21 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       </div>
 
       {status.state === 'relaunch' ? (
-        <Callout tone="info" action={<ReopenApp />}>The new version is in place and runs once the app reopens.</Callout>
+        <Callout tone="info">
+          <div className="reopen-note"><p>The new version is in place and runs once the app reopens.</p><ReopenApp /></div>
+        </Callout>
       ) : status.reopen && (
-        <Callout tone="info" action={<ReopenApp />}>The update also changed the app's window, which updates when the app reopens.</Callout>
+        <Callout tone="info">
+          <div className="reopen-note"><p>The update also changed the app's window, which updates when the app reopens.</p><ReopenApp /></div>
+        </Callout>
       )}
 
       {status.mode === 'app' && status.moveToStable && (
         <Callout className="rag-banner" tone="info" title={`This is a Preview version; the newest Stable is ${status.moveToStable.version}`}
           action={<Button variant="secondary" size="sm" loading={inspecting} disabled={!!busy || policyBusy || underWay}
-            onClick={() => void inspect(status.moveToStable!.version)}>Move to Stable</Button>}>
+            onClick={() => void inspect(status.moveToStable!.version, true)}>Move to Stable</Button>}>
           <p className="muted key-note">Moving installs the older Stable version.</p>
+          {fromMove && pickNotStarted}
         </Callout>
       )}
 
@@ -183,6 +210,12 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
               <Streamdown rehypePlugins={markdownRehypePlugins}>{latest.notes}</Streamdown>
             </div>
           ) : null}
+          {status.canInstall && !underWay && <TerminalsEndNote />}
+          {status.waitingFor?.length && policy.install === 'auto' && !underWay && !busy ? (
+            <p className="muted key-note" data-testid="update-waits">
+              It installs by itself once the Studio has been idle for ten minutes, and now waits for {listed(status.waitingFor)}. Update now installs it at once.
+            </p>
+          ) : null}
         </Callout>
       ) : status.checkedAt && status.state !== 'error' && !status.offline ? (
         <p className="muted key-note">This is the latest version{policy.channel === 'preview' ? ', Preview included' : ''}.</p>
@@ -192,6 +225,8 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
 
       {!rolledBack && status.state === 'error' && status.error && <Callout className="rag-banner" tone="error">{status.error}</Callout>}
       {(error && !(rolledBack && flow.error)) && <Callout className="rag-banner" tone="error" live>{error}</Callout>}
+      {status.autoHeld && !underWay && <Callout className="rag-banner" tone="warning">{status.autoHeld}</Callout>}
+      {status.rolledBackFrom && !status.autoHeld && !underWay && <p className="muted key-note">You rolled back from {status.rolledBackFrom}, so it does not install by itself. Update now still does.</p>}
 
       {status.mode === 'hosted' && status.reason
         ? <Callout className="rag-banner" tone="info" title="Updates cannot be installed from here">{status.reason}</Callout>
@@ -214,7 +249,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
       </Field>
       {status.mode === 'app' && (
         <Field className="settings-field" controlFirst label="Install updates automatically when idle"
-          description="Installs a new version once no chat reply or indexing has run for ten minutes.">
+          description="Installs a new version once nothing has run for ten minutes: no chat reply, indexing or transfer, and no program in an open terminal.">
           <Switch checked={policy.install === 'auto'} disabled={locked || !policy.check || policyBusy}
             onCheckedChange={v => void savePolicy({ ...policy, install: v ? 'auto' : 'manual' })} />
         </Field>
@@ -225,6 +260,7 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
             onValueChange={v => { if (v && v !== policy.channel) void savePolicy({ ...policy, channel: v }) }} />
         </Field>
       </div>
+      {status.channelFromInstall && policy.channel === 'preview' && <p className="muted key-note">This Studio was first installed from a Preview, so it gets Previews. Change it here.</p>}
 
       {status.mode === 'app' && pickItems.length > 0 && (
         <div className="settings-grid">
@@ -236,34 +272,52 @@ export function UpdatesSection({ onPolicySaved, pollMs, giveUpMs, reload, locked
                 onClick={() => pick && void inspect(pick)}>Install</Button>
             </div>
           </Field>
+          {!fromMove && pickNotStarted}
         </div>
       )}
       {picked && (
         <ConfirmModal open onClose={() => setPicked(null)}
           title={`Install ${picked.version}?`}
-          description={pickDescription(picked, current.version, !!status.deployment)}
+          description={[pickDescription(picked, current.version, !!status.deployment), endsTerminals].filter(Boolean).join(' ')}
           confirmLabel="Install"
-          onConfirm={() => { const c = picked; setPicked(null); void updateActions.installVersion(c.version, !c.readable) }} />
+          onConfirm={() => { const c = picked; setPicked(null); void updateActions.installVersion(c.version, !c.readable, true) }} />
       )}
 
       {status.mode === 'app' && status.previous && (
         <div className="query-actions">
-          <Button variant="secondary" disabled={!!busy || policyBusy || underWay} onClick={() => setConfirmRollback(true)}>
+          <Button variant="secondary" disabled={!!busy || policyBusy || underWay} onClick={() => { void readTerminals(true); setConfirmRollback(true) }}>
             Roll back to {status.previous.version}
           </Button>
         </div>
       )}
+      {flow.notStarted?.kind === 'rollback' && <NotStarted flow={flow} />}
       {/* Why Roll back did not happen, beside it, where it was pressed. */}
       {rolledBack && (flow.error || status.error) && <Callout className="rag-banner" tone="error" live>{flow.error || status.error}</Callout>}
       {status.previous && (
         <ConfirmModal open={confirmRollback} onClose={() => setConfirmRollback(false)}
           title={`Roll back to ${status.previous.version}?`}
-          description={`Rolling back downloads version ${status.previous.version}${status.previous.size ? ` (${formatBytes(status.previous.size)})` : ''} from the release server again and installs it, so this computer needs to be online. The Studio then restarts on it. Its settings and conversations as they are now, newer ones included, are saved in a snapshot first, so nothing made since the update is lost. This page reloads when it is running.`}
+          description={`Rolling back downloads version ${status.previous.version}${status.previous.size ? ` (${formatBytes(status.previous.size)})` : ''} from the release server again and installs it, so this computer needs to be online. The Studio then restarts on it. Its settings and conversations as they are now, newer ones included, are saved in a snapshot first, so nothing made since the update is lost. This page reloads when it is running.${endsTerminals ? ` ${endsTerminals}` : ''}`}
           confirmLabel="Roll back"
           onConfirm={rollback} />
       )}
     </section>
   )
+}
+
+/** Why a picked version or a roll back did not start, where it was pressed. */
+function NotStarted({ flow }: { flow: UpdateFlow }) {
+  const { kind, version } = flow.notStarted!
+  const going = flow.waiting?.version ?? installTarget()
+  return (
+    <p className="key-note" role="status">
+      {kind === 'rollback' ? 'Roll back' : `The install of ${version}`} did not start, because {going ? `an update to ${going}` : 'another update'} is already under way.
+    </p>
+  )
+}
+
+/** Words in a list: "a, b and c". */
+function listed(words: string[]): string {
+  return words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
 }
 
 function RunningVersion({ current }: { current: UpdatesStatus['current'] }) {
@@ -279,6 +333,7 @@ function RunningVersion({ current }: { current: UpdatesStatus['current'] }) {
  *  the restart, and a restart that did not come back in time. */
 export function UpdateProgress({ flow, barClassName = 'settings-field' }: { flow: UpdateFlow; barClassName?: string }) {
   const { status, waiting } = flow
+  const unsaved = useUnsavedPath()
   if (!status) return null
   const expected = waiting?.version ?? installTarget() ?? status.latest?.version ?? ''
   const progress = status.progress
@@ -291,8 +346,20 @@ export function UpdateProgress({ flow, barClassName = 'settings-field' }: { flow
           detail={progress ? (percentKnown ? `${formatBytes(progress.bytes)} of ${formatBytes(progress.total!)}` : formatBytes(progress.bytes)) : undefined} />
       )}
       {status.state === 'verifying' && !waiting && <p className="key-note"><Loader inline size={14} label="Checking the download's signature and checksum" /></p>}
-      {status.state === 'installing' && !waiting && <p className="key-note"><Loader inline size={14} label={`Installing version ${expected}`} /></p>}
-      {waiting && !waiting.timedOut && (
+      {status.state === 'installing' && !waiting && !status.heldForText && <p className="key-note"><Loader inline size={14} label={`Installing version ${expected}`} /></p>}
+      {status.state === 'installing' && !waiting && status.heldForText && (
+        <p className="key-note" role="status">
+          {unsaved && inWindowsAppWindow()
+            ? `Version ${expected} is ready. The app closes to install it once your changes to ${unsaved.split('/').pop()} are saved or discarded.`
+            : `Version ${expected} is ready. It installs once the changes open in the app's window are saved or discarded.`}
+        </p>
+      )}
+      {waiting?.held ? (
+        <p className="key-note" role="status">
+          {waiting.version ? `Version ${waiting.version}` : 'The new version'} is running. This page reloads once your changes
+          to {(unsaved ?? '').split('/').pop()} are saved or discarded.
+        </p>
+      ) : waiting && !waiting.timedOut && (
         <div className="key-note">
           <Loader inline size={14} label="Restarting…" />
           <p className="muted key-note">This page reloads when {waiting.version ? `version ${waiting.version}` : 'the new version'} is running.</p>

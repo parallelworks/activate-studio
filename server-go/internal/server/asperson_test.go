@@ -811,12 +811,14 @@ func TestFolderZipStopsWhereTheSystemDoes(t *testing.T) {
 	}
 	os.Remove(down)
 
-	// The system is silent at the check: refused at the limit, no file tried.
+	// The system is silent at the check: refused at the limit, no file
+	// tried, in the check's own words or, where the reading's own wait ends
+	// a moment before it, in that reading's.
 	cat(`exec /bin/cat "$@"`)
 	os.WriteFile(checkThen, []byte("exec sleep 300\n"), 0o644)
 	t0 = time.Now()
 	code, out = b.as("boss", "/api/kb/download?path=open&folder=1")
-	if took, n := time.Since(t0), count(reads); code != http.StatusGatewayTimeout || took > 20*time.Second || n != 0 || count(checks) != 1 || !strings.Contains(out, "within 3 seconds") {
+	if took, n := time.Since(t0), count(reads); code != http.StatusGatewayTimeout || took > 20*time.Second || n != 0 || count(checks) != 1 || !strings.Contains(out, "within 3 seconds") && !strings.Contains(out, "did not answer in time. Try again") {
 		t.Errorf("the system is silent at the check: %d after %v, %d files tried, %d checks: %.300s", code, took, n, count(checks), out)
 	}
 
@@ -861,5 +863,28 @@ func TestFolderZipStopsWhereTheSystemDoes(t *testing.T) {
 	b.s.ServeHTTP(httptest.NewRecorder(), r)
 	if took := time.Since(t0); took > 10*time.Second {
 		t.Errorf("the person left after a second; the download ran %v", took)
+	}
+}
+
+// The top of the shared library read as the person, before it is counted,
+// has no counts to show: it says they are not known, never 0 files and 0
+// folders. Counted, it has them.
+func TestSharedLibraryTopNotCountedIsNotZero(t *testing.T) {
+	b := newPersonBed(t)
+	code, out := b.as("ada", "/api/kb/details?path=")
+	var d map[string]any
+	if code != 200 || json.Unmarshal([]byte(out), &d) != nil {
+		t.Fatalf("%d %.300s", code, out)
+	}
+	if d["counted"] != false || d["unknown"] != true {
+		t.Fatalf("before it is counted: %.300s", out)
+	}
+	code, out = b.as("ada", "/api/kb/details?path=&count=1")
+	d = nil
+	if code != 200 || json.Unmarshal([]byte(out), &d) != nil {
+		t.Fatalf("%d %.300s", code, out)
+	}
+	if d["counted"] != true || d["unknown"] != nil || d["files"].(float64) == 0 {
+		t.Fatalf("counted: %.300s", out)
 	}
 }

@@ -17,9 +17,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/parallelworks/activate-studio/desktop/wails/reopenplace"
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -28,6 +30,9 @@ var shimJS string
 
 //go:embed shell/selftest.js
 var selftestJS string
+
+//go:embed shell/starthere.js
+var startHereJS string
 
 type Config struct {
 	Tree      string // the payload tree (Linux app); empty when run from a checkout
@@ -64,7 +69,7 @@ type Config struct {
 }
 
 type ShellState struct {
-	Phase     string `json:"phase"` // starting, ready, failed
+	Phase     string `json:"phase"` // starting, ready, failed, stopping
 	Message   string `json:"message"`
 	StudioURL string `json:"studioURL"`
 }
@@ -76,10 +81,15 @@ type App struct {
 	proxy  *Proxy
 	bridge *Bridge
 	test   *SelfTest
+	// ranJS, in tests, takes the scripts run in the window.
+	ranJS func(string)
 
 	inst      *instance
 	localPort int
 	local     *http.Server
+	// starts counts the servers started (onServerEvent), so a stop's words
+	// never stand over the next server's state (whileStopping).
+	starts int
 
 	mu       sync.Mutex
 	state    ShellState
@@ -89,6 +99,8 @@ type App struct {
 	compactTitle bool
 	// zoom: the web view's page zoom (zoom.go).
 	zoom float64
+	// zoomOrder keeps each change of zoom with its apply (setZoom).
+	zoomOrder sync.Mutex
 	// placeRestored: the window took the place the last launch closed it
 	// in, already kept on a screen (window_windows.go), so fitWindow leaves
 	// it there.
@@ -97,6 +109,19 @@ type App struct {
 		port int
 		hash string
 	}
+	// unsaved: the page's file editor holds text not saved, as the page
+	// last said (Bridge.Unsaved).
+	unsaved atomic.Bool
+	// closing: a person's close waiting for the page's answer, or the shell
+	// quitting by itself (closeask.go).
+	closing closeAsk
+	// place: where the window that reopened this one was (package reopenplace),
+	// for the start page's first open of the Studio.
+	place reopenplace.Place
+	// pagePlace: where the page is now and who for, as it last said
+	// (Bridge.KeepPlace, Windows only), kept as the window quits for an
+	// update there.
+	pagePlace reopenplace.Held
 }
 
 func NewApp(cfg Config) *App {
@@ -147,8 +172,12 @@ func (a *App) startup(ctx context.Context) {
 	go func() {
 		<-sig
 		a.sup.Stop()
-		wruntime.Quit(a.ctx)
+		a.quit()
 	}()
+	// Windows: the session's end (a sign-out, a restart or shut down)
+	// stops the server this window runs, or waits for the background
+	// server to stop its own (sessionend.go).
+	a.watchSessionEnd()
 	if a.test != nil {
 		a.test.start()
 	}
@@ -263,13 +292,57 @@ func (a *App) show() {
 }
 
 // shutdown runs after the window closed (Wails OnShutdown): the server and
-// everything it started stop before the shell exits.
+// everything it started stop before the shell exits. The window leaves the
+// screen first, and the page's WebKit processes end beside the server's
+// stop (endWebKit); what the shell still waits for is in run/shell-closing
+// for a launch made meanwhile (instance.go).
 func (a *App) shutdown(ctx context.Context) {
 	if a.test != nil {
 		log.Printf("close: the window's loop ended; stopping")
 	}
 	a.markClosing()
+	windowGone()
+	start := time.Now()
+	var mu sync.Mutex
+	serverDone, pageDone := false, false
+	stage := func() {
+		switch {
+		case !serverDone && !pageDone:
+			a.inst.Stage("the server's stop and the page's WebKit processes")
+		case !serverDone:
+			a.inst.Stage("the server's stop")
+		case !pageDone:
+			a.inst.Stage("the page's WebKit processes")
+		}
+	}
+	stage()
+	page := make(chan struct{})
+	var pageSays string
+	go func() {
+		defer close(page)
+		says := endWebKit()
+		mu.Lock()
+		pageSays = says
+		pageDone = true
+		stage()
+		mu.Unlock()
+	}()
 	a.sup.Stop()
+	mu.Lock()
+	serverDone = true
+	stage()
+	mu.Unlock()
+	serverTook := time.Since(start)
+	<-page
+	if dir := a.cfg.DataDir; dir != "" {
+		mu.Lock()
+		says := pageSays
+		mu.Unlock()
+		if says != "" {
+			says = "; " + says
+		}
+		shellLog(dir, fmt.Sprintf("the window closed; the server stopped after %.1f s%s; the shell ends after %.1f s", serverTook.Seconds(), says, time.Since(start).Seconds()))
+	}
 	if a.local != nil {
 		_ = a.local.Close()
 	}
@@ -283,6 +356,12 @@ func (a *App) State() ShellState {
 	defer a.mu.Unlock()
 	s := a.state
 	s.StudioURL = a.studioURL()
+	// The start page opens the Studio at StudioURL once it is ready: the
+	// first time, where the window that reopened this one was.
+	if s.Phase == "ready" && a.place.Place != "" {
+		s.StudioURL += a.place.Hash()
+		a.place = reopenplace.Place{}
+	}
 	return s
 }
 
@@ -299,6 +378,9 @@ func (a *App) onServerEvent(e ServerEvent) {
 	switch e.Kind {
 	case "starting":
 		a.proxy.SetServer(e.Port, false)
+		a.mu.Lock()
+		a.starts++
+		a.mu.Unlock()
 		a.setState(ShellState{Phase: "starting", Message: "Starting ACTIVATE Studio…"})
 	case "ready":
 		a.proxy.SetServer(e.Port, true)
@@ -340,7 +422,7 @@ func (a *App) onServerEvent(e ServerEvent) {
 		a.setState(ShellState{Phase: "starting", Message: e.Message})
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			wruntime.Quit(a.ctx)
+			a.quit()
 		}()
 	case "relaunch":
 		// The Windows updater put the new version beside the app and left a
@@ -349,12 +431,12 @@ func (a *App) onServerEvent(e ServerEvent) {
 		// open, so it opens the window again rather than the background
 		// server alone; it reads the note once every program of the app has
 		// ended, so the window's quitting cannot race it.
-		_ = os.MkdirAll(filepath.Join(a.cfg.DataDir, "updates"), 0o755)
-		_ = os.WriteFile(filepath.Join(a.cfg.DataDir, "updates", "open-window"), nil, 0o644)
+		// The page's place goes first, for the window the helper opens.
+		reopenplace.BeforeSwap(a.cfg.DataDir, a.pagePlace.Get())
 		a.setState(ShellState{Phase: "starting", Message: "Installing the update…"})
 		go func() {
 			time.Sleep(300 * time.Millisecond)
-			wruntime.Quit(a.ctx)
+			a.quit()
 		}()
 	case "failed":
 		a.proxy.SetServer(e.Port, false)
@@ -371,27 +453,131 @@ func (a *App) retry() {
 	a.sup.Retry()
 }
 
-func (a *App) relaunch() {
+func (a *App) relaunch(place reopenplace.Place) {
 	// After the reply has reached the page.
 	go func() {
 		time.Sleep(300 * time.Millisecond)
-		// An update that changed this window's own program, or one that
-		// replaces the whole app (relaunchAsked): open the new one
-		// (reopen.go). Otherwise only the server starts again.
-		if a.cfg.Bundle != "" {
-			// macOS: the bundle is opened again once this process has
-			// ended, which starts the copy the update put in place.
-			if a.reopenBundle() {
-				wruntime.Quit(a.ctx)
-				return
-			}
-		} else if (a.shellChanged() || a.relaunchAsked()) && a.reopen(a.inst) {
-			a.sup.Stop()
-			wruntime.Quit(a.ctx)
+		if a.reopenAt(place) {
+			a.quit()
 			return
 		}
-		a.sup.Restart("relaunch")
+		a.whileStopping(stopRestart, func() { a.sup.Restart("relaunch") })
 	}()
+}
+
+// whileStopping runs stop, the server's stop for a Restart or Reopen asked
+// for in this window. One that takes longer than noticeAfter shows the
+// shell's start page with what it waits for, as the small window says it
+// (stopnotice.go), so the window does not sit still for many seconds. The
+// start page opens the Studio again once the next server answers.
+func (a *App) whileStopping(kind string, stop func()) {
+	done := make(chan struct{})
+	a.mu.Lock()
+	starts := a.starts
+	a.mu.Unlock()
+	var once sync.Once
+	go func() {
+		t := time.NewTimer(noticeAfter)
+		defer t.Stop()
+		select {
+		case <-done:
+			return
+		case <-t.C:
+		}
+		tick := time.NewTicker(300 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			s, ok := readStage(stageFile(a.cfg.DataDir), time.Time{})
+			if !a.setStopping(done, starts, stopWords(kind, s, ok)) {
+				return
+			}
+			once.Do(a.showStartHere)
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	stop()
+	a.mu.Lock()
+	close(done)
+	a.mu.Unlock()
+}
+
+// setStopping sets the stopping words, unless the stop is over (done) or
+// the next server has started since it began (starts), whose state stands.
+func (a *App) setStopping(done <-chan struct{}, starts int, words string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	select {
+	case <-done:
+		return false
+	default:
+	}
+	if a.starts != starts {
+		return false
+	}
+	a.state = ShellState{Phase: "stopping", Message: words}
+	return true
+}
+
+// showStartHere shows the start page, keeping the Studio page's place
+// (its hash), which the page opened afterwards goes back to; a page with
+// unsaved text stays (shell/starthere.js). During a move (followTo) the
+// place is the one the move asked for: the start page opens the Studio by
+// itself once the server is ready, as the shell does (onServerEvent), and
+// whichever of the two goes last decides where the window is, so both
+// open the same address.
+func (a *App) showStartHere() {
+	a.mu.Lock()
+	hash := ""
+	if a.moved != nil {
+		hash = a.moved.hash
+	}
+	a.mu.Unlock()
+	a.execJS(startHereScript(a.cfg.StartOrigin+"/__shell/", hash))
+}
+
+// startHereScript is shell/starthere.js for the start page at u, with the
+// place to keep (hash), or "" for the page's own.
+func startHereScript(u, hash string) string {
+	return strings.NewReplacer("__STUDIO_START__", jsString(u), "__STUDIO_HASH__", jsString(hash)).Replace(startHereJS)
+}
+
+// reopenAt opens the window again as a new program where an update changed
+// this window's own program, or replaces the whole app (relaunchAsked), and
+// keeps place for it (package reopenplace); true when this one is to quit. Where
+// only the server starts again, or the new program could not be started,
+// nothing is kept: the page reloads with its place as it is.
+func (a *App) reopenAt(place reopenplace.Place) bool {
+	reopen := func() bool { return false }
+	switch {
+	case a.cfg.Bundle != "":
+		// macOS: the bundle is opened again once this process has ended,
+		// which starts the copy the update put in place.
+		reopen = a.reopenBundle
+	case a.shellChanged() || a.relaunchAsked():
+		reopen = func() bool {
+			reopened := false
+			a.whileStopping(stopReopen, func() { reopened = a.reopen(a.inst) })
+			if !reopened {
+				return false
+			}
+			a.sup.Stop()
+			return true
+		}
+	default:
+		return false
+	}
+	kept := reopenplace.Keep(a.cfg.DataDir, place)
+	if reopen() {
+		return true
+	}
+	if kept {
+		reopenplace.Drop(a.cfg.DataDir)
+	}
+	return false
 }
 
 // followTo: the server is restarting on port; open hash there once it
@@ -406,10 +592,46 @@ func (a *App) followTo(port int, hash string) {
 	if ready {
 		a.moved = nil
 	}
+	starts := a.starts
 	a.mu.Unlock()
 	if ready {
 		a.showStudio(hash)
+		return
 	}
+	go a.whileMoving(port, starts)
+}
+
+// moveLimit is how long a move waits for the next server, as the page's
+// own wait (ServerSection.tsx, waitForAddress).
+var moveLimit = 90 * time.Second
+
+// whileMoving shows the stop of a server moving to port as a Restart's
+// stop is shown (whileStopping): Settings, General, Port saves the port and
+// the server stops and exits to be started again on it, which can take
+// many seconds while what it was saving is stored. The stop is over once
+// the next server has started (starts went up) or the supervisor is at
+// port already; one that has not after moveLimit is said to have failed.
+func (a *App) whileMoving(port, starts int) {
+	moved := func() bool {
+		a.mu.Lock()
+		n := a.starts
+		a.mu.Unlock()
+		return n != starts || a.sup.Port() == port
+	}
+	until := time.Now().Add(moveLimit)
+	a.whileStopping(stopRestart, func() {
+		for !moved() && time.Now().Before(until) {
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+	if moved() {
+		return
+	}
+	a.mu.Lock()
+	if a.starts == starts && a.state.Phase == "stopping" {
+		a.state = ShellState{Phase: "failed", Message: fmt.Sprintf("ACTIVATE Studio did not restart on port %d.", port)}
+	}
+	a.mu.Unlock()
 }
 
 // studioOrigin is the origin the Studio's pages are shown from: the
@@ -444,6 +666,10 @@ func (a *App) showStart() {
 }
 
 func (a *App) execJS(js string) {
+	if a.ranJS != nil {
+		a.ranJS(js)
+		return
+	}
 	if a.ctx != nil {
 		wruntime.WindowExecJS(a.ctx, js)
 	}

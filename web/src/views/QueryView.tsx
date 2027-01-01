@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { NumberEntry, useUnreadableNumbers } from '../numberEntry'
 import {
-  ActionMenu, Button, buttonClasses, Callout, CopyButton, Field, IconButton, Input, NumberInput, Select, Table, Tabs, Textarea, toast,
+  ActionMenu, Button, buttonClasses, Callout, CopyButton, Field, IconButton, Input, Select, Table, Tabs, Textarea, toast,
   type SelectItem, type TabItem,
 } from '@parallelworks/ui'
 import { ChevronDownIcon, CloseIcon } from '@parallelworks/ui/icons'
@@ -10,14 +11,16 @@ import { LibraryScope } from '../components/LibraryScope'
 import { useAppConfig } from '../config'
 import { libraryLabel } from '../libraryLabel'
 import { warmRemoteHosts } from '../api'
+import { revealFolder } from '../nav'
 import { openInLibrary, scopeBody, useScope, type Scope } from '../scope'
 import { GufiCommands, type GufiCommand } from '../components/GufiCommands'
 import { SavedQuerySql } from '../components/SavedQuerySql'
 import { OmittedLine, type Omission } from '../components/OmittedLine'
 import { exportName, saveText, toTsv } from '../tableExport'
 import { saveFromStudio } from '../libraryDownload'
-import { ResultsTransferDialog, itemKey, keyItem, keyPaths, useTransfersShown } from '../components/ResultsTransfer'
+import { ResultsTransferDialog, itemKey, keyItem, useTransfersShown } from '../components/ResultsTransfer'
 import { libraryRelative } from '../transferApi'
+import { closedSaid } from '../assistantFolders'
 import {
   BLANK, DIR_FIELDS, FIELDS, OPS, PLACEHOLDER, PRESETS, fromCanned, newFilter, payloadOf, toState, withField,
   type BuilderState, type Filter,
@@ -30,10 +33,14 @@ interface QueryResult {
   truncated: boolean
   /** Across all libraries: each row's library id. */
   rowLibraries?: string[]
+  /** The rows whose folder is a library's own top: they show its name. */
+  topRows?: number[]
   /** Across all libraries: those that could not answer. */
   failed?: { library: string; error: string }[]
   /** Every library left out, or answered only in part, and why. */
   omitted?: Omission[]
+  /** Totals added up across libraries, one inside another's folder: which, whose files count in both. */
+  nested?: string
   /** The GUFI commands that produced the rows. */
   gufi?: GufiCommand[]
 }
@@ -113,6 +120,9 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const cfg = useAppConfig()
   const libraries = cfg.libraries ?? []
   const [scope, setScope] = useScope('query', libraries)
+  // Said before a run where the scope reads the shared library while Query
+  // does not read it (its folder permissions), as the run would be refused.
+  const closed = closedSaid(libraries, 'query', libraries.length > 1 ? scope : undefined)
   // Read when a query runs, which can be from an event handler set up once.
   const scopeRef = useRef<Scope>(scope)
   scopeRef.current = scope
@@ -121,11 +131,22 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const [mode, setMode] = useState<Mode>('builder')
   const [b, setB] = useState<BuilderState>(BLANK)
   const set = (patch: Partial<BuilderState>) => setB(s => ({ ...s, ...patch }))
+  // Limit holding text it can't read: kept as typed, and the builder's query
+  // waits for it (numberEntry.ts).
+  const unreadable = useUnreadableNumbers()
+  // Why the builder's query can't be read as the form shows it, for each
+  // reader of the form: run, SQL and save refuse alike.
+  const limitWhy = (what: string) => (mode === 'builder' && unreadable.names.size ? `Limit is not a number as typed, so ${what}.` : '')
   // the SQL mode's own scope; the builder's is in b
   const [subtree, setSubtree] = useState('')
   const [sql, setSql] = useState("SELECT rpath(sname, sroll)||'/'||vrpentries.name, size FROM vrpentries WHERE size > 1000000")
   const [result, setResult] = useState<QueryResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Read as a number again, the line about it goes.
+  const limitOk = unreadable.names.size === 0
+  useEffect(() => {
+    if (limitOk) setError(e => (e?.startsWith('Limit is not a number as typed') ? null : e))
+  }, [limitOk])
   // The commands a failed query ran, with their error output.
   const [failedGufi, setFailedGufi] = useState<GufiCommand[] | undefined>(undefined)
   const [busy, setBusy] = useState(false)
@@ -165,6 +186,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
       const p = (e as CustomEvent).detail
       if (!p?.builder) return
       setMode('builder')
+      unreadable.clear()
       setB(toState(p.builder))
       void runQuery(p)
     }
@@ -175,8 +197,16 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
 
   const currentPayload = () => (mode === 'builder' ? payloadOf(b) : { sql, subtree })
 
+  // The query under way: another one, or Reset, stops it.
+  const running = useRef<AbortController | null>(null)
+  useEffect(() => () => running.current?.abort(), [])
+
   const runQuery = async (payload?: any, over: Scope = scopeRef.current) => {
+    const why = payload ? '' : limitWhy('the query did not run')
+    if (why) { setError(why); return }
     const asked = payload ?? currentPayload()
+    running.current?.abort()
+    const run = running.current = new AbortController()
     setBusy(true)
     setError(null)
     setFailedGufi(undefined)
@@ -188,8 +218,10 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
         headers: { 'Content-Type': 'application/json' },
         // The libraries ticked above: all, one, or several (sent as a list).
         body: JSON.stringify({ ...asked, ...scopeBody(over, countRef.current) }),
+        signal: run.signal,
       })
       const data = await res.json()
+      if (running.current !== run) return
       if (!res.ok) {
         setFailedGufi(data.gufi)
         throw new Error(data.message ?? data.error ?? `${res.status}`)
@@ -201,10 +233,11 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
       setTagMenuOpen(false)
       setTransferOpen(false)
     } catch (e) {
+      if (running.current !== run) return
       setError(String((e as Error).message ?? e))
       setResult(null)
     } finally {
-      setBusy(false)
+      if (running.current === run) { running.current = null; setBusy(false) }
     }
   }
 
@@ -263,6 +296,8 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
 
   const saveQuery = async () => {
     if (!saveName.trim()) return
+    const why = limitWhy('the query was not saved')
+    if (why) { setError(why); return }
     const res = await fetch('/api/query/saved', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -283,6 +318,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
     const canned = p.canned ? fromCanned(p) : null
     if (p.builder || canned) {
       const next = canned ?? toState(p.builder)
+      unreadable.clear()
       setMode('builder')
       setB(next)
       void runQuery(canned ? payloadOf(next) : p)
@@ -303,15 +339,29 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const choosePreset = (state: Omit<BuilderState, 'subtree'>) => {
     const next = { ...state, filters: state.filters.length ? state.filters : [newFilter()], subtree: b.subtree }
     setMode('builder')
+    unreadable.clear()
     setB(next)
     void runQuery(payloadOf(next))
   }
 
   // A row opens in the library it came from.
-  const maybeOpen = (cell: string, row?: number) => {
+  const maybeOpen = (cell: string, row?: number, col?: number) => {
+    // A library's own top opens the library: its name is no path in it.
+    if (row != null && col === pathCol && isTop(row)) {
+      const id = rowLibrary(row)
+      if (id) revealFolder(id, '')
+      return
+    }
+    if (row != null && rowLibrary(row) === 'all') return
+    // A folder opens in the tree, whatever its name.
+    if (row != null && col === pathCol && result?.columns[col] === 'directory') {
+      const id = rowLibrary(row)
+      const folder = libraryRelative(cell)
+      if (id && folder) revealFolder(id, folder)
+      return
+    }
     if (!(cell.includes('/') || /\.\w{1,5}$/.test(cell))) return
     const lib = row != null ? result?.rowLibraries?.[row] : undefined
-    if (lib === 'all') return
     openInLibrary(onOpen, lib ?? (scope !== 'all' && scope.length === 1 ? scope[0] : undefined), cell)
   }
 
@@ -322,7 +372,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const pathCol = result ? result.columns.findIndex(c => c === 'path' || c === 'directory') : -1
   // A row's library: its own across several, else the one queried. "all"
   // is a row totalled over libraries, which is no single file or folder.
-  const oneLibrary = scope !== 'all' && scope.length === 1 ? scope[0] : libraries.length === 1 ? libraries[0].id : ''
+  const oneLibrary = exportLibrary
   // A full export is offered for the one library chosen, to a person who may
   // run one there; everyone else has only the export of the rows shown.
   const exportLib = exportLibrary ? libraries.find(x => x.id === exportLibrary) : undefined
@@ -337,18 +387,25 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
   const rowLibrary = (i: number) => result?.rowLibraries?.[i] ?? oneLibrary
   // The selection is keyed by library and path, so the same path in two
   // libraries is two rows.
-  const keyOfRow = (i: number) => itemKey(rowLibrary(i), result!.rows[i][pathCol])
+  // A library's own top is keyed "/", never by its name, which a folder in
+  // it may have too.
+  const isTop = (i: number) => result?.topRows?.includes(i) ?? false
+  const keyOfRow = (i: number) => itemKey(rowLibrary(i), isTop(i) ? '/' : result!.rows[i][pathCol])
   const rowKeys = pathCol >= 0 && result ? [...new Set(result.rows.flatMap((r, i) => (r[pathCol] ? [keyOfRow(i)] : [])))] : []
   const allSelected = rowKeys.length > 0 && sel.size === rowKeys.length
   const labeling = pathCol >= 0 && rowKeys.length > 0
   const selItems = [...sel].map(keyItem)
-  const transferItems = selItems.flatMap(it => {
+  // Each with its library, for its labels as for a transfer.
+  const items = selItems.flatMap(it => {
     const p = it.library && it.library !== 'all' ? libraryRelative(it.path) : null
     return p ? [{ library: it.library, path: p }] : []
   })
-  const leftOut = selItems.length - transferItems.length
+  const leftOut = selItems.length - items.length
+  const leftOutWhy = leftOut
+    ? `${leftOut.toLocaleString()} selected ${leftOut === 1 ? 'row names' : 'rows name'} no single file or folder in one library, and ${leftOut === 1 ? 'is' : 'are'} left out.`
+    : ''
   const totalled = result?.rowLibraries?.includes('all') ?? false
-  const NOT_ONE = 'Totalled over all libraries: this row is no single file or folder, so it can be labeled but not transferred.'
+  const NOT_ONE = 'Totalled over all libraries: this row is no single file or folder, so it cannot be labeled or transferred.'
 
   const toggleSel = (key: string) => {
     setSel(s => {
@@ -418,7 +475,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                 <Select className="query-pick" items={ORDERS} value={b.dir} onValueChange={v => { if (v) set({ dir: v }) }} />
               </Field>
               <Field label="Limit" size="sm" className="query-cell">
-                <NumberInput className="query-num" min={1} max={2000} value={b.limit} onValueChange={limit => set({ limit })} />
+                <NumberEntry className="query-num" min={1} max={2000} entry={unreadable} name="Limit" value={b.limit} set={limit => set({ limit })} />
               </Field>
             </div>
             <div className="query-match">
@@ -459,9 +516,10 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
           <Button variant="primary" loading={busy} onClick={() => runQuery()}>{busy ? 'Running…' : 'Run query'}</Button>
           <Button
             onClick={() => {
+              running.current?.abort(); running.current = null; setBusy(false)
               setResult(null); setResultPayload(null); setResultScope(null); setError(null); setFailedGufi(undefined); setSel(new Set()); setTagMenuOpen(false); setTransferOpen(false)
               setExported(null); setExportError(null)
-              setB(BLANK); setSubtree('')
+              setB(BLANK); setSubtree(''); unreadable.clear()
             }}
           >Reset</Button>
           {savingOpen ? (
@@ -474,7 +532,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
           ) : (
             <Button onClick={() => setSavingOpen(true)}>Save query</Button>
           )}
-          {mode === 'builder' && <SavedQuerySql name="this query" payload={currentPayload()} button="Show SQL" />}
+          {mode === 'builder' && <SavedQuerySql name="this query" payload={currentPayload()} button="Show SQL" why={limitWhy('there is no SQL to show')} />}
           {result && <span className="muted">{result.rows.length} {result.rows.length === 1 ? 'row' : 'rows'} in {result.elapsedMs} ms{result.truncated ? ' (truncated)' : ''}{!result.omitted && result.failed?.length ? `; not answered: ${result.failed.map(f => `${f.library} (${f.error})`).join(', ')}` : ''}</span>}
         </div>
         {saved.length > 0 && savingOpen === false && (
@@ -488,12 +546,14 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
             ))}
           </div>
         )}
+        {closed && !error && <Callout tone="info" className="query-closed">{closed}{libraries.length > 1 ? ' Choose your other libraries under Querying.' : ''}</Callout>}
         {error && <Callout tone="error" live className="query-error">{error}</Callout>}
         <GufiCommands commands={result?.gufi ?? failedGufi} />
       </div>
       {result && (
         <div className={`query-results card ${sel.size ? 'has-sel' : ''}`}>
           <OmittedLine omitted={result.omitted} what="query" />
+          {result.nested && <p className="muted query-nested">{result.nested}</p>}
           {result.rows.length > 0 && (
             <div className="results-head results-toolbar">
               <span>{labeling ? `${result.columns[pathCol] === 'directory' ? 'Label directories' : 'Label files'} from these results` : ''}</span>
@@ -503,15 +563,15 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                     <Button size="sm" onClick={() => setSel(allSelected ? new Set() : new Set(rowKeys))}>
                       {allSelected ? 'Clear selection' : 'Select all'}
                     </Button>
-                    <Button size="sm" disabled={!sel.size} onClick={() => setTagMenuOpen(o => !o)}>
-                      Labels…{sel.size ? ` (${sel.size})` : ''}
+                    <Button size="sm" disabled={!items.length} focusableWhenDisabled onClick={() => setTagMenuOpen(o => !o)}
+                      title={leftOutWhy || undefined}>
+                      Labels…{items.length ? ` (${items.length})` : ''}
                     </Button>
                     {transfersShown && (
-                      <Button size="sm" disabled={!transferItems.length} focusableWhenDisabled onClick={() => setTransferOpen(true)}
-                        title={leftOut
-                          ? `${leftOut.toLocaleString()} selected ${leftOut === 1 ? 'row names' : 'rows name'} no single file or folder in one library, and ${leftOut === 1 ? 'is' : 'are'} left out of a transfer.`
+                      <Button size="sm" disabled={!items.length} focusableWhenDisabled onClick={() => setTransferOpen(true)}
+                        title={leftOutWhy ? leftOutWhy
                           : totalled && !sel.size ? NOT_ONE : 'Copy or move the selected items to another place'}>
-                        Transfer…{transferItems.length ? ` (${transferItems.length})` : ''}
+                        Transfer…{items.length ? ` (${items.length})` : ''}
                       </Button>
                     )}
                   </>
@@ -584,7 +644,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
             {result.rows.map((r, i) => (
               <tr key={i} className={pathCol >= 0 && r[pathCol] && sel.has(keyOfRow(i)) ? 'multi' : ''}>
                 {pathCol >= 0 && (
-                  <Table.Item className="sel-col" title={transfersShown && rowLibrary(i) === 'all' ? NOT_ONE : undefined}>
+                  <Table.Item className="sel-col" title={rowLibrary(i) === 'all' ? NOT_ONE : isTop(i) ? 'A library\'s top folder cannot be labeled or transferred from here.' : undefined}>
                     {r[pathCol] && <RowCheck checked={sel.has(keyOfRow(i))} onToggle={() => toggleSel(keyOfRow(i))} />}
                   </Table.Item>
                 )}
@@ -593,7 +653,7 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
                   const looksPath = result.columns[j] !== 'library' && (result.columns[j] === 'path' || result.columns[j] === 'directory' || cell.includes('/'))
                   return (
                     <Table.Item key={j} className={looksPath ? 'cell-path' : ''}
-                      onClick={looksPath ? () => maybeOpen(cell, i) : undefined}>
+                      onClick={looksPath ? () => maybeOpen(cell, i, j) : undefined}>
                       {isBytes ? fmtBytes(cell) : cell}
                     </Table.Item>
                   )
@@ -603,14 +663,14 @@ export function QueryView({ onOpen }: { onOpen: (path: string) => void }) {
           </Table>
         </div>
       )}
-      {tagMenuOpen && sel.size > 0 && (
+      {tagMenuOpen && items.length > 0 && (
         <TagMenu
-          paths={keyPaths(sel)}
+          items={items}
           onClose={() => setTagMenuOpen(false)}
         />
       )}
-      {transferOpen && transferItems.length > 0 && (
-        <ResultsTransferDialog items={transferItems} noun={result?.columns[pathCol] === 'directory' ? 'folder' : 'file'}
+      {transferOpen && items.length > 0 && (
+        <ResultsTransferDialog items={items} noun={result?.columns[pathCol] === 'directory' ? 'folder' : 'file'}
           labels={Object.fromEntries(libraries.map(l => [l.id, libraryLabel(l, cfg.signIn)]))}
           onClose={() => setTransferOpen(false)}
           onDone={started => { setTransferOpen(false); if (started.length) setSel(new Set()) }} />

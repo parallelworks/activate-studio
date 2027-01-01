@@ -6,8 +6,8 @@ import { TransferPane, type PaneState } from './TransferPane'
 import { TransferPlanDialog } from './TransferPlanDialog'
 import { ACTIVITY_HASH, transferHash } from '../views/TransfersView'
 import {
-  destinationWhy, libraryLocation, plural, sourceWhy, transferApi, transferTitle, transfersPresent,
-  type Plan, type PlanOptions, type PlanRequest, type Transfer, type TransferLocation,
+  destinationWhy, heardAt, libraryLocation, plural, sourceWhy, transferApi, transferTitle, transfersPresent,
+  type Plan, type PlanOptions, type PlanRequest, type Transfer, type TransferLocation, endName,
 } from '../transferApi'
 
 /** One selected Search hit or Query row: its library and its path there,
@@ -21,8 +21,6 @@ export const keyItem = (key: string): ResultItem => {
   const at = key.indexOf('\u0000')
   return at < 0 ? { library: '', path: key } : { library: key.slice(0, at), path: key.slice(at + 1) }
 }
-/** The paths of a selection, once each, for labels, which act on paths. */
-export const keyPaths = (keys: Iterable<string>) => [...new Set([...keys].map(k => keyItem(k).path))]
 
 /** Whether this viewer has the Transfers page: the server has transfers
  *  and the pages setting shows it, as the sidebar decides. */
@@ -76,14 +74,14 @@ export function startedToast(all: Transfer[], id: string): void {
   if (all.length === 1) {
     // Named by what it does and where, not by the server's label, which
     // names the destination already.
-    toast.success(`${transferTitle({ ...t, label: '' })} from ${t.source.label} to ${t.destination.label}`, {
+    toast.success(`${transferTitle({ ...t, label: '' })} from ${endName(t.source)} to ${endName(t.destination)}`, {
       id, title: 'Transfer started',
       action: { label: 'Open in Transfers', href: transferHash(t.id) },
     })
     return
   }
-  const to = [...new Set(all.map(x => x.destination.label))]
-  toast.success(`From ${[...new Set(all.map(x => x.source.label))].join(', ')} to ${to.join(', ')}`, {
+  const to = [...new Set(all.map(x => endName(x.destination)))]
+  toast.success(`From ${[...new Set(all.map(x => endName(x.source)))].join(', ')} to ${to.join(', ')}`, {
     id, title: `${plural(all.length, 'transfer')} started`,
     action: { label: 'Open Transfers', href: ACTIVITY_HASH },
   })
@@ -140,6 +138,10 @@ export function ResultsTransferDialog({
   const [steps, setSteps] = useState<Step[] | null>(null)
   const [at, setAt] = useState(0)
   const [started, setStarted] = useState<Transfer[]>([])
+  // Once something is typed or chosen here, Escape and a press outside
+  // no longer close the dialog, so a folder typed and a location chosen
+  // are not lost to one key; Cancel still closes it.
+  const [kept, setKept] = useState(false)
   // One toast for this dialog's starts, updated as each starts.
   const toastId = useRef(`results-transfer-${++toastSeq}`)
   const refusedRef = useRef<HTMLDivElement>(null)
@@ -152,12 +154,15 @@ export function ResultsTransferDialog({
       setDest(d => {
         if (d.locationId) return d
         const asked = destination && locs.find(l => l.id === destination.location)
-        if (asked && !destinationWhy(asked)) return { locationId: asked.id, path: destination.path, selected: [] }
-        return { locationId: defaultDestination(locs, items, prefer)?.id ?? null, path: '', selected: [] }
+        // The page's pick (picked): its first listing is its own read, so
+        // the press that opened the dialog tries a computer once, with the
+        // locations.
+        if (asked && !destinationWhy(asked)) return { locationId: asked.id, path: destination.path, selected: [], picked: true }
+        return { locationId: defaultDestination(locs, items, prefer)?.id ?? null, path: '', selected: [], picked: true }
       })
     }, e => { setLocError((e as Error).message); setLocations([]) })
     // A transfer starts from the defaults in Settings, Transfers, as on the Transfers page.
-    transferApi.settings().then(st => setDefaults({ mover: st.defaults.mover, checksum: st.defaults.checksum, preserveTimes: st.defaults.preserveTimes }), () => {})
+    transferApi.settings(true).then(st => setDefaults({ mover: st.defaults.mover, checksum: st.defaults.checksum, preserveTimes: st.defaults.preserveTimes }), () => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -186,7 +191,7 @@ export function ResultsTransferDialog({
   const destWhy = locations === null ? null : destinationWhy(destLoc)
 
   // Any change makes the plans in hand stale.
-  const changed = () => { setRefused([]); setReady([]) }
+  const changed = () => { setRefused([]); setReady([]); setKept(true) }
 
   const requestFor = (g: ItemGroup): PlanRequest => ({
     action,
@@ -242,7 +247,7 @@ export function ResultsTransferDialog({
   const blocked = !destLoc || !!destWhy || !usable.length || locations === null
   const why = locations === null ? '' : !usable.length ? 'Nothing selected can be sent.' : destWhy ?? ''
   return (
-    <Modal open onClose={onClose} size="lg" className="xfer-results-dialog"
+    <Modal open onClose={onClose} dismissible={!kept} size="lg" className="xfer-results-dialog"
       title={copyOnly ? `Copy ${plural(total, 'item')} to another library` : `Transfer ${plural(total, 'item')}`}
       description={groupsText(groups, noun)}
       footer={
@@ -255,7 +260,7 @@ export function ResultsTransferDialog({
         </>
       }
     >
-      <div className="xfer-results">
+      <div className="xfer-results" onInput={() => setKept(true)}>
         <div className="xfer-results-row">
           {!copyOnly && (
             <SegmentedControl<Action> label="Action" size="sm" value={action} onValueChange={v => { setAction(v); changed() }}
@@ -281,7 +286,8 @@ export function ResultsTransferDialog({
           ? <div className="muted xfer-pad"><Loader inline size={16} label="Reading locations…" /></div>
           : (
             <TransferPane name="Destination" locations={locations} state={dest} selectable={false}
-              onChange={next => { setDest(next); changed() }} onLoaded={noop} refreshKey={0} />
+              onChange={next => { setDest(next); changed() }} onLoaded={noop} refreshKey={0}
+              onAsked={(id, heard) => setLocations(ls => ls && heardAt(ls, id, heard))} />
           )}
         <label className="xfer-check"><Checkbox checked={replace} onCheckedChange={v => { setReplace(!!v); changed() }} />
           Replace files that already exist at the destination</label>

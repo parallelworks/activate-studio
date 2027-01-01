@@ -73,7 +73,7 @@ func (m *Module) chatPlaces(r *http.Request, c *conversations.Conversation) ([]c
 	rel := conversations.ExportDir + "/" + conversations.TranscriptName(c)
 	signIn := m.A.Cfg.AuthEnabled()
 	var own, others []chatDest
-	if kb.LibraryResolver != nil && (kb.SpaceFiles != nil || kb.BucketFiles != nil) && (user(r) != nil || !signIn) {
+	if kb.LibraryResolver != nil && (kb.SpaceFiles != nil || kb.BucketFiles != nil || kb.LocalFiles != nil) && (user(r) != nil || !signIn) {
 		if libs, err := kb.LibraryResolver.All(r); err == nil {
 			for _, l := range libs {
 				if l.Primary || !l.Writable || !l.WrittenThrough() || kb.FilesOf(l) == nil {
@@ -88,6 +88,8 @@ func (m *Module) chatPlaces(r *http.Request, c *conversations.Conversation) ([]c
 					continue
 				case l.Bucket:
 					d.Readers = "It is written in the bucket as you, and the bucket's permissions say who else can read it."
+				case l.Local:
+					d.Readers = "It is a folder on this computer, written as the account Studio runs as."
 				case l.SharedFrom != "":
 					d.Readers = fmt.Sprintf("It is %s's folder: they and the others they share it with can read it.", l.SharedFrom)
 				default:
@@ -185,9 +187,8 @@ func (m *Module) saveChat(r *http.Request, c *conversations.Conversation, d chat
 		return apierr.New(413, "this chat is over %d MB as a transcript", maxTranscript>>20)
 	}
 	if d.writer == writeSpace {
-		// An error here is a folder already there; Put says if it is not.
-		if !d.lib.Bucket {
-			_ = kb.SpaceFiles.Mkdir(r, d.lib, conversations.ExportDir)
+		if err := mkdirsIn(r, d.lib, conversations.ExportDir); err != nil {
+			return err
 		}
 		if err := kb.FilesOf(d.lib).Put(r, d.lib, d.Path, strings.NewReader(body), maxTranscript); err != nil {
 			return err
@@ -390,6 +391,8 @@ func (m *Module) toolSaveChat(r *http.Request, args map[string]any, ctx ToolCtx)
 		res += " Everyone who uses this Studio can read that library."
 	case d.lib.SharedFrom != "":
 		res += fmt.Sprintf(" That is %s's folder: they and the others they share it with can read it.", d.lib.SharedFrom)
+	case d.lib.Local:
+		res += " That library is a folder on this computer."
 	case d.writer == writeSpace:
 		res += " It is written as the user's account there, and that folder's permissions say who else can read it."
 	}

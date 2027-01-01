@@ -9,8 +9,10 @@ import { connectionLines, libraryLines } from '../src/components/StatusPanel'
 const pub = (id: string, site: string): PublicLibrary => ({ id, label: id, site, writable: false, primary: false, pinned: false, source: true, caps: { index: true, fullText: true, vectors: false } }) as PublicLibrary
 const own = (id: string, site: string, machine: string, state = 'ready'): UserLibrary =>
   ({ id, label: id, site, machine, reached: machine, destination: site, transport: 'ssh', existing: true, state, sourceDir: '', sourceRoot: null, indexRoot: '/search/' + id }) as UserLibrary
+// What the Studio knows of them has come, and nothing is wrong there.
+const known = { gone: [], unasked: [] }
 const rows = (libs: PublicLibrary[], userLibs: UserLibrary[]) =>
-  connectionLines({ platform: false, authEnabled: false, ai: null, mcp: null, libs, userLibs }).filter(r => r.kind === 'site').map(r => `${r.name}: ${r.meta}`)
+  connectionLines({ platform: false, authEnabled: false, ai: null, mcp: null, libs, userLibs, known }).filter(r => r.kind === 'site').map(r => `${r.name}: ${r.meta}`)
 
 describe('Machines with remote libraries', () => {
   it('lists a host added as host, user@host and an ssh config alias once, with each library once', () => {
@@ -32,9 +34,25 @@ describe('Machines with remote libraries', () => {
     expect(conns.map(r => [r.name, r.meta, r.tone, r.machine])).toEqual([[A, 'a library build failed', 'warning', { name: A, kind: 'ssh' }]])
   })
 
+  it('names an ssh machine by its hosts as they were added, with the address ssh reaches in the title', () => {
+    const A = 'user@127.0.0.1'
+    const listed = { ...pub('a1', A), access: { where: 'system', via: 'ssh', system: 'user@labhost' } } as PublicLibrary
+    const lines = (libs: PublicLibrary[], userLibs: UserLibrary[]) =>
+      connectionLines({ platform: false, authEnabled: false, ai: null, mcp: null, libs, userLibs, known }).map(r => [r.name, r.meta, r.machine])
+    const one = [['user@labhost', '1 library', { name: 'user@labhost', kind: 'ssh', hostname: A }]]
+    expect(lines([listed], [{ ...own('a1', 'user@labhost', A), shown: 'user@labhost' }])).toEqual(one)
+    // Before the person's own list has come.
+    expect(lines([listed], [])).toEqual(one)
+    // Added by two names, still one machine.
+    expect(lines([listed], [{ ...own('a1', 'user@labhost', A), shown: 'user@labhost' }, { ...own('a2', 'lab', A), shown: 'lab:2222' }]))
+      .toEqual([['user@labhost, lab:2222', '2 libraries', { name: 'user@labhost, lab:2222', kind: 'ssh', hostname: A }]])
+  })
+
   it('names the machine as the server does on the Libraries card', () => {
     const A = 'user@host-a.example.org'
     expect(libraryLines([pub('a1', A)], [own('a1', 'ha', A)], null).map(l => [l.kind, l.machine])).toEqual([[`on ${A}`, { name: A, kind: 'ssh' }]])
+    // A server that says how the host was added: named so, the address ssh reaches in the title.
+    expect(libraryLines([pub('a1', A)], [{ ...own('a1', 'ha', A), shown: 'ha:2222' }], null).map(l => [l.kind, l.machine])).toEqual([['on ha:2222', { name: 'ha:2222', kind: 'ssh', hostname: A }]])
   })
 
   it('falls back to reached, then the typed site, from a server that does not name the machine', () => {

@@ -37,6 +37,19 @@ describe('the mode a new piko chat starts in', () => {
     expect(firstMessageStart(null)).toEqual({ pwcodeMode: want })
   })
 
+  it('takes a record of the Studio\'s own machine that names no limits for one not read yet, not for an old piko', () => {
+    own('auto')
+    setMachineLimits([{ id: 'studio' }])
+    expect(modeOf(null)).toBe('auto')
+    expect(firstMessageStart(null)).toEqual({})
+    setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: null, permissionModes: [] }])
+    expect(firstMessageStart(null)).toEqual({})
+    // Another machine that names none is an older pw, held by its own rule.
+    setMachineLimits([{ id: 'm2' }])
+    setStart(null, { machine: { id: 'm2' } })
+    expect(modeOf(null)).toBe('accept-edits')
+  })
+
   it('is accept-edits on a piko too old for auto', () => {
     setMachineLimits([{ id: 'studio', remoteMaxPermissionMode: 'bypass-permissions' }])
     expect(modeOf(null)).toBe('accept-edits')
@@ -75,6 +88,58 @@ describe('the mode a new piko chat starts in', () => {
     // Kept for the chat it was picked in, which a new chat does not take.
     expect(firstMessageStart('c7')).toEqual({ pwcodeMode: 'accept-edits' })
     expect(modeOf(null)).toBe('read-only')
+  })
+
+  it("is plan where the person picked it on the Studio's own machine, and the first message says so", () => {
+    own('auto')
+    setMode(null, 'plan')
+    expect(modeOf(null)).toBe('plan')
+    // It goes with the first message: the server starts the session in plan.
+    expect(firstMessageStart('c8')).toEqual({ pwcodeMode: 'plan' })
+    // Picked on another machine, which takes no plan from the Studio: read-only.
+    setMachineLimits([{ id: 'm2', remoteMaxPermissionMode: 'auto', permissionModes: ALL }])
+    setStart(null, { machine: { id: 'm2' } })
+    setMode(null, 'plan')
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMode: 'read-only', pwcodeMachine: 'm2' })
+  })
+
+  it.each(['read-only', 'plan', 'accept-edits', 'auto'])('is %s where the person picked it and piko is silent at a later listing', (picked) => {
+    own('auto')
+    setMode(null, picked)
+    expect(modeOf(null)).toBe(picked)
+    // piko slow for a moment: a listing with neither field.
+    setMachineLimits([{ id: 'studio' }])
+    expect(modeOf(null)).toBe(picked)
+    expect(firstMessageStart('c9')).toEqual({ pwcodeMode: picked })
+  })
+
+  it('keeps a pick held to what the machine took when piko is silent at a later listing', () => {
+    // An older piko with no auto: auto picked is accept-edits, and stays so.
+    own('auto', ['read-only', 'accept-edits', 'bypass-permissions'])
+    setMode(null, 'auto')
+    expect(modeOf(null)).toBe('accept-edits')
+    setMachineLimits([{ id: 'studio' }])
+    expect(modeOf(null)).toBe('accept-edits')
+    expect(firstMessageStart('c10')).toEqual({ pwcodeMode: 'accept-edits' })
+  })
+
+  it('keeps a narrow pick on another machine before its limits are known', () => {
+    setStart(null, { machine: { id: 'm2' } })
+    setMode(null, 'read-only')
+    expect(modeOf(null)).toBe('read-only')
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMode: 'read-only', pwcodeMachine: 'm2' })
+    setStart(null, { machine: { id: 'm2' } })
+    setMode(null, 'plan')
+    expect(firstMessageStart(null)).toMatchObject({ pwcodeMode: 'read-only', pwcodeMachine: 'm2' })
+  })
+
+  it('lets bypass wait for the limits, and falls to the default without them', () => {
+    own('bypass-permissions')
+    setMode(null, 'bypass-permissions')
+    expect(modeOf(null)).toBe('bypass-permissions')
+    setMachineLimits([{ id: 'studio' }])
+    expect(modeOf(null)).toBe('auto')
+    expect(firstMessageStart('c11').pwcodeMode).toBeUndefined()
   })
 
   it('is never wider than asked', () => {

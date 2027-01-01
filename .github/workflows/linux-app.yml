@@ -28,6 +28,10 @@
 # distribution, started under Xvfb, checked (the Studio draws, a search finds
 # a document), quit, and uninstalled (desktop/linux/test_install.sh).
 #
+# A pull request that changes the window shell's code, its build script or
+# this workflow runs the shell job alone (about 2.5 minutes on two runners
+# side by side): go vet, go test and the build of both variants in their own
+# images. No pull request builds the payload.
 #
 # Nothing publishes unless a run is started by hand with the release input,
 # as for mac-app: the archive is otherwise a workflow artifact for 30 days.
@@ -57,6 +61,13 @@ on:
       - deploy/common/**
       - desktop/linux/build_shell.sh
       - desktop/wails/**
+      - .github/workflows/linux-app.yml
+  # The shell job alone; every other job is left out of a pull request.
+  pull_request:
+    paths:
+      - desktop/linux/build_shell.sh
+      - desktop/wails/**
+      - deploy/linux/ci_mirrors.sh
       - .github/workflows/linux-app.yml
   workflow_dispatch:
     inputs:
@@ -97,6 +108,7 @@ jobs:
   # an earlier run's build of the same key, else built in a Rocky 8
   # container. They do not depend on each other, so they build side by side.
   native:
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -222,6 +234,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
       # The shell is the window's code (desktop/wails) built by build_shell.sh
       # in the image the key names, so a run whose sources, script and image
       # tag match an earlier run's takes that run's shell, its build and its
@@ -250,8 +272,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cache"
-          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" \
-            -e SRC=/src -e OUT_DIR=/out -e CACHE_DIR=/cache -e VERSION="$GITHUB_SHA" "$IMAGE" bash /src/deploy/linux/ci_mirrors.sh "/src/desktop/linux/build_shell.sh" "$VARIANT"
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/out" -v "$RUNNER_TEMP/cache:/cache" -v "$GITHUB_WORKSPACE/.ci-pkg-try/deploy/linux:/opt/pkg-try:ro" \
+            -e SRC=/src -e OUT_DIR=/out -e CACHE_DIR=/cache -e VERSION="$GITHUB_SHA" "$IMAGE" \
+            bash /opt/pkg-try/pkg_try.sh --wrap bash /src/deploy/linux/ci_mirrors.sh "/src/desktop/linux/build_shell.sh" "$VARIANT"
       - name: keep it for later runs
         if: inputs.release == '' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -273,8 +296,9 @@ jobs:
   # The payload: the Go server and web app built here, the two archives
   # above and the window shells, put together and checked.
   app:
-    # A push to main only fills the cache (native, shell).
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    # A push to main only fills the cache (native, shell); a pull request
+    # only builds and tests the shell.
+    if: github.event_name != 'pull_request' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     needs: [native, shell]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -287,6 +311,16 @@ jobs:
           # git describe names the build; a release builds at its own tag.
           fetch-depth: 0
           ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
@@ -339,8 +373,8 @@ jobs:
           SKIP_BUILD: "1"
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends patchelf libatomic1 imagemagick shellcheck
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get update -qq
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get install -y -qq --no-install-recommends patchelf libatomic1 imagemagick shellcheck
           shellcheck -x -s bash -S warning desktop/linux/*.sh desktop/linux/activate-studio
           export SHELL_DIR="$RUNNER_TEMP/shells"
           ls -l "$SHELL_DIR"
@@ -425,7 +459,7 @@ jobs:
           - image: debian:13
             extra_packages: ""
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
@@ -433,6 +467,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: activate-studio-linux-x86_64
@@ -444,8 +488,8 @@ jobs:
         run: |
           set -euo pipefail
           (cd "$RUNNER_TEMP/in" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
-          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/in:/in:ro" -e EXTRA_PACKAGES \
-            "$IMAGE" bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/test_in_container.sh 2>&1 | tee "$RUNNER_TEMP/test.log"
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/in:/in:ro" -v "$GITHUB_WORKSPACE/.ci-pkg-try/deploy/linux:/opt/pkg-try:ro" -e EXTRA_PACKAGES \
+            "$IMAGE" bash /opt/pkg-try/pkg_try.sh --wrap bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/test_in_container.sh 2>&1 | tee "$RUNNER_TEMP/test.log"
       - name: summary
         if: always()
         env:
@@ -551,8 +595,8 @@ jobs:
           STUDIO_SERVER: ${{ matrix.server }}
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends imagemagick patchelf libatomic1
+          sudo bash deploy/linux/pkg_try.sh apt-get update -qq
+          sudo bash deploy/linux/pkg_try.sh apt-get install -y -qq --no-install-recommends imagemagick patchelf libatomic1
           export SHELL_DIR="$RUNNER_TEMP/shells"
           (cd "$RUNNER_TEMP/native" && sha256sum -c gufi-linux-x86_64.tar.gz.sha256 ocr-linux-x86_64.tar.gz.sha256)
           GUFI_TARBALL="$RUNNER_TEMP/native/gufi-linux-x86_64.tar.gz" OCR_TARBALL="$RUNNER_TEMP/native/ocr-linux-x86_64.tar.gz" \
@@ -567,8 +611,8 @@ jobs:
       - name: run it in Rocky Linux 8
         run: |
           set -euo pipefail
-          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/in:ro" -e EXTRA_PACKAGES=findutils \
-            rockylinux:8 bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/test_in_container.sh
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/out:/in:ro" -v "$GITHUB_WORKSPACE/deploy/linux:/opt/pkg-try:ro" -e EXTRA_PACKAGES=findutils \
+            rockylinux:8 bash /opt/pkg-try/pkg_try.sh --wrap bash /src/deploy/linux/ci_mirrors.sh /src/deploy/linux/test_in_container.sh
 
   # A Node release installed in a scratch home with its own install.sh,
   # given data, sent a copy of this payload whose server exits at once
@@ -642,6 +686,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: activate-studio-linux-x86_64
@@ -656,8 +710,8 @@ jobs:
           deb="singularity-ce_${SINGULARITY_VERSION}-noble_amd64.deb"
           gh_download release download "v${SINGULARITY_VERSION}" --repo sylabs/singularity --pattern "$deb" --dir "$RUNNER_TEMP"
           echo "${SINGULARITY_DEB_SHA256}  $RUNNER_TEMP/$deb" | sha256sum -c -
-          sudo apt-get update
-          sudo apt-get install -y "$RUNNER_TEMP/$deb"
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get update
+          sudo bash .ci-pkg-try/deploy/linux/pkg_try.sh apt-get install -y "$RUNNER_TEMP/$deb"
       - name: build studio-go.sif
         run: |
           set -euo pipefail
@@ -782,7 +836,7 @@ jobs:
           - {image: "debian:12", kind: tarball, webkit: libwebkit2gtk-4.1-0, shell: wk41}
           - {image: "debian:12", kind: deb, webkit: "", shell: wk41}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -790,6 +844,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.release }}
+      # deploy/linux/pkg_try.sh from this workflow's own commit, whatever
+      # ref the run checked out (a release builds with its own scripts): it
+      # puts a time limit on each try of apt-get, dnf and yum.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-pkg-try
+          sparse-checkout: deploy/linux/pkg_try.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: "{activate-studio-linux-x86_64,packages}"
@@ -806,8 +870,9 @@ jobs:
           (cd "$RUNNER_TEMP/in" && sha256sum -c activate-studio-linux-x86_64.tar.gz.sha256)
           mkdir -p "$RUNNER_TEMP/out"
           docker run --rm --init --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-            -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/in:/in:ro" -v "$RUNNER_TEMP/out:/out" \
-            -e WEBKIT_PACKAGES -e EXPECT_SHELL "$IMAGE" bash /src/deploy/linux/ci_mirrors.sh /src/desktop/linux/test_install.sh "$KIND" 2>&1 | tee "$RUNNER_TEMP/out/test.log"
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/in:/in:ro" -v "$RUNNER_TEMP/out:/out" -v "$GITHUB_WORKSPACE/.ci-pkg-try/deploy/linux:/opt/pkg-try:ro" \
+            -e WEBKIT_PACKAGES -e EXPECT_SHELL "$IMAGE" \
+            bash /opt/pkg-try/pkg_try.sh --wrap bash /src/deploy/linux/ci_mirrors.sh /src/desktop/linux/test_install.sh "$KIND" 2>&1 | tee "$RUNNER_TEMP/out/test.log"
       - name: summary
         if: always()
         env:
@@ -841,7 +906,7 @@ jobs:
       contents: write
       actions: write      # starts container-go.yml for the release
     steps:
-      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >

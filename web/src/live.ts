@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react'
+import { readAnswer, sharesReads } from './sharedRead'
+import { AUTO_REQUEST } from './ownRequest'
 
 /**
  * What the Studio's pages keep on the screen, read in one place.
@@ -84,6 +86,9 @@ let everOpen = false
 let fails = 0
 /** The last read by request did not reach the server. */
 let away = false
+/** The server was lost: its socket closed, or a read did not reach it. */
+let gone = false
+const backFns = new Set<() => void>()
 let retry: ReturnType<typeof setTimeout> | null = null
 let silent: ReturnType<typeof setInterval> | null = null
 let heardAt = 0
@@ -91,6 +96,8 @@ let openedAt = 0
 let leaving: ReturnType<typeof setTimeout> | null = null
 let telling = false
 let wanted = ''
+/** The paths the server was last told of, which it follows until told anew. */
+let told = new Set<string>()
 let asks = 0
 /** The server answers the combined read. */
 let together = true
@@ -135,8 +142,10 @@ function request(e: Entry): Promise<Reading> {
   e.reading++
   const n = ++e.begun
   const run = (async () => {
-    const res = await fetch(e.path)
-    const r = { status: res.status, text: await res.text() }
+    // The counts and the labels: a read other parts have under way is
+    // shared (sharedRead.ts).
+    const res = sharesReads(e.path) ? await readAnswer(e.path) : await fetch(e.path, { headers: AUTO_REQUEST }).then(async res => ({ status: res.status, ok: res.ok, text: await res.text() }))
+    const r = { status: res.status, text: res.text }
     if (res.ok || res.status >= 502) reached(res.ok)
     take(e, n, r)
     return r
@@ -154,10 +163,28 @@ function request(e: Entry): Promise<Reading> {
 function reached(yes: boolean): void {
   const back = yes && away
   away = !yes
+  if (!yes) gone = true
+  // With a socket on its way, its opening says so.
+  else if (!everOpen) isBack()
   if (!back || !everOpen || socket || !retry) return
   clearTimeout(retry)
   fails = 1
   retry = setTimeout(connect, RETRY_SOON_MS * (1 + Math.random()))
+}
+
+/** The server answers again after it was lost. */
+function isBack(): void {
+  if (!gone) return
+  gone = false
+  for (const fn of [...backFns]) fn()
+}
+
+/** Calls `fn` once each time the server is back after it was lost, as when
+ *  the Studio restarts. It asks nothing of the server by itself. Returns the
+ *  undo. */
+export function onServerBack(fn: () => void): () => void {
+  backFns.add(fn)
+  return () => { backFns.delete(fn) }
 }
 
 /** Those due together, in one request. */
@@ -166,7 +193,7 @@ async function requestTogether(list: Entry[]): Promise<void> {
   for (const e of list) { e.at = Date.now(); e.reading++; ns.set(e, ++e.begun) }
   let reads: { path: string; status: number; body: unknown }[] | null = null
   try {
-    const res = await fetch(`/api/live/read?${list.map(e => `p=${encodeURIComponent(e.path)}`).join('&')}`)
+    const res = await fetch(`/api/live/read?${list.map(e => `p=${encodeURIComponent(e.path)}`).join('&')}`, { headers: AUTO_REQUEST })
     if (res.ok) reads = (await res.json() as { reads?: { path: string; status: number; body: unknown }[] }).reads ?? null
     // A server without it: each by itself from now on. One that had a
     // socket open has it, and is away.
@@ -213,6 +240,7 @@ function tell(): void {
     const key = shown.map(e => `${e.path} ${pace(e)}`).join()
     if (key === wanted) return
     wanted = key
+    told = new Set(shown.map(e => e.path))
     // Each with how long until it is due, from what the page has read.
     const want = Object.fromEntries(shown.map(e => [e.path, [pace(e), e.at ? Math.max(0, e.at + pace(e) - Date.now()) : 0]]))
     socket?.send(JSON.stringify({ want }))
@@ -300,6 +328,7 @@ function dial(): WebSocket | null {
 function taken(): void {
   open = everOpen = together = true
   wanted = ''
+  told.clear()
   openedAt = Date.now()
   lostAt = 0
   if (renewing) { clearTimeout(renewing); renewing = null }
@@ -309,6 +338,7 @@ function taken(): void {
   }
   heard()
   tell()
+  isBack()
   // Reads asked of the one before, after what is shown.
   queueMicrotask(() => {
     if (!open) return
@@ -344,6 +374,7 @@ function lost(): void {
   // One that was to take over goes on opening.
   socket = next
   next = null
+  if (open) gone = true
   open = false
   if (renewing) { clearTimeout(renewing); renewing = null }
   if (was) { was.onclose = null; was.onmessage = null }
@@ -413,7 +444,11 @@ export function watch<T>(path: string, every: number, on: (value: T) => void, er
   listen()
   const e = entry(path)
   const s: Sub = { every, on: on as (v: unknown) => void, error }
-  const shared = e.subs.size > 0 || (keep && Date.now() - e.at < every)
+  // Let go of and followed again before the server was told, as where one
+  // layout takes over from another: it is followed still, so the server has
+  // nothing new to send before it is next due, and the last reading holds.
+  const still = open && told.has(path)
+  const shared = e.subs.size > 0 || still || (keep && Date.now() - e.at < every)
   e.subs.add(s)
   if (shared && e.last) {
     const r = e.last
@@ -466,11 +501,16 @@ export async function readNow<T>(path: string): Promise<T> {
 export function useWatch<T>(path: string, every: number, on: boolean, fn: (value: T) => void, error?: (e: LiveError) => void, keep = false): void {
   const cb = useRef({ fn, error })
   cb.current = { fn, error }
+  const pace = useRef({ every, now: null as Watch | null })
+  pace.current.every = every
   useEffect(() => {
     if (!on) return
-    const w = watch<T>(path, every, v => cb.current.fn(v), e => cb.current.error?.(e), keep)
-    return w.stop
-  }, [path, every, on, keep])
+    const p = pace.current
+    const w = p.now = watch<T>(path, p.every, v => cb.current.fn(v), e => cb.current.error?.(e), keep)
+    return () => { p.now = null; w.stop() }
+  }, [path, on, keep])
+  // Another pace is the same watch: nothing is read for it.
+  useEffect(() => { pace.current.now?.every(every) }, [every])
 }
 
 /** Runs `fn` after `ms`, or when the tab next shows if it is hidden then. */
@@ -534,7 +574,9 @@ export function resetLiveForTests(): void {
   everOpen = false
   fails = 0
   lostAt = asks = 0
-  away = false
+  away = gone = false
+  backFns.clear()
   together = true
   wanted = ''
+  told.clear()
 }

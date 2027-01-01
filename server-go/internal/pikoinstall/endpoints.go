@@ -38,9 +38,20 @@ type Endpoint struct {
 	// Ours: the Studio made it, so the Studio may change or remove it; it
 	// changes no other.
 	Ours bool `json:"ours,omitempty"`
+	// Sizes is each model's context size the entry gives piko (its
+	// modelOverrides' contextWindow), with who set it. A model not in it
+	// is taken by piko as DefaultWindow.
+	Sizes map[string]Size `json:"sizes,omitempty"`
+	// Overrides is every model the entry's modelOverrides names, whatever
+	// it sets for it, by name as the file has it.
+	Overrides []string `json:"overrides,omitempty"`
 	// raw is URL as the list has it, a name and password in it included;
 	// URL leaves those out.
 	raw string
+	// keyFile and keyEnv are where piko reads its key: a file's path, an
+	// environment variable's name; keychain, the account of a key piko
+	// keeps in the OS credential store (pw's --api-key). Never the key.
+	keyFile, keyEnv, keychain string
 }
 
 // StudioEndpoint is the Studio's own endpoint as piko can take it.
@@ -85,6 +96,10 @@ type handed struct {
 	// before then leaves them for the next start, which finishes the add.
 	Remaking bool `json:"remaking,omitempty"`
 	Pid      int  `json:"pid,omitempty"`
+	// Sizes is the context sizes the Studio put in the entry (SyncSizes,
+	// SetSize), by model: written again after piko's add makes the entry
+	// again, and gone with the row when the entry is removed.
+	Sizes map[string]Size `json:"sizes,omitempty"`
 }
 
 // TokenService is the credential-store service piko keeps an endpoint's
@@ -173,9 +188,13 @@ func (m *Module) Endpoints() ([]Endpoint, error) {
 		URL        string `json:"url"`
 		APIKeyFile string `json:"apiKeyFile"`
 		APIKeyEnv  string `json:"apiKeyEnv"`
+		Keychain   string `json:"keychainAccount"`
 		Models     []struct {
 			ID string `json:"id"`
 		} `json:"models"`
+		ModelOverrides map[string]struct {
+			ContextWindow *int64 `json:"contextWindow"`
+		} `json:"modelOverrides"`
 	}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return nil, fmt.Errorf("%s could not be read: %v", m.ListFile(), err)
@@ -183,7 +202,7 @@ func (m *Module) Endpoints() ([]Endpoint, error) {
 	ours := m.readHanded()
 	out := make([]Endpoint, 0, len(raw))
 	for name, r := range raw {
-		e := Endpoint{Name: name, URL: withoutUser(r.URL), Host: hostOf(r.URL), raw: r.URL}
+		e := Endpoint{Name: name, URL: withoutUser(r.URL), Host: hostOf(r.URL), raw: r.URL, keyFile: r.APIKeyFile, keyEnv: r.APIKeyEnv, keychain: r.Keychain}
 		for _, md := range r.Models {
 			if md.ID != "" {
 				e.Models = append(e.Models, md.ID)
@@ -195,12 +214,18 @@ func (m *Module) Endpoints() ([]Endpoint, error) {
 		case r.APIKeyEnv != "":
 			e.Token = "env"
 		}
-		if h, ok := ours[name]; ok && h.URL == e.raw {
+		h, mine := ours[name]
+		if mine && h.URL == e.raw {
 			e.Ours = true
 			if h.Token == "keychain" {
 				e.Token = "keychain"
 			}
 		}
+		e.Sizes = whose(sizesOf(r.ModelOverrides), h.Sizes, e.Ours)
+		for id := range r.ModelOverrides {
+			e.Overrides = append(e.Overrides, id)
+		}
+		slices.Sort(e.Overrides)
 		out = append(out, e)
 	}
 	slices.SortFunc(out, func(a, b Endpoint) int { return strings.Compare(a.Name, b.Name) })
@@ -409,6 +434,9 @@ func (m *Module) learnHanded(ctx context.Context) (string, *EndpointError) {
 	m.handedMu.Lock()
 	defer m.handedMu.Unlock()
 	m.handed = handedSeen{name: e.Name, url: e.raw, models: ids, at: time.Now()}
+	// The sizes its endpoint gives its models, read again with them: an
+	// entry handed over before the Studio gave piko sizes gets them here.
+	m.SyncSizesLater()
 	return handedID(e.Name, handedPick(ids, want)), said
 }
 
@@ -539,6 +567,9 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 		return errStopped
 	}
 	err := m.editHanded(func(all map[string]handed) bool {
+		// The sizes the Studio gave the entry before it was made again
+		// (a new address, a remake): piko's add made it without them.
+		h.Sizes = all[name].Sizes
 		if studio {
 			h.Chat = m.chatModelFor(all)
 			// The Studio has one entry of its endpoint: a remake of another
@@ -561,6 +592,11 @@ func (m *Module) add(ctx context.Context, name string, e StudioEndpoint, studio 
 		return err
 	}
 	m.setSum(name, sumOf(e))
+	if studio {
+		if err := m.syncSizes(ctx); err != nil {
+			m.log("piko: the context sizes of its entry could not be given", "error", err)
+		}
+	}
 	return nil
 }
 
@@ -1493,7 +1529,7 @@ func FromCred(c *modelkeys.Cred, activate ...string) *StudioEndpoint {
 	switch auth := o.AuthOr(); {
 	case p.User != nil:
 		e.Why = "its address (" + withoutUser(c.Base()) + ") has a name and password in it, which piko's command would show every account on this computer: give the key in its own field instead"
-	case onHosts(p.Hostname(), activate):
+	case onHosts(p, activate):
 		e.Why = "it is ACTIVATE itself: sign piko in to ACTIVATE instead"
 	case o != nil && o.Protocol == "anthropic":
 		e.Why = "it speaks Anthropic's Messages API, and piko speaks the OpenAI one"
@@ -1530,20 +1566,45 @@ func withoutUser(u string) string {
 	return p.String()
 }
 
-func onHosts(host string, hosts []string) bool {
-	host = strings.ToLower(host)
+// onHosts is whether the endpoint at u is on one of hosts: the same host
+// name and the same port, the scheme's own where none is given. A host
+// given without a scheme is an https one, as the platform's are.
+func onHosts(u *url.URL, hosts []string) bool {
+	host, port := hostPort(u)
+	if host == "" {
+		return false
+	}
 	for _, h := range hosts {
-		if h = strings.ToLower(strings.TrimSpace(h)); h == "" {
+		if h = strings.TrimSpace(h); h == "" {
 			continue
 		}
-		if p, err := url.Parse("https://" + h); err == nil {
-			h = p.Hostname()
+		if !strings.Contains(h, "://") {
+			h = "https://" + h
 		}
-		if host == h {
+		p, err := url.Parse(h)
+		if err != nil {
+			continue
+		}
+		if ph, pp := hostPort(p); ph == host && pp == port {
 			return true
 		}
 	}
 	return false
+}
+
+// hostPort is u's host name, in lower case, and its port: the one given,
+// else 443 for https and 80 for http.
+func hostPort(u *url.URL) (string, string) {
+	host, port := strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	return host, port
 }
 
 // EndpointModel is one model of an entry of piko's list, as a picker

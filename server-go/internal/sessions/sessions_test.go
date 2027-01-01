@@ -97,7 +97,25 @@ func newFixtureWith(t *testing.T, auth bool) *fixture {
 
 func (f *fixture) get(path string, out any) int {
 	f.t.Helper()
-	res, err := http.Get(f.studio.URL + path)
+	return f.getWith(path, out, nil)
+}
+
+// getOwn is get as the Studio's own page sends it.
+func (f *fixture) getOwn(path string, out any) int {
+	f.t.Helper()
+	return f.getWith(path, out, http.Header{ownRequest: {"1"}})
+}
+
+func (f *fixture) getWith(path string, out any, h http.Header) int {
+	f.t.Helper()
+	req, err := http.NewRequest(http.MethodGet, f.studio.URL+path, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for k, v := range h {
+		req.Header[k] = v
+	}
+	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -268,10 +286,19 @@ func TestRunItemAndFile(t *testing.T) {
 	if f.get("/api/runs/file?slug=r1&path=broken", &out) != 502 || out["error"] != "The platform could not read broken: disk" {
 		t.Fatal(out)
 	}
-	// A workspace that scaled down: one start per key per three minutes.
+	// A workspace that scaled down: a read that is not the Studio's own
+	// page's starts nothing.
 	down.Store(true)
+	if f.get("/api/runs/file?slug=r1&path=x", &out) != 503 || !strings.HasPrefix(out["error"].(string), "Your platform workspace is not running") {
+		t.Fatal(out)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if log, _ := os.ReadFile(f.cliLog); len(log) > 0 {
+		t.Fatalf("started: %q", log)
+	}
+	// The page's own: one start per key per three minutes.
 	for i := 0; i < 3; i++ {
-		if f.get("/api/runs/file?slug=r1&path=x", &out) != 503 || !strings.HasPrefix(out["error"].(string), "Your platform workspace was not running") {
+		if f.getOwn("/api/runs/file?slug=r1&path=x", &out) != 503 || !strings.HasPrefix(out["error"].(string), "Your platform workspace was not running") {
 			t.Fatal(out)
 		}
 	}

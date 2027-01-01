@@ -1,30 +1,86 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react'
 import { isArchived, isMachineDown, isStarting, machinesById, type PwCodeMachine, type PwCodeSession, sessionRowState } from '@parallelworks/piko'
-import { type BadgeVariant, isPlainClick, RelativeTime, RunStatusIcon, SearchInput, StatusDot, statusTextClass, toast, Tooltip, type MenuEntry, type useContextMenu } from '@parallelworks/ui'
-import { CodeIcon, ImageIcon, NewChatIcon, SearchIcon, UsersIcon } from '@parallelworks/ui/icons'
+import { ActionMenu, type BadgeVariant, IconButton, isPlainClick, RelativeTime, RunStatusIcon, SearchInput, StatusDot, statusTextClass, toast, Tooltip, type MenuEntry, type useContextMenu } from '@parallelworks/ui'
+import { CodeIcon, ImageIcon, MoreIcon, NewChatIcon, SearchIcon, SettingsIcon, UsersIcon } from '@parallelworks/ui/icons'
 import {
-  ConversationLayout, ConversationSidebar, FOCUS_SIDEBAR_SEARCH_EVENT, groupConversationsByDate, KeyboardShortcutsProvider, ManageProvidersLink,
+  ConversationLayout, ConversationSidebar, FOCUS_SIDEBAR_SEARCH_EVENT, KeyboardShortcutsProvider, ManageProvidersLink,
   SidebarEmpty, SidebarRailItem, SidebarRow, SidebarRowBody, type SidebarMode, useChat, useChatConfig, useConversationActions,
 } from '@parallelworks/ui/ai'
+import { chatsSlot, setDrawer, setSearchOpen, shareChats, useOneColumn } from '../oneColumn'
 import { prefetchChat } from '../chatRecord'
+import { CHAT_TURN_EVENT } from '../chatTurn'
 import { chatFilename, chatMarkdown, downloadText } from '../chatDownload'
+import { useListEdge } from '../edgeTouch'
+import { CHAT_GONE, chatGoneFromList } from '../chatGone'
 import { useChatSessionHref } from '../code/chatSession'
-import { RowDetail, SessionMark, type Translate } from '../code/parts'
+import { SessionMark, type Translate } from '../code/parts'
 import type { MachineRef } from '../machines'
 import { type ChatNotice, useNotices } from '../notices'
 import { MachineLabel } from './MachineLabel'
+import { STUDIO_MACHINE } from '../pwcode/newChatStart'
 import { usePwCodeWords } from '../pwcode/PWCodeSession'
 
 /**
  * The chat page's list of chats: the package's own (ChatSidebar), with each
  * chat's state marked as the Code page's list marks its sessions, and the
- * chats that are working or wait on the person first, under Active. Folded,
- * it is a rail with the marks of those, of the live ones and of the ones with
- * something new. The states are the notices', which the menu's marks and the
- * Code page's count read too.
+ * chats that are working or wait on the person first, under Active, and the
+ * rest by their last turn. Folded, it is a rail with the marks of those, of
+ * the live ones and of the ones with something new. The states are the
+ * notices', which the menu's marks and the Code page's count read too.
  */
 
-type Conversation = ReturnType<typeof useChat>['conversations'][number]
+type Conversation = ReturnType<typeof useChat>['conversations'][number] & { lastTurnAt?: string }
+
+/**
+ * When a chat's last turn was: a message of the person's sent or a reply
+ * kept, as the server says (a rename or a note moves updatedAt only); from
+ * a server that does not say, when it changed.
+ */
+export const lastTurn = (c: Conversation): string => c.lastTurnAt ?? c.updatedAt ?? c.createdAt
+const lastTurnMs = (c: Conversation) => Date.parse(lastTurn(c)) || 0
+
+type DayKey = 'groupToday' | 'groupYesterday' | 'groupThisWeek' | 'groupThisMonth' | 'groupOlder'
+const DAYS: DayKey[] = ['groupToday', 'groupYesterday', 'groupThisWeek', 'groupThisMonth', 'groupOlder']
+
+/**
+ * The chats in the package's day groups (under a day Today, two Yesterday,
+ * a week This week, 30 days This month, then Older), by their last turn,
+ * the latest first in each.
+ */
+export function byLastTurn(chats: Conversation[], now = Date.now()): { key: DayKey; items: Conversation[] }[] {
+  const groups = new Map<DayKey, Conversation[]>(DAYS.map(k => [k, []]))
+  for (const c of [...chats].sort((a, b) => lastTurnMs(b) - lastTurnMs(a))) {
+    const days = (now - lastTurnMs(c)) / 86_400_000
+    groups.get(days < 1 ? 'groupToday' : days < 2 ? 'groupYesterday' : days < 7 ? 'groupThisWeek' : days < 30 ? 'groupThisMonth' : 'groupOlder')!.push(c)
+  }
+  return DAYS.filter(k => groups.get(k)!.length).map(key => ({ key, items: groups.get(key)! }))
+}
+
+interface Group { key: string; label: string; tone?: 'attention'; items: Conversation[] }
+
+/**
+ * What the list showed, kept in its order while it is held: each chat as it
+ * is now (its title, time and mark change in place), one that is gone left
+ * out at once, and one that is new not shown until the hold ends.
+ */
+export function keptPlaces(shown: Group[], now: Group[]): Group[] {
+  const chats = new Map(now.flatMap(g => g.items.map(c => [c.id, c] as const)))
+  const heads = new Map(now.map(g => [g.key, g]))
+  return shown.map(g => {
+    const head = heads.get(g.key)
+    return { key: g.key, label: head?.label ?? g.label, ...(head?.tone ? { tone: head.tone } : {}), items: g.items.flatMap(c => chats.get(c.id) ?? []) }
+  }).filter(g => g.items.length)
+}
+
+/** Over or in the list's top (New chat, search), not its rows. */
+const inTop = (t: EventTarget | null) => t instanceof Element && !!t.closest('[data-chat-list-top]')
+
+/** Focus the keyboard put there, which shows: a click on a row leaves the
+ *  focus on it, and a list held for that would not move while the person
+ *  reads the chat they opened. */
+const keyboardFocus = (t: EventTarget | null) => {
+  try { return t instanceof Element && t.matches(':focus-visible') } catch { return false }
+}
 
 /** What a chat's row says of it. */
 export interface ChatRowState {
@@ -121,37 +177,77 @@ export function chatMachine(n: ChatNotice | undefined, session: PwCodeSession | 
   return id || n.machineName ? { id, name: n.machineName, kind: n.local ? 'local' : undefined } : undefined
 }
 
-function ChatRow({ conv, state, machine, marks, current, menuItems, openMenu, onOpen }: {
+const DAY = 86_400_000
+
+/** The day of a chat's last turn, in full. */
+const fullDay = (iso: string) => new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })
+
+/** How long ago it was, in the letters a row of the one sidebar has for it:
+ *  5m, 3h, 6d as every list has it, then 2w, 5mo and 1y, never a date. */
+export function shortAge(iso: string, now = Date.now()): string | null {
+  const days = Math.floor((now - Date.parse(iso)) / DAY)
+  return !(days >= 7) ? null : days < 30 ? `${Math.floor(days / 7)}w` : days < 365 ? `${Math.floor(days / 30)}mo` : `${Math.floor(days / 365)}y`
+}
+
+/** When a chat was last used, for the one sidebar: short, with the day in
+ *  full for a screen reader (its row's tip has it on hover and focus). */
+function ColumnWhen({ iso }: { iso: string }) {
+  return (
+    <>
+      <span className="chat-row-when" aria-hidden="true">{shortAge(iso) ?? <RelativeTime value={iso} format="compact" exact={false} />}</span>
+      <span className="sr-only">{fullDay(iso)}</span>
+    </>
+  )
+}
+
+/** What a row ends with: a chat that works, waits or has something new says
+ *  so, with its mark; else when it last changed. A computer other than the
+ *  Studio's own comes before it. */
+function RowEnd({ conv, state, machine, inColumn }: { inColumn?: boolean; conv: Conversation; state: ChatRowState | null; machine: MachineRef | undefined }) {
+  const matters = !!state && (state.active || !!state.unread || state.detail)
+  return (
+    <span className="chat-row-end" data-testid="chat-row-end" {...(state ? { 'data-state': stateName(state) } : {})} {...(state && !matters ? { title: state.text } : {})}>
+      {machine && <MachineLabel machine={machine} className="chat-row-machine" />}
+      {matters && <span className="code-row-leading chat-row-mark">{state.mark('row')}</span>}
+      {matters && state.detail
+        ? <span className={`chat-row-state ${statusTextClass(state.tone)}`}>{state.text}</span>
+        // Its mark alone says it works.
+        : !(matters && state.active) && (inColumn ? <ColumnWhen iso={lastTurn(conv)} /> : <RelativeTime value={lastTurn(conv)} format="compact" />)}
+    </span>
+  )
+}
+
+function ChatRow({ conv, state, machine, current, inColumn, menuItems, openMenu, onOpen }: {
   conv: Conversation
   state: ChatRowState | null
-  /** Where its pw code session is, for a chat that has one. */
+  /** Where its pw code session is, for one not on the Studio's computer. */
   machine: MachineRef | undefined
-  /** The list has marks, so a chat without one keeps their place. */
-  marks: boolean
   current: boolean
+  /** In the one sidebar. */
+  inColumn?: boolean
   menuItems: (row: HTMLLIElement) => MenuEntry[]
   openMenu: ReturnType<typeof useContextMenu>['openMenu']
   onOpen: () => void
 }) {
   const { LinkComponent, strings } = useChatConfig()
-  return (
-    <SidebarRow selected={current} menuItems={menuItems} openMenu={openMenu}>
+  const title = conv.title || strings.sidebar.untitled
+  const link = (
       <LinkComponent target={{ kind: 'conversation', id: conv.id }} className="flex min-w-0 flex-1 py-1 text-left"
         onClick={e => { if (isPlainClick(e)) onOpen() }}>
         <SidebarRowBody
-          leading={state
-            ? <span className="code-row-leading" data-testid="chat-row-mark" data-state={stateName(state)}>{state.mark('row')}</span>
-            // Someone else's chat, shared: it has no state here.
-            : conv.isOwner === false ? <span className="code-row-leading"><UsersIcon className="h-3 w-3 theme-muted-text" title={strings.sidebar.sharedWithYou} /></span>
-              : marks && <span className="code-row-leading"><span className="code-mark code-mark-row" /></span>}
-          title={state?.unread || state?.waiting ? <b className="chat-row-new">{conv.title || strings.sidebar.untitled}</b> : conv.title || strings.sidebar.untitled}
-          time={<RelativeTime value={conv.updatedAt ?? conv.createdAt} format="compact" />}
-          detail={(machine || state?.detail) && <RowDetail parts={[
-            machine && <MachineLabel key="machine" machine={machine} className="code-row-machine" />,
-            state?.detail && <span key="state" className={statusTextClass(state.tone)}>{state.text}</span>,
-          ]} />}
+          // Someone else's chat, shared.
+          leading={conv.isOwner === false && <span className="code-row-leading"><UsersIcon className="h-3 w-3 theme-muted-text" title={strings.sidebar.sharedWithYou} /></span>}
+          title={state?.unread || state?.waiting ? <b className="chat-row-new">{title}</b> : title}
+          time={<RowEnd conv={conv} state={state} machine={machine} inColumn={inColumn} />}
+          {...(inColumn ? { titleTooltip: false } : {})}
         />
       </LinkComponent>
+  )
+  return (
+    <SidebarRow selected={current} menuItems={menuItems} openMenu={openMenu}>
+      {inColumn
+        ? <Tooltip side="right" positionAgainst={a => a.closest('[data-sidebar-row]')} content={<>{title}<br />{fullDay(lastTurn(conv))}</>}>{link}</Tooltip>
+        : link}
     </SidebarRow>
   )
 }
@@ -203,8 +299,13 @@ function ChatRail({ chats, states, current, untitled, onOpen }: {
   )
 }
 
-function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNode }) {
-  const { LinkComponent, strings } = useChatConfig()
+/** What the one-column layout's list has that the chat page's own does not:
+ *  whether the chat is the page on screen, and what else its menu offers. */
+export interface ChatColumn { onScreen: boolean; menu: MenuEntry[]; onAttachments: () => void }
+
+function ChatSidebar({ top, column }: { top: (state: { collapsed: boolean }) => ReactNode; column?: ChatColumn }) {
+  const { LinkComponent, strings, extraLinks } = useChatConfig()
+  const inColumn = useOneColumn() && !!column
   const words = strings.sidebar
   const {
     adapter, navigation, activeConversationId, conversations, sidebar, sidebarPresentation, drawerOpen, setSidebar, setDrawerOpen,
@@ -214,14 +315,16 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   // Another person's chat is read and downloaded, and nothing else.
   const download = (id: string) => adapter.conversations.get(id)
     .then(c => downloadText(chatFilename(c.title), chatMarkdown(c as Parameters<typeof chatMarkdown>[0])))
-    .catch(() => { toast.error(strings.chrome.exportError) })
+    .catch((e: unknown) => { if (e instanceof Error && e.message === CHAT_GONE) chatGoneFromList(); else toast.error(strings.chrome.exportError) })
   const menuItems = (c: Conversation, row: HTMLLIElement) => readerItems(c, withOwnDownload(allItems(c, row), () => void download(c.id)))
-  const drawer = sidebarPresentation === 'drawer'
-  const collapsed = !drawer && sidebar !== 'expanded'
-  const closeDrawer = () => setDrawerOpen(false)
+  const drawer = !inColumn && sidebarPresentation === 'drawer'
+  const collapsed = !inColumn && !drawer && sidebar !== 'expanded'
+  const closeDrawer = () => { if (inColumn) setDrawer(false); else setDrawerOpen(false) }
   const [search, setSearch] = useState('')
   const searchBox = useRef<HTMLInputElement>(null)
   const reveal = useRef(() => {})
+  const boxOpens = useRef(inColumn)
+  boxOpens.current = inColumn
   reveal.current = () => {
     if (drawer) setDrawerOpen(true)
     else if (sidebar !== 'expanded') setSidebar('expanded')
@@ -229,6 +332,7 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   useEffect(() => { void loadConversations() }, [loadConversations])
   useEffect(() => {
     const focusSearch = () => {
+      if (boxOpens.current) { setSearchOpen(true); return }
       reveal.current()
       requestAnimationFrame(() => searchBox.current?.focus())
     }
@@ -241,7 +345,7 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   const sessionHref = useChatSessionHref()
   const toCode = (c: Conversation): MenuEntry[] => {
     const href = sessionHref(c.id)
-    return href ? [{ label: 'Open in Code', icon: <CodeIcon />, onClick: () => { closeDrawer(); location.hash = href } }] : []
+    return href ? [{ label: 'Open on the Code page', icon: <CodeIcon />, onClick: () => { closeDrawer(); location.hash = href } }] : []
   }
   const { states, places } = useMemo(() => {
     const machines = machinesById(notices.machines)
@@ -253,7 +357,8 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
       const s = chatRowState(n, session, session && machines.get(session.machineId), notices.listed, t)
       if (s) out.set(id, s)
       const place = chatMachine(n, session)
-      if (place) places.set(id, place)
+      // The Studio's own computer goes without saying.
+      if (place && !n.local && place.id !== STUDIO_MACHINE) places.set(id, place)
     }
     return { states: out, places }
   }, [notices, t])
@@ -264,24 +369,121 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
   }, [conversations, search, words.untitled])
   // Folded, nothing is searched: what was typed does not hide a mark.
   const listed = collapsed ? conversations : filtered
-  const groups = useMemo(() => {
-    const at = (c: Conversation) => Date.parse(c.updatedAt ?? c.createdAt) || 0
+  const groups = useMemo((): Group[] => {
     const active = listed.filter(c => states.get(c.id)?.active)
-      .sort((a, b) => Number(states.get(b.id)!.waiting) - Number(states.get(a.id)!.waiting) || at(b) - at(a))
+      .sort((a, b) => Number(states.get(b.id)!.waiting) - Number(states.get(a.id)!.waiting) || lastTurnMs(b) - lastTurnMs(a))
     return [
       ...(active.length ? [{ key: 'active', label: 'Active', ...(active.some(c => states.get(c.id)!.waiting) ? { tone: 'attention' as const } : {}), items: active }] : []),
-      ...groupConversationsByDate(listed.filter(c => !states.get(c.id)?.active)).map(({ key, items }) => ({ key, label: words[key], items })),
+      ...byLastTurn(listed.filter(c => !states.get(c.id)?.active)).map(({ key, items }) => ({ key, label: words[key], items })),
     ]
   }, [listed, states, words])
-  const onRail = useMemo(() => groups.flatMap(g => g.items).filter(c => {
+
+  // Nothing moves under the person: while the pointer is over the rows, a
+  // row has the keyboard's focus or its menu is open, the list keeps the
+  // order it showed, and takes the new one when they leave. Each is read once its event's
+  // partner (out then over, blur then focus) has come.
+  const over = useRef(false)
+  const focused = useRef(false)
+  const menuOpen = useRef(false)
+  const [held, setHeld] = useState(false)
+  const settle = useRef(0)
+  const holdNow = () => {
+    clearTimeout(settle.current)
+    settle.current = window.setTimeout(() => {
+      // A focused element taken away (a menu that closed) says no blur.
+      const at = document.activeElement
+      if (!at || at === document.body || !keyboardFocus(at)) focused.current = false
+      setHeld(over.current || focused.current || menuOpen.current)
+    }, 0)
+  }
+  const openRowMenu: typeof openMenu = (at, items, options) => {
+    const opened = openMenu(at, items, { ...options, onClose: () => { options?.onClose?.(); menuOpen.current = false; holdNow() } })
+    if (opened) { menuOpen.current = true; holdNow() }
+    return opened
+  }
+  const listEdge = useListEdge(inColumn ? 'column' : drawer ? 'drawer' : sidebar)
+  const hold = {
+    onPointerOver: (e: SyntheticEvent) => { over.current = !inTop(e.target); holdNow() },
+    onPointerOut: () => { over.current = false; holdNow() },
+    onFocus: (e: SyntheticEvent) => { focused.current = !inTop(e.target) && keyboardFocus(e.target); holdNow() },
+    onBlur: () => { focused.current = false; holdNow() },
+  }
+  useEffect(() => () => clearTimeout(settle.current), [])
+  const before = useRef<{ groups: Group[]; search: string; collapsed: boolean } | null>(null)
+  const prev = before.current
+  // What the person types or folds is theirs: it shows at once.
+  const shown = held && prev && prev.search === search && prev.collapsed === collapsed ? keptPlaces(prev.groups, groups) : groups
+  useLayoutEffect(() => { before.current = { groups: shown, search, collapsed } })
+
+  // A chat's turn that is kept, starts or ends moves its last turn: the
+  // list is read again then, as it is not otherwise.
+  useEffect(() => {
+    const read = () => void loadConversations()
+    window.addEventListener(CHAT_TURN_EVENT, read)
+    return () => window.removeEventListener(CHAT_TURN_EVENT, read)
+  }, [loadConversations])
+  const activeKey = useMemo(() => [...states].filter(([, s]) => s.active).map(([id]) => id).sort().join(), [states])
+  const seenActive = useRef<string | null>(null)
+  useEffect(() => {
+    if (!notices.loaded) return
+    if (seenActive.current !== null && seenActive.current !== activeKey) void loadConversations()
+    seenActive.current = activeKey
+  }, [activeKey, notices.loaded, loadConversations])
+
+  const onRail = useMemo(() => shown.flatMap(g => g.items).filter(c => {
     const s = states.get(c.id)
     return c.id === activeConversationId || (s && (s.active || s.live || s.unread))
-  }), [groups, states, activeConversationId])
+  }), [shown, states, activeConversationId])
+
+  // The Search box has them by title, from what is listed here.
+  const toChat = useRef(navigation.toConversation)
+  toChat.current = navigation.toConversation
+  useEffect(() => {
+    if (!inColumn) return
+    const latest = [...conversations].sort((a, b) => lastTurnMs(b) - lastTurnMs(a))
+    shareChats({ chats: latest.map(c => ({ id: c.id, title: c.title || words.untitled })), open: id => toChat.current(id) })
+    return () => shareChats(null)
+  }, [inColumn, conversations, words.untitled])
+
+  if (inColumn) {
+    const menu: MenuEntry[] = [
+      ...column.menu,
+      ...(adapter.attachments ? [{ label: words.attachments, icon: <ImageIcon />, onClick: () => { closeDrawer(); column.onAttachments() } }] : []),
+      ...(extraLinks.manageProviders ? [{ label: words.manageProviders, icon: <SettingsIcon />, onClick: () => { closeDrawer(); location.hash = extraLinks.manageProviders! } }] : []),
+    ]
+    return (
+      <>
+        <chatsSlot.Fill>
+          <div className="contents" {...hold}>
+            <ConversationSidebar<Conversation>
+              label="Chats" fill collapsed={false} onToggle={toggleSidebar} toggleLabels={{ open: words.openSidebar, close: words.closeSidebar }}
+              groups={shown}
+              groupTestId="chat-list-group"
+              getKey={c => c.id}
+              renderRow={c => (
+                <ChatRow conv={c} state={states.get(c.id) ?? null} machine={places.get(c.id)} inColumn current={column.onScreen && activeConversationId === c.id}
+                  menuItems={row => [...toCode(c), ...menuItems(c, row)]} openMenu={openRowMenu} onOpen={closeDrawer} />
+              )}
+              loading={isLoading}
+              placeholder={<SidebarEmpty title={words.noConversations} />}
+              cycle={{ current: conversations.find(c => c.id === activeConversationId), onSelect: c => navigation.toConversation(c.id) }}
+              top={<div data-chat-list-top className="column-chats-head">
+                <h2>Chats</h2>
+                <ActionMenu label="Options for the chats" align="end" items={menu}
+                  trigger={<IconButton size="sm" icon={<MoreIcon />} label="Options for the chats" />} />
+              </div>}
+            />
+          </div>
+        </chatsSlot.Fill>
+        {overlays}
+      </>
+    )
+  }
 
   const link = 'flex items-center h-9 px-2 gap-3 rounded-lg transition-colors hover:chat-tint'
   const label = `text-sm transition-opacity duration-200 ${collapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'}`
   return (
-    <>
+    <div className="contents" ref={listEdge} {...hold}>
       {(drawer || sidebar !== 'hidden') && (
         <ConversationSidebar<Conversation>
           collapsed={collapsed}
@@ -289,18 +491,18 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
           onToggle={toggleSidebar}
           toggleLabels={{ open: words.openSidebar, close: words.closeSidebar }}
           resize={{ label: words.resizeLabel, hint: words.resizeHint }}
-          groups={groups}
+          groups={shown}
           groupTestId="chat-list-group"
           getKey={c => c.id}
           renderRow={c => (
-            <ChatRow conv={c} state={states.get(c.id) ?? null} machine={places.get(c.id)} marks={states.size > 0} current={activeConversationId === c.id}
-              menuItems={row => [...toCode(c), ...menuItems(c, row)]} openMenu={openMenu} onOpen={closeDrawer} />
+            <ChatRow conv={c} state={states.get(c.id) ?? null} machine={places.get(c.id)} current={activeConversationId === c.id}
+              menuItems={row => [...toCode(c), ...menuItems(c, row)]} openMenu={openRowMenu} onOpen={closeDrawer} />
           )}
           loading={isLoading}
           placeholder={<SidebarEmpty title={conversations.length === 0 ? words.noConversations : strings.chrome.noMatches} />}
           cycle={{ current: listed.find(c => c.id === activeConversationId), onSelect: c => navigation.toConversation(c.id) }}
           rail={<ChatRail chats={onRail} states={states} current={activeConversationId} untitled={words.untitled} onOpen={id => navigation.toConversation(id)} />}
-          top={<>
+          top={<div data-chat-list-top className="contents">
             {top({ collapsed })}
             <div className="flex flex-col gap-0.5 px-2 pt-2 pb-1">
               <LinkComponent target={{ kind: 'newChat' }} className={`${link} font-medium`} title={words.newChat}
@@ -327,20 +529,28 @@ function ChatSidebar({ top }: { top: (state: { collapsed: boolean }) => ReactNod
                 <SearchInput ref={searchBox} value={search} onValueChange={setSearch} label={strings.chrome.searchLabel} placeholder={strings.chrome.searchPlaceholder} />
               </div>
             )}
-          </>}
-          footer={<ManageProvidersLink />}
+          </div>}
+          footer={<span data-chat-list-top className="contents"><ManageProvidersLink /></span>}
         />
       )}
       {overlays}
-    </>
+    </div>
   )
 }
 
 /** The chat page's layout, with the Studio's list of chats. */
-export function StudioChatLayout({ sidebarMode, sidebarTop, children }: { sidebarMode: SidebarMode; sidebarTop: (state: { collapsed: boolean }) => ReactNode; children: ReactNode }) {
+export function StudioChatLayout({ sidebarMode, sidebarTop, column, children }: {
+  sidebarMode: SidebarMode
+  sidebarTop: (state: { collapsed: boolean }) => ReactNode
+  /** With it, the one-column layout has the list in its column. */
+  column?: ChatColumn
+  children: ReactNode
+}) {
   return (
     <KeyboardShortcutsProvider>
-      <ConversationLayout sidebar={<ChatSidebar top={sidebarTop} />} sidebarMode={sidebarMode}>{children}</ConversationLayout>
+      <ConversationLayout sidebar={<ChatSidebar top={sidebarTop} column={column} />} sidebarMode={sidebarMode}
+        // The page's own header opens it.
+        drawerToggle={false}>{children}</ConversationLayout>
     </KeyboardShortcutsProvider>
   )
 }

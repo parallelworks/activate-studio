@@ -1,8 +1,13 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsView } from '../src/views/SettingsView'
 import { WorkflowsSection } from '../src/components/WorkflowsSection'
 import { ownNavWidth, saveNavWidth } from '../src/config'
+import { holdUnsaved } from '../src/unsaved'
+import { setOneColumn } from '../src/oneColumn'
+
+// A switch presses its hidden input with a PointerEvent, which jsdom does not have.
+if (!('PointerEvent' in window)) Object.assign(window, { PointerEvent: class extends MouseEvent {} })
 
 const LOCKED = "On a Studio with sign-in, only its administrators change its settings."
 
@@ -56,6 +61,18 @@ describe('Settings on a Studio with sign-in, for someone who is not an administr
     expect(screen.getAllByText(/only its administrators change its settings\. They show here as they are set/).length).toBeGreaterThan(0)
   })
 
+  it('shows the line about the deployment\'s defaults to administrators only', async () => {
+    stub(true)
+    at('#view=settings:appearance')
+    const { unmount } = render(<SettingsView />)
+    await screen.findByText('Theme in this browser')
+    expect(screen.queryByText(/environment defaults/)).toBeNull()
+    unmount()
+    stub(false)
+    render(<SettingsView />)
+    expect(await screen.findByText(/environment defaults/)).toBeInTheDocument()
+  })
+
   it('leaves the theme in this browser theirs', async () => {
     stub(true)
     at('#view=settings:appearance')
@@ -94,11 +111,14 @@ describe('Settings on a Studio with sign-in, for someone who is not an administr
     expect(await screen.findByText(/Tool files do not run on this Studio/)).toBeInTheDocument()
   })
 
-  it('shows no feature preview switch, and reads nothing of the GUFI preview', async () => {
+  it('shows only the person\'s own feature preview switch, and reads nothing of the GUFI preview', async () => {
     stub(true)
     at('#view=settings:previews')
     render(<SettingsView />)
-    expect(await screen.findByTestId('previews-admins')).toHaveTextContent("Feature previews are set by this Studio's administrators.")
+    expect(await screen.findByTestId('previews-admins')).toHaveTextContent("The other feature previews are set by this Studio's administrators.")
+    fireEvent.click(screen.getByRole('switch', { name: 'One sidebar' }))
+    expect(localStorage.getItem('ade-one-column')).toBe('1')
+    act(() => setOneColumn(false))
     expect(screen.queryByRole('switch', { name: 'GUFI common external database schema' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull()
     const gets = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map(c => String(c[0]))
@@ -184,6 +204,33 @@ describe('Save settings that reloads the page', () => {
     const { reload } = await savedAndReloading()
     expect(reload).not.toHaveBeenCalled()
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: 2000 })
+  })
+
+  it('asks first where text in the Library is not saved: Keep editing saves nothing; Save or Discard saves once', async () => {
+    const puts = stub(false)
+    at('#view=settings:tools')
+    const view = render(<SettingsView />)
+    const asks: { then: () => void; o?: { stay?: () => void } }[] = []
+    const drop = holdUnsaved({ path: 'notes/plan.md', ask: (then, o) => asks.push({ then, o }) })
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: 'Save settings' }))
+      await waitFor(() => expect(asks).toHaveLength(1))
+      asks[0].o?.stay?.()
+      await new Promise(r => setTimeout(r, 20))
+      expect(puts).toEqual([])
+      fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+      await waitFor(() => expect(asks).toHaveLength(2))
+      drop()
+      asks[1].then()
+      expect(await screen.findByText('Saved. Reloading…')).toBeInTheDocument()
+      expect(puts).toHaveLength(1)
+    } finally { drop() }
+    // The reload it ends in, stood in for (jsdom cannot reload).
+    const real = window.location
+    const reload = vi.fn()
+    vi.stubGlobal('location', new Proxy({}, { get: (_, k) => k === 'reload' ? reload : Reflect.get(real, k) }))
+    view.unmount()
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   it('reloads at once where Settings is left before then, and leaves no timer behind', async () => {

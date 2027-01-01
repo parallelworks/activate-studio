@@ -1,8 +1,9 @@
 import { checked, chooseComputer, chooseFolder, closeMenu, computers, folderRoute, nameComputer, pickOption } from './addLibraryHelpers'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { addChoices } from '../src/components/addLibraryTarget'
 import { addedMessage } from '../src/components/LibraryAddDialogs'
+import { tellLastSearch } from '../src/lastSearch'
 
 const caps = (fullText: boolean, vectors = false) => ({ index: true, fullText, vectors })
 
@@ -81,8 +82,12 @@ interface Server {
   /** An rclone remote among the Transfers locations. */
   rclone?: boolean
   libs: Record<string, unknown>[]
+  /** The app's configuration's libraries, where they are older than the listing. */
+  cfgLibs?: Record<string, unknown>[]
   user: Record<string, unknown>[]
   primary: string
+  /** Whether the main folder is there, as the setup status says; there unless false. */
+  primaryThere?: boolean
   indexed: boolean
   startedAt: string
   jobDone: boolean
@@ -93,15 +98,32 @@ interface Server {
   cloud?: Record<string, Record<string, unknown>>
   /** Where each library would move to. */
   plans?: Record<string, { index: string | null; folder: string | null; why: string | null }>
+  /** What a Check (POST /api/user-libraries/{id}/check) answers, as a 502; it passes where unset. */
+  checkSays?: string
   /** What /api/user-libraries/there says is gone. */
-  gone?: { id: string; folderGone: boolean; indexGone: boolean; line: string }[]
+  gone?: { id: string; folderGone: boolean; indexGone: boolean; folderUnread?: boolean; indexUnread?: boolean; line: string }[]
+  /** What /api/user-libraries/known says; nothing where unset. */
+  known?: { gone: unknown[]; unasked: string[]; checking?: string[] }
+  /** Held until it settles: what /api/user-libraries/there answers waits for it. */
+  thereHold?: Promise<void>
   fail?: Record<string, string>
+  /** Answered 409 with this text, as the server refuses a change to a
+   *  library whose folder is not there. */
+  refused?: Record<string, string>
+  /** People sign in to this Studio (config's signIn). */
+  signIn?: boolean
+  /** When the main library last synced, as the index status says. */
+  lastSweepAt?: string | null
   calls: { method: string; url: string; body: unknown }[]
+  /** The looks Update now answered with, in order. */
+  looks: string[]
+  /** The job a Rebuild answers with, and how GET /api/index/job/{id} says it ended. */
+  rebuildJob?: { id: number; state: 'done' | 'error'; error?: string }
 }
 
 const server = (over: Partial<Server> = {}): Server => ({
   platform: false, standalone: true, ssh: true, libs: [PRIMARY, SITE], user: [], primary: '/home/u/Notes', indexed: true,
-  startedAt: 'first start', jobDone: false, build: 'none', calls: [], ...over,
+  startedAt: 'first start', jobDone: false, build: 'none', calls: [], looks: [], ...over,
 })
 
 function stubServer(s: Server) {
@@ -113,10 +135,11 @@ function stubServer(s: Server) {
     s.calls.push({ method, url, body })
     const path = url.split('?')[0]
     if (s.fail?.[`${method} ${path}`]) return reply({ error: s.fail[`${method} ${path}`] }, 400)
+    if (s.refused?.[`${method} ${path}`]) return reply({ error: s.refused[`${method} ${path}`] }, 409)
     const skip = path.match(/^\/api\/libraries\/([^/]+)\/skip$/)
     if (skip && method === 'GET') return reply({ dirs: ['.git', '.snapshot'], types: ['.iso'], ownDirs: false, ownTypes: true, all: { dirs: ['.git', '.snapshot'], types: [] } })
     if (path === '/api/config') {
-      return reply({ appName: 'Studio', platform: s.platform, user: { id: 'u', username: 'u' }, libraries: s.libs.map(l => ({ ...l, indexRoot: undefined, sourceRoot: undefined })) })
+      return reply({ appName: 'Studio', platform: s.platform, signIn: !!s.signIn, user: { id: 'u', username: 'u' }, libraries: (s.cfgLibs ?? s.libs).map(l => ({ ...l, indexRoot: undefined, sourceRoot: undefined })) })
     }
     const depth = /^\/api\/libraries\/([^/]+)\/depth$/.exec(path)
     if (depth && method === 'PUT') {
@@ -162,7 +185,8 @@ function stubServer(s: Server) {
       s.libs = [...s.libs, BUILT_HERE]
       return reply({ library: BUILT_HERE, job: { id: 9 } })
     }
-    if (/^\/api\/libraries\/[^/]+\/rebuild$/.test(path)) return reply({ library: s.libs.find(l => path.includes(String(l.id))) })
+    if (/^\/api\/libraries\/[^/]+\/rebuild$/.test(path)) return reply({ library: s.libs.find(l => path.includes(String(l.id))), ...(s.rebuildJob ? { job: { id: s.rebuildJob.id, state: 'queued' } } : {}) })
+    if (s.rebuildJob && path === `/api/index/job/${s.rebuildJob.id}`) return reply({ id: s.rebuildJob.id, state: s.rebuildJob.state, error: s.rebuildJob.error ?? null })
     if (path === '/api/transfers/locations') {
       return reply({ locations: [
         { id: 'library:kb', kind: 'library', label: 'Notes', available: true, writable: true, browsable: true, indexed: true, detail: 'this computer' },
@@ -185,7 +209,9 @@ function stubServer(s: Server) {
     if (/^\/api\/libraries\/[^/]+\/update$/.test(path)) {
       // The look is on from the answer until it ends.
       s.libs = s.libs.map(l => (l.copyOf && path.includes(String(l.id)) ? { ...l, copyOf: { ...(l.copyOf as object), looking: true } } : l))
-      return reply({ library: s.libs.find(l => path.includes(String(l.id))), started: true })
+      // Each press's look is named in the answer.
+      s.looks.push(`look-${s.looks.length + 1}`)
+      return reply({ library: s.libs.find(l => path.includes(String(l.id))), started: true, look: s.looks.at(-1) })
     }
     if (path === '/api/libraries/bucket') {
       s.libs = [...s.libs, { ...BUCKET, build: { ...BUCKET.build, state: 'building', builtAt: null, files: null, dirs: null, progress: { phase: 'Listing store, research', done: 0, total: 0, current: '12,000 objects' } }, bucket: { ...BUCKET.bucket, listedAt: null, objects: 0, bytes: 0, requests: 0 } }]
@@ -248,7 +274,10 @@ function stubServer(s: Server) {
       return reply(method === 'POST' ? s.user.find(l => path.includes(String(l.id))) ?? {} : s.plans?.[path.split('/')[3]] ?? { index: null, folder: null, why: null })
     }
     if (/^\/api\/user-libraries\/[^/]+\/old-folder$/.test(path)) return reply({})
-    if (path === '/api/user-libraries/there') return reply({ gone: s.gone ?? [] })
+    if (path === '/api/user-libraries/known' && s.known) return reply(s.known)
+    if (path === '/api/user-libraries/there') { await s.thereHold; return reply({ gone: s.gone ?? [] }) }
+    const check = /^\/api\/user-libraries\/([^/]+)\/check$/.exec(path)
+    if (check && method === 'POST') return s.checkSays ? reply({ error: s.checkSays }, 502) : reply({ id: decodeURIComponent(check[1]), gone: [] })
     if (path === '/api/user-libraries/cloud-home') {
       const c = new URL(url, 'http://x').searchParams.get('cluster') ?? ''
       return reply(s.cloud?.[c] ?? { cluster: c, cloud: false })
@@ -263,7 +292,7 @@ function stubServer(s: Server) {
       if (!s.standalone) return reply({ firstRun: false, standalone: false, canRestart: false })
       return reply({
         firstRun: false, standalone: true, canRestart: true, launcher: true,
-        primary: { path: s.primary, exists: true, writable: true, indexed: s.indexed, ...(url.includes('files=1') ? { files: 12 } : {}) },
+        primary: { path: s.primary, exists: s.primaryThere !== false, writable: true, indexed: s.indexed, ...(url.includes('files=1') ? { files: 12 } : {}) },
         gufi: { found: true, bin: '/opt/gufi/bin', semantic: false }, job: null,
       })
     }
@@ -283,11 +312,12 @@ function stubServer(s: Server) {
       const last = s.build === 'done' || s.build === 'cancelled' ? buildJob(s.build) : null
       return reply({
         running: !!job, job, queued: [], last, lastBuild: last, runs: last ? [last] : [], indexed: s.indexed && !s.deleted,
-        incomplete: s.build === 'cancelled', threads: 8, lastSweepAt: null, lastSweepMs: null, lastChanges: [], lastError: null, sweepIntervalSec: 300,
+        incomplete: s.build === 'cancelled', threads: 8, lastSweepAt: s.lastSweepAt ?? null, lastSweepMs: null, lastChanges: [], lastError: null, sweepIntervalSec: 300,
         log: { path: '/data/logs/indexing.log', bytes: 10, reveal: false },
       })
     }
     if (path === '/api/index/build') { s.build = 'running'; return reply(buildJob('running')) }
+    if (path === '/api/index/sweep' && method === 'POST') { s.lastSweepAt = new Date().toISOString(); return reply({ changed: [] }) }
     if (path === '/api/index/cancel') { s.build = 'cancelled'; return reply({ stopped: 1 }) }
     if (path === '/api/index' && method === 'DELETE') { s.deleted = true; s.indexed = false; return reply({ id: 8, kind: 'delete', state: 'queued' }) }
     if (path === '/api/index/log') return new Response('2026-10-01 00:00:00 [7 build] Updating the index: started on 8 threads\n', { status: 200 })
@@ -303,12 +333,13 @@ function stubServer(s: Server) {
 
 // The app's configuration is kept per module, so each test renders the page
 // from fresh modules and sees its own server's platform flag.
-async function renderPage(s: Server) {
+async function renderPage(s: Server, active?: boolean) {
   stubServer(s)
   vi.resetModules()
   ;(await import('../src/indexActivity')).setIndexPollingForTests(10, 10)
   const { LibrariesSection } = await import('../src/components/LibrariesSection')
-  return render(<LibrariesSection pollMs={5} />)
+  const r = render(<LibrariesSection pollMs={5} active={active} />)
+  return { ...r, shown: (on: boolean) => r.rerender(<LibrariesSection pollMs={5} active={on} />) }
 }
 
 /** A library's card. */
@@ -395,8 +426,8 @@ describe('Settings, Indexing, Libraries', () => {
     await renderPage(s)
     await waitFor(() => rowOf('Notes'))
     // Without sign-in the main library is the person's own folder here.
-    expect(screen.getByText(/your folder on this computer, is written here\. The libraries you index on your remote computers are written as your account there/)).toBeInTheDocument()
-    expect(screen.getByText(/The others are read only/)).toBeInTheDocument()
+    expect(screen.getByText(/your folder on this computer, is written here, and so is another folder on this computer whose card says Read and write\. The libraries you index on your remote computers are written as your account there/)).toBeInTheDocument()
+    expect(screen.getByText(/The Studio does not change the others itself: indexes connected as they\s+are, buckets, and kept copies\. piko can change files in a folder on this computer when you start it there and allow it\. Transfers can copy files to an index on a remote computer, where your account can write\./)).toBeInTheDocument()
     expect(screen.queryByText(/only one written to/)).toBeNull()
   })
 
@@ -506,7 +537,7 @@ describe('Settings, Indexing, Libraries', () => {
 
     const main = await waitFor(() => rowOf('Notes'))
     expect(within(main).getByText('Main folder')).toBeInTheDocument()
-    expect(within(main).getByText(/· Read\/write$/)).toBeInTheDocument()
+    expect(within(main).getByText(/· Read and write$/)).toBeInTheDocument()
     expect(within(main).getByTitle('/home/u/Notes')).toBeInTheDocument()
     expect(await within(main).findByText('12 files')).toBeInTheDocument()
     // Ready, as every other library that can be searched says.
@@ -564,6 +595,53 @@ describe('Settings, Indexing, Libraries', () => {
     expect(s.calls.some(c => c.method === 'DELETE' && c.url === '/api/libraries/site')).toBe(true)
   })
 
+  it('a library elsewhere says what its last search was told, until one goes through', async () => {
+    const lastSearch = { at: '2026-12-30T10:00:00Z', reason: 'me@box refused the sign-in over ssh: press Check, or run ssh me@box in a terminal to see why', partial: false }
+    const s = server({ user: [{ ...SSH, lastSearch }] })
+    await renderPage(s)
+    await screen.findByText('index on box', { selector: '.lib-name' })
+    const card = () => within(rowOf('index on box'))
+    expect(card().getByText('Last search failed')).toBeInTheDocument()
+    expect(card().queryByText('Ready')).toBeNull()
+    expect(card().getByText(`Last search: ${lastSearch.reason} (${new Date(lastSearch.at).toLocaleString()})`)).toBeInTheDocument()
+
+    // Searches on other pages say it; the only request of this one's is
+    // whether its folders are there, looked at again after each.
+    const asked = s.calls.length
+    const { tellLastSearch } = await import('../src/lastSearch')
+    act(() => tellLastSearch({ [SSH.id]: null, other: lastSearch }))
+    expect(card().getByText('Ready')).toBeInTheDocument()
+    expect(card().queryByText(/Last search/)).toBeNull()
+
+    // A folder left out: the rest is searched, and it is Ready.
+    act(() => tellLastSearch({ [SSH.id]: { ...lastSearch, reason: 'the account on me@box may not open a folder of its index, such as shut; the rest was searched', partial: true } }))
+    expect(card().getByText('Ready')).toBeInTheDocument()
+    expect(card().getByText(/^Last search: the account on me@box may not open a folder of its index, such as shut; the rest was searched \(/)).toBeInTheDocument()
+    // Each went through, so each may try its system again.
+    expect(s.calls.slice(asked).map(c => c.url)).toEqual([`/api/user-libraries/there?fresh=1&try=${SSH.id}`, `/api/user-libraries/there?fresh=1&try=${SSH.id}`])
+  })
+
+  // Status kept "24 files" after a rebuild to 5: a quick build was over
+  // before anything saw it run, so nothing read the counts again.
+  it('a build that ended has the counts read again, here and on another computer, though it was never seen running', async () => {
+    const here = { ...BUILT_HERE, build: { ...BUILT_HERE.build, state: 'ready', builtAt: '2026-12-01T00:00:00Z', files: 24, dirs: 1, progress: null } }
+    const s = server({ libs: [PRIMARY, here], user: [{ ...SSH }], canBuild: true })
+    const changed = vi.fn()
+    window.addEventListener('ade-kb-changed', changed)
+    try {
+      await renderPage(s)
+      const card = await waitFor(() => rowOf('Papers'))
+      await waitFor(() => rowOf('index on box'))
+      expect(changed).not.toHaveBeenCalled()
+      s.libs = [PRIMARY, { ...here, build: { ...here.build, builtAt: '2026-12-02T00:00:00Z', files: 5 } }]
+      fireEvent.click(within(card).getByRole('button', { name: 'Rebuild' }))
+      await waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+      s.user = [{ ...SSH, builtAt: '2026-12-02T00:00:00Z', files: 5 }]
+      fireEvent.click(within(rowOf('index on box')).getByRole('button', { name: 'Check' }))
+      await waitFor(() => expect(changed).toHaveBeenCalledTimes(2))
+    } finally { window.removeEventListener('ade-kb-changed', changed) }
+  })
+
   it('an ssh library shows the account ssh reaches, on one line cut in the middle, whole on hover and in Copy', async () => {
     const lib = { ...SSH, id: 'u-alias', label: 'alias index', site: 'box', destination: 'box', port: null, reached: 'me@a-long-host-name.example.org', indexRoot: '/data/groups/me/projects/archive' }
     await renderPage(server({ user: [lib] }))
@@ -574,6 +652,16 @@ describe('Settings, Indexing, Libraries', () => {
     expect(value).toHaveAttribute('aria-label', 'me@a-long-host-name.example.org:/data/groups/me/projects/archive')
     expect(value.querySelector('.lib-path-tail')).toHaveTextContent(/^\/projects\/archive$/)
     expect(within(row).getByRole('button', { name: 'Copy the index path of alias index' })).toBeInTheDocument()
+  })
+
+  it('an ssh library is shown by its host as it was added, the address ssh reaches in its icon\'s title', async () => {
+    const lib = { ...SSH, id: 'u-alias', label: 'alias index', site: 'lab', destination: 'lab', port: 2222, reached: 'me@10.0.0.5', machine: 'me@10.0.0.5', shown: 'lab:2222', indexRoot: '/data/index' }
+    await renderPage(server({ user: [lib] }))
+    const row = await waitFor(() => rowOf('alias index'))
+    expect(within(row).getByTitle('lab:2222:/data/index')).toHaveTextContent('lab:2222:/data/index')
+    expect(row.querySelector('.lib-access')).toHaveTextContent('(on lab:2222)')
+    expect(row.querySelector('.lib-access [data-testid="machine-label"]')).toHaveAttribute('title', 'lab:2222 (me@10.0.0.5)')
+    expect(row.textContent).not.toContain('10.0.0.5')
   })
 
   it('opens with the add form showing when the + Add menu sent us', async () => {
@@ -767,6 +855,13 @@ describe('Settings, Indexing, Libraries', () => {
     expect(from.closest('dd')?.textContent).not.toContain(',')
   })
 
+  it('a copy whose location has its name says all of where it is from, on as many lines as it takes', async () => {
+    await renderPage(server({ libs: [PRIMARY, { ...COPY, label: 'Drop', copyOf: { ...COPY.copyOf, which: 'saved location on ada@storage-lab1' } }] }))
+    const from = within(await waitFor(() => rowOf('Drop'))).getByText('Drop (saved location on ada@storage-lab1):/upload')
+    expect(from).toHaveClass('lib-path-whole')
+    expect(from.querySelector('.lib-path-head')).toBeNull()
+  })
+
   it('a depth set by the deployment shows its note on a line of its own, under the depth (P)', async () => {
     const why = 'On a Studio with sign-in, the deployment\'s libraries are indexed as its administrators set them.'
     await renderPage(server({ libs: [{ ...PRIMARY, readOnlyWhy: why }] }))
@@ -799,6 +894,79 @@ describe('Settings, Indexing, Libraries', () => {
     expect(within(row).getByText('1 folder, 1 file')).toBeInTheDocument()
     expect(within(row).getByText('Ready; the last pass failed')).toBeInTheDocument()
     expect(row.textContent).toMatch(/the last look failed: its location, Drop, upload, is no longer in Transfers/)
+  })
+
+  // A look of a copy library ends: the listing has what it found.
+  const lookEnds = (s: ReturnType<typeof server>, found: Record<string, unknown>) => {
+    s.libs = s.libs.map(l => (l.id === 'upload' ? { ...l, copyOf: { ...COPY.copyOf, checkedAt: '2026-11-16T12:45:00Z', ...found } } : l))
+  }
+  const updates = (s: ReturnType<typeof server>) => s.calls.filter(c => c.url === '/api/libraries/upload/update').map(c => c.body)
+
+  it('a copy library whose location folder has no files says so, and its Update now looks first: with the files back it asks nothing and the line goes', { timeout: 15_000 }, async () => {
+    const s = server({ libs: [PRIMARY, { ...COPY, copyOf: { ...COPY.copyOf, sourceEmpty: true, kept: 3 } }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('upload'))
+    expect(within(row).getByText('Location folder empty')).toBeInTheDocument()
+    expect(row.textContent).toContain('The folder at Drop, upload has no files now, so the copy is kept as it was. If it is on a drive that is not connected, connect it, or press Update now to empty the copy.')
+    // The drive is connected again: Update now looks, without emptying.
+    fireEvent.click(within(row).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(updates(s)).toEqual([{}]))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    lookEnds(s, { look: s.looks.at(-1) })
+    await waitFor(() => expect(within(rowOf('upload')).getByText('Ready')).toBeInTheDocument(), { timeout: 5000 })
+    expect(rowOf('upload').textContent).not.toContain('has no files now')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(updates(s)).toEqual([{}])
+  })
+
+  it('Update now asks, with the count, only when its own look finds the location folder empty, and a yes posts empty', { timeout: 15_000 }, async () => {
+    const s = server({ libs: [PRIMARY, COPY] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('upload'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(updates(s)).toEqual([{}]))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    lookEnds(s, { look: s.looks.at(-1), sourceEmpty: true, kept: 3 })
+    const ask = await screen.findByRole('alertdialog', { name: 'Update upload?' }, { timeout: 5000 })
+    expect(ask.textContent).toContain('The folder at Drop, upload has no files now, so Update now deletes the copy\'s 3 files and empties the index of upload; if it is on a drive that is not connected, connect the drive instead.')
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(updates(s)).toEqual([{}])
+    expect(within(rowOf('upload')).getByText('Location folder empty')).toBeInTheDocument()
+    // Pressed again, its look finds the folder still empty: asked again,
+    // and the yes posts empty.
+    fireEvent.click(within(rowOf('upload')).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(updates(s)).toEqual([{}, {}]))
+    lookEnds(s, { look: s.looks.at(-1), sourceEmpty: true, kept: 3 })
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Update upload?' }, { timeout: 5000 })).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(updates(s)).toEqual([{}, {}, { empty: true }]))
+  })
+
+  it('a look that is not this page\'s press asks nothing: a timed look, or another page\'s Update now', { timeout: 15_000 }, async () => {
+    // Another page pressed, and its look found the folder empty.
+    const s = server({ libs: [PRIMARY, { ...COPY, copyOf: { ...COPY.copyOf, sourceEmpty: true, kept: 3, look: 'look-elsewhere' } }] })
+    await renderPage(s)
+    await waitFor(() => rowOf('upload'))
+    expect(within(rowOf('upload')).getByText('Location folder empty')).toBeInTheDocument()
+    // This page presses, and a timed look's result is what the listing
+    // has when the look ends: its own look did not run.
+    fireEvent.click(within(rowOf('upload')).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(updates(s)).toEqual([{}]))
+    lookEnds(s, { sourceEmpty: true, kept: 3 })
+    await waitFor(() => expect(within(rowOf('upload')).getByText('Location folder empty')).toBeInTheDocument(), { timeout: 5000 })
+    await new Promise(r => setTimeout(r, 300))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(updates(s)).toEqual([{}])
+  })
+
+  it('Update now on a copy library whose location has files asks nothing and posts no empty', async () => {
+    const s = server({ libs: [PRIMARY, COPY] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('upload'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Update now' }))
+    await waitFor(() => expect(posted(s, '/api/libraries/upload/update')).toHaveLength(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(s.calls.find(c => c.url === '/api/libraries/upload/update')?.body).toEqual({})
   })
 
   it('indexes a bucket of an rclone remote from its listing', async () => {
@@ -970,6 +1138,31 @@ describe('Settings, Indexing, Libraries', () => {
     expect(within(row).getByText('6 folders, 40 files')).toBeInTheDocument()
     fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))
     await waitFor(() => expect(posted(s, '/api/libraries/papers/rebuild')).toHaveLength(1))
+  })
+
+  it('Rebuild of a copy says it started, and then that it failed where it failed at once, with what was said', async () => {
+    const s = server({ libs: [PRIMARY, COPY] })
+    s.rebuildJob = { id: 41, state: 'error', error: 'copying from Drop, upload: Drop cannot be reached: me@drop: Permission denied (publickey).' }
+    await renderPage(s)
+    const ui = await import('@parallelworks/ui')
+    const success = vi.spyOn(ui.toast, 'success')
+    const info = vi.spyOn(ui.toast, 'info')
+    const error = vi.spyOn(ui.toast, 'error')
+    const row = await waitFor(() => rowOf('upload'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))
+    await waitFor(() => expect(info).toHaveBeenCalledWith('Rebuilding upload.'))
+    await waitFor(() => expect(error).toHaveBeenCalledWith(expect.stringMatching(/^The rebuild of upload failed: copying from Drop, upload: .*Permission denied/)), { timeout: 5000 })
+    expect(success).not.toHaveBeenCalled()
+  })
+
+  it('Rebuild that goes through says so once it is done', async () => {
+    const s = server({ libs: [PRIMARY, { ...BUILT_HERE, build: { ...BUILT_HERE.build, state: 'ready', files: 40, dirs: 6, builtAt: '2026-10-20T00:00:00Z', progress: null } }] })
+    s.rebuildJob = { id: 42, state: 'done' }
+    await renderPage(s)
+    const success = vi.spyOn((await import('@parallelworks/ui')).toast, 'success')
+    fireEvent.click(within(await waitFor(() => rowOf('Papers'))).getByRole('button', { name: 'Rebuild' }))
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Rebuilt Papers.'), { timeout: 5000 })
+    expect(success).not.toHaveBeenCalledWith('Rebuilding Papers.')
   })
 
   it('sets the depth per library the Studio builds; an index it only reads shows what it has', async () => {
@@ -1282,6 +1475,370 @@ describe('a library whose folder or index is gone', () => {
     await waitFor(() => expect(rowOf('data on box').textContent).toContain(line))
     expect(rowOf('data on box').textContent).toContain('Index gone')
   })
+
+  // An index connected over ssh, and what the server says of it.
+  const CONNECTED = { ...SSH, id: 'u-lab', label: 'lab index', existing: true, indexRoot: '/home/me/labidx/lab' }
+  const GONE = { id: 'u-lab', folderGone: false, indexGone: true, line: 'Its index /home/me/labidx/lab on me@box is gone. Remove it from the list, or connect the index again where it is now.' }
+  const thereAsks = (s: Server) => s.calls.filter(c => c.url.startsWith('/api/user-libraries/there')).length
+  const lastThere = (s: Server) => s.calls.filter(c => c.url.startsWith('/api/user-libraries/there')).at(-1)?.url
+
+  it('an index that cannot be read says so, with no Index gone', async () => {
+    const line = 'Its index /home/me/labidx/lab on me@box cannot be read as me: /home/me/labidx does not let that account in. It is not gone; give the account access again, then press Check.'
+    await renderPage(server({ user: [CONNECTED], gone: [{ id: 'u-lab', folderGone: false, indexGone: false, indexUnread: true, line }] }))
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain(line))
+    expect(rowOf('lab index').textContent).toContain('Cannot be read')
+    expect(rowOf('lab index').textContent).not.toContain('Index gone')
+  })
+
+  it('is looked at again, not kept: after a Check, as Settings is shown and as the window is looked at again', async () => {
+    const s = server({ user: [CONNECTED], gone: [GONE] })
+    const page = await renderPage(s, false)
+    // Hidden Settings, its list read, asks nothing.
+    await waitFor(() => rowOf('lab index'))
+    expect(thereAsks(s)).toBe(0)
+    // Shown: asked, looked at afresh.
+    page.shown(true)
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain('Index gone'))
+    // Settings opened is not something done to the computer: it tries no
+    // system that refused the sign-in.
+    expect(s.calls.find(c => c.url.startsWith('/api/user-libraries/there'))?.url).toBe('/api/user-libraries/there?fresh=1')
+    // Hidden and shown again, as Settings opened again: asked again.
+    s.gone = []
+    page.shown(false)
+    page.shown(true)
+    await waitFor(() => expect(rowOf('lab index').textContent).not.toContain('Index gone'))
+    expect(thereAsks(s)).toBe(2)
+    // Gone again behind its back: Check asks.
+    s.gone = [GONE]
+    fireEvent.click(within(rowOf('lab index')).getByRole('button', { name: 'Check' }))
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain('Index gone'))
+    // A Check that passed tries its system again, even one that refused before.
+    expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1&try=u-lab')
+    // Back, and the window looked at again: asked, a few seconds after the last ask.
+    s.gone = []
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 6_000)
+      act(() => { window.dispatchEvent(new Event('focus')) })
+      await waitFor(() => expect(rowOf('lab index').textContent).not.toContain('Index gone'))
+      // Only looked at: a system that could not be asked is left alone.
+      expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1')
+      // At once again: not asked.
+      const n = thereAsks(s)
+      act(() => { window.dispatchEvent(new Event('focus')) })
+      expect(thereAsks(s)).toBe(n)
+    } finally { vi.useRealTimers() }
+  })
+
+  const REFUSED = 'me@box refused the sign-in over ssh (me@box: Permission denied (publickey)). The Studio does not sign in there again by itself: press Check once the sign-in works, or run ssh -p 2222 me@box in a terminal to see why.'
+  const BUILT_THERE = { ...BUILT_REMOTE, state: 'ready', indexRoot: '/home/me/.activate-studio/indexes/data-1a2b3c4d/data', builtAt: '2026-10-01T00:00:00Z', directories: 6, files: 40, progress: null }
+
+  it.each([['built there', BUILT_THERE], ['connected as it is', SSH]])('a page opened while a Check runs says so on the card (%s), and starts none', async (_, lib) => {
+    const s = server({ user: [{ ...lib, error: null }], known: { gone: [], unasked: [], checking: [lib.id] } })
+    await renderPage(s)
+    const { readNow } = await import('../src/live')
+    await waitFor(() => expect(within(rowOf(lib.label)).getByText('Checking')).toBeInTheDocument())
+    const card = () => within(rowOf(lib.label))
+    expect(card().queryByText('Ready')).toBeNull()
+    // Neither Check nor Rebuild can start another try meanwhile.
+    for (const b of card().getAllByRole('button', { name: /Check|Rebuild/ })) {
+      expect(b.hasAttribute('disabled') || b.getAttribute('aria-disabled') === 'true').toBe(true)
+      fireEvent.click(b)
+    }
+    // It ends: what it found is asked for once, with no try of the page's own.
+    const asked = s.calls.length
+    s.gone = [{ id: lib.id, folderGone: false, indexGone: true, line: 'Its index on me@box is gone.' }]
+    s.known = { gone: [], unasked: [], checking: [] }
+    await act(async () => { await readNow('/api/user-libraries/known') })
+    expect(await card().findByText('Index gone')).toBeInTheDocument()
+    expect(card().getByRole('button', { name: 'Check' })).toBeEnabled()
+    const after = s.calls.slice(asked)
+    expect(after.filter(c => c.url.includes('/there')).map(c => c.url)).toEqual(['/api/user-libraries/there?fresh=1'])
+    expect(after.some(c => c.url === '/api/user-libraries')).toBe(true)
+    expect(s.calls.filter(c => c.method === 'POST' && /\/(check|refresh)$/.test(c.url))).toEqual([])
+  })
+
+  it('a library built on another computer has a Check, which asks its computer again and changes nothing', async () => {
+    const s = server({ user: [BUILT_THERE], gone: [{ id: 'u-box-data', folderGone: false, indexGone: false, unreached: 'sign-in', line: REFUSED }] })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain('Sign-in refused'))
+    const row = rowOf('data on box')
+    expect(row.textContent).toContain(REFUSED)
+    expect(row.textContent).not.toContain('Ready')
+    expect(row.textContent).not.toContain('Index gone')
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeInTheDocument()
+    // Still refused: the card says so, and nothing else is asked of it.
+    s.checkSays = REFUSED
+    const error = vi.spyOn((await import('@parallelworks/ui')).toast, 'error')
+    fireEvent.click(within(row).getByRole('button', { name: 'Check' }))
+    await waitFor(() => expect(error).toHaveBeenCalled())
+    expect(s.calls.filter(c => c.method === 'POST' && c.url === '/api/user-libraries/u-box-data/check')).toHaveLength(1)
+    await waitFor(() => expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1'))
+    expect(rowOf('data on box').textContent).toContain('Sign-in refused')
+    // The sign-in works again: the Check passes and the card is Ready.
+    s.checkSays = undefined
+    s.gone = []
+    fireEvent.click(within(rowOf('data on box')).getByRole('button', { name: 'Check' }))
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain('Ready'))
+    expect(rowOf('data on box').textContent).not.toContain('Sign-in refused')
+    // A Check changes nothing: no rebuild, no other write.
+    expect(s.calls.filter(c => c.method !== 'GET' && !c.url.endsWith('/check') && c.url.startsWith('/api/user-libraries'))).toEqual([])
+  })
+
+  it('a computer that does not answer: Not reachable, and what to do', async () => {
+    const line = 'me@box could not be reached (ssh: connect to host box port 2222: Connection refused). Press Check once it is up.'
+    await renderPage(server({ user: [BUILT_THERE], gone: [{ id: 'u-box-data', folderGone: false, indexGone: false, unreached: 'answer', line }] }))
+    await waitFor(() => expect(rowOf('data on box').textContent).toContain('Not reachable'))
+    expect(rowOf('data on box').textContent).toContain(line)
+    expect(within(rowOf('data on box')).getByRole('button', { name: 'Check' })).toBeInTheDocument()
+  })
+
+  it('a search of it that went through takes Index gone off at once, and one that failed asks again', async () => {
+    const s = server({ user: [CONNECTED], gone: [GONE] })
+    await renderPage(s)
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain('Index gone'))
+    // The answer to the ask the search starts is held: the card does not wait for it.
+    let release = () => {}
+    s.thereHold = new Promise<void>(r => { release = r })
+    s.gone = []
+    const before = thereAsks(s)
+    act(() => tellLastSearch({ 'u-lab': null }))
+    expect(rowOf('lab index').textContent).not.toContain('Index gone')
+    await waitFor(() => expect(thereAsks(s)).toBe(before + 1))
+    expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1&try=u-lab')
+    release()
+    s.thereHold = undefined
+    // A failed search asks again, and shows what the answer says.
+    s.gone = [GONE]
+    act(() => tellLastSearch({ 'u-lab': { at: new Date().toISOString(), reason: 'me@box did not answer', partial: false } }))
+    await waitFor(() => expect(rowOf('lab index').textContent).toContain('Index gone'))
+    // It may have just tried to sign in there: the server does not again.
+    expect(lastThere(s)).toBe('/api/user-libraries/there?fresh=1')
+    // A search of another library asks nothing.
+    const n = thereAsks(s)
+    act(() => tellLastSearch({ other: null }))
+    expect(thereAsks(s)).toBe(n)
+  })
+
+  const READY_HERE = { ...BUILT_HERE, writable: true, writeChoice: { on: true }, build: { ...BUILT_HERE.build, state: 'ready', builtAt: '2026-10-01T00:00:00Z', files: 100, dirs: 3, progress: null } }
+
+  it('a folder on this computer that is not there: the folder and what to do, once, and no Rebuild', async () => {
+    const lib = { ...READY_HERE, writable: false, writeChoice: { on: true, why: 'Its folder is not there now: it was moved, renamed or deleted, or its drive is not connected.' }, missing: '/home/u/papers',
+      build: { ...READY_HERE.build, error: '/home/u/papers is not a folder any more' } }
+    await renderPage(server({ libs: [PRIMARY, lib] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByText('Folder not found')).toBeInTheDocument()
+    expect(within(row).getByTestId('library-missing')).toHaveTextContent('Its folder, /home/u/papers, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or remove the library. Until then it is not synced, and search finds its files as they were.')
+    expect(row.textContent).not.toContain('is not a folder any more')
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeDisabled()
+    expect(within(row).getByTestId('library-write-why')).toHaveTextContent('Read onlyUntil its folder is back.')
+    expect(row.textContent.split('is not there now').length - 1).toBe(1)
+  })
+
+  it('a folder found empty: the folder and what to do, once, not as an error, and Rebuild', async () => {
+    await renderPage(server({ libs: [PRIMARY, { ...READY_HERE, empty: '/home/u/papers' }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    const badge = within(row).getByText('Folder empty')
+    expect(badge.closest('[class*="warning"]')).not.toBeNull()
+    expect(badge.closest('[class*="error"]')).toBeNull()
+    expect(within(row).getByTestId('library-empty')).toHaveTextContent('Its folder, /home/u/papers, is empty now. If it is on a drive that is not connected, connect it. The index is kept as it was; Rebuild empties it.')
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeEnabled()
+    expect(row.textContent.split('is empty now').length - 1).toBe(1)
+  })
+
+  it('a folder found empty that is not the one indexed: read only until its drive is back, said once', async () => {
+    const why = '/home/u/papers is empty and is not the folder that was indexed, so its drive is probably not connected. Connect it, or press Rebuild to use the folder as it is.'
+    await renderPage(server({ libs: [PRIMARY, { ...READY_HERE, writable: false, empty: '/home/u/papers', emptyOther: true, writeChoice: { on: true, why }, heldWhy: why }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByTestId('library-write-why')).toHaveTextContent('Read onlyUntil its drive is connected, or Rebuild uses the folder as it is.')
+    expect(row.textContent).not.toContain(why)
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeEnabled()
+    expect(row.querySelector('.lib-access')).toHaveTextContent('Folder empty')
+    expect(row.querySelector('.lib-access')).not.toHaveTextContent('Read only')
+  })
+
+  it('the main folder not there: Folder not found, with the folder and what to do', async () => {
+    await renderPage(server({ libs: [{ ...PRIMARY, writable: false, missing: '/home/u/Notes' }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    expect(within(main).getByText('Folder not found')).toBeInTheDocument()
+    expect(within(main).getByTestId('library-missing')).toHaveTextContent('Its folder, /home/u/Notes, is not there now: it was moved, renamed or deleted, or its drive is not connected. Put it back or connect the drive, or choose another with Change folder. Until then it is not synced, nothing is written in it, and search finds its files as they were.')
+  })
+
+  // Put back while the page is open: the listing says so (the page reads
+  // it again when the libraries change), and the card follows it, with
+  // Update index again, not only once the page is left.
+  it('the main folder put back while the page is open: the card follows the listing', async () => {
+    const s = server({ libs: [{ ...PRIMARY, writable: false, missing: '/home/u/Notes' }, READY_HERE], primaryThere: false })
+    await renderPage(s)
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Folder not found')).toBeInTheDocument())
+    expect(within(rowOf('Notes')).queryByRole('button', { name: 'Update index' })).toBeNull()
+    s.libs = [PRIMARY, READY_HERE]
+    s.primaryThere = true
+    window.dispatchEvent(new Event('studio:libraries-changed'))
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Ready')).toBeInTheDocument())
+    expect(within(rowOf('Notes')).queryByText('Folder not found')).toBeNull()
+    expect(await within(rowOf('Notes')).findByRole('button', { name: 'Update index' })).toBeEnabled()
+    // And gone again.
+    s.libs = [{ ...PRIMARY, writable: false, missing: '/home/u/Notes' }, READY_HERE]
+    s.primaryThere = false
+    window.dispatchEvent(new Event('studio:libraries-changed'))
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Folder not found')).toBeInTheDocument())
+    await waitFor(() => expect(within(rowOf('Notes')).queryByRole('button', { name: 'Update index' })).toBeNull())
+  })
+
+  // Never indexed and not there: nothing was lost, so the listing says it
+  // is not made yet rather than missing. Once it is there (made by hand, or
+  // by a first write) the card follows, with Build index.
+  it('a main folder never indexed that appears while the page is open: the card follows the listing', async () => {
+    const notIndexed = { ...PRIMARY, caps: caps(false) }
+    const s = server({ libs: [{ ...notIndexed, notMade: '/home/u/Notes' }, READY_HERE], primaryThere: false, indexed: false })
+    await renderPage(s)
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Folder not found')).toBeInTheDocument())
+    expect(within(rowOf('Notes')).queryByRole('button', { name: 'Build index' })).toBeNull()
+    s.libs = [notIndexed, READY_HERE]
+    s.primaryThere = true
+    window.dispatchEvent(new Event('studio:libraries-changed'))
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Not indexed yet')).toBeInTheDocument())
+    expect(await within(rowOf('Notes')).findByRole('button', { name: 'Build index' })).toBeEnabled()
+  })
+
+  it('the main folder found empty: said on its card, not as an error', async () => {
+    await renderPage(server({ libs: [{ ...PRIMARY, empty: '/home/u/Notes' }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    const badge = within(main).getByText('Folder empty')
+    expect(badge.closest('[class*="error"]')).toBeNull()
+    expect(within(main).getByTestId('library-empty')).toHaveTextContent(/^Its folder, \/home\/u\/Notes, is empty now\. If it is on a drive that is not connected, connect it\. The index is kept as it was; .+ empties it\.$/)
+    expect(within(rowOf('Papers')).queryByTestId('library-empty')).toBeNull()
+  })
+
+  it('a drive inside a library found empty: Ready, with one line naming the folder', async () => {
+    await renderPage(server({ libs: [PRIMARY, { ...READY_HERE, heldFolders: ['/home/u/papers/nas'] }] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByText('Ready')).toBeInTheDocument()
+    expect(within(row).getByTestId('library-held')).toHaveTextContent('A folder in it, /home/u/papers/nas, is empty now. If it is on a drive that is not connected, connect it, or press Rebuild to use the folder as it is. Its part of the index is kept as it was.')
+    expect(row.querySelector('.lib-access')).toHaveTextContent('Read and write')
+  })
+
+  it('more drives inside a library found empty: the first, and how many more', async () => {
+    await renderPage(server({ libs: [{ ...PRIMARY, heldFolders: ['/home/u/Notes/nas', '/home/u/Notes/usb', '/home/u/Notes/cam'] }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    expect(within(main).getByText('Ready')).toBeInTheDocument()
+    expect(within(main).getByTestId('library-held')).toHaveTextContent('Folders in it, /home/u/Notes/nas and 2 more, are empty now. If they are on drives that are not connected, connect them, or press Update index to use the folder as it is. Their part of the index is kept as it was.')
+  })
+
+  it('the main folder held keeps its count, as a folder library\'s card does, and says Folder empty or Folder not found', async () => {
+    await renderPage(server({ libs: [{ ...PRIMARY, writable: false, empty: '/home/u/Notes', emptyOther: true, heldWhy: 'held' }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    await waitFor(() => expect(within(main).getByText('12 files')).toBeInTheDocument())
+    expect(main.querySelector('.lib-access')).toHaveTextContent('Folder empty')
+    cleanup()
+    await renderPage(server({ libs: [{ ...PRIMARY, writable: false, missing: '/home/u/Notes' }, READY_HERE] }))
+    const gone = await waitFor(() => rowOf('Notes'))
+    await waitFor(() => expect(within(gone).getByText('12 files')).toBeInTheDocument())
+    expect(gone.querySelector('.lib-access')).toHaveTextContent('Folder not found')
+  })
+
+  it('Rebuild on a card whose folder is held asks first, with how many files the index holds', async () => {
+    const s = server({ libs: [PRIMARY, { ...READY_HERE, writable: false, empty: '/home/u/papers', emptyOther: true, heldWhy: 'held' }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Its folder is empty now, so Rebuild empties the index of Papers, which holds 100 files; if the folder is on a drive that is not connected, connect the drive instead.')
+    expect(posted(s, '/api/libraries/papers/rebuild')).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Rebuild' }))
+    await waitFor(() => expect(posted(s, '/api/libraries/papers/rebuild')).toHaveLength(1))
+  })
+
+  it('and on a card with a folder in it held, naming that folder', async () => {
+    const s = server({ libs: [PRIMARY, { ...READY_HERE, heldFolders: ['/home/u/papers/nas'] }] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('A folder in it, /home/u/papers/nas, is empty now, so Rebuild empties its part of the index of Papers; if it is on a drive that is not connected, connect the drive instead.')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(posted(s, '/api/libraries/papers/rebuild')).toHaveLength(0)
+  })
+
+  it('Update index on the main folder held asks first too, with its count; not held, it does not ask', async () => {
+    const s = server({ libs: [{ ...PRIMARY, writable: false, empty: '/home/u/Notes', emptyOther: true, heldWhy: 'held' }, READY_HERE] })
+    await renderPage(s)
+    const main = await waitFor(() => rowOf('Notes'))
+    await waitFor(() => expect(within(main).getByText('12 files')).toBeInTheDocument())
+    fireEvent.click(within(main).getByRole('button', { name: 'Update index' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(dialog).toHaveTextContent('Its folder is empty now, so Update index empties the index of Notes, which holds 12 files; if the folder is on a drive that is not connected, connect the drive instead.')
+    expect(posted(s, '/api/index/build')).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Update index' }))
+    await waitFor(() => expect(posted(s, '/api/index/build')).toHaveLength(1))
+    cleanup()
+    const t = server()
+    await renderPage(t)
+    const ready = await waitFor(() => rowOf('Notes'))
+    fireEvent.click(within(ready).getByRole('button', { name: 'Update index' }))
+    await waitFor(() => expect(posted(t, '/api/index/build')).toHaveLength(1))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  it('where people sign in, the main folder found empty says to ask an administrator', async () => {
+    await renderPage(server({ standalone: false, signIn: true, libs: [{ ...PRIMARY, empty: '/home/u/Notes' }, READY_HERE] }))
+    const main = await waitFor(() => rowOf('Notes'))
+    expect(within(main).getByTestId('library-empty')).toHaveTextContent('Its folder, /home/u/Notes, is empty now. If it is on a drive that is not connected, connect it, or ask an administrator to rebuild its index to use the folder as it is. The index is kept as it was.')
+  })
+
+  it('a folder it could not read, as Search says it, and the libraries its folder is in', async () => {
+    const lib = { ...READY_HERE, unreadable: 'a folder could not be read (permission denied reading /home/u/papers/locked)',
+      overlap: [{ library: 'kb', label: 'Notes', path: 'papers', in: true, text: 'This folder is in Notes already, where you can change its files.' }] }
+    await renderPage(server({ libs: [{ ...PRIMARY, unreadable: 'a folder could not be read (permission denied reading /home/u/Notes/private)' }, lib] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).getByTestId('library-unreadable')).toHaveTextContent('Searched in part: a folder could not be read (permission denied reading /home/u/papers/locked).')
+    expect(within(row).getByTestId('library-overlap')).toHaveTextContent('This folder is in Notes already, where you can change its files.')
+    expect(within(row).getByText('Ready')).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeEnabled()
+    expect(rowOf('Notes').textContent).toContain('Searched in part: a folder could not be read (permission denied reading /home/u/Notes/private).')
+  })
+
+  it('a folder put back since the page loaded: the header reads the listing, and the config is read again', async () => {
+    const gone = { ...READY_HERE, writable: false, missing: '/home/u/papers', writeChoice: { on: true, why: 'Its folder is not there now: it was moved, renamed or deleted, or its drive is not connected.' } }
+    const s = server({ libs: [PRIMARY, READY_HERE], cfgLibs: [PRIMARY, gone] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    await waitFor(() => expect(row.querySelector('.lib-access')).toHaveTextContent('Read and write'))
+    await waitFor(() => expect(s.calls.filter(c => c.url === '/api/config').length).toBeGreaterThan(1))
+  })
+
+  // The folder went away after the card was read: the server refuses a
+  // Rebuild or a change of Access with 409, and the card reads the list
+  // again, so it says Folder not found and offers neither.
+  const GONE_WHY = 'Its folder is not there now: it was moved, renamed or deleted, or its drive is not connected.'
+  it.each([
+    ['Rebuild', 'POST /api/libraries/papers/rebuild', (row: HTMLElement) => fireEvent.click(within(row).getByRole('button', { name: 'Rebuild' }))],
+    ['Access', 'PUT /api/libraries/papers/write', (row: HTMLElement) => fireEvent.click(within(row).getByRole('button', { name: 'Read only' }))],
+  ])('a %s refused because its folder went away reads the list again', async (_what, route, act) => {
+    const s = server({ libs: [PRIMARY, READY_HERE] })
+    await renderPage(s)
+    const row = await waitFor(() => rowOf('Papers'))
+    await waitFor(() => expect(within(row).getByRole('button', { name: 'Rebuild' })).toBeEnabled())
+    const reads = s.calls.filter(c => c.url === '/api/libraries').length
+    s.libs = [PRIMARY, { ...READY_HERE, writable: false, missing: '/home/u/papers', writeChoice: { on: true, why: GONE_WHY } }]
+    s.refused = { [route]: GONE_WHY }
+    act(row)
+    await waitFor(() => expect(within(rowOf('Papers')).getByText('Folder not found')).toBeInTheDocument())
+    expect(s.calls.filter(c => c.url === '/api/libraries').length).toBeGreaterThan(reads)
+    expect(within(rowOf('Papers')).getByRole('button', { name: 'Rebuild' })).toBeDisabled()
+  })
+
+  it('a folder there, read and write, says neither', async () => {
+    await renderPage(server({ libs: [PRIMARY, READY_HERE] }))
+    const row = await waitFor(() => rowOf('Papers'))
+    expect(within(row).queryByTestId('library-missing')).toBeNull()
+    expect(within(row).queryByTestId('library-unreadable')).toBeNull()
+    expect(within(row).queryByTestId('library-overlap')).toBeNull()
+    expect(row.textContent).toContain('Read and write')
+    expect(row.textContent).not.toContain('Read/write')
+  })
 })
 
 describe('removing a library from the list', () => {
@@ -1402,5 +1959,54 @@ describe('removing a library from the list', () => {
     await waitFor(() => expect(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' })).toBeEnabled())
     fireEvent.click(within(rowOf('Papers')).getByRole('button', { name: 'Move to /shared' }))
     await waitFor(() => expect(s.calls.some(c => c.method === 'POST' && c.url === '/api/user-libraries/u-c1-papers/move')).toBe(true))
+  })
+})
+
+// A sync that holds a folder of the main library (a drive inside it that is
+// not connected), or finds it back, changes nothing in the index: no job
+// runs and nothing is counted. The card's line follows it all the same,
+// after Sync now's answer and after a timed sync the index status shows,
+// with no reading of its own between syncs.
+describe('a held folder\'s line after a sync', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+  const HELD = { ...PRIMARY, heldFolders: ['/home/u/Notes/nas'] }
+  const reads = (s: Server, path: string) => s.calls.filter(c => c.method === 'GET' && c.url.split('?')[0] === path).length
+
+  it('comes and goes with Sync now\'s answer', async () => {
+    const s = server({ lastSweepAt: '2026-12-28T08:00:00Z' })
+    await renderPage(s)
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Ready')).toBeInTheDocument())
+    expect(within(rowOf('Notes')).queryByTestId('library-held')).toBeNull()
+    const { syncIndex } = await import('../src/statusShare')
+    s.libs = [HELD, SITE]
+    const configs = reads(s, '/api/config')
+    await syncIndex()
+    await waitFor(() => expect(within(rowOf('Notes')).getByTestId('library-held')).toHaveTextContent('A folder in it, /home/u/Notes/nas, is empty now.'))
+    // The switcher, Details and Status read the app's config: read again.
+    await waitFor(() => expect(reads(s, '/api/config')).toBeGreaterThan(configs))
+    s.libs = [PRIMARY, SITE]
+    await syncIndex()
+    await waitFor(() => expect(within(rowOf('Notes')).queryByTestId('library-held')).toBeNull())
+  })
+
+  it('follows a timed sync the index status shows, and reads nothing more between syncs', async () => {
+    const s = server({ lastSweepAt: '2026-12-28T08:00:00Z' })
+    await renderPage(s)
+    await waitFor(() => expect(within(rowOf('Notes')).getByText('Ready')).toBeInTheDocument())
+    // The index status is read every 10 ms here; with no sync, the list is not.
+    const statuses = reads(s, '/api/index/status')
+    await waitFor(() => expect(reads(s, '/api/index/status')).toBeGreaterThan(statuses + 5))
+    const lists = reads(s, '/api/libraries')
+    const configs = reads(s, '/api/config')
+    await waitFor(() => expect(reads(s, '/api/index/status')).toBeGreaterThan(statuses + 15))
+    expect(reads(s, '/api/libraries')).toBe(lists)
+    expect(reads(s, '/api/config')).toBe(configs)
+    s.libs = [HELD, SITE]
+    s.lastSweepAt = '2026-12-28T08:05:00Z'
+    await waitFor(() => expect(within(rowOf('Notes')).getByTestId('library-held')).toBeInTheDocument())
+    expect(reads(s, '/api/config')).toBeGreaterThan(configs)
+    s.libs = [PRIMARY, SITE]
+    s.lastSweepAt = '2026-12-28T08:10:00Z'
+    await waitFor(() => expect(within(rowOf('Notes')).queryByTestId('library-held')).toBeNull())
   })
 })

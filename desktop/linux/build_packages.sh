@@ -50,7 +50,7 @@ build() {
   local fmt="$1" keep="$2" drop="$3" stage="$WORK/stage-$1"
   # Hard links: no second copy of the tree on the disk.
   cp -al "$TREE" "$stage"
-  rm -f "$stage/install.sh" "$stage/uninstall.sh" "$stage/bin/activate-studio-$drop"
+  rm -f "$stage/install.sh" "$stage/uninstall.sh" "$stage/shortcuts.sh" "$stage/bin/activate-studio-$drop"
   rm -rf "$stage/share/applications"
   # The marker the Studio's updater reads: this copy is the package's.
   printf '%s activate-studio\n' "$fmt" >"$stage/install-kind"

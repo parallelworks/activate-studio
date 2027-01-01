@@ -3,11 +3,20 @@ import { Button, Callout, IconButton, Input, Loader, Popover, PopoverClose, toas
 import { CloseIcon } from '@parallelworks/ui/icons'
 import { api } from '../api'
 import { useShownPath } from '../libraryPath'
+import type { ResultItem } from './ResultsTransfer'
 import { layoutSize } from '../shellScroll'
 
-type TagMenuProps = {
+type TagMenuProps = ({
+  /** Paths as the open library reads them. */
   paths: string[]
-  /** Called after each successful apply with the server's path -> tags map.
+  items?: never
+} | {
+  /** Items that each name their library, whichever one is open. */
+  items: ResultItem[]
+  paths?: never
+}) & {
+  /** Called after each successful apply with the server's path -> tags map,
+   *  by `<library>/<path>` for `items`.
    *  The rest of the page hears of it through `ade-tags-changed`. */
   onApplied?: (updated: Record<string, string[]>) => void
 } & (
@@ -35,7 +44,7 @@ type TagMenuProps = {
 export function TagMenu(props: TagMenuProps) {
   const headId = useId()
   const [corner] = useState(() => ({ clientX: layoutSize().width - 20, clientY: 58 }))
-  const panel = <TagPanel paths={props.paths} headId={headId} onApplied={props.onApplied} />
+  const panel = <TagPanel paths={props.items ? props.items.map(it => it.path) : props.paths} items={props.items} headId={headId} onApplied={props.onApplied} />
   if (props.trigger) {
     return (
       <Popover
@@ -71,8 +80,9 @@ export function TagMenu(props: TagMenuProps) {
 
 /** The panel's body, mounted only while it is open, so the labels are read
  *  fresh each time it opens. */
-function TagPanel({ paths, headId, onApplied }: {
+function TagPanel({ paths, items, headId, onApplied }: {
   paths: string[]
+  items?: ResultItem[]
   headId: string
   onApplied?: (updated: Record<string, string[]>) => void
 }) {
@@ -83,27 +93,33 @@ function TagPanel({ paths, headId, onApplied }: {
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  // Kept by the Studio rather than on the files: a library whose files it
-  // does not write, such as a read-only folder or an index on another machine.
+  // Kept by the Studio, not on the files: every library but the main one,
+  // a folder on this computer that is Read and write included.
   const [keptByStudio, setKeptByStudio] = useState(false)
   const inputId = useId()
+  // What is read again when it changes: the items, not the array they are in.
+  const asked = JSON.stringify(items ? items.map(it => [it.library, it.path]) : paths)
 
   useEffect(() => {
     api.tagVocabulary().then(v => setVocab(v.tags)).catch(() => {})
-    Promise.all(paths.slice(0, 30).map(p => api.tagsFor(p).catch(() => ({ own: [] as string[], inherited: [] as string[], stored: undefined }))))
+    let live = true
+    Promise.all(paths.slice(0, 30).map((p, i) => api.tagsFor(p, false, items?.[i].library).catch(() => ({ own: [] as string[], inherited: [] as string[], stored: undefined }))))
       .then(all => {
+        if (!live) return
         const counts = new Map<string, number>()
         for (const t of all) for (const tag of t.own) counts.set(tag, (counts.get(tag) ?? 0) + 1)
         setHeld(counts)
         setKeptByStudio(all.some(t => t.stored === 'studio'))
       })
-  }, [paths])
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked])
 
   const apply = async (add: string[], remove: string[]) => {
     setBusy(true)
     setError('')
     try {
-      const r = await api.applyTags(paths, add, remove)
+      const r = await (items ? api.applyTagsIn(items, add, remove) : api.applyTags(paths, add, remove))
       setHeld(h => {
         const next = new Map(h)
         for (const t of remove) next.delete(t)
@@ -135,12 +151,12 @@ function TagPanel({ paths, headId, onApplied }: {
   return (
     <>
       <div className="tag-pop-head">
-        <span className="field-label" id={headId}>Labels for {paths.length === 1 ? shown(paths[0]).split('/').pop() : `${paths.length} items`}</span>
+        <span className="field-label" id={headId}>Labels for {paths.length === 1 ? (items ? paths[0] : shown(paths[0])).split('/').pop() : `${paths.length} items`}</span>
         {busy && <Loader inline size={12} />}
         <PopoverClose render={<Button variant="secondary" size="sm" />}>Close</PopoverClose>
       </div>
       {keptByStudio && (
-        <p className="muted tag-note">Saved in the Studio; the files are read only.</p>
+        <p className="muted tag-note">Saved in the Studio, not on the files.</p>
       )}
       {paths.length > 1000 && (
         <p className="muted tag-note">Labels apply to the first 1,000 selected items per action.</p>

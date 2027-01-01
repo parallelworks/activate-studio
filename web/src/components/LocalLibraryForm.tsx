@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Callout, Input } from '@parallelworks/ui'
-import { api, type FolderChoice, type IndexDepth, type SettingsLibrary } from '../api'
+import { api, type FolderChoice, type IndexDepth, type LibraryOverlap, type SettingsLibrary, type WriteOffer } from '../api'
 import { DEFAULT_LIBRARY_DEPTH, IndexDepthControl, meaningLastNote, useOcrHere } from './IndexDepth'
 import { CreateConfirm, makeLabel, postJson, StepList, type CheckStep } from './LibraryFormParts'
 import { FolderBrowser } from './PrimaryFolder'
@@ -8,7 +8,7 @@ import { LeaveOutFields, leaveOutBody, NO_LEAVE_OUT, type LeaveOutAsked } from '
 
 const EMPTY = { indexRoot: '', sourceRoot: '', label: '', id: '' }
 
-interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[]; sudo?: string[]; choices?: FolderChoice[] }
+interface BuildCheck { ok: boolean; steps: CheckStep[]; create: string[]; sudo?: string[]; choices?: FolderChoice[]; write?: WriteOffer; overlap?: LibraryOverlap[] }
 
 /** A folder offered as a library (GET /api/libraries/suggestions). */
 export interface FolderSuggestion {
@@ -105,7 +105,7 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
   const startBuild = async () => {
     setBusy('add'); setError(null)
     try {
-      const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...fields, depth, create: !!check?.create.length, ...leaveOutBody(leave) })
+      const r = await postJson<{ library: SettingsLibrary }>('/api/libraries/build', { ...fields, depth, create: !!check?.create.length, ...leaveOutBody(leave), ...(check?.write?.offered ? { write: true } : {}) })
       setForm(EMPTY); setCheck(null); setChecked(''); setPicked(null); setLeave(NO_LEAVE_OUT)
       reloadSuggestions()
       onAdded?.(r.library)
@@ -136,8 +136,8 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
       {!compact && (
         <p className="muted view-sub">
           {build
-            ? 'A folder on this machine, indexed with GUFI here and kept in step with the folder. Read only in the Studio.'
-            : 'An index already built on this machine with GUFI. Read only: the Studio searches it and never writes to it.'}
+            ? 'A folder on this machine, indexed with GUFI here and kept in step with the folder.'
+            : 'An index already built on this machine with GUFI. The Studio searches it and does not change it or its files; piko can change the files when you start it in their folder and allow it.'}
         </p>
       )}
       {build && suggestions.length > 0 && (
@@ -206,6 +206,12 @@ export function LocalLibraryForm({ onAdded, browse = false, compact = false, mod
         </div>
       )}
       {build && check && <StepList steps={check.steps} label="Check before the build" />}
+      {build && check?.write && (
+        <p className="muted" data-testid="local-library-write">{check.write.offered
+          ? 'It is added Read and write: the Studio can change its files. Its card in Settings, Libraries can make it Read only.'
+          : `It is added Read only. ${check.write.why ?? ''}`}</p>
+      )}
+      {build && check && (check.overlap ?? []).map(o => <p key={`${o.library}/${o.path}`} className="muted">{o.text}</p>)}
       {build && check && (check.choices ?? []).length > 0 && (
         <div className="lib-check-picks" role="group" aria-label="Other folders">
           {check.choices!.map(c => (

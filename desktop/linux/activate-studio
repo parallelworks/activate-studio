@@ -13,6 +13,16 @@
 #                                         remove a per-user install (a package is removed
 #                                         with apt or dnf); --purge also removes the index,
 #                                         settings and logs; --dry-run lists what would go
+#   activate-studio --path | --no-path    add ~/.local/bin to your PATH (one marked line in
+#                                         the file your shell reads), or remove that line;
+#                                         a per-user install
+#   activate-studio --desktop-icon | --no-desktop-icon
+#                                         put an icon on the desktop, or remove it; a
+#                                         per-user install
+#   activate-studio piko [-r ID] [piko's arguments]
+#                                         piko in this terminal on the Studio's chats: their
+#                                         list, or with -r the chat ID; the rest of the line
+#                                         goes to piko, and the Studio need not be open
 #   activate-studio --version
 #
 # The window is a shell (bin/activate-studio-wk41 or -wk40, by the WebKitGTK
@@ -51,7 +61,28 @@ default_kb() {
   case "$d" in ''|"$HOME"|"$HOME"/) d="$HOME/Documents" ;; esac
   printf '%s/ACTIVATE Studio' "$d"
 }
-export STUDIO_DEFAULT_KB="${STUDIO_DEFAULT_KB:-$(default_kb)}"
+# What this script adds to the environment is named for piko in a terminal,
+# which is given the terminal's environment without it (studio-run.sh,
+# --piko), and for the window, which opens piko in a terminal without it
+# (STUDIO_LAUNCHER_ADDED). A window that opens this script again passes
+# its list back, and those names stay added.
+PRESET=" $(compgen -e | tr '\n' ' ') "
+EARLIER=" ${STUDIO_LAUNCHER_ADDED:-} "
+unset STUDIO_LAUNCHER_ADDED
+added() {
+  local n
+  for n in "$@"; do
+    case "$PRESET" in *" $n "*) case "$EARLIER" in *" $n "*) ;; *) continue ;; esac ;; esac
+    [ -n "${!n+x}" ] && printf '%s ' "$n"
+  done
+}
+# This script as a new terminal can run it: the path it was started by,
+# with the folders' links kept (an install's "current" link is followed
+# again at each run, so an update does not leave it naming an old copy).
+# The server shows it in Continue in a terminal, and the window runs it.
+STUDIO_LAUNCHER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+export STUDIO_LAUNCHER STUDIO_DEFAULT_KB="${STUDIO_DEFAULT_KB:-$(default_kb)}"
+PIKO_ADDED="STUDIO_LAUNCHER $(added STUDIO_DEFAULT_KB)"
 
 have_lib() {
   local d
@@ -83,7 +114,7 @@ live_pid() {
   local p
   p="$(head -n 1 "$1" 2>/dev/null || true)"
   case "$p" in ''|*[!0-9]*) return 1 ;; esac
-  if tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q -- "$2"; then printf '%s\n' "$p"; return 0; fi
+  if tr '\0' ' ' 2>/dev/null <"/proc/$p/cmdline" | grep -q -- "$2"; then printf '%s\n' "$p"; return 0; fi
   return 1
 }
 
@@ -142,12 +173,15 @@ exit 1' _ "$1" >/dev/null 2>&1
 # (setsid, from util-linux), which outlives this script and the browser, and
 # ignores hangups (nohup). A background job of this script leads no process
 # group, so setsid runs it in place and $! is the run loop's own process.
+# It does not get the launch's lock (fd 9, browser_mode): the server and a
+# pw daemon it starts would hold it, and a daemon left after --stop would
+# keep the next launch waiting for it.
 start_detached() {
   local port="$1" p
   if command -v setsid >/dev/null 2>&1; then
-    STUDIO_RUN_PORT="$port" nohup setsid /bin/bash "$TREE/studio-run.sh" "$DATA" </dev/null >>"$DATA/logs/background.log" 2>&1 &
+    STUDIO_RUN_PORT="$port" nohup setsid /bin/bash "$TREE/studio-run.sh" "$DATA" </dev/null >>"$DATA/logs/background.log" 2>&1 9>&- &
   else
-    STUDIO_RUN_PORT="$port" nohup /bin/bash "$TREE/studio-run.sh" "$DATA" </dev/null >>"$DATA/logs/background.log" 2>&1 &
+    STUDIO_RUN_PORT="$port" nohup /bin/bash "$TREE/studio-run.sh" "$DATA" </dev/null >>"$DATA/logs/background.log" 2>&1 9>&- &
   fi
   p=$!
   disown "$p" 2>/dev/null || true
@@ -213,6 +247,9 @@ browser_mode() {
       port="$(choose_port)"
       start_detached "$port"
     fi
+    # The server is started (run/server.pid), which a second launch now
+    # finds; the browser opened below must not keep the lock either.
+    exec 9>&-
   fi
   url="http://127.0.0.1:$port/"
   while ! up "$port"; do
@@ -233,6 +270,8 @@ window_mode() {
   # WSLg has no DRM device for WebKitGTK's DMA-BUF renderer, which can leave
   # the window blank; the renderer it falls back to draws (docs/WINDOWS.md).
   if in_wsl && [ ! -e /dev/dri ]; then export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"; fi
+  STUDIO_LAUNCHER_ADDED="STUDIO_LAUNCHER $(added STUDIO_DEFAULT_KB STUDIO_TREE STUDIO_DATA_DIR WEBKIT_DISABLE_DMABUF_RENDERER)"
+  export STUDIO_LAUNCHER_ADDED
   exec "$shell_bin" "$@"
 }
 
@@ -256,7 +295,37 @@ uninstall() {
   exit 1
 }
 
+# The PATH line and the desktop icon of a per-user install (shortcuts.sh),
+# what install.sh asks for at a first install.
+shortcuts() {
+  kind="$(cut -d' ' -f1 "$TREE/install-kind" 2>/dev/null || true)"
+  if [ "$kind" = deb ] || [ "$kind" = rpm ]; then
+    say "ACTIVATE Studio was installed by your package manager: the command is in /usr/bin, which is on the PATH, and the applications menu has ACTIVATE Studio."
+    exit 1
+  fi
+  if [ "$kind" != user ] || [ ! -f "$TREE/shortcuts.sh" ]; then
+    say "This copy was not installed (it runs from where it was unpacked); run its install.sh."
+    exit 1
+  fi
+  # shellcheck source=desktop/linux/shortcuts.sh
+  . "$TREE/shortcuts.sh"
+  local a rc=0
+  for a in "$@"; do
+    case "$a" in
+      --path) sc_path_add || rc=1
+        sc_where
+        if ! sc_on_path && [ -n "$(sc_line_state)" ]; then echo "Open a new terminal, or in this one run: ${SC_LINE%  "$SC_MARK"}"; fi ;;
+      --no-path) sc_path_off || rc=1 ;;
+      --desktop-icon) sc_icon_add "${XDG_DATA_HOME:-$HOME/.local/share}/applications/activate-studio.desktop" || rc=1 ;;
+      --no-desktop-icon) sc_icon_off || rc=1 ;;
+      *) say "unknown option $a (see --help)"; exit 2 ;;
+    esac
+  done
+  exit "$rc"
+}
+
 case "${1:-}" in
+  --path|--no-path|--desktop-icon|--no-desktop-icon) shortcuts "$@" ;;
   --stop)
     stop_window
     stop_detached
@@ -269,6 +338,14 @@ case "${1:-}" in
     [ -n "$shell_bin" ] && "$shell_bin" --version
     ;;
   --browser) shift; browser_mode ;;
+  piko)
+    shift
+    # The command a new terminal finds this script by, for piko's line on
+    # how to open the chat again: activate-studio where it is on the PATH.
+    cmd="$SELF"
+    [ "$(readlink -f "$(command -v activate-studio 2>/dev/null)" 2>/dev/null)" = "$SELF" ] && cmd=activate-studio
+    STUDIO_PIKO_ADDED="$PIKO_ADDED" STUDIO_PIKO_COMMAND="$cmd" exec /bin/bash "$TREE/studio-run.sh" --piko "$DATA" "$@"
+    ;;
   --help|-h) sed -n '2,/^set -u/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//' ;;
   '')
     shell_bin=

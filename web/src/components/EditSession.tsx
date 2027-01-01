@@ -41,7 +41,9 @@ export function useEditSession(o: {
   const [busy, setBusy] = useState(false)
   const working = useRef(false)
   const [error, setError] = useState('')
-  const [leaving, setLeaving] = useState<{ then: () => void } | null>(null)
+  // Leaving asked: `stay` where the person keeps editing; `page` where the
+  // page itself goes (leavePage).
+  const [leaving, setLeaving] = useState<{ then: () => void; stay?: () => void; page?: boolean } | null>(null)
   const [conflict, setConflict] = useState<{ state: 'changed' | 'missing'; version?: string; stay: boolean; then?: () => void } | null>(null)
   const { path } = o
 
@@ -52,7 +54,7 @@ export function useEditSession(o: {
   useEffect(() => {
     if (!outside) return
     let live = true
-    api.textFile(path).then(
+    api.textFile(path, true).then(
       t => { if (live) setElsewhere(t.version === base.current.version ? null : 'changed') },
       e => { if (live && (e as { status?: number })?.status === 404) setElsewhere('missing') },
     )
@@ -65,17 +67,30 @@ export function useEditSession(o: {
   // Nothing is in the way of leaving any more, at once: what is run next
   // may look before the next render.
   const release = useRef<() => void>(() => {})
+  // Whether the text is held: the browser's own question on leaving stands
+  // down at once when it is saved or dropped, so a reload or move asked for
+  // right after does not meet it.
+  const holding = useRef(false)
   useLayoutEffect(() => {
     if (!dirty) return
-    release.current = holdUnsaved({ path, ask: then => setLeaving({ then }) })
+    const drop = holdUnsaved({ path, ask: (then, o) => setLeaving({ then, stay: o?.stay, page: o?.page }) })
+    holding.current = true
+    release.current = () => { holding.current = false; drop() }
     return () => release.current()
   }, [dirty, path])
   useEffect(() => {
     if (!dirty) return
-    const stop = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = '' }
+    const stop = (e: BeforeUnloadEvent) => { if (!holding.current) return; e.preventDefault(); e.returnValue = '' }
     window.addEventListener('beforeunload', stop)
     return () => window.removeEventListener('beforeunload', stop)
   }, [dirty])
+
+  /** The person keeps editing: whatever asked is told. */
+  const stayHere = () => {
+    const stay = leaving?.stay
+    setLeaving(null)
+    stay?.()
+  }
 
   const close = (then?: () => void) => {
     release.current()
@@ -99,8 +114,10 @@ export function useEditSession(o: {
     }
   }
 
-  /** Save over `version` of the file. `stay` keeps the editor open. */
-  const put = async (version: string, stay: boolean, then?: () => void) => {
+  /** Save over `version` of the file. `stay` keeps the editor open. With
+   *  `held`, a change made elsewhere keeps editing and `held` is told,
+   *  rather than going on to `then` once it is settled. */
+  const put = async (version: string, stay: boolean, then?: () => void, held?: () => void) => {
     const { value, toFile, onSaved, onClose } = opts.current
     const now = value()
     const bytes = toFile(now)
@@ -111,6 +128,7 @@ export function useEditSession(o: {
     } catch (e) {
       if (!(e instanceof TextConflict)) throw e
       setLeaving(null)
+      if (held) { stay = true; then = undefined; held() }
       if (e.state === 'exists') {
         // Made again since it went: what is there now is what would be
         // written over.
@@ -127,13 +145,15 @@ export function useEditSession(o: {
     if (!more) release.current()
     setDirty(more)
     await onSaved(r)
-    if (more) return
+    // More was typed while it saved: that is not saved yet, so the page
+    // stays, as with Keep editing.
+    if (more) { held?.(); return }
     if (!stay) onClose()
     then?.()
   }
-  const save = (stay: boolean, then?: () => void) => {
+  const save = (stay: boolean, then?: () => void, held?: () => void) => {
     if (opts.current.value() === base.current.value) { if (!stay) close(then); return }
-    void work(() => put(base.current.version, stay, then))
+    void work(() => put(base.current.version, stay, then, held))
   }
   const overwrite = () => {
     const c = conflict
@@ -179,16 +199,16 @@ export function useEditSession(o: {
     <>
       <Modal
         open={leaving !== null && !conflict}
-        onClose={() => setLeaving(null)}
+        onClose={stayHere}
         alert
         size="sm"
         title="Save your changes?"
         description={name}
         footer={
           <>
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => setLeaving(null)}>Keep editing</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={stayHere}>Keep editing</Button>
             <Button variant="outline" size="sm" disabled={busy} onClick={() => close(leaving?.then)}>Discard</Button>
-            <Button variant="primary" size="sm" loading={busy} onClick={() => save(false, leaving?.then)}>Save</Button>
+            <Button variant="primary" size="sm" loading={busy} onClick={() => save(false, leaving?.then, leaving?.page ? leaving.stay : undefined)}>Save</Button>
           </>
         }
       >

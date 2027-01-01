@@ -14,8 +14,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -241,6 +243,7 @@ type fixture struct {
 	app      string
 	data     string
 	env      map[string]string
+	envMu    sync.RWMutex
 	keys     keys
 	feed     *feed
 	u        *Updater
@@ -250,7 +253,28 @@ type fixture struct {
 	mu       sync.Mutex
 }
 
-func (fx *fixture) getenv(k string) string { return fx.env[k] }
+func (fx *fixture) getenv(k string) string { v, _ := fx.lookupEnv(k); return v }
+
+func (fx *fixture) lookupEnv(k string) (string, bool) {
+	fx.envMu.RLock()
+	defer fx.envMu.RUnlock()
+	v, ok := fx.env[k]
+	return v, ok
+}
+
+// setenv changes the environment while the updater runs: what a check
+// started goes on after Check returned (autoInstall), and reads it.
+func (fx *fixture) setenv(k, v string) {
+	fx.envMu.Lock()
+	defer fx.envMu.Unlock()
+	fx.env[k] = v
+}
+
+func (fx *fixture) unsetenv(k string) {
+	fx.envMu.Lock()
+	defer fx.envMu.Unlock()
+	delete(fx.env, k)
+}
 
 func newFixture(t *testing.T, flavor, version string, l layout) *fixture {
 	root := t.TempDir()
@@ -276,7 +300,7 @@ func newFixture(t *testing.T, flavor, version string, l layout) *fixture {
 	}
 	index := filepath.Join(fx.data, "index")
 	os.MkdirAll(index, 0o755)
-	store := settings.Open(index, filepath.Join(root, "kb"), false, func(k string) (string, bool) { v, ok := fx.env[k]; return v, ok })
+	store := settings.Open(index, filepath.Join(root, "kb"), false, fx.lookupEnv)
 	fx.u = New(Options{
 		ProjectRoot: projectRoot, IndexBase: index, Getenv: fx.getenv, Settings: store, GOOS: "linux", GOARCH: goarch,
 		Restart: func(code int) bool {
@@ -390,7 +414,7 @@ func TestAssetNamesByArchitecture(t *testing.T) {
 
 func TestCloneAndHosted(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
-	delete(fx.env, "STUDIO_APP_BUNDLE")
+	fx.unsetenv("STUDIO_APP_BUNDLE")
 	fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
 	fx.u.Check()
 	s := fx.u.Status()
@@ -400,7 +424,7 @@ func TestCloneAndHosted(t *testing.T) {
 	if code, _ := fx.install(nil); code != 409 {
 		t.Fatalf("a clone refuses to install: %d", code)
 	}
-	fx.env["PW_PLATFORM_HOST"] = "platform.example.com"
+	fx.setenv("PW_PLATFORM_HOST", "platform.example.com")
 	if code, body := call(fx, "GET", "/api/updates", nil); code != 200 || !strings.Contains(body, `"mode":"hosted"`) || !strings.Contains(body, "runs from its source folder") {
 		t.Fatalf("hosted: %d %s", code, body)
 	}
@@ -470,7 +494,7 @@ func TestMacInstallKickstartsTheAgent(t *testing.T) {
 
 func TestDetachedRunLoopRestartsWith76(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
-	fx.env["STUDIO_SUPERVISOR"] = "detached"
+	fx.setenv("STUDIO_SUPERVISOR", "detached")
 	fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
 	fx.install(nil)
 	fx.settle()
@@ -1087,7 +1111,7 @@ func TestChangelog(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.141", nodeLayout)
 	cl := filepath.Join(fx.root, "CHANGELOG.md")
 	write(t, cl, "# Change log\n\n## v1.140 (2026-10-01)\n\n### Fix a thing (#5)\n\nBody.\n\n```\n## v9.9 not a version\n```\n\n### Change log through v1.139 (#6)\n\n## v1.139\n\n_No pull requests; tag only._\n", 0o644)
-	fx.env["STUDIO_CHANGELOG_FILE"] = cl
+	fx.setenv("STUDIO_CHANGELOG_FILE", cl)
 	fx.feed.set(fx.rel("v1.141", nodeLayout, relOpts{}), fx.rel("v1.142", nodeLayout, relOpts{}))
 	fx.u.Check()
 	c := fx.u.Changelog("")
@@ -1105,7 +1129,7 @@ func TestChangelog(t *testing.T) {
 
 func TestOfflineIsNotAnError(t *testing.T) {
 	fx := newFixture(t, "macos", "v1.139", nodeLayout)
-	fx.env["STUDIO_UPDATE_URL"] = "http://127.0.0.1:1"
+	fx.setenv("STUDIO_UPDATE_URL", "http://127.0.0.1:1")
 	fx.u.Check()
 	s := fx.u.Status()
 	if s.State != "idle" || !s.Offline || s.Error != nil {
@@ -1280,5 +1304,188 @@ func TestNodeReleasesNotOffered(t *testing.T) {
 	fx.mu.Unlock()
 	if s := fx.u.Status(); s.MoveToStable == nil || s.MoveToStable.Version != "v1.189" {
 		t.Fatalf("move to stable from v1.189.2: %v", s.MoveToStable)
+	}
+}
+
+// A rolled-back.json that cannot be read cannot say which version was
+// rolled back from, so no update installs by itself, and the log says why
+// once. With none there, or one naming another version, it installs.
+func TestAnUnreadableRollbackRecordInstallsNothingByItself(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		write func(file string)
+		want  string
+	}{
+		{"not readable", func(f string) { os.WriteFile(f, []byte(`{"from":"v1.140"}`), 0); os.Chmod(f, 0) }, "v1.139"},
+		{"empty", func(f string) { os.WriteFile(f, nil, 0o644) }, "v1.139"},
+		{"not JSON", func(f string) { os.WriteFile(f, []byte(`{"from":`), 0o644) }, "v1.139"},
+		{"another version", func(f string) { os.WriteFile(f, []byte(`{"from":"v1.138"}`), 0o644) }, "v1.140"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.name == "not readable" && os.Geteuid() == 0 {
+				t.Skip("an account that permissions apply to")
+			}
+			fx := newFixture(t, "macos", "v1.139", nodeLayout)
+			fx.setPolicy(map[string]any{"check": true, "install": "auto", "channel": "stable"})
+			fx.u.o.Busy = func() bool { return false }
+			var logMu sync.Mutex
+			var logged []string
+			fx.u.log = func(m string) { logMu.Lock(); logged = append(logged, m); logMu.Unlock() }
+			os.MkdirAll(filepath.Join(fx.data, "updates"), 0o755)
+			c.write(filepath.Join(fx.data, "updates", "rolled-back.json"))
+			fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
+			fx.u.Check()
+			end := time.Now().Add(10 * time.Second)
+			for time.Now().Before(end) && fx.versionIn(fx.app) != c.want {
+				time.Sleep(20 * time.Millisecond)
+			}
+			// Long enough for an install that should not happen.
+			time.Sleep(500 * time.Millisecond)
+			fx.u.Check()
+			time.Sleep(300 * time.Millisecond)
+			if v := fx.versionIn(fx.app); v != c.want {
+				t.Fatalf("version %s, want %s", v, c.want)
+			}
+			logMu.Lock()
+			said := strings.Count(strings.Join(logged, "\n"), "updates/rolled-back.json, which says the version rolled back from, cannot be read")
+			logMu.Unlock()
+			if want := map[bool]int{true: 1, false: 0}[c.want == "v1.139"]; said != want {
+				t.Fatalf("said %d times, want %d: %q", said, want, logged)
+			}
+			// Settings, Updates says so, and Update now installs it and
+			// removes the file.
+			held := deref(fx.u.Status().AutoHeld)
+			if c.want != "v1.139" {
+				if held != "" {
+					t.Fatalf("held: %q", held)
+				}
+				return
+			}
+			if !strings.Contains(held, "Version v1.140 is not installed by itself") || !strings.Contains(held, "Update now installs it and removes that file") {
+				t.Fatalf("held: %q", held)
+			}
+			if c.name == "empty" && !strings.Contains(held, "(it is empty)") {
+				t.Fatalf("held: %q", held)
+			}
+			if code, body := fx.install(nil); code != 200 {
+				t.Fatalf("install: %d %s", code, body)
+			}
+			fx.settle()
+			if v := fx.versionIn(fx.app); v != "v1.140" {
+				t.Fatalf("after Update now: %s", v)
+			}
+			if _, err := os.Lstat(filepath.Join(fx.data, "updates", "rolled-back.json")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("rolled-back.json after Update now: %v", err)
+			}
+			if held := deref(fx.u.Status().AutoHeld); held != "" {
+				t.Fatalf("held after Update now: %q", held)
+			}
+		})
+	}
+}
+
+// After a roll back, the version rolled back from is not installed by
+// itself, by design: Settings, Updates is told which one (rolledBackFrom)
+// where automatic install is on and that is the version offered, so it can
+// say so. Not where install is by hand, another version is offered, or
+// after Update now installs it.
+func TestTheVersionRolledBackFromIsSaidWhereItIsNotInstalledByItself(t *testing.T) {
+	for _, c := range []struct {
+		name, from, install, want string
+	}{
+		{"auto, the one offered", "v1.140", "auto", "v1.140"},
+		{"by hand", "v1.140", "manual", ""},
+		{"another version", "v1.138", "auto", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := newFixture(t, "macos", "v1.139", nodeLayout)
+			fx.setPolicy(map[string]any{"check": true, "install": c.install, "channel": "stable"})
+			fx.u.o.Busy = func() bool { return true }
+			os.MkdirAll(filepath.Join(fx.data, "updates"), 0o755)
+			os.WriteFile(filepath.Join(fx.data, "updates", "rolled-back.json"), []byte(`{"from":"`+c.from+`","to":"v1.139"}`), 0o644)
+			fx.feed.set(fx.rel("v1.140", nodeLayout, relOpts{}))
+			fx.u.Check()
+			if got := fx.u.Status().RolledBackFrom; got != c.want {
+				t.Fatalf("rolledBackFrom %q, want %q", got, c.want)
+			}
+			if c.want == "" {
+				return
+			}
+			if held := deref(fx.u.Status().AutoHeld); held != "" {
+				t.Fatalf("held as well: %q", held)
+			}
+			if code, body := fx.install(nil); code != 200 {
+				t.Fatalf("install: %d %s", code, body)
+			}
+			fx.settle()
+			if got := fx.u.Status().RolledBackFrom; got != "" {
+				t.Fatalf("rolledBackFrom after Update now: %q", got)
+			}
+		})
+	}
+}
+
+// An update whose snapshot cannot be written (here its folder is not
+// writable) changes nothing, and the person is told why.
+func TestAnUpdateWhoseSnapshotFailsChangesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("an account that permissions apply to")
+	}
+	fx := newFixture(t, "macos", "v1.139", nodeLayout)
+	os.WriteFile(filepath.Join(fx.u.o.IndexBase, "conversations.json"), []byte("[]\n"), 0o644)
+	snaps := fx.u.state.SnapshotsDir()
+	os.MkdirAll(snaps, 0o700)
+	os.Chmod(snaps, 0o500)
+	t.Cleanup(func() { os.Chmod(snaps, 0o700) })
+	fx.feed.set(fx.rel("v1.140", bridgeLayout, relOpts{}))
+	if code, body := fx.install(nil); code != 200 {
+		t.Fatalf("install: %d %s", code, body)
+	}
+	s := fx.settle()
+	if s.State != "error" || !strings.Contains(deref(s.Error), "The state could not be saved before the change, so nothing was changed") || !strings.Contains(deref(s.Error), "permission denied") {
+		t.Fatalf("state %s error %q", s.State, deref(s.Error))
+	}
+	if v := fx.versionIn(fx.app); v != "v1.139" {
+		t.Fatalf("app is %s", v)
+	}
+	if es, _ := os.ReadDir(snaps); len(es) != 0 {
+		t.Fatalf("left in the snapshots' folder: %d", len(es))
+	}
+}
+
+// While an install runs, the status says so by its state and the version it
+// goes to, never by a reason the page would print as a refusal; a second
+// press of Update now joins it, and it installs once.
+func TestAnInstallUnderWayIsNoReason(t *testing.T) {
+	fx := newFixture(t, "macos", "v1.139", nodeLayout)
+	fx.feed.set(fx.rel("v1.141", nodeLayout, relOpts{}), fx.rel("v1.140", nodeLayout, relOpts{}))
+	fx.u.Check()
+	for _, state := range []string{"checking", "downloading", "verifying", "installing", "restarting", "relaunch"} {
+		fx.u.mu.Lock()
+		fx.u.st.State, fx.u.installing = state, "v1.140"
+		s := fx.u.status()
+		fx.u.st.State, fx.u.installing = "idle", ""
+		fx.u.mu.Unlock()
+		if s.Reason != nil || s.CanInstall {
+			t.Errorf("%s: canInstall %v, reason %q", state, s.CanInstall, deref(s.Reason))
+		}
+		if want := map[bool]string{true: "", false: "v1.140"}[state == "checking"]; s.Installing != want {
+			t.Errorf("%s: installing %q, not %q", state, s.Installing, want)
+		}
+	}
+	if s := fx.u.Status(); !s.CanInstall || s.Reason != nil {
+		t.Fatalf("idle: canInstall %v, reason %q", s.CanInstall, deref(s.Reason))
+	}
+
+	// Someone picked v1.140; Update now on another page joins it.
+	if code, body := fx.install(map[string]any{"version": "v1.140"}); code != 200 || !strings.Contains(body, `"installing":"v1.140"`) {
+		t.Fatalf("install %d %s", code, body)
+	}
+	if code, body := fx.install(nil); code != 200 || strings.Contains(body, "is already") {
+		t.Fatalf("second press %d %s", code, body)
+	}
+	fx.settle()
+	if v := fx.versionIn(fx.app); v != "v1.140" {
+		t.Fatalf("installed %s", v)
 	}
 }

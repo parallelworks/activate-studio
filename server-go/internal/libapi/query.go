@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"io"
+	"io/fs"
 	"math/big"
 	"mime"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 func readBody(r *http.Request) ([]byte, error) {
@@ -322,9 +324,21 @@ func isoNow() string { return time.Now().UTC().Format("2006-01-02T15:04:05.000Z"
 
 const starters = `[{"id":"starter-large","name":"Files over 10 MB","createdAt":"%s","payload":{"builder":{"source":"files","filters":[{"field":"size","op":"gt","value":"10485760"}],"groupBy":"none","sort":"size","dir":"desc","limit":200,"subtree":""}}},{"id":"starter-pdfs","name":"Largest PDFs","createdAt":"%s","payload":{"builder":{"source":"files","filters":[{"field":"extension","op":"eq","value":"pdf"}],"groupBy":"none","sort":"size","dir":"desc","limit":100,"subtree":""}}}]`
 
+// loadSaved is the saved queries, none where the file cannot be read.
 func (s *Service) loadSaved() []json.RawMessage {
+	out, _ := s.saved(false)
+	return out
+}
+
+func (s *Service) savedForChange() ([]json.RawMessage, error) { return s.saved(true) }
+
+// saved is the saved queries, or why the file was not read: a change is
+// never saved over queries not read. For a change that writes (a query
+// saved), a file that is not JSON is moved aside, and the change starts
+// from none; any other read leaves it (internal/unread).
+func (s *Service) saved(change bool) ([]json.RawMessage, error) {
 	f := s.savedFile()
-	if _, err := os.Stat(f); err != nil {
+	if _, err := os.Lstat(f); errors.Is(err, fs.ErrNotExist) {
 		now := isoNow()
 		raw := strings.ReplaceAll(starters, "%s", now)
 		var seeded []json.RawMessage
@@ -332,25 +346,24 @@ func (s *Service) loadSaved() []json.RawMessage {
 		if b, err := indent1(seeded); err == nil {
 			os.WriteFile(f, b, posixaccess.OwnFile(0o644))
 		}
-		return seeded
+		return seeded, nil
 	}
-	b, err := os.ReadFile(f)
-	if err != nil {
-		return []json.RawMessage{}
+	b, err := unread.Read(s.a.Cfg.IndexBase, f, false, json.Valid)
+	if change {
+		b, err = unread.ForChange(s.a.Cfg.IndexBase, f, json.Valid)
+	}
+	if err != nil || b == nil {
+		return []json.RawMessage{}, err
 	}
 	var out []json.RawMessage
 	if json.Unmarshal(b, &out) != nil {
-		// JSON.parse of something not a list answers as it is; a broken file is [].
-		var any json.RawMessage
-		if json.Unmarshal(b, &any) == nil {
-			return []json.RawMessage{any}
-		}
-		return []json.RawMessage{}
+		// JSON.parse of something not a list answers as it is.
+		return []json.RawMessage{json.RawMessage(b)}, nil
 	}
 	if out == nil {
 		out = []json.RawMessage{}
 	}
-	return out
+	return out, nil
 }
 
 // indent1 is JSON.stringify(v, null, 1) of raw values kept as they are.
@@ -410,7 +423,11 @@ func (s *Service) savedAdd(w http.ResponseWriter, r *http.Request) error {
 		CreatedAt string          `json:"createdAt"`
 	}{randID(), name, b.Payload, isoNow()}
 	eb, _ := jsonobj.Marshal(entry)
-	saved := append([]json.RawMessage{eb}, s.loadSaved()...)
+	was, err := s.savedForChange()
+	if err != nil {
+		return err
+	}
+	saved := append([]json.RawMessage{eb}, was...)
 	if len(saved) > 200 {
 		saved = saved[:200]
 	}
@@ -428,7 +445,13 @@ func (s *Service) savedAdd(w http.ResponseWriter, r *http.Request) error {
 func (s *Service) savedDelete(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	var keep []json.RawMessage
-	for _, e := range s.loadSaved() {
+	// Read without moving: a file that is not JSON holds no query of id
+	// here, so nothing is written and it is left where it is.
+	was, err := s.saved(false)
+	if unread.Refuses(err) {
+		return err
+	}
+	for _, e := range was {
 		var x struct {
 			ID any `json:"id"`
 		}
@@ -436,6 +459,10 @@ func (s *Service) savedDelete(w http.ResponseWriter, r *http.Request) error {
 		if x.ID != id {
 			keep = append(keep, e)
 		}
+	}
+	if len(keep) == len(was) {
+		apierr.JSON(w, 200, map[string]string{"deleted": id})
+		return nil
 	}
 	if keep == nil {
 		keep = []json.RawMessage{}

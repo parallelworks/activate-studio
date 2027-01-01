@@ -44,23 +44,23 @@ func TestARetryRightAfterStopIsAnsweredOnceTheStoppedReplyEnds(t *testing.T) {
 
 func TestASecondReplyWaitsOnlyForAReplyBeingStopped(t *testing.T) {
 	var l liveTurns
-	old, ok := l.begin(context.Background(), "c1", "u1", "", func() {})
+	old, ok := l.begin(context.Background(), "c1", "u1", "", func() {}, func(error) {})
 	if !ok {
 		t.Fatal("first begin refused")
 	}
 	// Not being stopped: refused at once.
 	start := time.Now()
-	if _, ok := l.begin(context.Background(), "c1", "u1", "", func() {}); ok || time.Since(start) > time.Second {
+	if _, ok := l.begin(context.Background(), "c1", "u1", "", func() {}, func(error) {}); ok || time.Since(start) > time.Second {
 		t.Fatalf("a reply that runs on: ok %v after %v", ok, time.Since(start))
 	}
 	// Another message: begins at once.
-	if _, ok := l.begin(context.Background(), "c2", "u9", "", func() {}); !ok {
+	if _, ok := l.begin(context.Background(), "c2", "u9", "", func() {}, func(error) {}); !ok {
 		t.Fatal("another chat refused")
 	}
 	// Being stopped: waits for its end, then begins.
 	old.setStopping(true)
 	got := make(chan bool, 1)
-	go func() { _, ok := l.begin(context.Background(), "c1", "u1", "", func() {}); got <- ok }()
+	go func() { _, ok := l.begin(context.Background(), "c1", "u1", "", func() {}, func(error) {}); got <- ok }()
 	select {
 	case ok := <-got:
 		t.Fatalf("did not wait: %v", ok)
@@ -72,11 +72,11 @@ func TestASecondReplyWaitsOnlyForAReplyBeingStopped(t *testing.T) {
 		t.Fatal("refused once the stopped reply ended")
 	}
 	// The page that sent it went: the wait ends, and nothing begins.
-	held, _ := l.begin(context.Background(), "c3", "u3", "", func() {})
+	held, _ := l.begin(context.Background(), "c3", "u3", "", func() {}, func(error) {})
 	held.setStopping(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
-	if _, ok := l.begin(ctx, "c3", "u3", "", func() {}); ok {
+	if _, ok := l.begin(ctx, "c3", "u3", "", func() {}, func(error) {}); ok {
 		t.Fatal("began after its page went")
 	}
 }

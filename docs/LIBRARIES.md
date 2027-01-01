@@ -6,10 +6,13 @@ to, and every request that does not name a library means it, so nothing
 that existed before libraries has changed. Any other library is read only
 (a site's index built by root on a schedule, an index someone handed over
 on a drive, or an index the Studio builds itself of a folder on this
-computer), except those written as the person: My library, a folder
+computer and left Read only), except those written as the person: My library, a folder
 shared with them for writing, an index they built on one of their
 own systems ([Indexes built on a remote computer](#indexes-built-on-a-remote-computer)),
 and their own ACTIVATE buckets ([Writing in a bucket](#writing-in-a-bucket)).
+On a Studio with sign-in off, a folder on this computer the Studio indexes
+may be made Read and write too
+([Writing in a folder on this computer](#writing-in-a-folder-on-this-computer)).
 
 ## What the libraries are called
 
@@ -39,7 +42,7 @@ either mode. `/api/config` answers `signIn`, and the web app's
 
 Any library can be renamed: from its menu in the Library's tree, and in
 Settings, Indexing, Libraries (the pencil by its name). `PUT /api/libraries/{id}/name` takes `{"name": "..."}`, or an empty
-name or `null` to clear it. A name is a label only. The library's id,
+name or `null` to clear it. In the pencil's box, Enter keeps the new name and Escape the old one. A name is a label only, and the assistant knows a renamed library by both names. The library's id,
 index root, `kb.StateKey`, and everything kept under them (labels, index
 settings, saved queries, links, chats) stay. What a name is kept in
 (`server-go/internal/libraries/names.go`):
@@ -70,7 +73,7 @@ share finds neither. Removing a library drops its names.
 | `id`, `label` | what the user picks in the Library switcher, and which library a path belongs to |
 | `indexRoot` | the GUFI tree: a directory with a `db.db` at its root |
 | `sourceRoot`, optional | whether files can be opened, or only searched and described |
-| writable | whether the Studio may add files, index, and enrich; the primary only |
+| `writable` | whether the Studio may add files, index, and enrich; the primary, and a folder on this computer that is Read and write (below) |
 | `access` | what the library is, in the terms Add a library uses (below) |
 
 `access` is worked out from the library's record each time it is listed
@@ -95,14 +98,14 @@ nothing is stored or migrated. It has four parts:
   read only, and `sharedFrom`, the account that shared a folder.
 
 The switcher, the scope pickers and Settings name a library by these:
-Read/write, Read only or Shared, then "(on" its system")".
+Read and write, Read only or Shared, then "(on" its system")".
 
 When a library is added the Studio probes it once and records what it
 found: whether it is a GUFI index, whether the Studio's full-text tables
 are present, whether vector tables are present, and whether the source is
 readable. Nothing is asked of GUFI and nothing is written into the index.
 
-The probe also reads the columns of the index's top summary table, which say which GUFI wrote it (`format` in `library-caps.json`; see GUFI versions in [`REFERENCE.md`](REFERENCE.md#indexing)). An index written by an earlier GUFI is read as it was, and nothing is said of it, with one exception: an index from before GUFI 0.8.0's `rollupscore` rename that was rolled up is searched in part, named so in the omissions line and in this page (`formatNote`), since 0.8.0 lists the files of a rolled-up folder more than once. A library on another system gets the same answer from the `gufi_query` there, at its connection test.
+The probe also reads the columns of the index's top summary table, which say which GUFI wrote it (`format` in `library-caps.json`; see GUFI versions in [`REFERENCE-LIBRARY.md`](REFERENCE-LIBRARY.md#indexing)). An index written by an earlier GUFI is read as it was, and nothing is said of it, with one exception: an index from before GUFI 0.8.0's `rollupscore` rename that was rolled up is searched in part, named so in the omissions line and in this page (`formatNote`), since 0.8.0 lists the files of a rolled-up folder more than once. A library on another system gets the same answer from the `gufi_query` there, at its connection test.
 
 ## What works on a read-only library
 
@@ -172,7 +175,7 @@ on each entry's result.
 Settings, Indexing, Libraries is one list of every library the Studio searches, and
 one **Add a library** control. Each library is a card, laid out the same
 for every kind. Its head gives the library's name with its access as the
-Library switcher names it (Read/write, Read only or Shared, and the
+Library switcher names it (Read and write, Read only or Shared, and the
 computer it is on), its kind in plain words, its state with its counts and
 when it was last indexed, and at the right the action that keeps its
 index current (**Update index**, **Rebuild**, **List again**, **Check** or
@@ -208,10 +211,10 @@ the index has, as built: names, text, or text and meaning:
 | Index of a folder on this machine, kept in step with it | `POST /api/libraries/build` | **Rebuild**, **Remove** |
 | Copy of a folder in a Transfers location, kept in step with it | `POST /api/libraries/copy` | **Update now**, how often it looks for changes, **Rebuild**, **Remove** |
 | GUFI index on this machine | `POST /api/libraries` (sign-in off), or `STUDIO_LIBRARIES` (set by the deployment) | **Remove** (sign-in off), except for one the deployment set |
-| Index built on a remote computer over ssh or pw ssh | `POST /api/user-libraries/ssh/build`, `POST /api/user-libraries/pw/build` | **Rebuild**, **Remove** |
+| Index built on a remote computer over ssh or pw ssh | `POST /api/user-libraries/ssh/build`, `POST /api/user-libraries/pw/build` | **Check** (not while it builds), **Rebuild**, **Remove** |
 | GUFI index over ssh | `POST /api/user-libraries/ssh` | **Check**, **Remove** |
 | GUFI index on a remote computer over pw ssh | `POST /api/user-libraries/pw` | **Check**, **Remove** |
-| Index built on a cluster by the platform's workflow | `POST /api/user-libraries` | **Refresh**, **Remove** |
+| Index built on a cluster by the platform's workflow | `POST /api/user-libraries` | **Check** (once it has an index, not while it builds), **Refresh**, **Remove** |
 
 A row of a library whose files may be on another host also has **Originals via**,
 the host its originals are read through when its own location cannot give a
@@ -306,7 +309,7 @@ says the index is incomplete until it is updated. **More**, **Delete
 index** asks first, in a dialog, and deletes the index and its caches,
 never the files (`DELETE /api/index?confirm=1`). The card's foot says how
 the last run went, with **View log** for the index log. Where users sign in, only **View log** is offered and
-the state comes from the probe. See [REFERENCE.md](REFERENCE.md#indexing)
+the state comes from the probe. See [REFERENCE-LIBRARY.md](REFERENCE-LIBRARY.md#indexing)
 for the jobs and their phases.
 
 ## Library lists
@@ -497,7 +500,7 @@ The build, the sync and their passes leave out the folders named in the
 library's own `INDEX_BASE/libraries/<id>/skip-dirs.txt`, and read no file
 of a type in `skip-types.txt` beside it. Each follows the main folder's
 list until someone changes it, and a changed list stays as it was made
-(CUSTOMIZATION.md, "Folders left out of the index"). Each line the build
+(DEPLOY.md, "Folders left out of the index"). Each line the build
 and its passes write in the index log carries the library's id,
 `[12 folder library=<id>]` or `[library=<id>]`, so **View log** on its
 card (`GET /api/libraries/<id>/log`) shows its lines alone, and
@@ -529,13 +532,312 @@ by the next sync, and removed whole by a rebuild or **Remove**. A folder
 `gufi_dir2index` still could not make an index folder for is named as left
 out, by its path in the source.
 
-These libraries are read only in the Studio for now: no uploads, new
-folders, renames, deletes, or labels from the Studio. Writing to them
-would need the write routes, the extraction and preview caches, the label
-overlay, and the incremental indexer, which all assume the main folder
-today, to take a library's own folder, index, and caches; that is one
-change across the indexing code, left for when it can be made in one
-piece.
+### Writing in a folder on this computer
+
+On a Studio with sign-in off, such a library is Read only or Read and
+write, one field in its stored definition (`write`). Everywhere else (sign-in
+on, a copy, a bucket, an index connected as it is, a library from
+`STUDIO_LIBRARIES`) it stays as it was, and a stored `write` counts for
+nothing.
+
+*Folders another library is made of:* a rename, move or delete of a
+folder that is, or holds, the folder of another library here is refused
+(409) wherever it is: in the main library or in a library written here,
+from the Library's routes and their background jobs, the assistant's
+tools, and Transfers (a move out, and a sync's deletes). The check is in
+one place, `kb.Files.Keep`, which every rename, move and delete asks, and
+transfers ask it through the location's `Keep`. It counts the libraries
+listed for everyone: one the Studio builds or connects here, and one from
+`STUDIO_LIBRARIES`. The reason names the library, and says to remove it
+first in Settings, Indexing, Libraries; with sign-in on, to anyone but an
+administrator, that its administrators remove it. A link is changed
+alone, so it is refused only where a library's folder, as it was given
+(its folders above followed, its own last part not), goes through the
+link: a library the Studio builds keeps its folder with the links
+followed, and a link to it is renamed or deleted as any link, as is a
+link the library does not follow. An app's own store (`appstore.Keep`,
+such as `~/Library` where the main library is the home folder on a Mac)
+is refused the same way, with 403, and a link to it is a link. Files hold
+no library: the libraries' folders are read for a folder or a link alone,
+once for one call. Moves inside such a folder, and of the files in it, go
+on. An upload never puts a file in place of a folder (409), and a
+transfer's Replace refuses a file over a folder.
+
+Read only is what the Studio and its assistant do: they do not change the
+folder's files. It does not bind piko. A piko session works with the
+person's own account, in any folder, one started in this folder (**New
+piko chat here**) or in another, under piko's own permission mode, which
+may change a file without asking, as Auto does after its reviewer allows
+it. The card and the add form say so ("The Studio and its assistant do not
+change them. piko works with your own account's rights, in any folder, as
+its permission mode allows."), and so does that menu entry ("The Studio
+and its assistant do not change files here. piko works with your own
+account's rights, as its permission mode allows.").
+
+*Adding one:* the folder check (`POST /api/libraries/build/check`) answers
+`write: {offered, why}` and `overlap`. Where `offered` is true, Add a
+library shows **Access** with **Read and write** chosen, and the build
+(`POST /api/libraries/build`) carries `write`. Where it is false, the form
+shows **Read only** and `why` (a folder the Studio's account cannot write,
+or one where an app keeps its own data, such as Mail), and sends no
+`write`. Setup's folder form sends `write: true` where it is offered and
+says so. `overlap` lists the libraries here the folder is in, or holds,
+the main one included, each with `{library, label, path, in, text}`. The
+form shows each `text` with **Open in** that library, which opens `path`
+there in the Library page. The main folder itself still fails the check,
+with the same line and button under it.
+
+*Later:* the card's **Access** sends `PUT /api/libraries/{id}/write`
+`{write}`, saved at once, and takes the library it answers in place of
+its own. Going back to Read only asks nothing. A 409 is shown and the
+control stays as it was. A library added before the choice existed is
+Read only until changed there.
+
+*What the page reads:* each such library carries `writeChoice: {on, why}`
+in the listing and in the app's configuration; `writable` and
+`access.write` are true where `on` holds and there is no `why`, and the
+Library page offers upload, new folder, rename, move, copy, delete and
+editing by them as for the main library. A delete there names the library
+in its question, since the files go from the disk. A read-only one says,
+in the switcher and in Details, why it is read only or that its card can
+make it Read and write.
+
+*Changes made outside the page:* a folder that goes away or comes back,
+and a change made in another tab or window (Access, a library added or
+removed), show without a click (`followLibraries` in
+`web/src/libraryWatch.ts`). The page reads the listing
+(`GET /api/libraries`) every minute while it shows, the one reading the
+Status panel's own is part of while that panel is open (`live.ts`), and
+none while it is hidden; and it reads `/api/config` once as it comes back
+to the front (`visibilitychange` to visible, or `focus` after `blur`).
+Each list read is compared with the configuration's `libraries`, every
+field of every library but the listing's `build` (its counts and times),
+`indexRoot`, `sourceRoot` and `readThrough`, and the configuration's
+`fullDownload` and `fullExport`. Only where they differ does the page read
+its configuration again and send `studio:libraries-changed`, as after a
+change made there; a difference that stays is told once. A 409 that starts
+"Its folder is not there now" (Rebuild, Access) does the same.
+
+*Transfers:* a transfer copies into such a library, and moves out of it,
+only where `writable` holds. One left Read only, one that can only be
+Read only, and an index connected as it is are read only for transfers,
+with the reason in the location's `readOnly`, and can still be copied
+from. A plan is asked again when it is started and when it leaves the
+queue (docs/TRANSFERS.md, When a library is writable).
+
+*On its card:* `overlap`, the same list the folder check gives, less the
+library itself, so a library inside the main one says so there too; and
+`unreadable`, what search says of the folders its last pass could not
+read ("a folder could not be read (…)", `Registry.DeniedText`), shown as
+"Searched in part: …". The main library's card shows `unreadable` too.
+
+*Its folder not there:* where the folder was moved, renamed or deleted,
+or is on a drive or share that is not connected, the library carries `missing`, the folder, in the
+listing, the app's configuration and `GET /api/kb/details`. The card says
+**Folder not found** with the folder and what to do, in place of the
+sync's line, and offers no **Rebuild** (`POST /api/libraries/{id}/rebuild`
+answers 409, since a failed build would leave it failed and no sync would
+run once the folder was back). Details and Status say the same, and
+`writeChoice.why` is `libraries.FolderGone` ("Its folder is not there
+now…"), so it is read only; the card's Access says only "Read only, until
+its folder is back", since its line says why. A sync stops before it looks at the folder and records "… is not a
+folder any more" (`syncIn`), so nothing is taken for deleted, and search
+finds the files as they were, saying so ("Searched in part"). A copy
+library's folder is the Studio's own and is made again by its next look,
+so it never carries `missing`.
+Once the folder is back, the listing looks again each time it is read, so
+`missing` goes and the sync's line is no longer shown, before the next sync
+runs. The main library's folder carries `missing` only where it was
+indexed. One never indexed lost nothing: it carries `notMade`, the folder,
+stays writable, and its first write (an upload, a new folder, a new file,
+the assistant's) makes it. The main card reads the folder's details again
+(`/api/setup/status`) when the listing's `missing`, `notMade` or `empty`
+changes, so it and **Update index** follow while the page stays open.
+
+*Its folder empty:* a sync that finds nothing at all in the folder, while
+the index holds files, asks which folder it is (`index.HoldOf`). Nothing at
+all is no file but what a file manager leaves (`finderFiles`: `.DS_Store`,
+`.localized`, `desktop.ini`, `Thumbs.db`) in folders the scan lists;
+folders it passes over (the skip list) and folders with no files, such as
+`lost+found`, do not count. The inode of the top folder decides, against
+the one the last pass recorded (`Ctimes`). The same inode is the folder its
+owner emptied: the sync goes on as before and empties the index. Another
+inode is another folder, which is what a drive not connected leaves (the
+mount point under it, also for a bind mount on the same disk), and what a
+folder deleted and made again is: the index is kept as it was. The device
+number is not used, since a network file system or a restart can change it
+for the same folder. Where either inode is not known (an index from before
+they were recorded, or a file system that gives none), the index is kept
+too.
+
+A folder held carries `empty`, the folder (`build.folderEmpty` for a
+library built here, `Indexer.FolderEmpty` for the main one), and
+`emptyOther` where its inode was another. The card and Status say **Folder
+empty**, not as an error, with "The index is kept as it was; Rebuild
+empties it." (Update index for the main library); Status's heading counts
+"folders empty", not "unavailable". Search says "its folder, X, is empty
+now; results are from its last pass". With `emptyOther`, nothing is written
+in the folder, since it would land beside the mount and be taken for all
+there is at the next sync: `Registry.HeldWhy` gives "X is empty and is not
+the folder that was indexed, so its drive is probably not connected.
+Connect it, or press Rebuild to use the folder as it is.", which the
+Library's libraries carry as their reason (`kb.LocalHooks.Held`), so every
+write through them refuses with it (uploads, new files and folders, copies,
+moves, the assistant's tools, saved chats, conversions), and transfers take
+it as the library's `readOnly`. The card's Access says Read only, "until
+its drive is connected, or Rebuild uses the folder as it is".
+
+The listing carries the sentence as `heldWhy` (`Library.HeldWhy`, for the
+main folder not there `FolderGone`), apart from `readOnlyWhy`, which keeps
+the reasons that are the person's or the library's. Where a page would say
+Read only, it says **Folder empty** or **Folder not found** (`libraryAccess`),
+and gives the sentence as its reason: the switcher, the Library page's
+notice on Add and the other changes (`libraryReadOnlyText`), and Details
+("folder empty" after the kind). `list_libraries` tells the assistant
+"nothing is written in it now", with the sentence. The Library's
+libraries from the registry carry it as their `ReadOnlyWhy` with `Held`
+(`libapi.ToKB`), so a refusal gives it alone, as the assistant's does
+(`place.writable`). A held card keeps its count of files, and its Rebuild
+(Update index for the main library) asks first, with how many files the
+index holds, since the drive may only be unplugged; a card with a folder in
+it held asks too, naming that folder. Elsewhere Rebuild starts at once.
+
+The sync state is not written while held, so once the files are back the
+next sync finds them as they were and indexes again only what changed; the
+line goes. A Rebuild (Update index) builds from the folder as it is, and so
+empties the index and records the new folder. A folder empty from the start
+has an index that holds no file, and a delete in the Studio is followed as
+a write (`syncIn` with a region), so neither is held.
+
+The main library's folder not there at all is kept too, where it was
+indexed before: the listing carries `missing`, the card says **Folder not
+found** with what to do, and writes refuse with `libraries.FolderGone`,
+since a write would make the folder again. A Studio started with the main
+folder empty or not there seeds it with its README and starter folders
+only where it was not indexed before (`App.SeedKnowledgeBase`). A main
+folder never indexed lost nothing: it is not held, and its first write
+makes it, as before.
+
+Indexed before is one function, `config.MainIndexedBefore`, which the
+seed, `Registry.HeldWhy`, the listing's `missing` and the sync's own hold
+all ask: the index tree has its top database, and the mark
+`ReconcileFolder` keeps (`indexed-root` in INDEX_DIR, else INDEX_BASE)
+names this folder. Two folders of the same base name share
+`gufi/<name>`, so after Change folder, and before `ReconcileFolder` has put
+the old index aside, that tree can be the other folder's; its mark names
+the other folder, so it does not count. No mark at all is an index from
+before the mark, which `ReconcileFolder` takes as this folder's.
+
+*A folder in it empty:* below the top, a folder is held only where it was
+a mount, such as a drive mounted inside a library (`index.HeldFolders`).
+A folder with nothing at all in it or below it, recorded by the last pass,
+and whose part of the index holds files, goes by one rule
+(`Ctimes.heldBelow`). With the inode the last pass recorded it is the
+folder its owner emptied, and a folder new since the last pass is new:
+both are followed. Otherwise the mount the last pass recorded decides. A
+folder that was no mount was moved aside or deleted and made again
+(`mv results results-old && mkdir results`, or `rm -rf results && mkdir
+results`), and is followed, so search has its files only under their new
+name and writes go on. A folder deleted and made again whose inode the
+file system hands on (ext4 and tmpfs can, APFS does not) counts as the
+same folder, and is followed too. A folder that was a
+mount is held as another folder where both inodes are known. One whose
+mount was not recorded, or whose inode is not known, is held, but writes
+go on.
+
+A mount is a folder whose device is another than its parent folder's in
+the same scan (`Scan.Mounts`): two devices of one scan, never one device
+over time, so the reason the top folder's rule gives for not using the
+device (a restart or a network file system can change it) does not apply.
+A bind of a folder on the same disk is therefore not seen as a mount below
+the top, and is followed when it goes. On Windows the scan reads no device
+and every folder is no mount, so folders there are followed. The top
+folder's rule (`HoldOf`) is unchanged and uses no mount.
+
+Each pass records the mounts beside the inodes, in the inodes' file
+(`sweep-state-ino.json`, or a library's), as keys no path has (a folder
+name has no NUL): `<folder>\u0000mount` for a mount, `<folder>\u0000unknown`
+for a folder whose mount is not known (a parent the scan could not read),
+and `\u0000mounts`, the mark that the record is there. An older Studio
+reads them as inodes of no folder, and drops them and the mark at its next
+write; with no mark every folder's mount is not known, as at the first
+sync after the record began, and such a folder is held with writes going
+on till a pass records it. A folder kept, or one the scan could not list,
+keeps the mount recorded, as its inode does (`Scan.Untouched`). The file
+is one of the sync state files already, so nothing else changes for
+`posixaccess.OwnNames`, the seal and the moves of the state.
+
+A folder held is taken out of the scan (`Scan.Keep`, outermost folders
+only) and treated as a folder the sync cannot list (`Scan.Untouched`).
+Nothing in it is indexed again or removed, nothing is merged over it, and
+its sync state, inodes and mount stay as recorded, while the rest of the
+library syncs and records its state as always. Only a folder that is
+empty now, with its inode changed and not recorded as no mount, has its
+index read, so a sync with none pays a walk over the scan. The folders
+kept are `build.heldFolders` (`Indexer.HeldFolders` for the main
+library), and the card stays Ready with one line naming the first and how
+many more. A write at a path in one kept as another folder refuses with
+the sentence above, naming that folder (`Registry.HeldWhyAt`), asked where
+a write's path is resolved: an upload's folder and each file in it, a
+move's or copy's folder, a text saved, every write in a library of a
+folder on this computer (`kb.localFiles.abs`), the assistant's writes in
+the main library, and what transfers land (`LibraryLoc.Lands`). Rebuild
+(Update index) uses the folder as it is.
+
+*A write's own sync:* a write is followed a few seconds after its answer
+(`syncIn` with a region, or for the main library an index job of the top
+folder the write is in, or of the files at its top, which can wait behind
+another job). A drive that goes in that time is held by the same rules:
+the library's own folder is read at each follow and held by `HoldOf`'s
+rule, and a folder the follow reads that is empty now goes by
+`Ctimes.heldBelow` (`index.HeldOnFollow`, `Indexer.holdOnFollow`, which
+goes through `HeldFolders`). The follow then indexes nothing in it,
+removes nothing of it and records no inode for it, so the next sync holds
+it too; the main library's job does nothing then and the timed sync
+indexes the rest of that top folder. A Rename then New folder of the same
+name within the follow's wait is followed, as the folder was no mount.
+
+*At start:* a folder library's held folders, and its own folder's hold,
+are part of its build record and stay across a restart. The main
+library's live in memory, and its first sync, which scans the whole folder
+first, finds them again; until then a write into such a folder would be
+taken, land beside the mount, and its follow would replace that folder's
+part of the index. So the Studio looks for them as the index module is
+registered, before the server listens (`Indexer.LookAtStart`), where the
+main folder was indexed before. It looks only where the record says a
+drive may be gone: the main folder's inode against the one recorded, and
+where it changed, whether it has a file and its index does (`HoldOf`'s
+rule, held only as another folder; a hold whose inode is not known lets
+writes go on and is the first sync's); and each folder below it that the
+last pass recorded as a mount, by `heldBelow` and `IndexHolds`. Each is a
+stat, and a walk that stops at the first file where the inode changed.
+Of folders found held one inside another, only the outer one is held.
+Each folder is looked at on its own, and the look ends after three
+seconds, the check that the main folder was indexed before included,
+since it reads the main folder's path: a drive that does not answer by
+then is left to the first sync, and what it answers later is not used. A Studio that does not do the
+index work (another holds the index lock) drops what it found, since it
+has no sync to keep it up.
+
+Where people sign in, only an administrator rebuilds an index, so the
+sentence and the card end "or ask an administrator to rebuild its index to
+use the folder as it is" (`NotTheFolderIndexed`, `emptyFolderText`).
+
+*Details:* on a Studio that signs no one in, `GET /api/kb/details` of any
+file or folder in such a library carries `folder`, the library's folder,
+which Details shows in place of its index, as for the main library.
+
+*A write the file system refuses* (a folder in it made 555, say) answers
+403 "Permission denied: the account the Studio runs as cannot write in
+this folder." (`kb.localFiles`), where it said the account could not open
+it.
+
+*Counts:* the card's count is the one the last build, sync or write
+recorded (`build.files`, from `TreeStats`); Status's is `GET
+/api/kb/stats`, kept ten minutes. Each sync of a library built here, and
+each write it follows, drops what Status kept for that library alone
+(`kb.ForgetCounts` with its index root), so the two agree and no other
+library is counted again; a count begun before the drop is not kept.
 
 While it builds, the card shows the phase and its counts
 (`build.progress.current`): "Extracting text, 12 of 340 documents",
@@ -725,8 +1027,35 @@ changes the interval. **Rebuild** looks and then builds the whole index
 again. What the last look found is kept in
 `INDEX_BASE/libraries/<id>/copy.json` and shown on the card: when it
 looked, what it last brought or removed with a link to that transfer, and
-why it failed. A location that is gone or cannot be reached leaves the
-copy and its index as they were and says why. The library shows as
+why it failed. Where the location's computer refused the sign-in, the
+timed look tries it again at most once an hour, for the computer whichever
+copies come from it, and the card says so and to press Update now (one
+set to look Only when I ask has no timed look, and its card says only to
+press Update now); Update now and Rebuild try it each time they are pressed. The hour counts from the
+computer's last try of any kind. A look that reaches the location ends a
+build error a Rebuild left at its copy (`copying from ...`), so the card
+says Ready again. A location that is gone or cannot be reached leaves the
+copy and its index as they were and says why.
+
+*A location folder with no files:* where the location's folder lists no
+file, a file manager's own and hidden ones aside, while the copy has
+some, a look sends and deletes nothing (`transfers.EmptySourceError`,
+`PullResult.SourceEmpty`): that is most likely a drive not connected at
+the location. `copyOf.sourceEmpty` and `copyOf.kept`, the files the copy
+keeps, say so, and the card says **Location folder empty**: "The folder
+at <location> has no files now, so the copy is kept as it was. If it is
+on a drive that is not connected, connect it, or press Update now to
+empty the copy." The next look with files there clears it. **Update now**
+looks first, without emptying anything: its answer names the look
+(`look`), and the state the look records names it too (`copyOf.look`;
+none for a timed look). Only where the look of that press ends with the
+folder still empty does the page ask, with the number of files, and a
+yes posts `{ "empty": true }`, the only look that empties the copy. So
+someone who has just connected the drive is not asked, a timed look and
+another page's press ask nothing, and a yes that comes when the folder
+has files again is an ordinary look, deleting only what is gone there.
+A timed look, Update now without it, and **Rebuild** keep the copy. A source that empties
+between a look's plan and its start keeps the copy too. The library shows as
 updating while a look that changes something runs, and cannot be removed
 then. **Remove** deletes the copy, its index and caches, and never touches
 the location.
@@ -1120,6 +1449,14 @@ there (`userlibs.writeTool`), checks its digest, and runs it as the person.
   beside the name, then renames. CONDUIT writes by path, as a service of its
   own, so it does not carry a transfer into a folder others can change.
   rclone never writes on another system.
+- A write that stops midway, through the helper, the shell helper, a part
+  of a large file or SFTP, says why: a helper that was not there is a 503
+  to try again, and it is sent again; what the helper said is said with the
+  status of its code; with nothing said, "The connection to <machine> ended
+  before the file was written." (502). A command that stops reading has two
+  seconds to end by itself before it is stopped, so how it ended is not
+  lost. What was written stays in the staging folder, never under the
+  file's name.
 - Sharing is applied by the helper on descriptors (`studio-write share`),
   after a shell has turned the account or group into its number. Where
   others can write in the folder, a file with more than one name is left as
@@ -1368,6 +1705,7 @@ wherever it is, on this computer or over the session:
 | `labels.own`, `labels.inherited` | for the main folder, the labels search uses; elsewhere the entry's own xattr |
 | a file's `size`, `mtime`, and labels | its entry in its folder's index, or the file itself before it is indexed |
 | `library`, `index` | the library and, on a single-user Studio or for the viewer's own remote libraries, where its index is |
+| `folder` | the main folder's own folder, on a single-user Studio; the card shows it in place of `index`, as Settings, Indexing names it |
 
 A library on another system is not counted as a whole when it is
 selected, since on a large index that walk takes minutes on the remote
@@ -1434,7 +1772,8 @@ Studio then:
   binaries on the cluster, and marks the library ready.
 
 A ready library joins that user's Library switcher, labeled with its
-cluster, and nobody else's. It is read only. The tree lists each folder
+cluster, and nobody else's. The Studio changes no files there itself;
+Transfers can copy files there, where that user can write. The tree lists each folder
 from the index on the cluster (one `gufi_query` per level), name search
 runs there, and text files open as a preview read from the cluster.
 Full-text and semantic search need enrichment, which these libraries do not
@@ -1483,11 +1822,23 @@ per cluster. The sessions to one host share a single ssh connection
 through a socket, which stays open ten minutes after the last session
 closes (`STUDIO_SSH_PERSIST`, in seconds, up to a day; 0 closes it with the
 last session), so a new session does not log in again; `~/.ssh/config` is
-not changed. The connection is compressed (a semantic map's vectors come
+not changed. A host that stops answering while that connection is open (it
+froze, or left the network) holds it until ssh's keepalive gives up, about
+two minutes (`ServerAliveInterval=30`). Meanwhile each call on it still ends
+at its own time limit, or once its caller is gone, within about a second:
+the Studio kills its ssh and closes its own end of that ssh's output, which
+the connection's master holds until it gives up (`remote.Held`). The first
+call after that logs in again. Where the host is there and only the
+connection died (this computer slept and woke, changed network, or a VPN
+reconnected), the first call made for something a person did after a call
+that heard nothing in 5 s proves the connection first, and ends it if it is
+dead, so that call goes over a new one within a few seconds (see
+REFERENCE-LIBRARY.md, A system that refuses the sign-in). The connection is compressed (a semantic map's vectors come
 back as tens of megabytes); a library's own `-o Compression=no` comes
 first and turns it off. When Search or Query opens, the Studio opens that connection
 for each host of the viewer's libraries over ssh
-(`POST /api/user-libraries/warm`, at most once a minute per host), with
+(`POST /api/user-libraries/warm`, at most once a minute per host, and
+never to a host that refused the sign-in or did not answer), with
 `ssh -N -f`, which logs in and runs no command there, so the first search
 after a long gap does not wait for the login. The socket's name is ssh's
 `%C`, a hash of the host, port and user ssh connects to and its jump
@@ -1513,8 +1864,11 @@ The `/tmp` folder fits every user name; the macOS data folder under
 characters. With no folder that will do, or with
 `STUDIO_SSH_SHARE=0`, each session logs in on its own. A socket left by a
 master that was killed is removed by the next ssh, which then logs in and
-becomes the master. Nothing is built or written on that machine: the
-library is ready once its connection test passes, and it is read only.
+becomes the master. Connecting builds and writes nothing on that
+machine: the library is ready once its connection test passes. The
+Studio reads its index and changes no files there itself; Transfers can
+copy files there, where the account it reaches them with can write (docs/TRANSFERS.md, When
+a library is writable).
 
 The remote machine needs:
 
@@ -1537,7 +1891,15 @@ The remote machine needs:
 A source directory is optional. With it, text files open as previews read
 over ssh; without it, the library is browsed and searched by name and
 metadata. Paths may start with `~`, which is resolved on the remote
-machine.
+machine. A file of a library without one answers 409: the folder is not
+known, search still finds its files, and what the reader can do. Where
+they may set **Originals via** on the library's card (a Studio with
+sign-in off, a library the deployment did not set), that names the folder
+without removing anything, and the body's `sourceFolder: {library, set}`
+lets the viewer link the card. Elsewhere their own library is added again
+with its folder, and another (the shared library, one the deployment
+set) is named by whoever runs the Studio. The assistant's `read_original`
+gives the same sentence.
 
 The connection test reports four steps, each with what to change when it
 fails: ssh reaches the host; `gufi_query` is found and runs, with its
@@ -1784,8 +2146,10 @@ answers `{ usable, why, systems, error }`: `why` when pw ssh cannot be
 used yet, and `error` when the list could not be had, in which case the
 form shows it and takes a typed name. `pw ssh` acts with the owner's platform key; with
 sign-in off that is the deployment credential, which on a computer of its
-own is the pw CLI's sign-in there. Nothing is built or written on the cluster: the
-library is ready once its connection test passes, and it is read only.
+own is the pw CLI's sign-in there. Connecting builds and writes nothing on the cluster: the
+library is ready once its connection test passes. The Studio reads its
+index and changes no files there itself; Transfers can copy files there,
+where the owner's account can write.
 An index the workflow built for another Studio can be connected this way.
 
 The test has the four steps of the ssh test, and the same messages:
@@ -1802,7 +2166,7 @@ both with `{label?, cluster, indexRoot, gufiBin?, sourceRoot?}`. The
 cluster name starts with a letter or digit, so `pw ssh` cannot read it as
 an option, and the paths follow the ssh rules (absolute, or under `~`).
 Without a key to act with they answer 409. `GET /api/user-libraries`
-carries `pw`: whether the pw CLI is found (as `PUT /api/access/cli/path` in REFERENCE.md describes)
+carries `pw`: whether the pw CLI is found (as `PUT /api/access/cli/path` in REFERENCE-ACCOUNTS.md describes)
 and there is a key, and `workflow`: whether the index workflow is
 offered. List entries carry `transport: "pw"` and `existing: true`,
 which a connected library over ssh carries too; a library built on a
@@ -1923,7 +2287,7 @@ cluster's GUFI added to the PATH there, so it runs from a terminal that
 has GUFI and the pw CLI. The chat model does not receive the commands,
 and a conversation shows them only to the person whose request ran them.
 Settings, Indexing, Storage and logs, "Log GUFI commands" also writes every
-command to a log file ([`REFERENCE.md`](REFERENCE.md), GUFI commands).
+command to a log file ([`REFERENCE-LIBRARY.md`](REFERENCE-LIBRARY.md#gufi-commands)).
 
 ## Sections
 

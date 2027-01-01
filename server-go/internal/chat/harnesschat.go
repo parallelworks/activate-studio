@@ -172,7 +172,11 @@ func (m *Module) harnessRoutes(h func(pattern string, fn func(http.ResponseWrite
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				m.stopHarnesses(false)
+				// Not while the settings file is not read: what it says is
+				// not known, and a running chat is not ended for it.
+				if !m.A.Settings.Closed() {
+					m.stopHarnesses(false)
+				}
 			}
 		}
 	})
@@ -418,6 +422,9 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 		if in := m.mcpInstructions(m.harnessTools(r), true, true); in != "" {
 			b.WriteString(in + "\nSave the files you make in your workspace; the person opens them in the Studio.\n\n")
 		}
+		if note := strings.TrimSpace(sessionClosedNote(r)); note != "" {
+			b.WriteString(note + "\n\n")
+		}
 	}
 	if scope != link.ScopeNote {
 		if scope == "" {
@@ -451,7 +458,7 @@ func (m *Module) harnessToolCtx(r *http.Request, tok *chatToken) (ToolCtx, *conv
 	tc.Library, tc.LabelScope, tc.Model = nil, nil, nil
 	link := &conversations.PWCodeLink{}
 	if c := m.Conv.Get(tok.Conv); c != nil && c.Harness != nil && c.Harness.ID == tok.Harness {
-		tc.Library, tc.LabelScope = c.Harness.Library, c.Harness.LabelScope
+		tc.Library, tc.LabelScope = m.leftOut(r, c.Harness.Library), c.Harness.LabelScope
 		link.Tools = c.Harness.Tools
 	}
 	return tc, link
@@ -509,6 +516,8 @@ type harnessTurn struct {
 	// stopped it.
 	why     string
 	stopped bool
+	// ended: the server's stop ended it (stopreplies.go).
+	ended *studioStop
 }
 
 func (t *harnessTurn) handle(ev harness.Event) {
@@ -584,6 +593,7 @@ func (t *harnessTurn) failed(ctx context.Context, why string) {
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled):
 		t.stopped = true
+		t.ended = stopOf(ctx)
 	case ctx.Err() != nil:
 		t.why = "it ran past " + replyLimit.String()
 	case t.why == "":
@@ -708,18 +718,22 @@ func (t *harnessTurn) finish(made []harness.File) {
 		if calls == 1 {
 			s = ""
 		}
-		line := fmt.Sprintf("%s ran %d tool call%s in %ds.", t.info.Name, calls, s, int(max(1, time.Since(t.started).Round(time.Second).Seconds())))
+		line := fmt.Sprintf("%s ran %d tool call%s%s.", t.info.Name, calls, s, tookWords(time.Since(t.started)))
 		t.reasoning.WriteString(line)
 		t.res.event("reasoning", reqbody.O("text", line))
 	}
 	took := float64(time.Since(t.started).Milliseconds())
 	reason := "stop"
+	content := t.content.String()
 	if t.stopped {
 		reason = "stopped"
 	}
+	if t.stopped && t.ended != nil {
+		reason, content = t.ended.reason(), withNotice(content, t.ended)
+	}
 	id := harnessReplyPrefix + strconv.FormatInt(time.Now().UnixMilli(), 10)
 	m.Conv.RecordAssistantTurn(t.convID, conversations.Message{
-		ID: id, Role: "assistant", Content: sp(t.content.String()), ParentID: t.parent, Timestamp: nowISO(),
+		ID: id, Role: "assistant", Content: sp(content), ParentID: t.parent, Timestamp: nowISO(),
 		Model: sp(shown), HasModel: true, Reasoning: t.reasoning.String(), ReasoningDuration: &took, Parts: t.parts, FinishReason: reason,
 	})
 	m.Conv.UpdateHarness(t.convID, t.info.ID, func(l *conversations.HarnessLink) {
@@ -728,7 +742,7 @@ func (t *harnessTurn) finish(made []harness.File) {
 			l.LastMessage = id
 		}
 	})
-	t.res.event("done", reqbody.O("content", t.content.String(), "finishReason", reason, "model", shown, "messageId", id))
+	t.res.event("done", reqbody.O("content", content, "finishReason", reason, "model", shown, "messageId", id))
 	t.res.end()
 }
 

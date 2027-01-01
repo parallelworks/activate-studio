@@ -1,8 +1,12 @@
-import { OWN_REQUEST } from './ownRequest'
+import type { LibrariesKnown } from './libraryState'
+import { AUTO_REQUEST, OWN_REQUEST } from './ownRequest'
+import { readAnswer, sharesReads } from './sharedRead'
 import { TextConflict } from './textFiles'
 import type { GufiCommand } from './components/GufiCommands'
 import type { Omission } from './components/OmittedLine'
+import { tellAnswered, tellLastSearch, type LastSearch, type LastSearches } from './lastSearch'
 import type { GridSheetData } from './components/SheetGrid'
+import type { MachineRef } from './machines'
 
 /** An answer's JSON when it is OK; otherwise an Error carrying the server's
  * own message, so a page shows the failure in place of reading fields that
@@ -19,10 +23,23 @@ export async function okJSON<T = unknown>(r: Response): Promise<T> {
 /** How the server begins a write a bucket refused (internal/libapi). */
 export const BUCKET_REFUSED = 'The bucket refused this change'
 
+/** How the server begins its refusal of a change to a library of a folder
+ *  on this computer whose folder is not there (internal/libraries
+ *  FolderGone). */
+export const FOLDER_GONE = 'Its folder is not there now'
+
 /** A bucket that refused a write leaves its library read only: the
- *  libraries are read again, so its controls grey out at once. */
+ *  libraries are read again, so its controls grey out at once. So does a
+ *  library whose folder went away since the page read them (a 409 on
+ *  Rebuild or Access): every list of them, its card's included, reads its
+ *  own again (libraryWatch.ts LIBRARIES_CHANGED_EVENT). */
 export function noticeRefusal(status: number, message: string | undefined): void {
-  if (status === 403 && message?.startsWith(BUCKET_REFUSED) && typeof window !== 'undefined') window.dispatchEvent(new Event('ade:config-changed'))
+  if (typeof window === 'undefined') return
+  if (status === 403 && message?.startsWith(BUCKET_REFUSED)) window.dispatchEvent(new Event('ade:config-changed'))
+  if (status === 409 && message?.startsWith(FOLDER_GONE)) {
+    window.dispatchEvent(new Event('ade:config-changed'))
+    window.dispatchEvent(new Event('studio:libraries-changed'))
+  }
 }
 
 /** A mounted library, as the server describes it. Paths stay on the server. */
@@ -87,7 +104,58 @@ export interface PublicLibrary {
   nameSeenBy?: 'everyone' | 'shared' | 'you'
   /** The name it is shown by once the viewer's name for it is cleared. */
   nameBase?: string
+  /** On the shared library while the assistant does not read it for the
+   *  viewer (it follows its folders' permissions): the line the empty chat
+   *  shows where a message would read it, since one would be refused. */
+  assistantWhy?: string
+  /** On the shared library while it follows its folders' permissions: what
+   *  each part of a page closed to the viewer says before anything is
+   *  tried (Query, the meaning map, the Stats page, which shows both, and
+   *  attachments where the viewer's would go into it). */
+  closedWhy?: ClosedWhy
+  /** A library built here of a folder on this computer, on a Studio nobody
+   *  signs in to: whether the person chose Read and write (on), and why the
+   *  folder cannot be written now (then writable is false, whatever on
+   *  says). Absent for every other library. */
+  writeChoice?: WriteChoice
+  /** A library built here of a folder on this computer whose folder is not
+   *  there now (moved, renamed or deleted, or its drive not connected): the
+   *  folder. Its sync waits and nothing is written in it until it is put
+   *  back or the library is removed. */
+  missing?: string
+  /** The main library, where its folder is not there and was never
+   *  indexed: the folder. It stays writable, and its first write makes it. */
+  notMade?: string
+  /** A library built here, or the main library, whose folder the last sync
+   *  found with nothing at all in it, most likely a drive not connected:
+   *  the folder. The index is kept as it was until the folder has files
+   *  again, or Rebuild empties it. */
+  empty?: string
+  /** That folder is another than the one indexed, so its drive is most
+   *  likely not connected: nothing is written in it until it is back, or
+   *  Rebuild uses it as it is. */
+  emptyOther?: boolean
+  /** Folders in it the last sync kept as the last pass indexed them, by
+   *  their full paths: empty now where the index holds files, most likely
+   *  drives not connected. */
+  heldFolders?: string[]
+  /** Why nothing is written in its folder now, where a sync holds it (found
+   *  empty and another than the one indexed, or the main folder not there):
+   *  what the pages say where they would otherwise call it read only. */
+  heldWhy?: string
 }
+/** PublicLibrary.writeChoice. */
+export interface WriteChoice { on: boolean; why?: string }
+/** A library here that a folder being added is in (in) or holds: its id
+ *  ('kb' for the main one), its name, the folder in it ('' for its top), and
+ *  the line Add shows (POST /api/libraries/build/check). */
+export interface LibraryOverlap { library: string; label: string; path: string; in: boolean; text: string }
+/** Whether Read and write may be chosen for a folder on this computer being
+ *  added, and why not where it may not. Absent where the choice does not
+ *  apply (sign-in on). */
+export interface WriteOffer { offered: boolean; why?: string }
+/** The parts of pages PublicLibrary.closedWhy speaks for. */
+export interface ClosedWhy { query?: string; map?: string; stats?: string; attachments?: string }
 /** How much of a library search by meaning covers; follows the depth. */
 export type MeaningLevel = 'off' | 'documents' | 'full' | 'whole'
 /** How deep a library is indexed, each stop adding to the one before:
@@ -113,6 +181,12 @@ export interface SettingsLibrary extends PublicLibrary {
   /** Why the viewer may not remove it: one of the deployment's libraries on a
    *  Studio with sign-in, for someone who does not administer it. */
   removeWhy?: string
+  /** What search says of the folders its last pass could not read, as
+   *  "a folder could not be read (…)". */
+  unreadable?: string
+  /** A library of a folder on this computer: the other libraries here its
+   *  folder is in or holds, as Add a library said them. */
+  overlap?: LibraryOverlap[]
 }
 /** Where a bucket library's listing comes from, how often Studio lists it,
  *  and what the last listing found (POST /api/libraries/bucket). */
@@ -251,10 +325,16 @@ export interface LibraryCopyOf {
   location: string; path: string
   /** The location's label when the library was added. */
   label?: string
+  /** What the location is and its computer, where another place has its name too. */
+  which?: string
   /** Minutes between looks for changes; 0 only when asked. */
   every: number
   checkedAt: string | null; changedAt: string | null; transfer: string | null
   files: number; deleted: number; error: string | null
+  /** The last look found the location's folder with no files, and kept the copy's `kept` files. */
+  sourceEmpty?: boolean; kept?: number
+  /** The Update now look the last look was, as its answer named it; none for a timed look. */
+  look?: string
   /** The transfer of a look running now. */
   /** A look for changes is asked for or running. */
   looking: boolean
@@ -266,9 +346,12 @@ export const COPY_EVERY: { value: number; label: string }[] = [
   { value: 360, label: 'Every 6 hours' }, { value: 1440, label: 'Once a day' }, { value: 0, label: 'Only when I ask' },
 ]
 /** Where a copy library comes from, in words: the location and the folder. */
-export function copyWhere(c: Pick<LibraryCopyOf, 'location' | 'path' | 'label'>): string {
-  return `${c.label || c.location}${c.path ? `, ${c.path}` : ''}`
+export function copyWhere(c: Pick<LibraryCopyOf, 'location' | 'path' | 'label' | 'which'>): string {
+  return `${copyFrom(c)}${c.path ? `, ${c.path}` : ''}`
 }
+/** Its location alone, told from another place of the same name. */
+export const copyFrom = (c: Pick<LibraryCopyOf, 'location' | 'label' | 'which'>): string =>
+  c.label ? `${c.label}${c.which ? ` (${c.which})` : ''}` : c.location
 /** The host a library's originals are also read through, as Settings shows it. */
 export interface ReadThrough { destination: string; port: number | null; sshOptions: string | null; root: string | null }
 /** The fields of that host as typed. */
@@ -325,6 +408,9 @@ export interface UserLibrary {
    *  one account on one host are one machine; else its site. Matches the
    *  library list's site for the same library. */
   machine?: string
+  /** Over ssh: its host as it was added, with its port (Library.SSHSite's
+   *  form), what it is shown by; the address ssh reaches goes in a title. */
+  shown?: string | null
   port?: number | null
   /** Over ssh: the options its ssh runs with, as typed, and the jump host they name. */
   sshOptions?: string | null
@@ -342,6 +428,8 @@ export interface UserLibrary {
    *  its whole index is still being counted, and until then it is searched
    *  both ways and never taken to have no text. */
   counting?: boolean
+  /** Why its last search was refused, or what it left out; absent once one, or a Check, goes through. */
+  lastSearch?: LastSearch | null
   /** Its level of search by meaning, for one the Studio builds; null otherwise. */
   meaning?: MeaningLevel | null
   /** How deep it is indexed, for one the Studio builds; null otherwise. */
@@ -420,8 +508,16 @@ export interface CloudHome {
 /** Where a library would move to: its index, and its folder where that moves
  *  too; or why it cannot now. */
 export interface MovePlan { index: string | null; folder: string | null; why: string | null }
-/** A library of the viewer's whose folder or index is gone from its system. */
-export interface LibraryGone { id: string; folderGone: boolean; indexGone: boolean; line: string }
+/** A library of the viewer's whose folder or index is gone from its system, or is there and
+ *  cannot be read now (Unread: its permissions, or a mount that does not
+ *  open), with its card's line (GET /api/user-libraries/there). */
+export interface LibraryGone {
+  id: string; folderGone: boolean; indexGone: boolean; folderUnread?: boolean; indexUnread?: boolean
+  /** Its computer could not be asked: it refused the sign-in, or did not
+   *  answer. The cards do not ask it again by themselves; Check does. */
+  unreached?: 'sign-in' | 'answer'
+  line: string
+}
 export interface SpaceStatus {
   available: boolean; why: string; cluster: string; suggested: string; spaces: string[]
   /** What reaches the cluster as the person: their ACTIVATE sign-in, a key they pasted, or nothing yet. */
@@ -510,7 +606,12 @@ async function errorOf(res: Response, what: string): Promise<string> {
 /** What is left out of every library the Studio builds that has no lists
  *  of its own, and of the main folder: folder names, and file types whose
  *  files keep their names but are not read. */
-export interface AllSkipLists { dirs: string[]; types: string[]; default: string[] }
+export interface AllSkipLists {
+  dirs: string[]; types: string[]; default: string[]
+  /** A list is there but cannot be read: the defaults show in its place,
+   *  nothing is indexed, and a save does not write over it. */
+  unread?: string
+}
 
 /** The main library's links that lead outside it (GET /api/index/links):
  *  whether they are held to folders, those folders, and the links not
@@ -527,15 +628,19 @@ export interface LibraryLinksState {
 export interface SkipLists {
   dirs: string[]
   types: string[]
+  /** One of its lists, or of the lists for all, cannot be read: which and why. */
+  unread?: string
   ownDirs: boolean
   ownTypes: boolean
   all: { dirs: string[]; types: string[] }
 }
 
-async function sendJson<T>(method: string, url: string, body?: unknown): Promise<T> {
+/** `auto`: a read the page makes by itself (AUTO_REQUEST). */
+async function sendJson<T>(method: string, url: string, body?: unknown, auto = false): Promise<T> {
   // A request with no body carries no JSON content type, which the server
   // refuses with an empty body.
-  const res = await fetch(url, body === undefined ? { method, headers: OWN_REQUEST } : { method, headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const own = auto ? AUTO_REQUEST : OWN_REQUEST
+  const res = await fetch(url, body === undefined ? { method, headers: own } : { method, headers: { ...own, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const data = await res.json().catch(() => ({}))
   noticeRefusal(res.status, (data as { error?: string }).error)
   if (!res.ok) throw failure(res.status, data, url)
@@ -564,8 +669,13 @@ export interface EntryDetails {
   path: string
   name: string
   type: 'dir' | 'file'
-  library: { id: string; label: string; kind: string; site: string | null; writable: boolean }
+  library: { id: string; label: string; kind: string; site: string | null; writable: boolean
+    /** Its folder on this computer, where it is not there any more (PublicLibrary.missing). */
+    missing?: string }
   index: string | null
+  /** The library's own folder, for the main library or one built here of a
+   *  folder on this computer, shown in place of its index. */
+  folder?: string
   fullText: boolean
   size: number
   files: number
@@ -576,6 +686,9 @@ export interface EntryDetails {
   /** False for a remote library's whole index before it is counted: files
    *  and dirs are from its connection test, size and types unknown. */
   counted?: boolean
+  /** Not counted, and nothing says how many files and folders it holds:
+   *  files and dirs are 0 then, not a count. */
+  unknown?: boolean
   ms: number
 }
 
@@ -635,6 +748,7 @@ export function splitLibraryPath(p: string): { id: string; rel: string } | null 
   const parts = String(p ?? '').replace(/^\/+/, '').split('/')
   return parts[0] && parts[0] !== ALL ? { id: parts[0], rel: parts.slice(1).join('/') } : null
 }
+
 /** The library a write on `path` goes to: in All mode the one its prefix
  *  names (All itself for the top level), else the library selected. */
 export function libraryOf(p: string): string {
@@ -840,13 +954,23 @@ export interface IndexAccess {
    *  index; and what the read as the administrator who turned it on said
    *  once its tree was in use, where it failed. Neither closes anything. */
   gufi?: string; inUseCheck?: string
+  /** That read waits for the own ACTIVATE key of the administrator named,
+   *  which comes back with their next request after a restart. */
+  inUseWaits?: string
+  /** The one it waits for is the administrator asking; inUseReading, their
+   *  key is back and the read runs now, as the one named. */
+  inUseWaitsYou?: boolean; inUseReading?: string
+  /** A change of the setting is being built: what was chosen. It is saved,
+   *  and in use from the next start, once it is built. */
+  changing?: 'on' | 'off'
   /** Records of this library made for another INDEX_BASE: they decide
    *  nothing here, and are lines for the administrator. */
   elsewhere?: string[] }
 export interface IndexAccessCheck {
   place?: string; tree: string; reached?: string; report?: IndexAccessReport; /** Bytes of the index in use. */ size?: number
-  /** The place's file system, and where it is mounted. */
-  fileSystem?: string
+  /** The place's file system, and where it is mounted; goes, where that
+   *  disk goes with the container or the machine, what that means. */
+  fileSystem?: string; goes?: string
   /** The bytes of the copy of GUFI every account runs, made beside the
    *  tree, counted in size. */
   gufiCopy?: number
@@ -956,6 +1080,9 @@ export interface EmbedEndpoint {
 export interface EmbedInputLimit { tokens: number; chars: number; from: string }
 export interface IndexSettingsInfo {
   settings: IndexSettings
+  /** A file of what is indexed is there but cannot be read: which and
+   *  why. Nothing is indexed until it can be read. */
+  unread?: string
   defaults: IndexSettings
   single: boolean
   cpus: number
@@ -975,14 +1102,27 @@ export interface IndexSettingsInfo {
  *  (GET /api/kb/sheet). */
 export type WorkbookSheet = GridSheetData & { sheets: { name: string; hidden?: boolean }[]; index: number }
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(withLibrary(url), { headers: OWN_REQUEST, ...(signal ? { signal } : {}) })
+/** A library on another system connected without the folder of its files
+ *  (an error's sourceFolder): its id, and whether the reader may name that
+ *  folder on its card (Settings, Indexing, Libraries, Originals via). */
+export interface SourceFolder { library: string; set: boolean }
+
+/** `auto`: a read the page makes by itself (AUTO_REQUEST), which tries no
+ *  computer that refused the sign-in. */
+async function getJson<T>(url: string, signal?: AbortSignal, auto = false): Promise<T> {
+  const at = withLibrary(url)
+  // Reads that many parts ask for as they mount: those under way at once
+  // share one request (sharedRead.ts).
+  const res = !signal && sharesReads(url) ? await readAnswer(at).then(a => new Response(a.text, { status: a.status })) : await fetch(at, { headers: auto ? AUTO_REQUEST : OWN_REQUEST, ...(signal ? { signal } : {}) })
   if (!res.ok) {
     // The server's own sentence where it gave one, such as why a search's
     // text cannot be read.
-    const body = await res.json().catch(() => null) as { error?: string; folderPermissions?: boolean } | null
+    const body = await res.json().catch(() => null) as { error?: string; folderPermissions?: boolean; restarted?: boolean; synced?: boolean; sourceFolder?: SourceFolder } | null
     // folderPermissions: refused by the shared library's folder permissions.
-    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status, folderPermissions: body?.folderPermissions === true })
+    // restarted: a job of the Studio's from before it restarted; synced,
+    // for an index job's, that the background sync takes up what it left.
+    // sourceFolder: a library whose folder is not known, whose card names it.
+    throw Object.assign(new Error(body?.error ?? `${url}: ${res.status}`), { status: res.status, folderPermissions: body?.folderPermissions === true, restarted: body?.restarted === true, synced: body?.synced === true, sourceFolder: body?.sourceFolder })
   }
   return res.json() as Promise<T>
 }
@@ -1058,8 +1198,14 @@ export const api = {
     const id = t?.id ?? current
     return { query: url.slice(url.indexOf('?')), back: prefixFor(dir), index: { path: t?.rel ?? dir, ...(id === PRIMARY ? {} : { library: id }) } }
   },
-  tree: (path: string, hidden = false) => getJson<{ entries: KbEntry[] }>(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`),
-  file: (path: string) => getJson<FileContent>(`/api/kb/file?path=${encodeURIComponent(path)}`),
+  /** `auto` for a read the page makes by itself (a folder read again after
+   *  a change), not one a person asked for. */
+  /** A listing or a file read says its library answered (tellAnswered). */
+  tree: (path: string, hidden = false, auto = false) => getJson<{ entries: KbEntry[] }>(`/api/kb/tree?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`, undefined, auto)
+    .then(r => { tellAnswered([libraryOf(path)]); return r }),
+  /** `auto` for a look the page makes by itself (the window back, a change). */
+  file: (path: string, auto = false) => getJson<FileContent>(`/api/kb/file?path=${encodeURIComponent(path)}`, undefined, auto)
+    .then(r => { tellAnswered([libraryOf(path)]); return r }),
   downloadUrl: (path: string) => withLibrary(`/api/kb/download?path=${encodeURIComponent(path)}`),
   /** Lists several picked items for one download (POST
    *  /api/kb/download-items); the answer is read by libraryDownload.ts. */
@@ -1097,9 +1243,11 @@ export const api = {
     if (!res.ok) throw failure(res.status, data, 'delete')
     return data as Job
   },
-  stats: () => getJson<{ available: boolean; files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[] }>(`/api/kb/stats`),
+  stats: () => getJson<{ available: boolean; files?: number; dirs?: number; totalBytes?: number; libraries?: LibraryStats[]; nested?: string }>(`/api/kb/stats`),
   /** The single search box's `q`, or a refined search's name, text and
-   *  match; `library` is the page's scope ("all", an id, or ids with commas). */
+   *  match; `library` is the page's scope ("all", an id, or ids with commas).
+   *  `notes` are the lines search_kb's answer has too: files listed by
+   *  meaning where none holds the words, and an excluded number. */
   search: (q: string, tags?: string[], limit = 50, opts: SearchOpts = {}) => {
     const params = new URLSearchParams({ limit: String(limit) })
     if (q) params.set('q', q)
@@ -1108,11 +1256,13 @@ export const api = {
     if (opts.match && (opts.name || opts.text)) params.set('match', opts.match)
     if (tags?.length) params.set('tags', tags.join(','))
     if (opts.library) params.set('library', opts.library)
-    return getJson<{ hits: SearchHit[]; error?: string; gufi?: GufiCommand[]; slow?: string[]; omitted?: Omission[]; searched?: string[] }>(`/api/search?${params}`, opts.signal)
+    return getJson<{ hits: SearchHit[]; error?: string; gufi?: GufiCommand[]; slow?: string[]; omitted?: Omission[]; searched?: string[]; lastSearch?: LastSearches; notes?: string[] }>(`/api/search?${params}`, opts.signal)
+      .then(r => { tellLastSearch(r.lastSearch); return r })
   },
   health: () => getJson<{ ok: boolean; gufi: boolean }>(`/healthz`),
   /** A text file's whole text, to edit, with its version. */
-  textFile: (path: string) => getJson<{ path: string; content: string; version: string; size: number }>(`/api/kb/text?path=${encodeURIComponent(path)}`),
+  /** `auto` for a look the page makes by itself (the file changed elsewhere). */
+  textFile: (path: string, auto = false) => getJson<{ path: string; content: string; version: string; size: number }>(`/api/kb/text?path=${encodeURIComponent(path)}`, undefined, auto),
   /** Writes a text file over the version named, or makes a new one (NO_BASE).
    *  Refused with a TextConflict rather than written over something else. */
   saveText: async (path: string, text: string, base: string): Promise<TextSaved> => {
@@ -1133,9 +1283,18 @@ export const api = {
   tagVocabulary: () => getJson<{ tags: { tag: string; count: number }[] }>(`/api/tags`),
   /** `stored`: on the files (the main library), or kept by the Studio for a
    *  library whose files it does not write. */
-  tagsFor: (path: string) => getJson<{ own: string[]; inherited: string[]; stored?: 'files' | 'studio' }>(`/api/kb/tags?path=${encodeURIComponent(path)}`),
+  tagsFor: (path: string, auto = false, library?: string) => getJson<{ own: string[]; inherited: string[]; stored?: 'files' | 'studio' }>(`/api/kb/tags?path=${encodeURIComponent(path)}${library ? `&library=${encodeURIComponent(library)}` : ''}`, undefined, auto),
   applyTags: (paths: string[], add: string[], remove: string[]) =>
     postJson<{ updated: Record<string, string[]>; stored?: 'files' | 'studio' }>(`/api/kb/tags`, { paths, add, remove }),
+  /** applyTags for items that each name their library, whichever library is
+   *  open. `updated` is by `<library>/<path>`. */
+  applyTagsIn: async (items: { library: string; path: string }[], add: string[], remove: string[]) => {
+    const one = items.every(it => it.library === items[0].library) ? items[0].library : ''
+    const at = (it: { library: string; path: string }) => `${it.library}/${it.path}`
+    const r = await postJson<{ updated: Record<string, string[]>; stored?: 'files' | 'studio' }>(`/api/kb/tags`,
+      { library: one || ALL, paths: items.map(it => (one ? it.path : at(it))), add, remove }, true)
+    return one ? { ...r, updated: Object.fromEntries(Object.entries(r.updated ?? {}).map(([p, t]) => [`${one}/${p}`, t])) } : r
+  },
   /** A Word, PowerPoint or Excel file's slides, paragraphs, tables and
    *  sheets, read without LibreOffice. */
   officePreview: (path: string) => getJson<OfficeOutline>(`/api/kb/office-preview?path=${encodeURIComponent(path)}`),
@@ -1145,7 +1304,9 @@ export const api = {
   // page keeps an image it already holds for a URL whatever the headers say.
   pdfPageUrl: (path: string, page: number, version?: number) => withLibrary(`/api/kb/pdf-page?path=${encodeURIComponent(path)}&page=${page}${version ? `&v=${version}` : ''}`),
   indexStatus: () => getJson<IndexStatus>(`/api/index/status`),
-  sweepNow: () => postJson<{ changed: string[] }>(`/api/index/sweep`, {}),
+  // A sync is of the main library's index, whatever library the switcher
+  // shows, so it names none: the chosen library's access is no part of it.
+  sweepNow: () => postJson<{ changed: string[] }>(`/api/index/sweep`, {}, true),
   uploadUrl: async (url: string, dir: string) => {
     const r = await postJson<{ saved: string[]; indexMs: number }>(`/api/kb/upload-url`, { url, dir })
     return { ...r, saved: r.saved.map(prefixFor(dir)) }
@@ -1342,6 +1503,16 @@ export const api = {
     return data as { id: string; depth: IndexDepth; meaning: MeaningLevel }
   },
 
+  /** Read and write (true) or Read only for a library of a folder on this
+   *  computer; saved at once. A 409 says why it cannot be written. */
+  setLibraryWrite: async (id: string, write: boolean) => {
+    const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/write`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ write }) })
+    const data = await res.json().catch(() => ({}))
+    noticeRefusal(res.status, (data as { error?: string }).error)
+    if (!res.ok) throw new Error((data as { error?: string }).error ?? `${res.status}`)
+    return data as { library: SettingsLibrary }
+  },
+
   saveIndexSettings: async (patch: Partial<IndexSettings>) => {
     const res = await fetch('/api/index/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) })
     const data = await res.json().catch(() => ({}))
@@ -1365,6 +1536,8 @@ export const api = {
   /** Saves a choice of off where diskGone warns: it ends the warning and
    *  touches nothing the record names. */
   keepIndexAccessOff: () => postJson<IndexAccess>('/api/index/access', { keepOff: true }),
+  /** The read once the index is in use, again, as the administrator asking. */
+  readIndexAccessAgain: () => postJson<IndexAccess>('/api/index/access', { readAgain: true }),
   /** What building it again for the library where it is now would do, as checkIndexAccess. */
   checkMovedIndexAccess: () => postJson<{ from: string; check: IndexAccessCheck }>('/api/index/access', { moved: true }),
   movedIndexAccess: (confirmOpens = false) => postJson<{ job: IndexJob | null; moves: boolean; restarts: boolean }>('/api/index/access', confirmOpens ? { moved: true, confirm: true, confirmOpens: true } : { moved: true, confirm: true }),
@@ -1390,13 +1563,14 @@ export const api = {
    *  cannot be used yet; `workflow`: building on a cluster through the
    *  platform's index workflow. */
   userLibraries: () => getJson<{ libraries: UserLibrary[]; available: boolean; ssh?: boolean; pw?: boolean; pwOffered?: boolean; pwWhy?: string | null; workflow?: boolean }>('/api/user-libraries'),
-  rebuildLibrary: (id: string) => postJson<{ library: SettingsLibrary }>(`/api/libraries/${encodeURIComponent(id)}/rebuild`, {}),
+  rebuildLibrary: (id: string) => postJson<{ library: SettingsLibrary; job?: IndexJob | null }>(`/api/libraries/${encodeURIComponent(id)}/rebuild`, {}),
   /** Whether a library of a folder here downloads and reads its online only files; on, it is built again. */
   setLibraryDownload: (id: string, download: boolean) =>
     sendJson<{ library: SettingsLibrary }>('PUT', `/api/libraries/${encodeURIComponent(id)}/download`, { download }),
   /** A folder or file of the current library, described from its index. */
-  details: async (path: string, count = false): Promise<EntryDetails> => {
-    const res = await fetch(withLibrary(`/api/kb/details?path=${encodeURIComponent(path)}${count ? '&count=1' : ''}`))
+  /** `auto` for a read the page makes by itself (again after a change). */
+  details: async (path: string, count = false, auto = false): Promise<EntryDetails> => {
+    const res = await fetch(withLibrary(`/api/kb/details?path=${encodeURIComponent(path)}${count ? '&count=1' : ''}`), auto ? { headers: AUTO_REQUEST } : undefined)
     const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error((data as { error?: string }).error ?? `details: ${res.status}`)
     return data as EntryDetails
@@ -1405,14 +1579,24 @@ export const api = {
     postJson<UserLibrary>('/api/user-libraries', body),
   /** Where a library would move to, off a home that can be lost; index
    *  null where it stays. */
-  movePlan: (id: string) => getJson<MovePlan>(`/api/user-libraries/${encodeURIComponent(id)}/move`),
+  movePlan: (id: string, auto = false) => getJson<MovePlan>(`/api/user-libraries/${encodeURIComponent(id)}/move`, undefined, auto),
   moveUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/move`, {}),
   /** The viewer knows the folder a library moved from can be deleted. */
   forgetOldFolder: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/old-folder`, {}),
   refreshUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/refresh`, {}),
+  /** Check on the card of a library on another computer: its computer is
+   *  asked again, as something the person did, and nothing changes. A 502
+   *  says why it could not be asked, in the card's words. */
+  checkUserLibrary: (id: string) => postJson<{ id: string; gone?: LibraryGone[] }>(`/api/user-libraries/${encodeURIComponent(id)}/check`, {}),
   /** Opens the ssh connections to the hosts of the viewer's libraries, so a
    *  search or query that follows does not wait for the login. */
-  warmUserLibraries: () => postJson<{ hosts: number }>('/api/user-libraries/warm', {}),
+  /** By itself, as the Library opens: it tries no computer that refused
+   *  the sign-in (AUTO_REQUEST). */
+  warmUserLibraries: async (): Promise<{ hosts: number }> => {
+    const res = await fetch('/api/user-libraries/warm', { method: 'POST', headers: { ...AUTO_REQUEST, 'Content-Type': 'application/json' }, body: '{}' })
+    if (!res.ok) throw new Error(`warm ${res.status}`)
+    return await res.json() as { hosts: number }
+  },
   /** Takes a library off the list; with deleteIndex, deletes the index the
    *  Studio built there first, and says what became of its folder. */
   removeUserLibrary: async (id: string, deleteIndex = false): Promise<{ index?: 'deleted' | 'kept' | 'gone' }> => {
@@ -1423,16 +1607,25 @@ export const api = {
   },
   /** Whether a cluster (the Studio's own where none is named) is a cloud
    *  cluster, where home is deleted with it, and the storage that outlives it. */
-  cloudHome: (cluster?: string) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`),
-  libraryGone: () => getJson<{ gone: LibraryGone[] }>('/api/user-libraries/there'),
+  cloudHome: (cluster?: string, auto = false) => getJson<CloudHome>(`/api/user-libraries/cloud-home${cluster ? `?cluster=${encodeURIComponent(cluster)}` : ''}`, undefined, auto),
+  /** fresh: looked at again, not the server's copy of a moment ago. A
+   *  system that could not be asked is not asked again for that, only for
+   *  try (libraries whose Check passed or whose search went through). */
+  libraryGone: (fresh = false, also: { try?: readonly string[] } = {}) => {
+    const q = [fresh && 'fresh=1', also.try?.length && `try=${also.try.map(encodeURIComponent).join(',')}`].filter(Boolean)
+    return getJson<{ gone: LibraryGone[] }>(`/api/user-libraries/there${q.length ? `?${q.join('&')}` : ''}`)
+  },
+  /** What the Studio already knows of them: it asks none of their
+   *  computers (server-go/internal/userlibs/known.go). */
+  librariesKnown: () => getJson<LibrariesKnown>('/api/user-libraries/known'),
   agentSites: () => getJson<{ sites: { name: string; kind: 'local' | 'cluster'; type?: string }[] }>('/api/agent-sites'),
   /** The systems pw ssh reaches, running first; or why it cannot be used,
    *  or why the list could not be had. */
   pwSystems: () => getJson<PwSystems>('/api/user-libraries/pw/systems'),
   sshHosts: () => getJson<{ hosts: string[] }>('/api/user-libraries/ssh/hosts'),
   /** The folder My library goes in by default on a cluster. */
-  spaceFolder: (cluster: string) => getJson<{ folder: string }>(`/api/user-libraries/space/folder?cluster=${encodeURIComponent(cluster)}`),
-  spaceStatus: () => getJson<SpaceStatus>('/api/user-libraries/space'),
+  spaceFolder: (cluster: string, auto = false) => getJson<{ folder: string }>(`/api/user-libraries/space/folder?cluster=${encodeURIComponent(cluster)}`, undefined, auto),
+  spaceStatus: (auto = false) => getJson<SpaceStatus>('/api/user-libraries/space', undefined, auto),
   addSpace: (body: SpaceAsk & { label?: string; depth?: IndexDepth; create?: boolean; myLibrary?: boolean; share?: { kind: FolderShare['kind']; name?: string; access: FolderShare['access'] } }) =>
     sendJson<UserLibrary>('POST', '/api/user-libraries/space', body),
   /** The people and groups of the cluster a share is on, listed there as
@@ -1440,13 +1633,13 @@ export const api = {
    *  not made yet. */
   shareNames: (by: { library: string } | { cluster: string }) =>
     sendJson<ShareNames>('GET', `/api/user-libraries/share-names?${'library' in by ? `library=${encodeURIComponent(by.library)}` : `cluster=${encodeURIComponent(by.cluster)}`}`),
-  spaceShares: (id: string) =>
-    sendJson<{ shares: FolderShare[]; acl: boolean; fs: string; account: string }>('GET', `/api/user-libraries/${encodeURIComponent(id)}/shares`),
+  spaceShares: (id: string, auto = false) =>
+    sendJson<{ shares: FolderShare[]; acl: boolean; fs: string; account: string }>('GET', `/api/user-libraries/${encodeURIComponent(id)}/shares`, undefined, auto),
   addShare: (id: string, body: { path: string; kind: FolderShare['kind']; name?: string; access: FolderShare['access'] }) =>
     sendJson<FolderShare>('POST', `/api/user-libraries/${encodeURIComponent(id)}/shares`, body),
   removeShare: (id: string, share: string) =>
     sendJson<{ ok: boolean }>('DELETE', `/api/user-libraries/${encodeURIComponent(id)}/shares/${encodeURIComponent(share)}`),
-  sharedWithMe: () => sendJson<{ shares: FolderShare[]; account?: string; why?: string; unreached?: { site: string; name: string; why: string }[] }>('GET', '/api/user-libraries/shared-with-me'),
+  sharedWithMe: (auto = false) => sendJson<{ shares: FolderShare[]; account?: string; why?: string; unreached?: { site: string; name: string; why: string }[] }>('GET', '/api/user-libraries/shared-with-me', undefined, auto),
   addShared: (share: string, body: { depth?: IndexDepth }) =>
     sendJson<UserLibrary>('POST', `/api/user-libraries/shared-with-me/${encodeURIComponent(share)}/add`, body),
   platformSignIn: () => sendJson<PlatformSignIn>('GET', '/api/me/platform-sign-in'),
@@ -1464,7 +1657,9 @@ export const api = {
     return data as { readThrough: ReadThrough | null }
   },
   /** A copy library: look for changes at its location now, in the background. */
-  updateCopy: (id: string) => postJson<{ library: SettingsLibrary; started: boolean }>(`/api/libraries/${encodeURIComponent(id)}/update`, {}),
+  /** empty: the card said the location's folder has no files, and the copy may be emptied. */
+  /** Update now: look stands for this press's look, which the copy's state names once it ends (`copyOf.look`). */
+  updateCopy: (id: string, empty = false) => postJson<{ library: SettingsLibrary; started: boolean; look?: string }>(`/api/libraries/${encodeURIComponent(id)}/update`, empty ? { empty: true } : {}),
   /** How often a bucket library is listed again, in minutes (0: only when asked). */
   setBucketEvery: async (id: string, every: number) => {
     const res = await fetch(`/api/libraries/${encodeURIComponent(id)}/bucket`, { method: 'PUT', headers: { ...OWN_REQUEST, 'Content-Type': 'application/json' }, body: JSON.stringify({ every }) })
@@ -1587,6 +1782,17 @@ export interface UpdatesStatus {
   previous: { version: string; size?: number | null } | null
   /** `error` is why Roll back failed. */
   rollbackFailed?: boolean
+  /** The version the install under way goes to, whoever started it. */
+  installing?: string
+  /** On Windows the install waits before it replaces the app, for text not
+   *  saved in the app's window (updateHold.ts). */
+  heldForText?: boolean
+  /** Install is set to auto and the update available is not installed by
+   *  itself, since updates/rolled-back.json cannot be read: why, and what to do. */
+  autoHeld?: string
+  /** Install is set to auto and the update available is the version rolled
+   *  back from (updates/rolled-back.json), which is not installed by itself. */
+  rolledBackFrom?: string
   /** The last update changed the app's own window, which reopening runs. */
   reopen?: boolean
   /** A hosted deployment that updates itself (docs/DEPLOY.md): no window to reopen. */
@@ -1598,6 +1804,13 @@ export interface UpdatesStatus {
   versions?: UpdateVersion[]
   /** On Stable while running a newer Preview: the newest Stable to go back to. */
   moveToStable?: { version: string } | null
+  /** Preview was saved at the Studio's first start, from a Preview build,
+   *  and the updates policy has not been saved since. */
+  channelFromInstall?: boolean
+  /** An update is ready and installs by itself once the Studio is idle:
+   *  what it waited on at its last look, such as "a program running in an
+   *  open terminal". */
+  waitingFor?: string[]
   stateFormat?: number
   snapshots?: StateSnapshot[]
 }
@@ -1627,6 +1840,22 @@ export const updatesApi = {
     sendUpdates('/api/updates/install', 'POST', { version, restoreState }) as Promise<UpdatesStatus>,
   inspect: (version: string) => sendUpdates('/api/updates/inspect', 'POST', { version }) as Promise<VersionCheck>,
   rollback: () => sendUpdates('/api/updates/rollback', 'POST') as Promise<UpdatesStatus>,
+  /** The app window's page on Windows holds text not saved (renewed), or no
+   *  longer does; no file name is sent. */
+  holdForText: (on: boolean) => fetch('/api/updates/held', { method: on ? 'PUT' : 'DELETE' }).then(() => undefined),
+  /** The open terminals, everyone's on this Studio, which a restart ends,
+   *  how many are in use, and of those how many the Studio cannot see into
+   *  (on another computer, piko, Windows); null for someone who may not
+   *  update it, or a server from before. */
+  terminals: async (): Promise<{ open: number; inUse: number; unseen: number } | null> => {
+    try {
+      const res = await fetch('/api/updates/terminals')
+      if (!res.ok) return null
+      const d = await res.json() as { open?: unknown; inUse?: unknown; unseen?: unknown }
+      if (typeof d.open !== 'number' || typeof d.inUse !== 'number') return null
+      return { open: d.open, inUse: d.inUse, unseen: typeof d.unseen === 'number' ? d.unseen : 0 }
+    } catch { return null }
+  },
   /** Saved with the other settings. */
   savePolicy: (updates: UpdatePolicy) => sendUpdates('/api/settings', 'PUT', { updates }).then(() => undefined),
 }
@@ -1797,6 +2026,18 @@ export function forgetModels(): void { modelsLast = null; modelsAt = 0 }
 /** The machine a person's library is on, as the server names it (machine;
  *  reached or site from a server that does not say). */
 export const userMachine = (u: Pick<UserLibrary, 'site' | 'machine' | 'reached'>): string => u.machine ?? u.reached ?? u.site
+
+/** The host a person's library is on as it is shown: over ssh as it was
+ *  added (shown), else userMachine. userMachine stays the key. */
+export const userShown = (u: Pick<UserLibrary, 'site' | 'machine' | 'reached' | 'shown'>): string => u.shown || userMachine(u)
+
+/** The machine of a person's library as its label is drawn: over ssh by its
+ *  host as it was added, with the address ssh reaches in its title. */
+export const userMachineRef = (u: Pick<UserLibrary, 'site' | 'machine' | 'reached' | 'shown' | 'transport'>): MachineRef => {
+  if (u.transport !== 'ssh') return { name: u.site }
+  const name = userShown(u)
+  return u.reached && u.reached !== name ? { name, kind: 'ssh', hostname: u.reached } : { name, kind: 'ssh' }
+}
 
 /** GET /api/memory. */
 export interface MemoryInfo {

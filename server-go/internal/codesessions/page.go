@@ -312,11 +312,20 @@ func (t *pageTarget) localMachineView(r *http.Request) *jsonv.Object {
 	o := jsonv.NewObject("id", m.ID, "name", m.Name, "kind", "local", "owner", "", "hostname", m.Hostname,
 		"status", m.Status, "os", runtime.GOOS, "daemonId", m.DaemonID, "claudeCodeAllowed", m.ClaudeAllowed && !t.only,
 		"claudeInstalled", m.ClaudeInstalled, "remoteStart", !t.only,
-		"directories", !t.only, "sessionGroups", true, StudioHome, true)
+		"directories", !t.only, StudioHome, true)
 	// The new session form offers the modes the daemon accepts; without
 	// them the package falls back to a list that has no auto.
 	if len(m.PermissionModes) > 0 {
 		o.Set("permissionModes", m.PermissionModes)
+	}
+	// Move to group and Fork while a turn runs, where its pw says it takes
+	// them: an older pw keeps no groups, and is not offered a move it
+	// would refuse.
+	if m.SessionGroups {
+		o.Set("sessionGroups", true)
+	}
+	if m.ForkMidTurn {
+		o.Set("forkMidTurn", true)
 	}
 	return ClaudeCodeShown(r, o)
 }
@@ -387,7 +396,7 @@ func (s *routes) pageListing(w http.ResponseWriter, r *http.Request) {
 func (t *pageTarget) localListing(r *http.Request) (machines, sessions []any, err error) {
 	list, err := pwcode.ListSessions(r.Context(), t.local)
 	if err != nil {
-		return nil, nil, platform.KbError(502, "piko on this computer did not answer: "+err.Error())
+		return nil, nil, didNotAnswer(err)
 	}
 	rows := jsonv.Arr(list)
 	if rows == nil {
@@ -641,12 +650,21 @@ func (s *routes) pageCreate(w http.ResponseWriter, r *http.Request) {
 			writeProblem(w, http.StatusForbidden, "Sessions on this computer start from a chat in Assistant, which works in your own folder.")
 			return
 		}
-		if _, ok := modeRank[mode]; !ok {
+		// Plan, where the person picked it, starts as plan: the chat's start
+		// refuses it in words where piko here does not take it.
+		if _, ok := modeRank[mode]; !ok && mode != "plan" {
 			writeProblem(w, http.StatusBadRequest, "The Studio does not start a session in "+mode+" mode.")
 			return
 		}
 		if s.startInChat(w, r, machine, nil, body, mode) {
 			return
+		}
+		// The page's own start is held to piko's limit as a chat's start is.
+		if HeldToLimit != nil {
+			if err := HeldToLimit(r, t.local, mode); err != nil {
+				writeErr(w, err)
+				return
+			}
 		}
 		s.a.Log.Info("code page: started a session", "machine", machine, "mode", mode, "via", "this computer")
 		callLocalAbout(w, r, t.local, http.MethodPost, "/v1/sessions", body, &t.machine, "")
@@ -711,6 +729,11 @@ func (a *answered) WriteHeader(s int) { a.status = s; a.ResponseWriter.WriteHead
 // already held to the machine's ceiling. It answers the session, or false
 // where a chat is not offered here, and the page's own start goes on.
 var StartInChat func(r *http.Request, machine string, mach, body *jsonv.Object) (*jsonv.Object, bool, error)
+
+// HeldToLimit, set by the chat, refuses mode for a session the page starts
+// itself on this computer's daemon c where piko's limit, read from c right
+// then, leaves it out, by the chat's rules (chat pwcodelimitnow.go).
+var HeldToLimit func(r *http.Request, c pwcode.Client, mode string) error
 
 // startInChat answers the request with StartInChat's session; false where
 // it made none.
@@ -802,6 +825,11 @@ func (s *routes) pageSession(w http.ResponseWriter, r *http.Request) {
 				Renamed(r, id, name)
 			}
 		}()
+	}
+	if key == "POST /fork" {
+		f := &forkAnswer{ResponseWriter: w}
+		defer f.send(machine)
+		w = f
 	}
 	if t.local != nil {
 		var b any

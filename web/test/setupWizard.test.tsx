@@ -5,6 +5,7 @@ import { LIBRARIES_CHANGED_EVENT } from '../src/libraryWatch'
 import { onThemeChoice } from '../src/theme'
 import { resetTransfersProbe } from '../src/transferApi'
 import { SetupWizard, SidebarSwitches, buildSummary, keyTestProblem } from '../src/views/SetupWizard'
+import { holdUnsaved } from '../src/unsaved'
 import { MOCK_LOCATIONS, mockSettings } from './transfersMock'
 
 // The ssh and cluster forms have their own tests; here each adds a library
@@ -376,6 +377,8 @@ describe('the setup wizard', () => {
 
     // Other libraries: one on this machine picked by browsing, and one on a cluster.
     heading('Other libraries')
+    // What the Studio may do in the folder is said by the form, for that folder.
+    expect(screen.queryByText(/only reads it/)).toBeNull()
     expect(await screen.findByText('Building the index in the background: papers (1 of 3)')).toBeInTheDocument()
     s.jobDone = true
     expect(await screen.findByText('Index built')).toBeInTheDocument()
@@ -659,6 +662,32 @@ describe('the setup wizard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Choose another folder…' }))
     expect(await screen.findByRole('button', { name: 'Use this folder' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Choose another folder…' })).toBeNull()
+  })
+
+  it('asks before another folder restarts the Studio where text in the Library is not saved', async () => {
+    vi.stubGlobal('webkit', { messageHandlers: { studioShell: { postMessage: async () => '/home/u/Research' } } })
+    const s = server()
+    const asks: { then: () => void; o?: { stay?: () => void } }[] = []
+    const drop = holdUnsaved({ path: 'notes/plan.md', ask: (then, o) => asks.push({ then, o }) })
+    try {
+      open(s)
+      for (let i = 0; i < 5; i++) next()
+      heading('My library')
+      expect(await screen.findByText('/home/u/Notes')).toBeInTheDocument()
+      // Keep editing: nothing is posted, and the folder stays.
+      fireEvent.click(screen.getByRole('button', { name: 'Choose another folder…' }))
+      await waitFor(() => expect(asks).toHaveLength(1))
+      asks[0].o?.stay?.()
+      await new Promise(r => setTimeout(r, 20))
+      expect(s.calls.filter(c => c.url === '/api/setup/primary-folder')).toHaveLength(0)
+      // Saved or discarded: posted once.
+      fireEvent.click(screen.getByRole('button', { name: 'Choose another folder…' }))
+      await waitFor(() => expect(asks).toHaveLength(2))
+      drop()
+      asks[1].then()
+      expect(await screen.findByText('The Studio restarted and now uses /home/u/Research.')).toBeInTheDocument()
+      expect(s.calls.filter(c => c.url === '/api/setup/primary-folder')).toHaveLength(1)
+    } finally { drop() }
   })
 
   it('Done names no accent color for the default, not an accent called None', async () => {

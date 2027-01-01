@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 )
 
 // stoppingJob queues a build that, once stopped, ends only when release is
@@ -239,9 +241,13 @@ func TestTheStopEndsTheSyncAndWaitsForIt(t *testing.T) {
 	var visits atomic.Int64
 	held := make(chan struct{})
 	release := make(chan struct{})
+	// Every reader waits from the fifth folder on: one that went on while
+	// the test was slow to begin the stop would count as after it.
 	scanVisit = func() {
-		if visits.Add(1) == 5 {
-			close(held)
+		if n := visits.Add(1); n >= 5 {
+			if n == 5 {
+				close(held)
+			}
 			<-release
 		}
 	}
@@ -272,10 +278,13 @@ func TestTheStopEndsTheSyncAndWaitsForIt(t *testing.T) {
 	case <-time.After(jobStopWait):
 		t.Fatal("the stop did not end once the sync did")
 	}
+	// That the stop waits for the sync is checked above, while the walk is
+	// held. The stop waits for ix.syncs, which a sync lets go of just before
+	// Sweep returns, so it can be over a moment before synced is closed.
 	select {
 	case <-synced:
-	default:
-		t.Error("the stop was over before the sync")
+	case <-time.After(10 * time.Second):
+		t.Error("the sync did not end with the stop")
 	}
 	if n := visits.Load(); n > 100 {
 		t.Errorf("the walk read %d folders after the stop began", n)
@@ -287,5 +296,30 @@ func TestTheStopEndsTheSyncAndWaitsForIt(t *testing.T) {
 	f.ix.Sweep(context.Background(), func(string) {})
 	if visits.Load() != before {
 		t.Error("a sync ran after the stop")
+	}
+}
+
+// Each program the index starts is marked with the Studio's data folder
+// (its server's id it has from memlimit.Init, as every program does), so
+// one a killed server left running is found by the
+// next start of the same data folder (memlimit.EndLeftIndexWriters), and
+// what it starts inherits the mark.
+func TestTheIndexsProgramsAreMarkedWithTheDataFolder(t *testing.T) {
+	f := newFixture(t)
+	out := filepath.Join(t.TempDir(), "env")
+	rec, err := f.ix.enqueue("build", "", "test", func(c *jobCtx) error {
+		_, err := c.runTool(nil, tool{name: "marked", cmd: "/bin/sh", args: []string{"-c",
+			`sh -c 'printf "%s\n" "$` + memlimit.IndexWriterEnv + `"' > ` + out}})
+		return err
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := f.finished(rec.pub.ID); j.State != "done" {
+		t.Fatalf("the job: %s", j.State)
+	}
+	b, _ := os.ReadFile(out)
+	if got, want := strings.TrimSpace(string(b)), memlimit.IndexWriterMark(f.a.Cfg.IndexBase); got != want || want == "" {
+		t.Fatalf("the program's child has %q, want %q", got, want)
 	}
 }

@@ -71,7 +71,8 @@ func (a *App) restoreZoom() {
 	initPageZoom(z)
 }
 
-// launchZoom is the level the window opens at (restoreZoom).
+// launchZoom is the level the window opens at (restoreZoom), and the level
+// now.
 func (a *App) launchZoom() float64 {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -81,10 +82,24 @@ func (a *App) launchZoom() float64 {
 	return a.zoom
 }
 
+// applyPageZoom is setPageZoom; a test sees the applies through it.
+var applyPageZoom = (*App).setPageZoom
+
 // setZoom changes the window's zoom by op (nextZoom) and answers the level.
 // With op "" it answers the level and applies it again, which is how a
 // Linux window takes the saved level once its page has loaded.
+//
+// The page's keys and its Zoom("") come as bridge calls, each on its own
+// goroutine, and a menu item on the window's thread, so two can run at
+// once. zoomOrder holds from the change to its apply, so the applies are
+// queued in the order of the changes and the web view ends at the level
+// kept; before, a change made second could be applied first, and the
+// window stayed a step behind the level it saved. setPageZoom never waits
+// for the window's thread, which takes zoomOrder for a menu item, so that
+// thread never waits long here.
 func (a *App) setZoom(op string) float64 {
+	a.zoomOrder.Lock()
+	defer a.zoomOrder.Unlock()
 	a.mu.Lock()
 	old := a.zoom
 	if old <= 0 {
@@ -98,14 +113,14 @@ func (a *App) setZoom(op string) float64 {
 	}
 	if op == "" {
 		if z != 1 {
-			a.setPageZoom(z)
+			applyPageZoom(a, z)
 		}
 		return z
 	}
 	if z != old {
 		_ = os.MkdirAll(filepath.Dir(a.zoomFile()), 0o755)
 		_ = os.WriteFile(a.zoomFile(), []byte(strconv.FormatFloat(z, 'f', -1, 64)+"\n"), 0o644)
-		a.setPageZoom(z)
+		applyPageZoom(a, z)
 	}
 	return z
 }

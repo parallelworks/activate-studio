@@ -1,5 +1,10 @@
 import type { PublicLibrary } from './api'
 import { useEffect, useState } from 'react'
+import { onIndexSynced } from './indexSynced'
+import { sharedRead } from './sharedRead'
+import { pagePerson, personOf, signedInAs } from './keptByPerson'
+import { settleHashFor } from './lastLocation'
+import { tellWindowPlace } from './windowPlace'
 
 export interface AppConfig {
   appName: string
@@ -58,6 +63,8 @@ export interface AppConfig {
   /** The address links to items start with, where the Studio has a lasting
    *  one; empty, and the page's own is used. */
   linkBase?: string
+  /** The port the Studio listens on, where no one signs in. */
+  port?: number
   user: { id: string; username: string; name?: string }
   loaded: boolean
   /** True when the name and icon came from the previous visit, so the header
@@ -166,8 +173,9 @@ export function useAppConfig(): AppConfig {
     return { ...DEFAULTS, theme: rememberedTheme(), ...brand, brandRemembered: !!brand.appName }
   })
   useEffect(() => {
-    const load = () => { reading++; const n = ++asked; return fetch('/api/config')
-      .then(r => r.json())
+    // Every part that reads it as it mounts shares the read under way
+    // (sharedRead.ts).
+    const load = () => { reading++; const n = ++asked; return sharedRead('/api/config', () => fetch('/api/config').then(r => r.json() as Promise<Partial<AppConfig>>))
       .then((d: Partial<AppConfig>) => {
         if (n < kept) {
           // A newer answer is in: show it, not this one.
@@ -206,9 +214,17 @@ export function useAppConfig(): AppConfig {
           aiEnabled: d.aiEnabled !== false,
           workflowCount: typeof d.workflowCount === 'number' ? d.workflowCount : 0,
           linkBase: typeof d.linkBase === 'string' ? d.linkBase : '',
+          port: typeof d.port === 'number' && d.port > 0 ? d.port : undefined,
           loaded: true,
         }
         rememberBrand(cached)
+        // Whose the page is, before any box is drawn with what is kept
+        // for that person (keptByPerson.ts).
+        const person = personOf(cached)
+        const first = pagePerson() === undefined
+        signedInAs(person)
+        settleHashFor(person, first)
+        tellWindowPlace()
         setCfg(cached)
       })
       .catch(() => setCfg(n < kept && cached ? cached : { ...DEFAULTS, theme: rememberedTheme(), loaded: true }))
@@ -223,9 +239,13 @@ export function useAppConfig(): AppConfig {
     const reload = () => { void load() }
     window.addEventListener('ade:config-changed', reload)
     window.addEventListener('ade:model-access-changed', reload)
+    // A sync ended: a folder it found held, or back, shows in the libraries
+    // only (indexSynced.ts).
+    const synced = onIndexSynced(reload)
     return () => {
       window.removeEventListener('ade:config-changed', reload)
       window.removeEventListener('ade:model-access-changed', reload)
+      synced()
     }
   }, [])
   return cfg
@@ -255,7 +275,10 @@ export function clampNavWidth(v: unknown): number {
 
 /** Set the navigation's width: the --nav-w variable the sidebar's CSS reads. */
 export function applyNavWidth(px: number): void {
-  document.documentElement.style.setProperty('--nav-w', `${clampNavWidth(px)}px`)
+  const w = clampNavWidth(px)
+  document.documentElement.style.setProperty('--nav-w', `${w}px`)
+  // The one sidebar's default grows with the text (column.css).
+  document.documentElement.toggleAttribute('data-nav-default', w === NAV_WIDTHS.default)
 }
 
 /** The width from the previous visit, before React renders, so the sidebar
@@ -292,8 +315,23 @@ export async function saveNavWidth(px: number): Promise<void> {
  *  component that should not start a request of its own. */
 export function knownAppConfig(): { aiEnabled?: boolean } { return cached ?? rememberedBrand() }
 
+/** The libraries as the page last read them; undefined before the first read. */
+export function knownLibraries(): PublicLibrary[] | undefined { return cached?.libraries }
+
+/** The libraries as the server has them now, read with the page's other
+ *  reads of the configuration under way; undefined where it does not say. */
+export function readLibraries(): Promise<PublicLibrary[] | undefined> {
+  return sharedRead('/api/config', () => fetch('/api/config').then(r => {
+    if (!r.ok) throw new Error(`${r.status}`)
+    return r.json() as Promise<Partial<AppConfig>>
+  })).then(d => (Array.isArray(d.libraries) ? d.libraries : undefined))
+}
+
 /** Asks the app to fetch its configuration again, as after a library is added. */
 export function reloadAppConfig(): void { window.dispatchEvent(new Event('ade:config-changed')) }
+
+/** For tests: the next part that mounts reads the configuration afresh. */
+export function forgetAppConfigForTests(): void { cached = null; asked = 0; kept = 0 }
 
 /** Sidebar pages that can be switched off, in sidebar order. */
 export const SECTION_SWITCHES: { id: string; label: string }[] = [

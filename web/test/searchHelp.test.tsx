@@ -27,6 +27,19 @@ describe('the Search page says what search matches', () => {
     expect(screen.getByText(/Search by meaning is off here, so use words the files contain/)).toBeInTheDocument()
   })
 
+  it('leaves out of that the libraries the search shown left out or did not search by meaning', () => {
+    act(() => setLibrary(ALL_LIBRARIES))
+    const libs = [lib('kb', 'Notes', 'documents'), lib('mine', 'My library', 'documents'), lib('site', 'Site index', null, true), lib('logs', 'Logs', 'documents')]
+    const gone = { id: 'mine', label: 'My library', reason: 'index not found', partial: false }
+    const names = { id: 'logs', label: 'Logs', reason: 'searched by names and words only; meaning was left out, as it could not be started', partial: true }
+    const some = { id: 'site', label: 'Site index', reason: 'some folders may not be opened', partial: true }
+    const { rerender } = render(<SearchHelp libraries={libs} omitted={[gone, names, some]} />)
+    expect(screen.getByText(/and also meaning in Notes, Site index\./)).toBeInTheDocument()
+    rerender(<SearchHelp libraries={libs} omitted={libs.map(l => ({ ...gone, id: l.id, label: l.label }))} />)
+    expect(screen.getByText(/The libraries that have search by meaning were left out of this search\./)).toBeInTheDocument()
+    expect(screen.queryByText(/Search by meaning is off here/)).toBeNull()
+  })
+
   it('across libraries, the ones searched by meaning, including an index with vectors of its own', () => {
     act(() => setLibrary(ALL_LIBRARIES))
     render(<SearchHelp libraries={[lib('kb', 'Notes', 'documents'), lib('papers', 'Papers', 'off'), lib('site', 'Site index', null, true), lib('logs', 'Logs', null)]} />)

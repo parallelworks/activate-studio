@@ -9,7 +9,7 @@ import { chatHere, CHAT_HERE_EVENT } from '../pwcode/chatHere'
 import { offered, usePikoOffer } from '../pwcode/pikoOffer'
 import { PikoNextStep, pikoOfferText } from './PikoSetup'
 import {
-  fetchChecklist, libraryForChat, libraryForFiles, progress, requestLibraryAction, setShownFor, shownFor, SHOWN_EVENT,
+  fetchChecklist, libraryForChat, libraryForFiles, progressText, requestLibraryAction, setShownFor, shownFor, SHOWN_EVENT,
   type Checklist, type ChecklistStep, type Shown, type StepId,
 } from '../gettingStarted'
 
@@ -26,7 +26,7 @@ export const GETTING_STARTED_HELP = '#view=help:getting-started'
 const TITLES: Record<StepId, string> = {
   signin: 'Sign in with ACTIVATE',
   data: 'Move your data',
-  index: 'Add an index',
+  index: 'Add a library',
   pwcode: 'Use piko',
 }
 
@@ -114,7 +114,7 @@ export function GettingStarted() {
   }, [list, libsNow])
 
   if (!active || !list || list.finished) return null
-  const { done, of } = progress(list)
+  const count = progressText(list)
   const libs = cfg.libraries ?? []
   const fold = () => { setShownFor(user, shown === 'folded' ? 'open' : 'folded') }
   const close = () => {
@@ -193,7 +193,7 @@ export function GettingStarted() {
         <button type="button" className="getting-started-toggle" aria-expanded={shown !== 'folded'} onClick={fold}>
           {shown === 'folded' ? <ChevronRightIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
           <strong>Getting started</strong>
-          <span className="muted">{done} of {of} done</span>
+          <span className="muted">{count}</span>
         </button>
         <a className="getting-started-help" href={GETTING_STARTED_HELP}>Help</a>
         <IconButton size="sm" icon={<CloseIcon />} label="Close the checklist" onClick={close} />

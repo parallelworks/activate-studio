@@ -154,7 +154,7 @@ describe('Settings, General tabs', () => {
       Sidebar: ['Library', 'Search', 'Query'],
       'AI features': ['Assistant, Agents, and other features that call a model', 'Mission and context', 'Suggested questions (one per line)', 'Vision model for image captioning'],
       Server: ['Port'],
-      Appearance: ['Theme', 'Surface tone', 'Accent color', 'Branding', 'Product name', 'Icon', 'Classification banner (empty for none)'],
+      Appearance: ['Theme', 'Text size', 'Surface tone', 'Accent color', 'Branding', 'Product name', 'Icon', 'Classification banner (empty for none)'],
     }
     for (const [tab, labels] of Object.entries(where)) {
       fireEvent.click(tabNamed(tab))
@@ -234,6 +234,23 @@ describe('Settings, General tabs', () => {
     expect(localStorage.getItem('ade-theme')).toBe('dark')
     fireEvent.click(screen.getByRole('button', { name: 'Teal' }))
     await waitFor(() => expect(s.puts).toContainEqual({ accent: 'teal' }))
+  })
+
+  it('Appearance has the text size of this browser: it applies at once and is not sent to the server', async () => {
+    const s = stub()
+    at('#view=settings:appearance')
+    render(<SettingsView />)
+    const size = within(await screen.findByRole('group', { name: 'Text size' }))
+    expect(size.getAllByRole('button').map(b => b.textContent)).toEqual(['Small', 'Standard', 'Large', 'Larger'])
+    expect(size.getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(size.getByRole('button', { name: 'Large' }))
+    expect(document.documentElement.dataset.textSize).toBe('large')
+    expect(localStorage.getItem('ade-text-size')).toBe('large')
+    expect(size.getByRole('button', { name: 'Large' })).toHaveAttribute('aria-pressed', 'true')
+    expect(s.puts).toEqual([])
+    fireEvent.click(size.getByRole('button', { name: 'Standard' }))
+    expect(document.documentElement.dataset.textSize).toBe('standard')
+    expect(localStorage.getItem('ade-text-size')).toBeNull()
   })
 
   it('says beside the brand icon when the server cannot show the configured one, and again once it is changed', async () => {

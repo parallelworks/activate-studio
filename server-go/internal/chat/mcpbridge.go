@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 )
 
@@ -66,6 +67,11 @@ func (m *Module) personGrant(r *http.Request, token string) bool {
 // Studio works with, named, so a call never runs on another by default.
 func (m *Module) personCtx(r *http.Request) ToolCtx {
 	tc := ToolCtx{UserID: strOrNil(userID(r))}
+	if sharedClosed(r) != nil {
+		// A session of theirs has no Scope menu: closed to the shared
+		// library, it reads their other libraries (leftout.go).
+		tc.Library = m.leftOut(r, []string{libraries.All})
+	}
 	if !m.A.Cfg.AuthEnabled() {
 		if key := m.toolsKey(r); key != "" {
 			tc.UserKey = sp(key)

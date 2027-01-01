@@ -32,6 +32,7 @@ import {
 import { Button, isPlainClick, LoadingRegion, type MenuEntry, menuDivider, SearchInput, Skeleton, statusTextClass, toast, useContextMenu, usePersistedState } from '@parallelworks/ui'
 import { defaultFilter } from 'cmdk'
 import { useTranslations } from 'use-intl'
+import { useListEdge } from '../edgeTouch'
 import { describeError } from '../pwcode/PWCodeSession'
 import { type PageSession, pwCodePage } from './api'
 import { MachineLabel } from '../components/MachineLabel'
@@ -134,8 +135,10 @@ export function CodeSidebar({ open, onOpen, onNewSession, delegated, onlyDelegat
       : list.sections.map(toGroup)
   const groupMenus = new Map(list.sections.filter(s => s.group).map(s => [s.key, toMenu(list.groupMenu(s.group!))]))
 
+  const listEdge = useListEdge(drawer ? 'drawer' : String(collapsed))
+
   return (
-    <div className="code-sidebar" onContextMenu={e => {
+    <div className="code-sidebar" ref={listEdge} onContextMenu={e => {
       const heading = (e.target as Element).closest('h4')
       const key = heading?.querySelector('[data-group-key]')?.getAttribute('data-group-key')
       if (key && groupMenus.has(key)) openMenu(e, groupMenus.get(key)!)

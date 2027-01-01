@@ -85,18 +85,18 @@ const theme = EditorView.theme({
   '.cm-panels-top': { borderBottom: '1px solid var(--pw-border)' },
   '.cm-panels-bottom': { borderTop: '1px solid var(--pw-border)' },
   // CodeMirror's own flow: the find row, a line break, the replace row.
-  '.cm-panel.cm-search': { padding: '6px 36px 6px 12px', fontSize: '13px', lineHeight: '1.9' },
+  '.cm-panel.cm-search': { padding: '6px 36px 6px 12px', fontSize: 'var(--t-ui)', lineHeight: '1.9' },
   '.cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label': { margin: '3px 6px 3px 0', verticalAlign: 'middle' },
-  '.cm-panel.cm-search label': { fontSize: '13px', color: 'var(--pw-muted)', whiteSpace: 'nowrap' },
+  '.cm-panel.cm-search label': { fontSize: 'var(--t-ui)', color: 'var(--pw-muted)', whiteSpace: 'nowrap' },
   '.cm-panel.cm-search input[type=checkbox]': { margin: '0 4px 0 0' },
-  '.cm-panel.cm-search [name=close]': { top: '8px', right: '10px', fontSize: '20px', color: 'var(--pw-muted)', cursor: 'pointer' },
+  '.cm-panel.cm-search [name=close]': { top: '8px', right: '10px', fontSize: 'var(--t-title)', color: 'var(--pw-muted)', cursor: 'pointer' },
   '.cm-textfield': {
-    padding: '4px 8px', fontSize: '13px', width: '200px', maxWidth: 'calc(100% - 12px)', color: 'var(--pw-text)',
+    padding: '4px 8px', fontSize: 'var(--t-ui)', width: '200px', maxWidth: 'calc(100% - 12px)', color: 'var(--pw-text)',
     backgroundColor: 'var(--pw-input-bg)', border: '1px solid var(--theme-border-field, var(--pw-border))', borderRadius: '6px',
   },
   '.cm-textfield:focus': { outline: '2px solid var(--theme-focus-ring)', borderColor: 'var(--theme-focus)' },
   '.cm-button': {
-    padding: '3px 10px', fontSize: '13px', lineHeight: '1.5', color: 'var(--pw-text)', backgroundImage: 'none',
+    padding: '3px 10px', fontSize: 'var(--t-ui)', lineHeight: '1.5', color: 'var(--pw-text)', backgroundImage: 'none',
     backgroundColor: 'var(--pw-panel)', border: '1px solid var(--pw-border)', borderRadius: '6px', cursor: 'pointer',
   },
   '.cm-button:hover': { backgroundColor: 'var(--theme-hover)' },

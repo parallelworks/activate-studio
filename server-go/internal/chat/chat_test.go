@@ -97,8 +97,13 @@ func newTestModule(t *testing.T, env map[string]string) (*Module, *httptest.Serv
 	m.setAccess(&Access{GatewayBase: gs.URL + "/v1", DeploymentKey: base["PW_API_KEY"]})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	lastTestServer = srv
 	return m, srv, gw, &listings
 }
+
+// lastTestServer is the server newTestModule made last, for a test that
+// puts something in front of its routes before it sends anything.
+var lastTestServer *httptest.Server
 
 func get(t *testing.T, u string) map[string]any {
 	res, err := http.Get(u)

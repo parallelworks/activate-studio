@@ -14,7 +14,9 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,6 +28,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 const maxConversations = 500
@@ -59,10 +62,22 @@ type Store struct {
 	mu    sync.Mutex
 	all   []*Conversation
 	stamp string
+	// unread is the chats files not read (unread.go): the chats file
+	// until it is moved aside, and those moved aside.
+	unread      []*unreadFile
+	lookedAside bool
+	// shown: the files not read are on the Notices page (tell).
+	shown bool
+	// anew is the chats of an id from a page made while a chats file was
+	// not read: the same chat begun anew, put together with it once read.
+	anew map[string]bool
 
 	writeMu sync.Mutex
 	// keptWritten is the kept file's content as last written or read.
 	keptWritten []byte
+	// keptErr is why the kept file was not read at its last look
+	// (readKept): it is not written over until it is.
+	keptErr error
 	// writes counts the chats file's writes (under writeMu), for tests.
 	writes int
 
@@ -74,6 +89,9 @@ type Store struct {
 	// pikoSteers is the chats' steers piko took and the Studio has not
 	// seen landing (pikosteers.go), nil until read.
 	pikoSteers map[string][]PikoSteer
+	// steersKept: the steers file's last read. One that cannot be read is
+	// read again at the next look, and not written over (unread.Kept).
+	steersKept unread.Kept
 }
 
 // Steer is a message sent while a reply runs.
@@ -125,35 +143,84 @@ func stampOf(file string) string {
 	return fmt.Sprintf("%d:%d:%s", st.Size(), st.ModTime().UnixNano(), inode(st))
 }
 
-// load is load(): the cache, reread when the file changed. Call with mu.
+// load is load(): the cache, reread when the file changed, or while a
+// chats file is not read (unread.go). Call with mu.
 func (s *Store) load() []*Conversation {
+	s.lookAside()
 	st := stampOf(s.file)
-	if s.all != nil && st == s.stamp {
+	if s.all != nil && st == s.stamp && len(s.unread) == 0 {
 		return s.all
 	}
+	if u := s.unreadAt(s.file); s.all == nil || st != s.stamp || u != nil && (u.stamp == "" || u.stamp != st) {
+		s.read(st)
+	}
+	s.readAside()
+	s.tell()
+	return s.all
+}
+
+// read reads the chats file, whose stamp is st. Call with mu.
+func (s *Store) read(st string) {
 	b, err := os.ReadFile(s.file)
 	var all []*Conversation
-	if err == nil && json.Unmarshal(b, &all) == nil {
+	var jerr error
+	if err == nil {
+		jerr = json.Unmarshal(b, &all)
+	}
+	if err == nil && jerr == nil {
 		// What an older version dropped from the links is put back before
 		// anything writes the file again from them.
 		s.restoreKept(all)
-		s.all = all
+		u := s.unreadAt(s.file)
+		if u == nil {
+			s.all = all
+		} else {
+			// Read at last: its chats are put with those in memory
+			// (takeBack), and written with them. Where memory does not
+			// hold all of it, it is still not written over: it is moved
+			// aside first, and not read again until it changes.
+			mem := len(s.all)
+			chats, msgs := s.takeBack(all)
+			c, m := s.missing(all)
+			if c+m > 0 {
+				u.why, u.stamp = "not all of it is in memory", st
+				s.log(fmt.Sprintf("the chats file %s reads now: %d chats and %d messages of it are back, but %d chats and %d messages of it are not in memory, so it is moved aside before the next write", s.file, chats, msgs, c, m))
+			} else {
+				s.dropUnread(u)
+				s.log(fmt.Sprintf("the chats file %s reads now: %d chats and %d messages of it are back", s.file, chats, msgs))
+			}
+			if mem > 0 {
+				s.stamp = st
+				s.persist()
+				return
+			}
+		}
+		s.stamp = st
 		// Kept from the first read on, not only from a chat's write: a
 		// roll back before any write would leave nothing to restore from.
-		if slices.ContainsFunc(all, func(c *Conversation) bool { return keepable(c.PWCode) }) {
+		if slices.ContainsFunc(s.all, func(c *Conversation) bool { return keepable(c.PWCode) }) {
 			s.writeMu.Lock()
 			s.writeKept()
 			s.writeMu.Unlock()
 		}
-	} else if s.all == nil || err == nil {
-		// an unreadable file is no conversations, as JSON.parse failing
-		// is; a file gone after a read keeps what is in memory
-		if s.all == nil {
-			s.all = []*Conversation{}
+		return
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		// None, or gone after a read: what is in memory is kept.
+		if u := s.unreadAt(s.file); u != nil {
+			s.dropUnread(u)
 		}
+	} else {
+		stamp := ""
+		if err == nil {
+			stamp = st
+		}
+		s.unreadHere(whyUnread(err, jerr), stamp)
+	}
+	if s.all == nil {
+		s.all = []*Conversation{}
 	}
 	s.stamp = st
-	return s.all
 }
 
 // persist writes the snapshot through a rename. Call with mu.
@@ -169,6 +236,10 @@ func (s *Store) persist() {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	// A file the Studio did not read is moved aside first, or not written.
+	if u := s.unreadAt(s.file); u != nil && !s.setAside(u) {
+		return
+	}
 	tmp := fmt.Sprintf("%s.%d.tmp", s.file, os.Getpid())
 	// Removed first: one left by a write cut short keeps its mode.
 	os.Remove(tmp)
@@ -237,8 +308,10 @@ func (s *Store) ownedChat(conversationID, owner, now string) *Conversation {
 		if owner != "" {
 			o = strp(owner)
 		}
-		c = &Conversation{ID: conversationID, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: []Message{}}
+		// Made: listed by that until its first turn (LastTurn).
+		c = &Conversation{ID: conversationID, Owner: o, CreatedAt: now, UpdatedAt: now, LastTurnAt: now, Messages: []Message{}}
 		s.all = append(s.load(), c)
+		s.begunAnew(conversationID)
 	}
 	if owner != "" && c.OwnerName() == "" {
 		c.Owner = strp(owner)
@@ -276,6 +349,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 				}
 				if changed {
 					c.UpdatedAt = now
+					c.turned(now)
 					s.persist()
 				}
 				return
@@ -300,6 +374,7 @@ func (s *Store) RecordUserTurnWith(conversationID, userMessageID, content string
 		c.ActiveBranchID = strp(userMessageID)
 	}
 	c.UpdatedAt = now
+	c.turned(now)
 	s.persist()
 }
 
@@ -583,6 +658,7 @@ func (s *Store) RecordAssistantTurn(conversationID string, m Message) {
 	c.Messages = append(c.Messages, m)
 	c.ActiveBranchID = strp(m.ID)
 	c.UpdatedAt = m.Timestamp
+	c.turned(m.Timestamp)
 	s.persist()
 	s.mu.Unlock()
 }
@@ -600,6 +676,7 @@ func (s *Store) RecordReply(conversationID string, m Message) {
 	}
 	waiting := false
 	if m.ParentID != nil {
+		c.dropRecovered(*m.ParentID)
 		at := func(id string) int { return slices.IndexFunc(c.Messages, func(x Message) bool { return x.ID == id }) }
 		if i := at(*m.ParentID); i >= 0 {
 			if asked := c.Messages[i]; asked.ParentID != nil && at(*asked.ParentID) > i {
@@ -617,6 +694,7 @@ func (s *Store) RecordReply(conversationID string, m Message) {
 		c.ActiveBranchID = strp(m.ID)
 	}
 	c.UpdatedAt = m.Timestamp
+	c.turned(m.Timestamp)
 	s.persist()
 }
 
@@ -854,9 +932,10 @@ func (s *Store) isAnswering(id string) bool {
 // of the chat (NotSentNote), once messages came after it or where it
 // waited in the chat's queue (Queued); one sent again
 // so is marked NotSent, with no error: its copy at the end is the one that
-// counts. One the Studio refused before it kept its turn, with nothing
-// after it, says why (Refused) in place of NoReplyNote, flagged Install
-// where the way on is Install piko.
+// counts. One the Studio refused before it kept its turn, or whose reply
+// failed before any of it was said, with nothing after it, says why
+// (Refused) in place of NoReplyNote, flagged Install where the way on is
+// Install piko.
 func (s *Store) WithUnanswered(c *Conversation) *Conversation {
 	if s.isAnswering(c.ID) {
 		return withoutSentAgain(c, c)
@@ -909,7 +988,8 @@ func (s *Store) withUnanswered(c *Conversation) *Conversation {
 			return "", true
 		}
 		if m.Unsent && m.Refused != "" && !parents[m.ID] {
-			// Refused before its turn was kept: why, as the page was told.
+			// Refused before its turn was kept, or failed before a word of
+			// its reply: why, as the page was told.
 			return m.Refused, false
 		}
 		if !parents[m.ID] && !(m.Unsent && studios && (heldBehind(m) || m.Queued)) {
@@ -1152,6 +1232,24 @@ func (s *Store) Delete(ids map[string]bool, keep func(*Conversation) bool) []str
 	return out
 }
 
+// MakeAt is the conversation id, made with owner, title and link where it
+// is not there (a chat deleted in another tab of a Studio without sign-in,
+// whose page goes on in it); one that is there is answered as it is.
+func (s *Store) MakeAt(id, owner string, title *string, link *PWCodeLink) *Conversation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.find(id); c != nil {
+		return c
+	}
+	c := s.ownedChat(id, owner, iso(s.now()))
+	c.Title = title
+	if link != nil {
+		c.PWCode = link.clone()
+	}
+	s.persist()
+	return c
+}
+
 // Create is POST /api/chat/conversations's write.
 func (s *Store) Create(title *string, owner string) *Conversation {
 	now := iso(s.now())
@@ -1159,7 +1257,7 @@ func (s *Store) Create(title *string, owner string) *Conversation {
 	if owner != "" {
 		o = strp(owner)
 	}
-	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: []Message{}}
+	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, LastTurnAt: now, Messages: []Message{}}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	all := append(s.load(), c)
@@ -1183,6 +1281,10 @@ func (s *Store) CreateWith(title *string, owner string, msgs []Message, link *PW
 		msgs = []Message{}
 	}
 	c := &Conversation{ID: UUID(), Title: title, Owner: o, CreatedAt: now, UpdatedAt: now, Messages: msgs, PWCode: link.clone()}
+	// Its last turn is the session's, where its messages say when.
+	if c.LastTurnAt = c.lastMessageAt(); c.LastTurnAt == "" {
+		c.LastTurnAt = now
+	}
 	if n := len(msgs); n > 0 {
 		c.ActiveBranchID = strp(msgs[n-1].ID)
 	}
@@ -1395,10 +1497,63 @@ func (s *Store) SetEngine(id, engine string) bool {
 	return true
 }
 
-// Sorted is the conversations newest first by creation.
+// Sorted is the conversations newest first by their last turn (LastTurn).
 func Sorted(cs []*Conversation) []*Conversation {
-	sort.SliceStable(cs, func(i, j int) bool { return cs[i].CreatedAt > cs[j].CreatedAt })
+	at := make(map[*Conversation]time.Time, len(cs))
+	for _, c := range cs {
+		at[c] = whenOf(c.LastTurn())
+	}
+	sort.SliceStable(cs, func(i, j int) bool { return at[cs[i]].After(at[cs[j]]) })
 	return cs
+}
+
+// LastTurn is when the chat's last turn was: the later of LastTurnAt and
+// the time of its last message that is not a note, else when it changed,
+// else when it was made. The messages count as well: a chat used on an
+// older version (after a roll back) has messages newer than the
+// LastTurnAt it kept, and a chat kept before LastTurnAt was has messages
+// only. It is worked out as it is read, so no chat is written again for it.
+func (c *Conversation) LastTurn() string {
+	at, msg := c.LastTurnAt, c.lastMessageAt()
+	if at == "" || msg != "" && whenOf(msg).After(whenOf(at)) {
+		at = msg
+	}
+	if at != "" {
+		return at
+	}
+	if c.UpdatedAt != "" {
+		return c.UpdatedAt
+	}
+	return c.CreatedAt
+}
+
+// lastMessageAt is the time of the chat's latest message that is not a
+// note; "" where none says one.
+func (c *Conversation) lastMessageAt() string {
+	last, lastAt := "", time.Time{}
+	for _, m := range c.Messages {
+		if strings.HasPrefix(m.ID, "note-") || m.Timestamp == "" {
+			continue
+		}
+		if t := whenOf(m.Timestamp); last == "" || t.After(lastAt) {
+			last, lastAt = m.Timestamp, t
+		}
+	}
+	return last
+}
+
+// turned keeps at, a turn's time, as the chat's last turn where it is
+// later than the one kept (LastTurn weighs the messages too).
+func (c *Conversation) turned(at string) {
+	if at != "" && (c.LastTurnAt == "" || whenOf(at).After(whenOf(c.LastTurnAt))) {
+		c.LastTurnAt = at
+	}
+}
+
+// whenOf is the time at says; the zero time where it says none.
+func whenOf(at string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, at)
+	return t
 }
 
 const b36 = "0123456789abcdefghijklmnopqrstuvwxyz"

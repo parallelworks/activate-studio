@@ -96,6 +96,22 @@ describe('the sidebar width', () => {
     await waitFor(() => expect(puts.at(-1)).toEqual({ navWidth: NAV_WIDTH_MIN }))
   })
 
+  // The one sidebar's default is drawn wider with larger text (column.css).
+  it('goes from the width the sidebar is drawn at, and a click on the edge keeps Default', async () => {
+    const puts = stub(240)
+    const drawn = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 288, 900))
+    render(<div><nav className="column" /><NavResize width={240} /></div>)
+    const edge = screen.getByRole('separator', { name: 'Sidebar width' })
+    fireEvent.pointerDown(edge, { button: 0, clientX: 288 })
+    fireEvent.pointerUp(edge, { clientX: 288 })
+    expect(puts).toEqual([])
+    expect(document.documentElement).toHaveAttribute('data-nav-default')
+    fireEvent.keyDown(edge, { key: 'ArrowRight' })
+    await waitFor(() => expect(puts).toEqual([{ navWidth: 298 }]))
+    expect(document.documentElement).not.toHaveAttribute('data-nav-default')
+    drawn.mockRestore()
+  })
+
   it('a click on the edge focuses it, so the arrow keys work after it, and focusing it scrolls nothing', async () => {
     const puts = stub(240)
     const focus = vi.spyOn(HTMLElement.prototype, 'focus')

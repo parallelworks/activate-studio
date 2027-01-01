@@ -46,7 +46,7 @@ func OwnDir(mode fs.FileMode) fs.FileMode { return OwnFile(mode) }
 var OwnNames = map[string]bool{
 	// The main library's sync state, and its seal.
 	"sweep-state.json": true, "sweep-state-ctime.json": true, "sweep-state-ino.json": true,
-	"index-depth.json": true, "sync-seal.json": true, "sync-next": true,
+	"index-depth.json": true, "sync-seal.json": true, "sync-next": true, "index-build.json": true,
 	// What its index runs and syncs record.
 	"denied.json": true, "index-runs.json": true, "history": true, "logs": true,
 	"left-out-for-memory.txt": true,
@@ -59,6 +59,10 @@ var OwnNames = map[string]bool{
 	"tags-overlay.json": true, "tags-overlay.json.bak": true, "saved-queries.json": true,
 	"conversations.json": true, "made-documents.json": true, "held-tool-calls.json": true,
 	"link-log": true, "shares.json": true,
+	// Where copies into it are made until whole (internal/kb, copywhole.go).
+	"copies": true,
+	// Files of the Studio's it could not read, moved aside (internal/unread).
+	"unread": true,
 	// The setting itself.
 	"index-access.json": true, "index-access-groups.json": true, "library-links.json": true,
 	// What the start's pass need not look in again (internal/index, rollup.go).
@@ -68,7 +72,7 @@ var OwnNames = map[string]bool{
 	"gufi": false, "libraries": false, "users": false, "remote-previews": false, "uploads": false,
 	// Holding no names or text of the library's files.
 	".credentials-secret": false, ".soffice": false, ".studio-instance": false, "access.json": false,
-	"agents-md": false, "branding": false, "chat-write-places.json": false,
+	"agents-md": false, "branding": false, "chat-engine.json": false, "chat-write-places.json": false, "self-url": false,
 	"delegation": false, "embed-wheels": false, "embed-window.json": false, "embed-endpoint.json": false,
 	"extensions": false, "extractors.json": false, "fleet": false, "harness": false,
 	"index-on-launch": false, "indexed-root": false, "indexing.json": false, "libraries.json": false,

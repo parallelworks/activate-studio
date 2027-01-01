@@ -173,7 +173,7 @@ func (s studio) call(method, u string, body any) (int, map[string]any) {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	r := httptest.NewRequest(method, u, rd)
+	r := localRequest(method, u, rd)
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}

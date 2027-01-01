@@ -27,6 +27,9 @@ type DetailsLibrary struct {
 	Kind     string  `json:"kind"`
 	Site     *string `json:"site"`
 	Writable bool    `json:"writable"`
+	// Missing is the library's folder on this computer where it is not
+	// there any more (libraries.Library.Missing).
+	Missing string `json:"missing,omitempty"`
 }
 
 // TypeCount is one extension's count.
@@ -64,7 +67,15 @@ type Details struct {
 	Types    []TypeCount    `json:"types"`
 	Labels   DetailsLabels  `json:"labels"`
 	Counted  bool           `json:"counted"`
-	MS       int64          `json:"ms"`
+	// Unknown: not counted, and nothing else says how many files and
+	// folders it holds (no connection test, as for the shared library read
+	// as the person): Files and Dirs are 0 then, and not to be shown.
+	Unknown bool  `json:"unknown,omitempty"`
+	MS      int64 `json:"ms"`
+	// Folder is the main library's own folder, or a library's built here of
+	// a folder on this computer, which its card shows in place of its index,
+	// as Settings does; nil for every other library.
+	Folder *string `json:"folder,omitempty"`
 }
 
 // TreeStats is gufi.ts's TreeStats.
@@ -454,10 +465,10 @@ func (e *Engine) kindOf(l libraries.Library, viewer libraries.Viewer) string {
 		if d.IsSSH() {
 			over = "ssh"
 		}
-		return "Built on " + l.Site + " over " + over
+		return "Built on " + l.Host() + " over " + over
 	}
 	if d != nil && d.IsSSH() {
-		return "GUFI index on " + l.Site + " over ssh"
+		return "GUFI index on " + l.Host() + " over ssh"
 	}
 	if d != nil && d.Existing != nil && *d.Existing {
 		return "GUFI index on " + l.Site + " over pw ssh"
@@ -482,6 +493,18 @@ func (e *Engine) indexOf(l libraries.Library, authEnabled bool) *string {
 		return nil
 	}
 	s := l.IndexRoot
+	return &s
+}
+
+// folderOf is, on a Studio that signs no one in, the folder of the main
+// library or of a library built here of a folder on this computer, which
+// its card shows in place of its index, as Settings does.
+func folderOf(l libraries.Library, authEnabled bool) *string {
+	here := l.Build != nil && l.Site == "" && l.Bucket == nil && l.CopyOf == nil
+	if !(l.Primary || here) || authEnabled || l.SourceRoot == "" {
+		return nil
+	}
+	s := l.SourceRoot
 	return &s
 }
 
@@ -543,8 +566,8 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 	if sub != "" {
 		name = path.Base(sub)
 	}
-	v := Details{Path: sub, Name: name, Library: DetailsLibrary{ID: l.ID, Label: l.Label, Kind: e.kindOf(l, viewer), Site: strPtr(l.Site), Writable: l.Writable},
-		Index: e.indexOf(l, authEnabled), FullText: !e.Reg.Lacks(l, "fullText"), Types: []TypeCount{}}
+	v := Details{Path: sub, Name: name, Library: DetailsLibrary{ID: l.ID, Label: l.Label, Kind: e.kindOf(l, viewer), Site: strPtr(l.Site), Writable: l.Writable, Missing: l.Missing},
+		Index: e.indexOf(l, authEnabled), Folder: folderOf(l, authEnabled), FullText: !e.Reg.Lacks(l, "fullText"), Types: []TypeCount{}}
 	dir := ""
 	if i := strings.LastIndex(sub, "/"); i >= 0 {
 		dir = sub[:i]
@@ -579,6 +602,7 @@ func (e *Engine) Describe(ctx context.Context, l libraries.Library, sub string, 
 	case unknown:
 		d := e.userDef(viewer, l.ID)
 		files, dirs := 0.0, 0.0
+		v.Unknown = d == nil || d.Files == nil
 		if d != nil {
 			if d.Files != nil {
 				files = float64(*d.Files)

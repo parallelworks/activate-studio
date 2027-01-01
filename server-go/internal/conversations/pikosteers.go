@@ -54,6 +54,19 @@ type PikoSteer struct {
 // whichever way it came.
 const QueuedNote = "queue-"
 
+// NotRunningNote begins the note of a message piko's view sent while piko
+// was not running, whose page went away before it went (chat,
+// pwcodesendstart.go), by the view's name for it (its sendId). Its message
+// is found by that name (NotRunningID), as the page asks for it when it
+// loads again.
+const NotRunningNote = "notrunning-"
+
+// NotRunningID is the chat's id of the message kept as not sent under
+// NotRunningNote with this name.
+func NotRunningID(conversationID, sendID string) string {
+	return sentID(conversationID, "steer\x00"+NotRunningNote+sendID, 0)
+}
+
 // Same is whether two entries are one steer: the same session, note id,
 // turn, chat message it came after and time (and chat message, for one
 // that waits). piko counts its note ids from note-1 again with each daemon,
@@ -71,19 +84,62 @@ func (s *Store) steersFile() string {
 	return filepath.Join(filepath.Dir(s.file), "piko-steers.json")
 }
 
-// pikoSteers is the list, read once (under s.mu).
+// pikoSteers is the list, read once (under s.mu). A file that cannot be
+// read is read again at each look, and its steers join those kept in
+// memory meanwhile once it reads.
 func (s *Store) loadPikoSteers() map[string][]PikoSteer {
-	if s.pikoSteers != nil {
+	if s.pikoSteers == nil {
+		s.pikoSteers = map[string][]PikoSteer{}
+		s.steersKept.IndexBase, s.steersKept.File, s.steersKept.Kind = filepath.Dir(s.file), s.steersFile(), steersKind
+		s.takeSteers(s.steersKept.Load())
 		return s.pikoSteers
 	}
-	s.pikoSteers = map[string][]PikoSteer{}
-	if b, err := os.ReadFile(s.steersFile()); err == nil {
-		_ = json.Unmarshal(b, &s.pikoSteers)
+	// One not read is looked at again; once it reads, the steers kept
+	// meanwhile are written into it.
+	if b, ok := s.steersKept.Again(); ok {
+		s.takeSteers(b)
+		if s.steersKept.Owed() {
+			s.persistPikoSteers()
+		}
 	}
 	return s.pikoSteers
 }
 
+// takeSteers puts the steers of a file read before those kept in memory,
+// each once.
+func (s *Store) takeSteers(b []byte) {
+	var was map[string][]PikoSteer
+	_ = json.Unmarshal(b, &was)
+	for id, l := range was {
+		mem := s.pikoSteers[id]
+		var out []PikoSteer
+		for _, p := range l {
+			if !slices.ContainsFunc(mem, p.Same) && !slices.ContainsFunc(out, p.Same) {
+				out = append(out, p)
+			}
+		}
+		out = append(out, mem...)
+		if len(out) > maxPikoSteers {
+			out = out[len(out)-maxPikoSteers:]
+		}
+		s.pikoSteers[id] = out
+	}
+}
+
+// steersKind is what piko-steers.json holds.
+func steersKind(b []byte) bool {
+	var v map[string][]PikoSteer
+	return json.Unmarshal(b, &v) == nil
+}
+
+// persistPikoSteers writes the list, or keeps it in memory only while the
+// file cannot be read.
 func (s *Store) persistPikoSteers() {
+	was, err := s.steersKept.Before()
+	if err != nil {
+		return
+	}
+	s.takeSteers(was)
 	all := s.pikoSteers
 	for id, l := range all {
 		if len(l) == 0 {
@@ -190,7 +246,7 @@ func (s *Store) SteerUnsent(conversationID string, p PikoSteer) string {
 		return ""
 	}
 	id := sentID(conversationID, strings.Join([]string{"steer", p.Session, p.Note, p.Turn, p.At}, "\x00"), 0)
-	if strings.HasPrefix(p.Note, QueuedNote) {
+	if strings.HasPrefix(p.Note, QueuedNote) || strings.HasPrefix(p.Note, NotRunningNote) {
 		id = sentID(conversationID, "steer\x00"+p.Note, 0)
 	}
 	if slices.ContainsFunc(c.Messages, func(m Message) bool { return m.ID == id }) {
@@ -233,6 +289,7 @@ func (s *Store) SteerUnsent(conversationID string, p PikoSteer) string {
 		c.Messages = slices.Insert(c.Messages, at+1, msg)
 	}
 	c.UpdatedAt = iso(s.now())
+	c.turned(msg.Timestamp)
 	s.persist()
 	return id
 }
@@ -255,6 +312,7 @@ func (s *Store) KeepFailed(conversationID, id, text string, attachments json.Raw
 	c.Messages = append(c.Messages, Message{ID: id, Role: "user", Content: strp(text), ParentID: afterNotes(c, openAt(c)), Timestamp: now, Unsent: true, UnsentIn: id, Attachments: attachments})
 	c.ActiveBranchID = strp(id)
 	c.UpdatedAt = now
+	c.turned(now)
 	s.persist()
 	return true
 }

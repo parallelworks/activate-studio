@@ -68,6 +68,16 @@ function linkOf(c: ChatRecord | null | undefined): ChatLink | null {
   return c?.pwcode?.session ? c.pwcode as ChatLink : null
 }
 
+/** A chat's record read anew after a change made from its view, with the
+ *  record (chatRead): the chat's link is taken from it. */
+const CHAT_READ_EVENT = 'ade-pwcode-chat-read'
+
+/** Says that a chat's record was read anew after a change made from its
+ *  session's view, so the chat's link shows what it says now. */
+export function chatRead(conversationId: string, record: ChatRecord): void {
+  window.dispatchEvent(new CustomEvent(CHAT_READ_EVENT, { detail: { conversationId, record } }))
+}
+
 /** How long a read for a change that failed waits before it is tried again. */
 const RETRY_MS = 1000
 
@@ -122,13 +132,25 @@ export function useChatLink(conversationId: string | null): { link: ChatLink | n
       const d = (e as CustomEvent).detail as { conversationId?: string; session?: string }
       if (d?.conversationId === conversationId && (e.type !== 'ade-pwcode-session' || d.session)) void reread()
     }
+    // The record read anew elsewhere (a message sent from the session's
+    // view, whose check of the tools changed what the link says): taken as
+    // a read of its own.
+    const onRead = (e: Event) => {
+      const d = (e as CustomEvent<{ conversationId?: string; record?: ChatRecord }>).detail
+      if (gone || d?.conversationId !== conversationId || !d.record) return
+      shownFrom = ++begun
+      window.clearTimeout(timer)
+      setRead({ id: conversationId, link: linkOf(d.record), engine: storedEngine(d.record), behind: behindOf(d.record), known: true })
+    }
     window.addEventListener('ade-pwcode-session', onChange)
     window.addEventListener('ade:chat-answered', onChange)
+    window.addEventListener(CHAT_READ_EVENT, onRead)
     return () => {
       gone = true
       window.clearTimeout(timer)
       window.removeEventListener('ade-pwcode-session', onChange)
       window.removeEventListener('ade:chat-answered', onChange)
+      window.removeEventListener(CHAT_READ_EVENT, onRead)
     }
   }, [conversationId])
   const shown = !!link?.session && !link.gone && (!chosen || chosen === 'pwcode') && !cur.behind

@@ -271,3 +271,35 @@ func TestAFileSystemWithoutLists(t *testing.T) {
 		}
 	}
 }
+
+// The check names the folders closed to some people nearest the top first,
+// the same ones each time, and counts them all: the walk reaches them in
+// no set order.
+func TestTheCheckNamesTheSameClosedFoldersNearestTheTopFirst(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("run as an ordinary account")
+	}
+	base := t.TempDir()
+	src, index := filepath.Join(base, "lib"), filepath.Join(base, "index")
+	// The top closed too, so it is first.
+	modes := map[string]os.FileMode{"": 0o750, "a": 0o755, "a/b": 0o755}
+	for _, rel := range []string{"zeta", "alpha", "a/deep", "a/b/deeper", "a/b/deepest", "mid", "beta", "a/shut", "omega"} {
+		modes[rel] = 0o750
+	}
+	tree(t, src, modes, false)
+	tree(t, index, modes, true)
+	want := []string{"", "alpha", "beta", "mid", "omega"}
+	for i := 0; i < 6; i++ {
+		rep, err := (&Mirror{Src: src, Dry: true}).Tree(context.Background(), "", index, false, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, s := range rep.Shut {
+			got = append(got, s.Path)
+		}
+		if rep.Restricted != 10 || !slices.Equal(got, want) {
+			t.Fatalf("check %d: %d closed, named %q, not 10 and %q", i, rep.Restricted, got, want)
+		}
+	}
+}

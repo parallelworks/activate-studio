@@ -141,6 +141,10 @@ type Effective struct {
 	// CustomToolsOff is STUDIO_CUSTOM_TOOLS=0 (Store.CustomToolsOff); not
 	// a setting, so not in the JSON.
 	CustomToolsOff bool `json:"-"`
+	// TerminalClosed: the terminal is off whatever Sections says, since the
+	// settings file was not read (closedWhileUnread); not a setting, so not
+	// in the JSON.
+	TerminalClosed bool `json:"-"`
 }
 
 // ChatEngines are chatEngine's values; PWCodeModes are
@@ -184,6 +188,11 @@ var PersonalSections = []string{"chat", "library", "transfers", "search", "query
 // knows of, saved beside it as sectionsGen. Generation 1 added Transfers,
 // 2 the Terminal.
 const SectionsGen = 2
+
+// DefaultChatModelWindows is chatModelWindows where neither Settings nor
+// CHAT_MODEL_WINDOWS sets it: windows guessed by a part of a model's name,
+// which a size the model's endpoint gives goes before (chat's windowFor).
+const DefaultChatModelWindows = `{"qwen":57344,"gpt-oss":65536}`
 
 // newPages are pages added after lists of sections were first saved,
 // each with the generation that added it and the page it follows. A page
@@ -326,7 +335,59 @@ func (s *Store) envOr(k, d string) string {
 
 // Effective is effectiveSettings(): saved settings over environment
 // defaults.
-func (s *Store) Effective() Effective { return s.EffectiveOf(s.Saved()) }
+func (s *Store) Effective() Effective { return s.AsShown(s.EffectiveOf(s.Saved())) }
+
+// AsShown is e as the Studio uses it now: closed (closedWhileUnread) on a
+// Studio people sign in to whose settings file was not read.
+func (s *Store) AsShown(e Effective) Effective {
+	s.mu.Lock()
+	closed := s.closed()
+	s.mu.Unlock()
+	if closed && s.authEnabled {
+		e = closedWhileUnread(e)
+	}
+	return e
+}
+
+// ClosedWhileUnreadList is what closedWhileUnread closes, in words, for the
+// administrators' sentence in Settings (docs/HELP.md says the same).
+const ClosedWhileUnreadList = "AI features and the tools, the terminal, full query exports, the grounded model's endpoint, the voice and URSA previews, delegation, MCP access, coding-agent accounts, shared chat history, adding and changing files in the shared library, and updates by themselves"
+
+// ToolsAdminsTurnOff is the names of the tools an administrator can turn
+// off in Settings (internal/chat sets it).
+var ToolsAdminsTurnOff func() []string
+
+// closedWhileUnread is e on a Studio people sign in to whose settings file
+// was not read this run: what an administrator may have closed is closed,
+// since the file may say so.
+//   - Only administrators add and change files in the shared library, and
+//     run full query exports.
+//   - The tools they can turn off are off, and so are AI features, the
+//     grounded model at /v1 and its endpoint, the voice and URSA previews,
+//     delegation, the Studio's MCP server, coding-agent accounts, shared
+//     chat history and the terminal.
+//   - Updates are neither looked for nor installed by themselves.
+//
+// Personal keys stay as the environment says. What would change an index
+// (the sweep's interval, the embedding endpoint and external database
+// previews) stays as it is. unread_test.go walks Effective's fields: each
+// is closed here or named there as one that opens nothing.
+func closedWhileUnread(e Effective) Effective {
+	e.MainLibraryAdders, e.MainLibraryEditors = "admins", "admins"
+	e.QueryExporters = "admins"
+	if ToolsAdminsTurnOff != nil {
+		e.DisabledTools = ToolsAdminsTurnOff()
+	}
+	e.AiEnabled = false
+	e.RagProxyEnabled, e.RagEndpointAutoStart = false, false
+	e.VoicePreview, e.UrsaPreview = false, false
+	e.DelegationEnabled, e.McpEnabled = false, false
+	e.ClaudeCodeAccounts = "off"
+	e.ChatSharedHistory = false
+	e.TerminalClosed = true
+	e.Updates.Check, e.Updates.Install = false, "manual"
+	return e
+}
 
 // DefaultVoiceService is the voice service's address when neither
 // Settings nor VOICE_SERVICE_URL name one: Speakrail's page port on this
@@ -458,7 +519,7 @@ func (s *Store) EffectiveOf(m map[string]json.RawMessage) Effective {
 	e.HpcStatusURL = or(str("hpcStatusUrl"), env("HPC_STATUS_URL"))
 	e.HpcStatusWorkflow = or(str("hpcStatusWorkflow"), s.envOr("HPC_STATUS_WORKFLOW", "hpc_status"))
 	e.ChatTemplateKwargs = or(str("chatTemplateKwargs"), s.envOr("CHAT_TEMPLATE_KWARGS", `{"qwen":{"enable_thinking":false},"gpt-oss":{"reasoning_effort":"low"}}`))
-	e.ChatModelWindows = or(str("chatModelWindows"), s.envOr("CHAT_MODEL_WINDOWS", `{"qwen":57344,"gpt-oss":65536}`))
+	e.ChatModelWindows = or(str("chatModelWindows"), s.envOr("CHAT_MODEL_WINDOWS", DefaultChatModelWindows))
 	e.ServeWorkflows = or(str("serveWorkflows"), s.envOr("SERVE_WORKFLOWS", `{"vllm":{"workflow":"vllm-endpoint","inputs":{}},"ollama":{"workflow":"ollama-endpoint","inputs":{}}}`))
 	e.ChatEngine = or(str("chatEngine"), env("CHAT_ENGINE"))
 	if !slices.Contains(ChatEngines, e.ChatEngine) {

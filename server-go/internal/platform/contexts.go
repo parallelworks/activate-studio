@@ -4,13 +4,17 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // Identity is one context in the pw CLI's credential store.
@@ -252,19 +256,62 @@ func nullable(s string) any {
 
 func (p *Platform) choiceFile() string { return filepath.Join(p.indexBase, "access.json") }
 
-func (p *Platform) loadChoice() (string, bool) {
+// loadChoice reads access.json: the chosen context, whether the owner
+// stopped using the computer's credentials, and why it could not be read.
+// One that cannot be read, or is not JSON, may say stopped: it counts as
+// stopped, and nothing is written over it.
+func (p *Platform) loadChoice() (string, bool, string) {
 	b, err := os.ReadFile(p.choiceFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		unread.Show(p.choiceFile(), nil)
+		return "", false, ""
+	}
 	if err != nil {
-		return "", false
+		return p.choiceNotRead(unread.Why(err))
 	}
 	var v struct {
 		PWContext any  `json:"pwContext"`
 		Stopped   bool `json:"stopped"`
 	}
-	if json.Unmarshal(b, &v) != nil {
-		return "", false
+	if err := json.Unmarshal(b, &v); err != nil {
+		return p.choiceNotRead("not JSON (" + err.Error() + ")")
 	}
-	return str(v.PWContext), v.Stopped
+	unread.Show(p.choiceFile(), nil)
+	return str(v.PWContext), v.Stopped, ""
+}
+
+func (p *Platform) choiceNotRead(why string) (string, bool, string) {
+	p.mu.Lock()
+	told := p.choiceUnread == why
+	p.mu.Unlock()
+	if !told && p.log != nil {
+		p.log.Warn(p.choiceFile() + " could not be read: " + why + ". The computer's ACTIVATE credentials are not used, and nothing is written over it, until it can be read")
+	}
+	// On the Notices page for administrators, looked at again as the
+	// Studio does (rereadChoice).
+	unread.Show(p.choiceFile(), []unread.Held{{File: p.choiceFile(), Why: why, Title: "access.json could not be read",
+		Admin: p.choiceFile() + " could not be read (" + why + "). Until it can, the computer's ACTIVATE credentials are not used, and the choice it keeps (which ACTIVATE account, and whether to stop using them) is not changed or written over. Make it readable by the Studio's account, or repair it; it is read again at the next try.",
+		Again: p.rereadChoice}})
+	return "", true, why
+}
+
+// choiceWritable is nil where access.json may be written, else why not,
+// for the person: it is read again first. Call without mu.
+func (p *Platform) choiceWritable() error {
+	c, stopped, why := p.loadChoice()
+	if why == "" {
+		p.mu.Lock()
+		if p.choiceUnread != "" {
+			p.chosen, p.stopped = c, stopped
+		}
+		p.choiceUnread = ""
+		p.mu.Unlock()
+		return nil
+	}
+	p.mu.Lock()
+	p.choiceUnread = why
+	p.mu.Unlock()
+	return apierr.New(http.StatusConflict, "%s", unread.Refusal("access.json", why))
 }
 
 // Stopped says the owner of a Studio of one chose Stop using the pw CLI
@@ -281,6 +328,9 @@ func (p *Platform) Stopped() bool {
 
 // Stop records Stop using the pw CLI (true) or Use it again (false).
 func (p *Platform) Stop(stopped bool) error {
+	if err := p.choiceWritable(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	p.stopped = stopped
 	p.mu.Unlock()
@@ -359,6 +409,9 @@ func (p *Platform) ChooseContext(name string) error {
 			return errors.New("the pw CLI has no context named " + name)
 		}
 	}
+	if err := p.choiceWritable(); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	p.chosen = name
 	p.mu.Unlock()
@@ -429,6 +482,18 @@ func (p *Platform) GatewayBase() string {
 // APIKeyEnv is PW_API_KEY ?? OPENAI_API_KEY ?? ”.
 func (p *Platform) APIKeyEnv() string { return p.apiKey }
 
+// APIKeyEnvName is the variable APIKeyEnv comes from: PW_API_KEY,
+// OPENAI_API_KEY, or "" with no key. Its name only, never the key.
+func (p *Platform) APIKeyEnvName() string {
+	if p.apiKey == "" {
+		return ""
+	}
+	if _, ok := p.lookup("PW_API_KEY"); ok {
+		return "PW_API_KEY"
+	}
+	return "OPENAI_API_KEY"
+}
+
 func (p *Platform) gatewayHost() string {
 	p.mu.Lock()
 	base := p.gatewayBase
@@ -497,14 +562,16 @@ func (p *Platform) CredentialContextName() string {
 	if s == nil {
 		return ""
 	}
-	host := p.gatewayHost()
+	// Hosts compared as StudioContext compares them: lower case, no
+	// trailing dot, :443 the same as none.
+	host := NormalPlatformHost(p.gatewayHost())
 	if active := p.ActiveContextName(); active != "" {
-		if i, ok := s.identity(active); ok && i.Server == host {
+		if i, ok := s.identity(active); ok && NormalPlatformHost(i.Server) == host {
 			return active
 		}
 	}
 	for _, name := range s.Names {
-		if s.Identities[name].Server == host {
+		if NormalPlatformHost(s.Identities[name].Server) == host {
 			return name
 		}
 	}

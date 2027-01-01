@@ -79,13 +79,14 @@ func localManager(a *app.App, elsewhere string) *speakrail.Manager {
 	o := speakrail.Options{
 		Home: speakrail.Home(data), Log: a.Log,
 		Wanted:    func() bool { e := a.Settings.Effective(); return e.VoicePreview && ownAddress(e) },
+		Hold:      a.Settings.Closed,
 		Installed: func(on bool) error { return turnVoice(a, on) },
 		Elsewhere: elsewhere,
 	}
 	m := speakrail.New(o)
 	a.OnStart("voice: stop a Speakrail left running", m.Sweep)
 	a.OnStopWait("voice: stop Speakrail", m.Cut, m.WaitCut)
-	a.AddBusy(m.Busy)
+	a.AddBusyAs("a voice conversation or its setup", m.Busy)
 	return m
 }
 
