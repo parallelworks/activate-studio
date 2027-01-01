@@ -1828,7 +1828,12 @@ two minutes (`ServerAliveInterval=30`). Meanwhile each call on it still ends
 at its own time limit, or once its caller is gone, within about a second:
 the Studio kills its ssh and closes its own end of that ssh's output, which
 the connection's master holds until it gives up (`remote.Held`). The first
-call after that logs in again. The connection is compressed (a semantic map's vectors come
+call after that logs in again. Where the host is there and only the
+connection died (this computer slept and woke, changed network, or a VPN
+reconnected), the first call made for something a person did after a call
+that heard nothing in 5 s proves the connection first, and ends it if it is
+dead, so that call goes over a new one within a few seconds (see
+REFERENCE-LIBRARY.md, A system that refuses the sign-in). The connection is compressed (a semantic map's vectors come
 back as tens of megabytes); a library's own `-o Compression=no` comes
 first and turns it off. When Search or Query opens, the Studio opens that connection
 for each host of the viewer's libraries over ssh

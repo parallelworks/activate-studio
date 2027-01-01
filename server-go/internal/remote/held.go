@@ -28,6 +28,10 @@ import (
 // that waits on a frozen master returns.
 type Held struct {
 	*exec.Cmd
+	// Moved, where set before the streams are, is called each time data
+	// goes through one of them, either way: on a shared connection that
+	// shows it works (stale.go).
+	Moved   func()
 	killed  chan struct{}
 	once    sync.Once
 	mu      sync.Mutex
@@ -53,6 +57,9 @@ func (h *Held) StdinPipe() (io.WriteCloser, error) {
 		h.mu.Lock()
 		h.handed = append(h.handed, w)
 		h.mu.Unlock()
+		if h.Moved != nil {
+			return movedWriteCloser{w, h.Moved}, nil
+		}
 	}
 	return w, err
 }
@@ -64,8 +71,53 @@ func (h *Held) StdoutPipe() (io.ReadCloser, error) {
 		h.mu.Lock()
 		h.handed = append(h.handed, r)
 		h.mu.Unlock()
+		if h.Moved != nil {
+			return movedReadCloser{r, h.Moved}, nil
+		}
 	}
 	return r, err
+}
+
+// movedWriteCloser and movedReadCloser call f as data goes through.
+type movedWriteCloser struct {
+	io.WriteCloser
+	f func()
+}
+
+func (m movedWriteCloser) Write(p []byte) (int, error) {
+	n, err := m.WriteCloser.Write(p)
+	if n > 0 {
+		m.f()
+	}
+	return n, err
+}
+
+type movedReadCloser struct {
+	io.ReadCloser
+	f func()
+}
+
+func (m movedReadCloser) Read(p []byte) (int, error) {
+	n, err := m.ReadCloser.Read(p)
+	if n > 0 {
+		m.f()
+	}
+	return n, err
+}
+
+// movedWriter is w, calling f once a write has gone through: a write
+// into a command that stopped reading says nothing moved.
+type movedWriter struct {
+	w io.Writer
+	f func()
+}
+
+func (m movedWriter) Write(p []byte) (int, error) {
+	n, err := m.w.Write(p)
+	if n > 0 {
+		m.f()
+	}
+	return n, err
 }
 
 // same is whether two writers are one, as exec tells it (a writer that
@@ -100,9 +152,13 @@ func (h *Held) Start() error {
 				return err
 			}
 			h.Stdin, child, h.ours = pr, append(child, pr), append(h.ours, pw)
+			var to io.Writer = pw
+			if h.Moved != nil {
+				to = movedWriter{pw, h.Moved}
+			}
 			starts = append(starts, func() {
 				// As exec: a command that stopped reading is no error.
-				_, err := io.Copy(pw, r)
+				_, err := io.Copy(to, r)
 				if cerr := pw.Close(); err == nil {
 					err = cerr
 				}
@@ -119,6 +175,9 @@ func (h *Held) Start() error {
 			return nil, err
 		}
 		child, h.ours = append(child, pw), append(h.ours, pr)
+		if h.Moved != nil {
+			w = movedWriter{w, h.Moved}
+		}
 		starts = append(starts, func() {
 			_, err := io.Copy(w, pr)
 			pr.Close()

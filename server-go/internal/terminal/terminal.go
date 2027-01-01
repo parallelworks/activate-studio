@@ -518,6 +518,17 @@ func (s *Routes) command(t target, key string) (*exec.Cmd, error) {
 	return withTerm(cmd), nil
 }
 
+// movedOn is what a shell on t calls as its output comes, where that output
+// comes over the pool's shared connection: a login shell on a plain ssh
+// site (InteractiveCommand), whose bytes show the connection works
+// (remote.Pool.Heard). nil for any other.
+func (s *Routes) movedOn(t target) func() {
+	if t.local || t.piko != "" || t.pikoThere || !remote.IsSSH(t.site) || s.pool == nil {
+		return nil
+	}
+	return s.pool.Heard(t.site)
+}
+
 // termValue is the terminal the page draws with: xterm.js, which speaks
 // xterm-256color.
 const termValue = "xterm-256color"
@@ -583,6 +594,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	size := winsize{Cols: sizeOf(r, "cols", defaultCols, maxCols), Rows: sizeOf(r, "rows", defaultRows, maxRows)}
+	moved := s.movedOn(t)
 	heard := new(atomic.Int64)
 	heard.Store(time.Now().UnixNano())
 	// A login shell on this computer, whose PTY says who is in front.
@@ -636,7 +648,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 				_, _ = ws.Write(append([]byte{frameError}, "The terminal could not start: "+err.Error()...))
 				return
 			}
-			s.serve(ws, in, ptmx, shellHere, heard)
+			s.serve(ws, in, ptmx, shellHere, heard, moved)
 		}
 	} else {
 		ptmx, err := open()
@@ -646,7 +658,7 @@ func (s *Routes) socket(w http.ResponseWriter, r *http.Request) {
 		}
 		handler = func(ws *websocket.Conn) {
 			in, _ := readFrames(ws)
-			s.serve(ws, in, ptmx, shellHere, heard)
+			s.serve(ws, in, ptmx, shellHere, heard, moved)
 		}
 	}
 	srv := websocket.Server{
@@ -709,8 +721,9 @@ func readFrames(ws *websocket.Conn) (in <-chan []byte, gone <-chan struct{}) {
 // serve runs the socket over ptmx. shellHere is a login shell on this
 // computer, which a notice reaches only while another program is in front.
 // heard is when the page last sent anything (hijacker); the shell counts
-// among the open terminals while this runs (live.go).
-func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shellHere bool, heard *atomic.Int64) {
+// among the open terminals while this runs (live.go). moved, where set, is
+// called as the shell's output comes (movedOn).
+func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shellHere bool, heard *atomic.Int64, moved func()) {
 	ws.PayloadType = websocket.BinaryFrame
 	var wmu sync.Mutex
 	sentExit := false
@@ -774,6 +787,9 @@ func (s *Routes) serve(ws *websocket.Conn, in <-chan []byte, ptmx ptyProc, shell
 		for {
 			n, err := ptmx.Read(buf)
 			if n > 0 {
+				if moved != nil {
+					moved()
+				}
 				send(frameOutput, buf[:n])
 			}
 			if err != nil {

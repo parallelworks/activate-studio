@@ -38,9 +38,10 @@ func (s *anSSHD) logins() int {
 	return len(sshdConnRe.FindAll(b, -1))
 }
 
-// startAnSSHD starts one taking the key id.pub in dir. Skipped unless
-// STUDIO_TEST_SSHD=1; run it in a network of its own (unshare -rn).
-func startAnSSHD(t *testing.T, dir, name string) *anSSHD {
+// startAnSSHD starts one taking the key id.pub in dir, with the lines of
+// its configuration in conf added. Skipped unless STUDIO_TEST_SSHD=1; run
+// it in a network of its own (unshare -rn).
+func startAnSSHD(t *testing.T, dir, name string, conf ...string) *anSSHD {
 	t.Helper()
 	sshd := ""
 	for _, p := range []string{"/usr/sbin/sshd", "/usr/local/sbin/sshd"} {
@@ -65,11 +66,11 @@ func startAnSSHD(t *testing.T, dir, name string) *anSSHD {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	conf := filepath.Join(at, "sshd.conf")
+	confFile := filepath.Join(at, "sshd.conf")
 	logf := filepath.Join(at, "sshd.log")
-	os.WriteFile(conf, []byte(fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nAuthorizedKeysFile %s\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nUsePAM no\nStrictModes no\nMaxStartups 100\nLogLevel VERBOSE\n",
-		port, filepath.Join(at, "host"), filepath.Join(at, "sshd.pid"), keys)), 0o600)
-	d := exec.Command(sshd, "-D", "-E", logf, "-f", conf)
+	os.WriteFile(confFile, []byte(fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nAuthorizedKeysFile %s\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPubkeyAuthentication yes\nUsePAM no\nStrictModes no\nMaxStartups 100\nLogLevel VERBOSE\n",
+		port, filepath.Join(at, "host"), filepath.Join(at, "sshd.pid"), keys)+strings.Join(append(conf, ""), "\n")), 0o600)
+	d := exec.Command(sshd, "-D", "-E", logf, "-f", confFile)
 	if err := d.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +113,8 @@ type sshdRig struct {
 	data      string
 }
 
-func newSSHDRig(t *testing.T) *sshdRig {
+// newSSHDRig is the rig, with diskConf added to Lab disk's sshd.
+func newSSHDRig(t *testing.T, diskConf ...string) *sshdRig {
 	t.Helper()
 	if os.Getenv("STUDIO_TEST_SSHD") != "1" {
 		t.Skip("set STUDIO_TEST_SSHD=1 to start local sshds")
@@ -121,7 +123,7 @@ func newSSHDRig(t *testing.T) *sshdRig {
 	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(dir, "id")).CombinedOutput(); err != nil {
 		t.Fatalf("ssh-keygen: %v %s", err, out)
 	}
-	r := &sshdRig{box: startAnSSHD(t, dir, "box"), disk: startAnSSHD(t, dir, "disk"), data: filepath.Join(dir, "data")}
+	r := &sshdRig{box: startAnSSHD(t, dir, "box"), disk: startAnSSHD(t, dir, "disk", diskConf...), data: filepath.Join(dir, "data")}
 	os.MkdirAll(filepath.Join(r.data, "f"), 0o755)
 	os.MkdirAll(filepath.Join(r.data, "in"), 0o755)
 	os.WriteFile(filepath.Join(r.data, "f", "a.txt"), []byte("a"), 0o644)

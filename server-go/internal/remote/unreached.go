@@ -221,6 +221,9 @@ type Login struct {
 // BeginLogin is a Login about to start at site with key, or what the last
 // try there was told where ctx may not try it now.
 func (p *Pool) BeginLogin(ctx context.Context, site, key string) (*Login, error) {
+	// A press's sftp session proves a shared connection marked silent
+	// first, as its other calls do (stale.go).
+	p.proveShared(ctx, site, key)
 	t, err := p.startTry(ctx, site, key, p.sockFor(site, ""))
 	if err != nil {
 		return nil, err

@@ -43,7 +43,10 @@ func (p PoolRunner) Command(site, key string, argv []string) (Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	lc := &loginCmd{execCmd: execCmd{remote.Hold(c)}, p: p.P, site: site, key: key}
+	h := remote.Hold(c)
+	// Data moving on it shows a shared connection works.
+	h.Moved = p.P.Heard(site)
+	lc := &loginCmd{execCmd: execCmd{h}, p: p.P, site: site, key: key}
 	c.Stderr = &lc.said
 	return lc, nil
 }
@@ -138,8 +141,15 @@ func (p PoolRunner) Subsystem(site, key, name string) (Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &execCmd{remote.Hold(c)}, nil
+	h := remote.Hold(c)
+	h.Moved = p.P.Heard(site)
+	return &execCmd{h}, nil
 }
+
+// Heard is what a program riding on site's shared connection that the
+// pool does not start (rsync, by its progress) calls as data moves
+// (remote.Pool.Heard).
+func (p PoolRunner) Heard(site string) func() { return p.P.Heard(site) }
 
 // RemoteShell is how rsync's -e reaches the site.
 func (p PoolRunner) RemoteShell(site, key string) ([]string, []string, error) {
