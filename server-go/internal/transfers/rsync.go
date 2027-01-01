@@ -764,8 +764,15 @@ func (m *rsyncMover) runGroup(ctx context.Context, j *MoveJob, r rsyncRoute, g r
 	}
 	sc := bufio.NewScanner(out)
 	sc.Split(scanCRLF)
+	// rsync's progress shows the shared connection its remote shell rides
+	// on works (remote.Pool.Heard).
+	moving := func() {}
+	if h, ok := m.s.d.Runner.(heard); ok && rshSite != "" {
+		moving = h.Heard(rshSite)
+	}
 	for sc.Scan() {
 		if b, f, ok := parseProgress(sc.Text()); ok {
+			moving()
 			pj.bytes.Store(base.bytes + b)
 			pj.files.Store(base.files + f)
 		}
@@ -874,6 +881,12 @@ func rsyncFailed(stderr string, code int) error {
 
 var progressRe = regexp.MustCompile(`^\s*([\d,]+)\s+\d+%`)
 var xfrRe = regexp.MustCompile(`xfr#(\d+)`)
+
+// heard is the part of a Runner told that data moves on a site's shared
+// connection (PoolRunner.Heard).
+type heard interface {
+	Heard(site string) func()
+}
 
 // parseProgress reads a --info=progress2 line: bytes so far and files done.
 func parseProgress(line string) (int64, int64, bool) {

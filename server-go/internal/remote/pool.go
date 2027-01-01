@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -327,6 +328,8 @@ type Pool struct {
 	warms sync.WaitGroup
 	// Where each site's logins share a connection (master.go).
 	socksState
+	// Shared connections taken for dead after a silence (stale.go).
+	staleState
 }
 
 // turn is a person's reading waiting for a session of theirs, with the
@@ -364,7 +367,7 @@ func New(o Options) *Pool {
 	if err != nil || n == 0 {
 		n = 3
 	}
-	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, signedIn: map[string]bool{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, riders: map[string]map[*try]bool{}, unshared: map[string]time.Time{}, allowed: map[string]time.Time{}, freed: make(chan struct{}), socksState: socksState{sockCache: map[string]sockEntry{}},
+	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, signedIn: map[string]bool{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, riders: map[string]map[*try]bool{}, unshared: map[string]time.Time{}, allowed: map[string]time.Time{}, freed: make(chan struct{}), socksState: socksState{sockCache: map[string]sockEntry{}}, staleState: newStaleState(),
 		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
 	p.loadDirect()
 	go p.sweep()
@@ -985,10 +988,14 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 			login = newLogin()
 		}
 	}
-	// A wait for another first try there counts in the call's own time.
+	// A wait for another first try there, or a proof of the shared
+	// connection, counts in the call's own time.
 	began := time.Now()
-	sock := p.sockFor(site, login)
 	wctx, wcancel := context.WithTimeout(ctx, timeout)
+	if login == "" {
+		p.proveShared(wctx, site, key)
+	}
+	sock := p.sockFor(site, login)
 	t, err := p.startTry(wctx, site, key, sock)
 	wcancel()
 	if err != nil {
@@ -1009,7 +1016,29 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 			t.through()
 		}}
 	}
-	timeout = max(timeout-time.Since(began), time.Second)
+	// What comes on the shared connection shows it works (stale.go); a
+	// call that rode on its live master and heard nothing marks it.
+	var heard atomic.Bool
+	var hear func()
+	shared := ""
+	if login == "" {
+		shared = sock
+	}
+	if shared != "" {
+		note := p.heardOn(shared)
+		hear = func() {
+			heard.Store(true)
+			note()
+		}
+		w = &heardWriter{w: w, f: hear}
+	}
+	silent := func(sent time.Time) {
+		if t != nil && t.rider && !heard.Load() {
+			p.noteSilent(shared, sent)
+		}
+	}
+	// What is left of the call's time; it is said as the whole.
+	left := max(timeout-time.Since(began), time.Second)
 	cmd, err := p.spawnLogin(site, key, DirectCommand(argv), login)
 	if err != nil {
 		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
@@ -1019,25 +1048,35 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 	// connection to a computer that froze holds for 90 s more.
 	h := Hold(cmd)
 	h.Stdout, h.Stderr = w, &errb
+	if hear != nil {
+		h.Stderr = &heardWriter{w: &errb, f: hear}
+	}
 	if input != nil {
 		h.Stdin = input
 	}
+	sent := time.Now()
 	if err := h.Start(); err != nil {
 		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
 	done := make(chan error, 1)
 	go func() { done <- h.Wait() }()
-	timer := time.NewTimer(timeout)
+	// A call still waiting with nothing heard marks the connection as it
+	// does at its end, so a press meanwhile proves it (stale.go).
+	quiet := time.AfterFunc(silentMin, func() { silent(sent) })
+	defer quiet.Stop()
+	timer := time.NewTimer(left)
 	defer timer.Stop()
 	select {
 	case <-done:
 	case <-timer.C:
 		h.Kill()
 		<-done
+		silent(sent)
 		return Result{}, apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))
 	case <-ctx.Done():
 		h.Kill()
 		<-done
+		silent(sent)
 		return Result{}, ctx.Err()
 	}
 	code := -1
@@ -1085,6 +1124,19 @@ type firstByte struct {
 func (b *firstByte) Write(p []byte) (int, error) {
 	if len(p) > 0 {
 		b.once.Do(b.f)
+	}
+	return b.w.Write(p)
+}
+
+// heardWriter is w, calling f at each write.
+type heardWriter struct {
+	w io.Writer
+	f func()
+}
+
+func (b *heardWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		b.f()
 	}
 	return b.w.Write(p)
 }
@@ -1215,6 +1267,37 @@ type channel struct {
 	retiring bool
 	// freed, for a person's session, says a reading may now have it.
 	freed func()
+	// shared is the socket of the shared connection the session rides
+	// on, "" for none (a person's login, logins that share nothing);
+	// heardNs, when it last sent anything, in Unix nanoseconds
+	// (stale.go).
+	shared  string
+	heardNs atomic.Int64
+}
+
+// silentSince marks the shared connection c rides on silent where c has
+// sent nothing since sent, a request's start (stale.go).
+func (p *Pool) silentSince(c *channel, sent time.Time) {
+	if c.shared != "" && c.heardNs.Load() < sent.UnixNano() {
+		p.noteSilent(c.shared, sent)
+	}
+}
+
+// sessionHeard is a kept session's stream, which marks each time it sends
+// anything, for the session and its shared connection.
+type sessionHeard struct {
+	r    io.Reader
+	ch   *channel
+	note func()
+}
+
+func (h sessionHeard) Read(b []byte) (int, error) {
+	n, err := h.r.Read(b)
+	if n > 0 {
+		h.ch.heardNs.Store(time.Now().UnixNano())
+		h.note()
+	}
+	return n, err
 }
 
 // endIfRetiredLocked marks a retiring session with nothing on it killed,
@@ -1372,6 +1455,12 @@ func (p *Pool) open(id, site, key string, t *try, login string) (*channel, error
 	if person {
 		ch.freed = p.signalFree
 		ch.rest = id
+	} else if t != nil && login == "" {
+		ch.shared = t.sock
+	}
+	var errIn io.Reader = stderr
+	if ch.shared != "" {
+		errIn = sessionHeard{stderr, ch, p.heardOn(ch.shared)}
 	}
 	// tooLoud drops a person's session that has sent too much of its own:
 	// every request on it fails, and whatever the login left writing has
@@ -1389,7 +1478,7 @@ func (p *Pool) open(id, site, key string, t *try, login string) (*channel, error
 		defer close(errDone)
 		buf := make([]byte, 4096)
 		for {
-			n, err := stderr.Read(buf)
+			n, err := errIn.Read(buf)
 			if n > 0 {
 				ch.mu.Lock()
 				ch.stderr += string(buf[:n])
@@ -1422,6 +1511,8 @@ func (p *Pool) open(id, site, key string, t *try, login string) (*channel, error
 		if person {
 			// Whatever comes shows the login is alive, a line or not.
 			in = heardReader{stdout, ch}
+		} else if ch.shared != "" {
+			in = sessionHeard{stdout, ch, p.heardOn(ch.shared)}
 		}
 		r := bufio.NewReaderSize(in, 64<<10)
 		why := ""
@@ -2338,11 +2429,25 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 	timedOut := func() error {
 		return apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))
 	}
+	if !person {
+		// A proof of the shared connection counts in the request's time
+		// (stale.go).
+		pctx, pcancel := context.WithTimeout(ctx, timeout)
+		p.proveShared(pctx, site, key)
+		pcancel()
+	}
 	c, err := p.pick(ctx, id, site, key, limit.C)
 	if err == errNowDirect {
 		return p.run(ctx, site, key, argv, hidden, timeout)
 	}
 	if err == errLimit {
+		if !person {
+			// A session opening on a live master that never said it
+			// runs.
+			if sock := p.sockFor(site, ""); sock != "" && masterLive(sock) {
+				p.noteSilent(sock, start)
+			}
+		}
 		return Result{}, timedOut()
 	}
 	if err != nil {
@@ -2408,8 +2513,11 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 		deliver(pd, pendingResult{err: apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))})
 		c.kill()
 	}
+	// Set before the timer that reads it.
+	pd.sent = time.Now()
 	pd.timer = time.AfterFunc(max(timeout-time.Since(start), 0), func() {
 		if !person {
+			p.silentSince(c, pd.sent)
 			drop()
 			return
 		}
@@ -2434,9 +2542,22 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 			}
 		})
 	})
-	pd.sent = time.Now()
 	c.queue = append(c.queue, pd)
 	c.mu.Unlock()
+	if c.shared != "" {
+		// A request still waiting with nothing heard on its session marks
+		// the connection as its end does, so a press meanwhile proves it
+		// (stale.go).
+		quiet := time.AfterFunc(silentMin, func() {
+			c.mu.Lock()
+			waiting := slices.Contains(c.queue, pd)
+			c.mu.Unlock()
+			if waiting {
+				p.silentSince(c, pd.sent)
+			}
+		})
+		defer quiet.Stop()
+	}
 	// Written beside the wait: a system that stops reading holds the
 	// write, never the caller past its time limit or giving up.
 	line := []byte(strings.Join(enc, " ") + "\n")
@@ -2522,6 +2643,7 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 			pd.timer.Stop()
 			c.kill()
 		}
+		p.silentSince(c, pd.sent)
 		return Result{}, ctx.Err()
 	}
 }
