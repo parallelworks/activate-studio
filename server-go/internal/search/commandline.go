@@ -190,7 +190,7 @@ func (e *Engine) walkValuesFile() (path string, done func(), err error) {
 }
 
 // sqlPlace is path as -I names it in ATTACH '...': GUFI built under Cygwin
-// takes C:/... as it takes C:\..., and ” is a quote in the SQL.
+// takes C:/... as it takes C:\..., and a quote is written twice in the SQL.
 func sqlPlace(path string) string {
 	return strings.ReplaceAll(filepath.ToSlash(path), "'", "''")
 }

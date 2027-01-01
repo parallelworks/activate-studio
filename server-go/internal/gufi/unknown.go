@@ -82,16 +82,21 @@ func studioUnknown(entries string, mk mark, perDir int, found bool) string {
 // together in a chunk of ext_bm25, the last vector of an asset of the
 // file (of the models searched, model on c; the last chunk, and of its
 // passages the last written) a whole passage, or vectors none of which
-// was measured while the folder holds more than perDir. The folder's
-// vectors are read once, and only where a file's words stand together.
+// was measured (measuredTable) while the folder holds more than perDir.
 // With mk.every, all the files of the folder with a words row in t.
-func extUnknown(entries, model string, mk mark, perDir int) string {
+//
+// The files whose words stand together come first, and of each vector of
+// the folder only the inode is read (readOnce), the rest of those files'
+// alone: in a folder of thousands of files few are marked, and the seven
+// columns read of every vector took most of a search's time.
+func extUnknown(entries string, model func(string) string, mk mark, perDir int) string {
 	if mk.every {
 		return "INSERT INTO t SELECT 'u', 0, " + filePath + ", e.name, 0, 0, '' FROM " + entries + " e WHERE " + filePath + " IN (SELECT p FROM t WHERE k = 'f');"
 	}
-	near := mk.near
-	return "INSERT INTO t WITH fu AS MATERIALIZED (SELECT " + inodeText("e.inode") + " AS ie, e.mtime AS mt, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + filePath + " IN (SELECT p FROM t WHERE k = 'f') LIMIT -1), " +
-		"lv AS MATERIALIZED (SELECT " + inodeText("c.inode") + " AS i, CAST(c.mtime AS INT64) AS m, length(c.chunk_content) AS L, row_number() OVER (PARTITION BY c.asset_id ORDER BY c.chunk_id DESC, c.embedding_id DESC) AS rn FROM extdb.ext_vectors c WHERE " + model + ") " +
-		"SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE (ie, mt) IN (SELECT " + inodeText("inode") + ", CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH " + q(near) + ") " +
-		fmt.Sprintf("AND ((ie, mt) IN (SELECT i, m FROM lv WHERE rn = 1 AND L = %d) OR ((ie, mt) IN (SELECT i, m FROM lv) AND p NOT IN (SELECT p FROM t WHERE k GLOB 'v*') AND (SELECT count(*) FROM lv) > %d));", fullPassage, perDir)
+	inode, of := readOnce("c.inode", inodeText), readOnce("c.vector_model_name", model)
+	return "INSERT INTO t WITH fu AS MATERIALIZED (SELECT * FROM (SELECT " + inodeText("e.inode") + " AS ie, e.mtime AS mt, " + filePath + " AS p, e.name AS n FROM " + entries + " e WHERE " + filePath + " IN (SELECT p FROM t WHERE k = 'f') LIMIT -1) " +
+		"WHERE (ie, mt) IN (SELECT " + inodeText("inode") + ", CAST(mtime AS INT64) FROM extdb.ext_bm25 WHERE ext_bm25 MATCH " + q(mk.near) + ")), " +
+		"lv AS MATERIALIZED (SELECT " + inode + " AS i, CAST(c.mtime AS INT64) AS m, length(c.chunk_content) AS L, row_number() OVER (PARTITION BY c.asset_id ORDER BY c.chunk_id DESC, c.embedding_id DESC) AS rn FROM extdb.ext_vectors c WHERE i IN (SELECT ie FROM fu) AND " + of + ") " +
+		"SELECT 'u', 0, p, n, 0, 0, '' FROM fu WHERE " +
+		fmt.Sprintf("(ie, mt) IN (SELECT i, m FROM lv WHERE rn = 1 AND L = %d) OR ((ie, mt) IN (SELECT i, m FROM lv) AND (ie, mt) NOT IN (SELECT i, t FROM %s) AND EXISTS (SELECT 1 FROM extdb.ext_vectors c WHERE %s LIMIT 1 OFFSET %d));", fullPassage, measuredTable, of, perDir)
 }
