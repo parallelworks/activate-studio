@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
@@ -111,7 +112,7 @@ list)
   [ -e "$p" ] || [ -L "$p" ] || unseen "$p"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
   inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
-  [ -r "$p" ] || { [ "$p" = . ] && p=$root; fail 18 "$p: the account there may not open this folder"; }
+  [ -r "$p" ] || { [ "$p" = . ] && fail 18 "$root: this folder cannot be listed with the account there. Type the path of a folder in it to open that folder."; fail 18 "$p: the account there may not open this folder"; }
   if [ $G = 1 ]; then find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -printf "$F"
   else bsd "$p"; find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -exec stat -f "$SF" {} + | tr '\n' '\0'; fi ;;
 list2)
@@ -123,7 +124,7 @@ list2)
   [ -e "$p" ] || [ -L "$p" ] || unseen "$p"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
   inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
-  [ -r "$p" ] || { [ "$p" = . ] && p=$root; fail 18 "$p: the account there may not open this folder"; }
+  [ -r "$p" ] || { [ "$p" = . ] && fail 18 "$root: this folder cannot be listed with the account there. Type the path of a folder in it to open that folder."; fail 18 "$p: the account there may not open this folder"; }
   # Without its trailing slashes, so every find below names entries the same
   # way ("a/" and "a//" as "a/x"), and the pattern for what is below a hidden
   # folder is built from it ("/" gives "/.*").
@@ -930,22 +931,67 @@ type readCloser struct {
 	cmd    Cmd
 	stderr *bytes.Buffer
 	name   string
-	once   sync.Once
-	err    error
-	out    io.ReadCloser
+	// where is the location's name, for a connection lost.
+	where string
+	once  sync.Once
+	err   error
+	out   io.ReadCloser
+	// ended: the stream came to its end (io.EOF), read by the caller.
+	ended atomic.Bool
+}
+
+// endWait is how long Close waits, after the stream's end, for the command
+// to end on its own and say how.
+const endWait = 10 * time.Second
+
+func (rc *readCloser) Read(b []byte) (int, error) {
+	n, err := rc.Reader.Read(b)
+	if err == io.EOF {
+		rc.ended.Store(true)
+	}
+	return n, err
 }
 
 func (rc *readCloser) Close() error {
 	rc.once.Do(func() {
-		// Draining what is left lets cat end on its own when the caller
-		// read it all; otherwise it is stopped.
-		rc.cmd.Kill()
-		rc.out.Close()
-		if err := rc.cmd.Wait(); err != nil {
-			msg := lastLine(remote.QuietStderr(rc.stderr.String()))
-			if msg != "" {
-				rc.err = errors.New(msg)
+		if !rc.ended.Load() {
+			// The caller stops before the end: cat is stopped, and how it
+			// ended says nothing.
+			rc.cmd.Kill()
+			rc.out.Close()
+			if err := rc.cmd.Wait(); err != nil {
+				if msg := lastLine(remote.QuietStderr(rc.stderr.String())); msg != "" {
+					rc.err = errors.New(msg)
+				}
 			}
+			return
+		}
+		// The stream ended: the command's own end says whether that was
+		// the file's end, or ssh losing the connection (255, or ended by
+		// a signal) before it.
+		done := make(chan error, 1)
+		go func() { done <- rc.cmd.Wait() }()
+		var err error
+		select {
+		case err = <-done:
+		case <-time.After(endWait):
+			rc.cmd.Kill()
+			err = <-done
+		}
+		rc.out.Close()
+		if err == nil {
+			return
+		}
+		if msg := lastLine(remote.QuietStderr(rc.stderr.String())); msg != "" {
+			rc.err = errors.New(msg)
+			return
+		}
+		if c := exitOf(err); c == 255 || c < 0 {
+			where := rc.where
+			if where == "" {
+				where = "the machine"
+			}
+			rc.err = fmt.Errorf("the connection to %s was lost before the file was read to its end", where)
 		}
 	})
 	return rc.err
@@ -979,7 +1025,7 @@ func (r *RemoteFS) Read(ctx context.Context, rel string) (io.ReadCloser, error) 
 		head = append(head, buf[:n]...)
 		if i := bytes.Index(head, want); i >= 0 {
 			rest := head[i+len(want):]
-			return &readCloser{Reader: io.MultiReader(bytes.NewReader(rest), out), cmd: cmd, stderr: &stderr, name: rel, out: out}, nil
+			return &readCloser{Reader: io.MultiReader(bytes.NewReader(rest), out), cmd: cmd, stderr: &stderr, name: rel, where: r.Name, out: out}, nil
 		}
 		if rerr != nil || len(head) > maxPreamble {
 			cmd.Kill()

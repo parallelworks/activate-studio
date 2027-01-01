@@ -1,11 +1,13 @@
 package chat
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -83,8 +85,10 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 	// A tool call is no act of its own: a computer that refused the
 	// sign-in is tried at most once in ten minutes, whoever calls (piko
 	// on the Studio's address, or over the relay), and told in between
-	// what the last try was told (remote.ToolCall). The built-in chat
-	// runs its tools with its message's request, so as that message.
+	// what the last try was told (remote.ToolCall). A pw code chat
+	// session's call in a turn a person's message started is that
+	// person's act (toolCallContext). The built-in chat runs its tools
+	// with its message's request, so as that message.
 	r = r.WithContext(remote.ToolCall(r.Context()))
 	if !m.known() {
 		m.toNode(w, r, "the viewer is identified by Node")
@@ -111,6 +115,7 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 			// before, by the folder gate, is no one's.
 			r = platform.ForgetViewer(auth.WithUser(r, ct.User))
 		}
+		r = r.WithContext(m.toolCallContext(r.Context(), ct.Conv))
 		token, chatGrant = "", true
 	} else if strings.HasPrefix(token, chatTokenPrefix) {
 		return reqbody.JSON(w, 401, reqbody.O("error", "this chat's piko token is not valid here; send a new message to renew it"))
@@ -256,4 +261,32 @@ func (m *Module) mcpPost(w http.ResponseWriter, r *http.Request) error {
 		shown = method
 	}
 	return reqbody.OK(w, rpcError(id, -32601, "method not supported: "+shown))
+}
+
+// toolCallContext is ctx for a tool call of a pw code chat session in
+// conv. While the Studio follows a turn there that a message the person
+// sent started, the call is that person's act, made as the turn began: a
+// computer that refused the sign-in, or a shared connection found silent,
+// is tried once in the turn (remote.Act), and a refusal met then is kept
+// for the rest of it. Anything else (a task piko runs on a schedule, a
+// subagent's work after the turn ended, a turn piko started itself) is a
+// call the Studio makes by itself (remote.ToolCall).
+func (m *Module) toolCallContext(ctx context.Context, conv string) context.Context {
+	if at, ok := m.personTurnAt(conv); ok {
+		return remote.Act(remote.Auto(ctx), at)
+	}
+	return remote.ToolCall(ctx)
+}
+
+// personTurnAt is when the turn that runs in conv began, where the Studio
+// follows one: every turn it follows was started by a message a person
+// sent, on the chat's page or in piko's view.
+func (m *Module) personTurnAt(conv string) (time.Time, bool) {
+	m.pw.mu.Lock()
+	defer m.pw.mu.Unlock()
+	ts := m.pw.turns[conv]
+	if conv == "" || len(ts) == 0 {
+		return time.Time{}, false
+	}
+	return ts[0].started, true
 }

@@ -1032,7 +1032,7 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 		}
 		w = &heardWriter{w: w, f: hear}
 	}
-	least := silentMin
+	least, aw := silentMin, currentAskWaits()
 	silent := func(sent time.Time) {
 		if t != nil && t.rider && !heard.Load() {
 			p.noteSilent(shared, sent, least)
@@ -1065,10 +1065,23 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 	// does at its end, so a press meanwhile proves it (stale.go).
 	quiet := time.AfterFunc(least, func() { silent(sent) })
 	defer quiet.Stop()
+	// A call riding on a live master that hears nothing while the master
+	// does not answer ends in a time of its own (answer.go).
+	cut := make(chan time.Duration, 1)
+	if t != nil && t.rider && shared != "" && aw.worth(left) {
+		watching := make(chan struct{})
+		defer close(watching)
+		go p.watchAnswer(site, shared, sent, aw, watching, func(waited time.Duration) { cut <- waited })
+	}
 	timer := time.NewTimer(left)
 	defer timer.Stop()
 	select {
 	case <-done:
+	case waited := <-cut:
+		h.Kill()
+		<-done
+		silent(sent)
+		return Result{}, notAnswered(site, waited)
 	case <-timer.C:
 		h.Kill()
 		<-done
@@ -2404,7 +2417,7 @@ type goneOnceKey struct{}
 var requestID atomic.Uint64
 
 func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string, timeout time.Duration) (Result, error) {
-	grace, least := writeGrace, silentMin
+	grace, least, aw := writeGrace, silentMin, currentAskWaits()
 	if len(argv) == 0 {
 		return Result{}, apierr.New(400, "no command")
 	}
@@ -2558,6 +2571,27 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 			}
 		})
 		defer quiet.Stop()
+		// A request that hears nothing while its master does not answer
+		// ends in a time of its own (answer.go), with its session.
+		if aw.worth(timeout) {
+			watching := make(chan struct{})
+			defer close(watching)
+			go p.watchAnswer(site, c.shared, pd.sent, aw, watching, func(waited time.Duration) {
+				c.mu.Lock()
+				i := slices.Index(c.queue, pd)
+				if i < 0 {
+					c.mu.Unlock()
+					return
+				}
+				c.queue = append(c.queue[:i:i], c.queue[i+1:]...)
+				c.killed = true
+				c.mu.Unlock()
+				pd.timer.Stop()
+				p.silentSince(c, pd.sent, least)
+				deliver(pd, pendingResult{err: notAnswered(site, waited)})
+				c.kill()
+			})
+		}
 	}
 	// Written beside the wait: a system that stops reading holds the
 	// write, never the caller past its time limit or giving up.
