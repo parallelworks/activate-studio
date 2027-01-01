@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 	"github.com/parallelworks/activate-studio/server-go/internal/sessions"
 )
 
@@ -155,7 +156,7 @@ func URL(origin, machineID, id string) string {
 func view(s session, names map[string]string, origin string) View {
 	v := View{
 		MachineID: s.MachineID, Machine: names[s.MachineID], ID: s.ID,
-		Title: Title(s.Name, s.AutoName, s.Preview), Model: s.Model, Workspace: s.Workspace,
+		Title: Title(s.Name, s.AutoName, pwcode.WithoutPreviewWords(s.Preview)), Model: s.Model, Workspace: s.Workspace,
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Messages: s.Messages, Status: s.Status,
 		PermissionMode: s.PermissionMode, Branch: s.Branch, PullRequests: s.PullRequests,
 		Archived: s.ArchivedAt != nil, Pinned: s.PinnedAt != nil, Waiting: len(s.Approvals),
@@ -439,7 +440,8 @@ func MergedListing(r *http.Request, p *platform.Platform) (machines, sessions []
 }
 
 // PlatformListing is the viewer's machines and sessions as the platform
-// lists them (/api/code/sessions), each as the platform gives it.
+// lists them (/api/code/sessions), each as the platform gives it, a
+// session's preview without the Studio's words.
 func PlatformListing(r *http.Request, p *platform.Platform) (machines, sessions []*jsonv.Object, err error) {
 	var body struct {
 		Machines []json.RawMessage `json:"machines"`
@@ -458,6 +460,9 @@ func PlatformListing(r *http.Request, p *platform.Platform) (machines, sessions 
 		return out
 	}
 	machines, sessions = decode(body.Machines), decode(body.Sessions)
+	for _, o := range sessions {
+		pwcode.CutPreview(o)
+	}
 	lookElsewhere(r, p, machines)
 	return machines, sessions, nil
 }

@@ -887,11 +887,7 @@ func ListSessions(ctx context.Context, c Client) (any, error) {
 	// Each session's preview without the Studio's words (studiowords.go).
 	for _, row := range jsonv.Arr(v) {
 		if o := jsonv.Obj(row); o != nil {
-			if p, ok := o.Get("preview"); ok {
-				if s, ok := p.(string); ok && HasStudioWords(s) {
-					o.Set("preview", WithoutPreviewWords(s))
-				}
-			}
+			CutPreview(o)
 		}
 	}
 	return v, err

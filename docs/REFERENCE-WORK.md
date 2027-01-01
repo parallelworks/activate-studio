@@ -50,7 +50,7 @@ Opening a session from the list, the shortlist or what waits on the person conti
 
 ### Reading sessions and answering approvals
 
-`GET /api/code-sessions` reads the platform's `GET /api/code/sessions` as the viewer, with the credential the run pane uses, and answers `{machines, sessions, codeUrl}`. Each session has its machine's name, a title (its name, the name given from its first message, or that message), its status, archived and pinned flags, the number of approvals waiting, and `url`, its page at `/code/<machine id>/<session id>` on the platform.
+`GET /api/code-sessions` reads the platform's `GET /api/code/sessions` as the viewer, with the credential the run pane uses, and answers `{machines, sessions, codeUrl}`. Each session has its machine's name, a title (its name, the name given from its first message, or that message without what the Studio added to it), its status, archived and pinned flags, the number of approvals waiting, and `url`, its page at `/code/<machine id>/<session id>` on the platform.
 
 `GET /api/code-sessions/item?machine=&id=` reads `GET /api/code/machines/<machine>/sessions/<id>` and answers:
 
