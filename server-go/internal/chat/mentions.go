@@ -140,16 +140,32 @@ func (m *Module) mentionNote(r *http.Request, text string, ctx ToolCtx) string {
 	}
 	each := max(minMentionChars, mentionBudget/len(ms))
 	blocks := make([]string, len(ms))
+	c := m.mentionsTogether(r.Context(), ms, ctx)
 	var wg sync.WaitGroup
 	for i, mn := range ms {
 		wg.Add(1)
 		go func(i int, mn mention) {
 			defer wg.Done()
-			blocks[i] = m.mentionBlock(r.Context(), mn, ctx, each)
+			blocks[i] = m.mentionBlock(c, mn, ctx, each)
 		}(i, mn)
 	}
 	wg.Wait()
 	return "\n\n--- FILES THE USER LINKED ---\nThe user's latest message names these library files with @[path] (or @[library:path]), chosen from the library. Their text as the index holds it follows, so start from them and do not search for them again. A file cut short here can be read further with read_kb_file (path, library and offset), or read_original for the file itself. Cite them as you cite any file, with #open=file: links.\n\n" + strings.Join(blocks, "\n\n")
+}
+
+// mentionsTogether is c for reading ms, those of one folder with one query.
+func (m *Module) mentionsTogether(c context.Context, ms []mention, ctx ToolCtx) context.Context {
+	together := folderTexts{}
+	for _, mn := range ms {
+		var want any
+		if mn.lib != "" {
+			want = mn.lib
+		}
+		if lib, err := m.namedLibrary(want, ctx); err == nil && len(ms) > 1 {
+			together.add(lib, mn.path)
+		}
+	}
+	return together.in(c)
 }
 
 func (m *Module) mentionBlock(c context.Context, mn mention, ctx ToolCtx, each int) string {

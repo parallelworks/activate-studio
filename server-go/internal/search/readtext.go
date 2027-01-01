@@ -41,14 +41,13 @@ func (e *Engine) IndexedTextState(ctx context.Context, indexRoot, dir, name stri
 		return got
 	}
 	if !e.textOnlyExternal(indexRoot) {
-		args := []string{"-n", "1", "--min-level", "0", "--max-level", "0", "-E", "SELECT wordf FROM words WHERE fname = " + q(name) + " LIMIT 1;"}
-		got = e.indexedText(ctx, indexRoot, dir, args)
+		got = textOf(e.textQuery(ctx, indexRoot, dir, wordsArgs(name)))
 		if got.State == "text" {
 			return got
 		}
 	}
 	if ext := externalTextArgs(name); ext != nil && (remote || hasExternal(filepath.Join(indexRoot, dir))) {
-		if alt := e.indexedText(ctx, indexRoot, dir, ext); alt.State == "text" {
+		if alt := textOf(e.textQuery(ctx, indexRoot, dir, ext)); alt.State == "text" {
 			return alt
 		}
 	}
@@ -93,37 +92,57 @@ func hasExternal(dir string) bool {
 	return false
 }
 
+// wordsArgs is a query of one folder's words table for the text of a file,
+// or of several (textRow). A name with two rows has the first's.
+func wordsArgs(names ...string) []string {
+	sql := "SELECT wordf FROM words WHERE " + namesIn("fname", names) + " LIMIT 1;"
+	if len(names) > 1 {
+		sql = "SELECT " + textRow("fname", "wordf") + " FROM words WHERE " + namesIn("fname", names) + " UNION ALL SELECT '" + textRowsEnd + "';"
+	}
+	return []string{"-n", "1", "--min-level", "0", "--max-level", "0", "-E", sql}
+}
+
 // externalTextArgs is a walk of one folder that joins a file's chunks in
 // the folder's external databases (ext_bm25, matched to the entry by inode
 // and mtime) in the order of their asset and sequence, kept to
 // IndexTextCap characters; nil when external databases are off. GUFI
 // attaches a folder's external databases only in a folder above
 // --max-level, so the walk goes to level 1 and every statement keeps to
-// level 0 (the table lasts from one folder to the next in a thread).
-func externalTextArgs(name string) []string {
+// level 0 (the table lasts from one folder to the next in a thread). Of
+// several files, each has a row (textRow).
+func externalTextArgs(names ...string) []string {
 	p := gufi.ExternalPattern()
 	if p == nil {
 		return nil
 	}
+	text := fmt.Sprintf("substr(group_concat(x, char(10) || char(10)), 1, %d)", IndexTextCap)
+	n, nCol, get := "", "", "SELECT "+text+" FROM (SELECT x FROM c WHERE level() = 0 ORDER BY a, s) HAVING count(*) > 0;"
+	if len(names) > 1 {
+		n, nCol = "e.name, ", "n TEXT, "
+		get = "SELECT " + textRow("n", "t") + " FROM (SELECT n, " + text + " AS t FROM (SELECT n, x FROM c WHERE level() = 0 ORDER BY n, a, s) GROUP BY n) UNION ALL SELECT '" + textRowsEnd + "' WHERE level() = 0;"
+	}
 	return []string{"-n", "1", "--min-level", "0", "--max-level", "1",
-		"-I", "CREATE TABLE c (a TEXT, s INT64, x TEXT);",
-		"--external-copy", *p, "INSERT INTO c SELECT b.asset_id, CAST(b.chunk_sequence AS INT64), b.content FROM extdb.ext_bm25 b " +
-			"JOIN vrpentries e ON " + gufi.InodeJoin("b.inode", "b.mtime", "e.inode", "e.mtime") + " WHERE level() = 0 AND e.name = " + q(name) + ";",
-		"-E", fmt.Sprintf("SELECT substr(group_concat(x, char(10) || char(10)), 1, %d) FROM (SELECT x FROM c WHERE level() = 0 ORDER BY a, s) HAVING count(*) > 0;", IndexTextCap)}
+		"-I", "CREATE TABLE c (" + nCol + "a TEXT, s INT64, x TEXT);",
+		"--external-copy", *p, "INSERT INTO c SELECT " + n + "b.asset_id, CAST(b.chunk_sequence AS INT64), b.content FROM extdb.ext_bm25 b " +
+			"JOIN vrpentries e ON " + gufi.InodeJoin("b.inode", "b.mtime", "e.inode", "e.mtime") + " WHERE level() = 0 AND " + namesIn("e.name", names) + ";",
+		"-E", get}
 }
 
-func (e *Engine) indexedText(ctx context.Context, indexRoot, dir string, args []string) IndexedText {
-	var out string
-	var err error
+// textQuery runs args, a query for text, in one folder of an index, here
+// or where it is.
+func (e *Engine) textQuery(ctx context.Context, indexRoot, dir string, args []string) (string, error) {
 	if strings.HasPrefix(indexRoot, libraries.RemotePrefix) {
-		out, err = e.RemoteQuery(ctx, indexRoot, args, dir)
-	} else {
-		target := indexRoot
-		if dir != "" {
-			target = filepath.Join(indexRoot, dir)
-		}
-		out, err = e.runLocal(ctx, append(args, target), 60*time.Second)
+		return e.RemoteQuery(ctx, indexRoot, args, dir)
 	}
+	target := indexRoot
+	if dir != "" {
+		target = filepath.Join(indexRoot, dir)
+	}
+	return e.runLocal(ctx, append(args, target), 60*time.Second)
+}
+
+// textOf is the text a query for one file answered, or why it did not.
+func textOf(out string, err error) IndexedText {
 	if err != nil {
 		why, _, _ := strings.Cut(err.Error(), "\n")
 		return IndexedText{State: "unreadable", Error: jsSlice(why, 200)}

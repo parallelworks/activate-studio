@@ -164,7 +164,7 @@ func (m *Module) indexTextForTool(c context.Context, lib libraries.Library, rel 
 	canAsk := lib.Caps.Index && (remote || m.gufiInstalled())
 	knownNone := !remote && m.Corpus.Reg.Lacks(lib, "fullText")
 	if canAsk && !knownNone {
-		res := m.Corpus.Search.IndexedTextState(c, lib.IndexRoot, strings.Join(parts[:len(parts)-1], "/"), name)
+		res := m.indexedText(c, lib.IndexRoot, strings.Join(parts[:len(parts)-1], "/"), name)
 		if res.State == "text" {
 			note := "it can lag behind the file"
 			if jsval.Len(res.Text) >= search.IndexTextCap {
@@ -340,6 +340,11 @@ func (m *Module) readTool(r *http.Request, args map[string]any, ctx ToolCtx, rea
 		if err := noFilesHere(lib, needsFiles); err != nil {
 			return nil, err
 		}
+		together := folderTexts{}
+		for _, rel := range paths {
+			together.add(lib, rel)
+		}
+		c := together.in(c)
 		each := max(1200, int(math.Floor(30000/float64(len(paths)))))
 		blocks := make([]string, len(paths))
 		read1 := make([]bool, len(paths))
