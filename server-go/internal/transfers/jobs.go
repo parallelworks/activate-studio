@@ -461,7 +461,7 @@ func (s *Service) execute(ctx context.Context, r *rec, h *run) {
 			s.d.Log.Warn("transfers: a staging folder could not be recorded", "transfer", r.ID, "err", err)
 		}
 		if err := dst.Mkdir(ctx, r.Stage); err != nil {
-			s.notMade(ctx, r, p.dst)
+			s.notMade(ctx, r, p.dst, err)
 			s.finish(r, StateFailed, "the staging folder could not be made: "+messageOf(err))
 			return
 		}

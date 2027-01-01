@@ -148,7 +148,9 @@ func (s *anSSHD) conns() int {
 // that, while the file break is in dir, takes the helper's making of a
 // staging folder as the moment the connection is lost: it does what break
 // says first (refuse the key, or stop the sshd so it takes no new
-// connection), then ends its own connection, and the folder is not made.
+// connection), then ends its own connection, and the folder is not made;
+// or (deny) makes the folder it goes in read only and lets the helper
+// answer.
 func breakAtStage(t *testing.T, dir string) string {
 	w := filepath.Join(dir, "break.sh")
 	script := `#!/bin/bash
@@ -163,6 +165,9 @@ if [ -e "$d/break" ]; then
     case "$how" in
       refuse) chmod 000 "$what" ;;
       stop) kill -STOP "$what" ;;
+      # The folder it goes in may not be written now: the helper runs,
+      # and answers so itself.
+      deny) chmod 555 "$what"; exec "${SHELL:-/bin/sh}" -c "$c" ;;
     esac
     kill -9 $PPID
     exit 255
@@ -277,7 +282,7 @@ func TestAFolderNotMadeBySignInTakesNoOther(t *testing.T) {
 			if err == nil {
 				t.Fatal("the folder was made")
 			}
-			r.s.notMade(press(), x, l)
+			r.s.notMade(press(), x, l, err)
 			if quiet {
 				r.disk.d.Process.Signal(syscall.SIGCONT)
 			}
@@ -290,5 +295,41 @@ func TestAFolderNotMadeBySignInTakesNoOther(t *testing.T) {
 				t.Fatalf("the record: %+v %v", got, ok)
 			}
 		})
+	}
+}
+
+// On a computer whose logins share nothing, a staging folder the helper
+// answered it could not make (the folder it goes in may not be written)
+// made nothing: no record, nothing on the page, and no removal tried.
+func TestAFolderTheHelperWouldNotMakeLeavesNoRecord(t *testing.T) {
+	quickLeft(t)
+	rigExtraEnv = map[string]string{"STUDIO_SSH_SHARE": "0"}
+	t.Cleanup(func() { rigExtraEnv = nil })
+	dir := t.TempDir()
+	r := newSSHDRig(t, breakAtStage(t, dir))
+	t.Cleanup(func() { os.Chmod(filepath.Join(r.data, "in"), 0o755) })
+	q := req(ActionCopy, "computer:Downloads", []string{"f"}, "saved:disk", "in")
+	q.Options.Mover = MoverCopy
+	os.MkdirAll(filepath.Join(r.s.d.Home, "Downloads", "f"), 0o755)
+	os.WriteFile(filepath.Join(r.s.d.Home, "Downloads", "f", "a.txt"), []byte("a"), 0o644)
+	p, err := r.s.Plan(press(), single, q)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "break"), []byte("deny "+filepath.Join(r.data, "in")+"\n"), 0o644)
+	tr, err := r.s.Start(press(), single, p.ID, ByUser, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var end Transfer
+	if !waitFor(60*time.Second, func() bool { end, _ = r.s.Get(single, tr.ID); return finished(end.State) }) {
+		t.Fatal("the transfer did not end")
+	}
+	t.Logf("%s: %s", end.State, end.Error)
+	if end.State != StateFailed || !strings.Contains(end.Error, "could not be made") {
+		t.Fatalf("%s %s", end.State, end.Error)
+	}
+	if end.Left != nil || r.s.left.any("") {
+		t.Fatalf("an answer that it made nothing left %+v", end.Left)
 	}
 }

@@ -350,3 +350,59 @@ func TestAFolderNotMadeIsTriedOnlyOverWhatIsOpen(t *testing.T) {
 		t.Fatalf("once a try confirmed it is not there: %+v", got.Left)
 	}
 }
+
+// An rclone remote that answered it would not make the staging folder
+// (access denied) made nothing: no record, nothing on the page. One that
+// did not answer (a connection fault) may have it: the record stays as
+// maybe there, with nothing removed.
+func TestAnRcloneRemoteThatWouldNotMakeItLeavesNoRecord(t *testing.T) {
+	for _, c := range []struct {
+		says  string
+		maybe bool
+	}{{"7:AccessDenied: access denied", false}, {"1:couldn't connect: dial tcp 192.0.2.1:443: i/o timeout", true}} {
+		t.Run(c.says, func(t *testing.T) {
+			r, _, _ := rcloneRig(t)
+			os.WriteFile(filepath.Join(r.home, "Downloads", "notes.txt"), []byte("notes"), 0o644)
+			t.Setenv("FAKE_RCLONE_MKDIR_SAYS", c.says)
+			tr := r.run(single, req(ActionCopy, "computer:Downloads", []string{"notes.txt"}, "rclone:a", ""))
+			if tr.State != StateFailed || !strings.Contains(tr.Error, "could not be made") {
+				t.Fatalf("%s %s", tr.State, tr.Error)
+			}
+			if c.maybe {
+				if tr.Left == nil || !tr.Left.Maybe {
+					t.Fatalf("no answer: %+v", tr.Left)
+				}
+				return
+			}
+			if tr.Left != nil || r.s.left.any("") {
+				t.Fatalf("an answer that it made nothing left %+v %s", tr.Left, r.leftFile())
+			}
+		})
+	}
+}
+
+// A record whose transfer is past what the page keeps (KeepFinishedFor,
+// from when the folder was made) goes, whatever its kind, with one line
+// logged and nothing removed: a cluster that is gone for good leaves no
+// record for ever.
+func TestARecordPastWhatIsKeptGoes(t *testing.T) {
+	r := newRig(t)
+	stage := filepath.Join(t.TempDir(), stagingPrefix+"job-old")
+	os.MkdirAll(stage, 0o755)
+	made := time.Now()
+	r.s.left.add(leftRec{ID: "job-old", Location: KindCluster + ":gone-for-good", Label: "gone-for-good", Address: "remote|gone-for-good|/",
+		Path: strings.TrimPrefix(filepath.ToSlash(stage), "/"), Shown: stage, Made: iso(made)})
+	r.s.now = func() time.Time { return made.Add(KeepFinishedFor - time.Hour) }
+	r.s.sweepLeft(context.Background(), "", false)
+	if !r.s.left.any("") {
+		t.Fatal("went before KeepFinishedFor")
+	}
+	r.s.now = func() time.Time { return made.Add(KeepFinishedFor + time.Hour) }
+	r.s.sweepLeft(context.Background(), "", false)
+	if r.s.left.any("") {
+		t.Fatal("stayed past KeepFinishedFor")
+	}
+	if _, err := os.Stat(stage); err != nil {
+		t.Fatal("the folder was removed")
+	}
+}

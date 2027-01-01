@@ -388,6 +388,13 @@ func fakeRclone(args []string) int {
 		}
 		return 0
 	case "mkdir":
+		// FAKE_RCLONE_MKDIR_SAYS ("7:message") fails the making of a
+		// transfer's staging folder (not the plan's write probe) so.
+		if says := os.Getenv("FAKE_RCLONE_MKDIR_SAYS"); says != "" && strings.Contains(a.pos[0], stagingPrefix) && !strings.Contains(a.pos[0], stagingPrefix+"probe-") {
+			code, msg, _ := strings.Cut(says, ":")
+			n, _ := strconv.Atoi(code)
+			return fakeFail(n, msg)
+		}
 		p, s3 := fakePath(a.pos[0])
 		if !s3 {
 			os.MkdirAll(p, 0o755)

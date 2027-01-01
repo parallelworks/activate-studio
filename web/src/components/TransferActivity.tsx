@@ -433,14 +433,15 @@ export function TransferActivity({
 }
 
 /** The staging folder a finished transfer left on its destination (or
- *  may have, where it could not be made): where, to copy, and that the
+ *  may have, where it could not be made and that could not be checked):
+ *  where, to copy, and that the
  *  Studio removes it when it next reaches that place over a connection
  *  open already, or not at all where the place changed. */
 function LeftFolder({ left }: { left: NonNullable<Transfer['left']> }) {
   return (
     <Callout tone="info" size="sm" title="Files left on the destination" testId="xfer-left">
       {left.maybe
-        ? <>The connection was lost while this transfer made its staging folder, so a folder may be there: <code className="xfer-mono">{left.path}</code> on {left.location}. </>
+        ? <>This transfer could not make its staging folder, and the Studio could not check whether it is there: <code className="xfer-mono">{left.path}</code> on {left.location}. </>
         : <>This transfer left files in <code className="xfer-mono">{left.path}</code> on {left.location}. </>}
       <CopyButton text={left.path} label="Copy the folder's path" />{' '}
       {left.moved

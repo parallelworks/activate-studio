@@ -77,8 +77,8 @@ type leftRec struct {
 	Said string `json:"said,omitempty"`
 	// Moved is since when the location is gone or at another address.
 	Moved string `json:"moved,omitempty"`
-	// Maybe: the folder may never have been made (the connection was
-	// lost while it was), so it may not be there.
+	// Maybe: the folder could not be made, and whether it is there could
+	// not be checked (no answer as it was made).
 	Maybe bool `json:"maybe,omitempty"`
 }
 
@@ -93,7 +93,8 @@ type Left struct {
 	Moved bool `json:"moved,omitempty"`
 	// Said is what the last try to remove it was told.
 	Said string `json:"said,omitempty"`
-	// Maybe: it may not be there, as it may never have been made.
+	// Maybe: it could not be made, and whether it is there could not be
+	// checked.
 	Maybe bool `json:"maybe,omitempty"`
 }
 
@@ -355,6 +356,13 @@ func (s *Service) sweepLeft(ctx context.Context, loc string, contact bool) {
 		if s.stillHeld(r.ID) {
 			continue
 		}
+		if t, err := time.Parse(time.RFC3339Nano, r.Made); err == nil && now.Sub(t) > KeepFinishedFor {
+			// Its transfer is past what the page keeps: nothing shows it
+			// any more, so it is not looked for.
+			s.left.drop(r.ID)
+			s.d.Log.Info("transfers: no longer looking for a staging folder a transfer left, as its transfer is past what is kept; nothing was removed there", "transfer", r.ID, "folder", r.Shown, "location", r.Label)
+			continue
+		}
 		if t, err := time.Parse(time.RFC3339Nano, r.Next); !contact && err == nil && now.Before(t) {
 			continue
 		}
@@ -476,13 +484,28 @@ func (s *Service) armLeft() {
 	})
 }
 
-// notMade follows a staging folder that could not be made: most likely
-// it is not there, as the computer refused or did not answer, but the
-// connection may have been lost while it was being made. Its removal is
-// tried only over what is open, as the Studio's own work is, never over a
-// new connection; where that does not confirm it gone, the record stays,
-// marked as maybe there.
-func (s *Service) notMade(ctx context.Context, r *rec, dst *loc) {
+// madeNothing is a failure to make a folder that the other side answered:
+// it made none (the helper's or the SFTP server's refusal, rclone's
+// message). A failure with no answer (ssh's end, a time-out, a lost
+// connection) is not one: the folder may be there.
+type madeNothing struct{ err error }
+
+func (m madeNothing) Error() string { return m.err.Error() }
+func (m madeNothing) Unwrap() error { return m.err }
+
+// notMade follows a staging folder that could not be made (err). Where
+// the other side answered that it made none (madeNothing), nothing was
+// made: the record goes, with no removal. Else (ssh's end, a time-out, a
+// lost connection, or where that cannot be told) the connection may have
+// been lost as it was made: its removal is tried only over what is open,
+// as the Studio's own work is, never over a new connection, and where
+// that does not confirm it gone the record stays, marked as maybe there.
+func (s *Service) notMade(ctx context.Context, r *rec, dst *loc, err error) {
+	var said madeNothing
+	if errors.As(err, &said) {
+		s.left.drop(r.ID)
+		return
+	}
 	if _, ok := s.left.get(r.ID); !ok || dst == nil || dst.fs == nil {
 		return
 	}
