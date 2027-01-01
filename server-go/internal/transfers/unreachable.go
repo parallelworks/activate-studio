@@ -32,6 +32,7 @@ const (
 	AgainStart  Again = "start the transfer again" // a plan was being started
 	AgainAdd    Again = "add the library again"    // a copy library being added
 	AgainUpdate Again = "press Update now"         // a copy library's own look
+	AgainTry    Again = "press Try again"          // the location's pane
 )
 
 // begins is a as a sentence begins.
@@ -58,11 +59,16 @@ func savedTodo(l Location, again Again) string {
 	if l.Kind != KindSaved || l.site == "" {
 		return ""
 	}
+	// The pane ends with its own Try again.
+	end := testTodo
+	if again == AgainTry {
+		end = "."
+	}
 	switch {
 	case remote.SignInText(l.Why):
-		return keyTodo + " Add this computer's public key (such as ~/.ssh/id_ed25519.pub) to ~/.ssh/authorized_keys there, or name a key it takes with -i in the location's ssh options, and run " + strings.Join(remote.ShellFor(l.site), " ") + " in a terminal to see why. Then " + string(again) + testTodo
-	case remote.UnreachedText(l.Why):
-		return again.begins() + onceUp + testTodo
+		return keyTodo + " Add this computer's public key (such as ~/.ssh/id_ed25519.pub) to ~/.ssh/authorized_keys there, or name a key it takes with -i in the location's ssh options, and run " + strings.Join(remote.ShellFor(l.site), " ") + " in a terminal to see why. Then " + string(again) + end
+	case l.quiet || remote.UnreachedText(l.Why):
+		return again.begins() + onceUp + end
 	}
 	return ""
 }
@@ -75,7 +81,7 @@ func SaidOfUnreached(msg string) string {
 		msg = msg[i+len(unreached):]
 	}
 	todos := []string{keyTodo}
-	for _, a := range []Again{AgainPlan, AgainStart, AgainAdd, AgainUpdate} {
+	for _, a := range []Again{AgainPlan, AgainStart, AgainAdd, AgainUpdate, AgainTry} {
 		todos = append(todos, a.begins()+onceUp)
 	}
 	for _, todo := range todos {

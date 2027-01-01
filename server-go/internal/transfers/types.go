@@ -57,6 +57,9 @@ type Location struct {
 	Browsable bool   `json:"browsable"`
 	Available bool   `json:"available"`
 	Why       string `json:"why,omitempty"`
+	// Todo is what to do about a saved location whose computer refused or
+	// did not answer, as its pane says it (savedTodo, AgainTry).
+	Todo string `json:"todo,omitempty"`
 	// ReadOnly is why a reachable library is read only for transfers
 	// (also in Detail); "" otherwise.
 	ReadOnly string `json:"readOnly,omitempty"`
@@ -80,6 +83,10 @@ type Location struct {
 	// site: a saved location's ssh site, for what it says when it cannot
 	// be reached (CannotReach).
 	site string
+	// quiet: its computer said nothing before the ask's time ran out
+	// (askOnce), which ssh's own words (remote.UnreachedText) cannot say,
+	// as the ask ends before ssh's connect timeout does.
+	quiet bool
 }
 
 // Suggest is a saved location proposed for a library's files: a label,

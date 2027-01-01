@@ -22,6 +22,9 @@ type WriteTool = writehelper.Tool
 const (
 	ToolGone  = 40
 	codeGuard = 13
+	// codeNoEntry: the helper's folder to list is one this account may
+	// not open (a list's noentry, or one it may enter and not read).
+	codeNoEntry = 18
 )
 
 // again is whether a command's exit has the helper, or the folder it is
@@ -151,7 +154,7 @@ func statusOfCode(code int) int {
 		return 400
 	case 10:
 		return 409
-	case codeGuard, writehelper.ExitMoved:
+	case codeGuard, writehelper.ExitMoved, codeNoEntry:
 		return 403
 	}
 	return 502

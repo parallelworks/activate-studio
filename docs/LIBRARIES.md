@@ -1029,8 +1029,9 @@ again. What the last look found is kept in
 looked, what it last brought or removed with a link to that transfer, and
 why it failed. Where the location's computer refused the sign-in, the
 timed look tries it again at most once an hour, for the computer whichever
-copies come from it, and the card says so and to press Update now; Update
-now and Rebuild try it each time they are pressed. The hour counts from the
+copies come from it, and the card says so and to press Update now (one
+set to look Only when I ask has no timed look, and its card says only to
+press Update now); Update now and Rebuild try it each time they are pressed. The hour counts from the
 computer's last try of any kind. A look that reaches the location ends a
 build error a Rebuild left at its copy (`copying from ...`), so the card
 says Ready again. A location that is gone or cannot be reached leaves the

@@ -19,7 +19,8 @@ import (
 // one on box.example.com, two on disk.example.com. Each login a stand-in
 // makes is a line in its computer's file as it runs; a computer in way
 // "refuse" says ssh's refusal, one in way "quiet" says nothing for a while
-// and then that it timed out, and any other runs the command here.
+// and then that it timed out, one in way "hang" says nothing at all, and
+// any other runs the command here.
 type twoComputers struct {
 	s    *Service
 	dir  string
@@ -42,6 +43,9 @@ func newTwoComputers(t *testing.T) *twoComputers {
 		switch way {
 		case "refuse":
 			return exec.Command("bash", "-c", log+"echo 'ada@"+host+".example.com: Permission denied (publickey).' >&2; exit 255")
+		case "hang":
+			// Takes the connection and says nothing, as a stopped sshd does.
+			return exec.Command("bash", "-c", log+"exec sleep 20")
 		case "quiet":
 			return exec.Command("bash", "-c", log+"sleep 4; echo 'ssh: connect to host "+host+".example.com port 22: Connection timed out' >&2; exit 255")
 		}
@@ -337,6 +341,15 @@ func TestABrowseSaysWhetherItIsTheComputerOrTheFolder(t *testing.T) {
 			t.Fatalf("%s refused: %d away=%v %v", id, statusOf(err), awayOf(err), err)
 		}
 	}
+	// The saved location's pane says what to do, from the one place a plan
+	// says it (savedTodo), ending with its own Try again; so does the list.
+	_, err = r.s.Browse(press(), single, "saved:drop", nil)
+	if todo := todoOf(err); !strings.HasPrefix(todo, "The account there did not take a key from this computer. Add this computer's public key") || !strings.HasSuffix(todo, "in a terminal to see why. Then press Try again.") {
+		t.Fatalf("the pane's todo: %q", todo)
+	}
+	if l := byID(r.s.Locations(context.Background(), single), "saved:drop"); l.Todo != todoOf(err) {
+		t.Fatalf("the list's todo %q, the pane's %q", l.Todo, todoOf(err))
+	}
 	// The host's home folder was kept from the first list, so its ask did
 	// not reach the computer; the listing did, and the list takes that.
 	if l := byID(r.s.Locations(context.Background(), single), host); l.Available || !strings.Contains(l.Why, "Permission denied") {
@@ -352,7 +365,7 @@ func TestABrowseSaysWhetherItIsTheComputerOrTheFolder(t *testing.T) {
 		os.Chmod(locked, 0o111) // entered, not read
 		t.Cleanup(func() { os.Chmod(locked, 0o755) })
 		p := "locked"
-		if _, err := r.s.Browse(press(), single, "saved:disk", &p); statusOf(err) != 502 || awayOf(err) {
+		if _, err := r.s.Browse(press(), single, "saved:disk", &p); statusOf(err) != 403 || awayOf(err) {
 			t.Fatalf("a folder it may not read: %d away=%v %v", statusOf(err), awayOf(err), err)
 		}
 	}
@@ -372,5 +385,59 @@ func TestAnAnswerAtTheLastMomentIsNotSilence(t *testing.T) {
 	}}
 	if a := askOnce(context.Background(), l, 20*time.Millisecond); a.err != nil || a.quiet || a.home != "/home/ada" {
 		t.Fatalf("an answer at the last moment: %+v", a)
+	}
+}
+
+// A saved location whose computer hangs, so the ask ends before ssh says
+// anything, says what to do as one that timed out does: a plan, a start,
+// and Update now each say to do it again once it answers. What it was told
+// reads back without that (SaidOfUnreached).
+func TestAComputerThatHangsGetsWhatToDo(t *testing.T) {
+	r := newTwoComputers(t)
+	r.s.askWait = time.Second
+	r.set("box", "hang")
+	said := "ada@box.example.com did not answer in 1 second. Check the address, and that this machine can reach it (a VPN, for example)."
+	_, err := r.s.Plan(press(), single, req(ActionCopy, "saved:drop", []string{"f"}, "saved:scratch", "in"))
+	msg := messageOf(err)
+	if statusOf(err) != 502 || !strings.Contains(msg, said+" Make the plan again once it answers, or press Test on the location in Settings, Transfers.") {
+		t.Fatalf("a plan from a computer that hangs: %d %q", statusOf(err), msg)
+	}
+	if got := SaidOfUnreached(msg); got != said {
+		t.Fatalf("what it was told: %q", got)
+	}
+	for _, a := range []Again{AgainStart, AgainAdd, AgainUpdate} {
+		l, err := r.s.Location(press(), single, "saved:drop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a == AgainStart && l.Todo != "Press Try again once it answers." {
+			t.Fatalf("its pane's todo: %q", l.Todo)
+		}
+		msg := messageOf(CannotReach(l, "File drop", a))
+		if !strings.Contains(msg, said+" "+a.begins()+" once it answers") || SaidOfUnreached(msg) != said {
+			t.Fatalf("%s: %q", a, msg)
+		}
+	}
+}
+
+// A folder of a saved location the account there may not open says so in
+// plain words, one it cannot enter and one it can enter and not list; one
+// that leads outside still says that, also where what it leads to cannot
+// be opened. The location stays available.
+func TestAFolderTheAccountMayNotOpenSaysSo(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens every folder")
+	}
+	r := newTwoComputers(t)
+	cases := noEntryCases(t, filepath.Join(r.dir, "data"), filepath.Join(r.dir, "outside"))
+	for rel, want := range cases {
+		p := rel
+		_, err := r.s.Browse(press(), single, "saved:disk", &p)
+		if got := statusSaid(err); got != want || awayOf(err) {
+			t.Errorf("%s: %q away=%v, want %q", rel, got, awayOf(err), want)
+		}
+	}
+	if l := byID(r.s.Locations(context.Background(), single), "saved:disk"); !l.Available {
+		t.Fatalf("Lab disk after: %+v", l)
 	}
 }

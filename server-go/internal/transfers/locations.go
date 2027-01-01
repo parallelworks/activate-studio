@@ -66,9 +66,10 @@ func (l *loc) took(a answer) {
 	l.Unasked = false
 	switch l.Kind {
 	case KindSaved:
-		l.Available, l.Why = a.err == nil, ""
+		l.Available, l.Why, l.quiet, l.Todo = a.err == nil, "", a.err != nil && a.quiet, ""
 		if a.err != nil {
 			l.Why = messageOf(a.err)
+			l.Todo = savedTodo(l.Location, AgainTry)
 		}
 	case KindHost:
 		if a.err != nil {
@@ -431,8 +432,12 @@ func (s *Service) hostLocs(ctx context.Context, v Viewer, set Settings) []*loc {
 // awayErr is a browse's answer for a location whose computer refused or
 // did not answer when the browse asked it: 502 with away set, so the page
 // marks the location unavailable on that and nothing else.
-func awayErr(why string) error {
-	return &apierr.Error{Status: 502, Message: why, Fields: map[string]any{"away": true}}
+func awayErr(why, todo string) error {
+	f := map[string]any{"away": true}
+	if todo != "" {
+		f["todo"] = todo
+	}
+	return &apierr.Error{Status: 502, Message: why, Fields: f}
 }
 
 // askNamed asks l's computer, for a press that names l, with ctx, for up
@@ -744,7 +749,7 @@ func (s *Service) Browse(ctx context.Context, v Viewer, id string, path *string)
 		// refused: that is the answer, with no second try. away says it is
 		// the computer's answer, for a saved and a host location alike;
 		// any other failure of a browse is about the folder asked for.
-		return nil, awayErr(l.Why)
+		return nil, awayErr(l.Why, l.Todo)
 	}
 	if !l.Browsable || l.fs == nil {
 		why := l.Why
@@ -771,7 +776,9 @@ func (s *Service) Browse(ctx context.Context, v Viewer, id string, path *string)
 			// folder is kept a while), or it changed since. That is the
 			// computer's answer too, for the list as well.
 			s.heardAway(ctx, l, err)
-			return nil, awayErr(messageOf(err))
+			t := l.Location
+			t.Why, t.quiet = messageOf(err), false
+			return nil, awayErr(t.Why, savedTodo(t, AgainTry))
 		}
 		return nil, err
 	}

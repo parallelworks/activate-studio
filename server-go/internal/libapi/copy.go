@@ -147,7 +147,12 @@ func copyError(c *libraries.CopyOf, err error) string {
 		// card says what to do here.
 		said = transfers.SaidOfUnreached(said)
 		said = strings.TrimSuffix(strings.TrimSpace(said), ".")
-		return truncRunes(fmt.Sprintf("%s refused the sign-in (%s). The timed look tries it again at most once an hour; press Update now once the sign-in is put right.", where, truncRunes(said, 200)), 400)
+		// One set to look only when asked has no timed look to mention.
+		todo := "The timed look tries it again at most once an hour; press Update now once the sign-in is put right."
+		if c.Every == 0 {
+			todo = "Press Update now once the sign-in is put right."
+		}
+		return truncRunes(fmt.Sprintf("%s refused the sign-in (%s). %s", where, truncRunes(said, 200), todo), 400)
 	}
 	return truncRunes(libraries.PlainBuildError(said), 400)
 }

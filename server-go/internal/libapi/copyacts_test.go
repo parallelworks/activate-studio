@@ -135,7 +135,7 @@ func TestTimedLooksOfCopiesWaitAnHourAfterARefusal(t *testing.T) {
 		t.Fatalf("two timed looks of a computer that just refused: %d logins, want 0", n)
 	}
 	err := errors.New("Far cannot be reached: ada@far.example.com: Permission denied (publickey).")
-	said := copyError(&libraries.CopyOf{Location: "saved:far", Label: "Far"}, err)
+	said := copyError(&libraries.CopyOf{Location: "saved:far", Label: "Far", Every: 60}, err)
 	if want := "Far refused the sign-in (ada@far.example.com: Permission denied (publickey)). The timed look tries it again at most once an hour; press Update now once the sign-in is put right."; said != want {
 		t.Errorf("the card says %q", said)
 	}

@@ -3753,6 +3753,9 @@ input[type='search']:not(.csv-filter)::-webkit-search-cancel-button { -webkit-ap
    overlap. */
 .view:has(> .xfer-view) { position: relative; }
 .xfer-pad { padding: 10px 4px; }
+/* What a location was told, then what to do about it, in its pane's callout. */
+.xfer-said { margin: 0; }
+.xfer-said + .xfer-said { margin-top: 6px; }
 .xfer-callout { max-width: 900px; }
 .xfer-mono { font-family: ui-monospace, monospace; font-size: var(--t-meta); overflow-wrap: anywhere; }
 .xfer-warn-text { color: var(--theme-warning); }

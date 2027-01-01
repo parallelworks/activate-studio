@@ -2,6 +2,7 @@ package transfers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -126,6 +127,10 @@ func (s *Service) detect(ctx context.Context, v Viewer, set Settings) Detected {
 type SettingsPut struct {
 	Settings
 	Revision string `json:"revision"`
+	// raw is the PUT's body as it came (the route's), so a field it leaves
+	// out keeps its stored value (overlay); nil replaces the whole section
+	// with Settings.
+	raw json.RawMessage
 }
 
 // staleSettings is the 409 of a PUT made from an older read.
@@ -157,14 +162,63 @@ func (s *Service) SaveSettings(ctx context.Context, v Viewer, in SettingsPut) (S
 func (s *Service) saveIfCurrent(in SettingsPut) error {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
-	if s.d.Settings.Load().revision() != in.Revision {
+	cur := s.d.Settings.Load()
+	if cur.revision() != in.Revision {
 		return apierr.New(409, "%s", staleSettings)
 	}
-	c, err := in.Settings.Check(s.refusedFolder)
+	next := in.Settings
+	if in.raw != nil {
+		var err error
+		if next, err = overlay(cur, in.raw); err != nil {
+			return err
+		}
+	}
+	c, err := next.Check(s.refusedFolder)
 	if err != nil {
 		return err
 	}
 	return s.d.Settings.Save(c)
+}
+
+// overlay is cur with what raw, a PUT's body, names: an object is taken
+// field by field, so a field left out keeps its value and an explicit
+// false or empty one sets it; anything else (a list, a value, null) is
+// taken whole.
+func overlay(cur Settings, raw json.RawMessage) (Settings, error) {
+	var base, over map[string]any
+	b, err := json.Marshal(cur)
+	if err != nil {
+		return Settings{}, err
+	}
+	if err := json.Unmarshal(b, &base); err != nil {
+		return Settings{}, err
+	}
+	if err := json.Unmarshal(raw, &over); err != nil || over == nil {
+		return Settings{}, apierr.New(400, "the request is not a JSON object")
+	}
+	delete(over, "revision")
+	merged, err := json.Marshal(mergeJSON(base, over))
+	if err != nil {
+		return Settings{}, err
+	}
+	var out Settings
+	if err := json.Unmarshal(merged, &out); err != nil {
+		return Settings{}, apierr.New(400, "the request is not valid JSON of the expected shape: %s", err.Error())
+	}
+	return out, nil
+}
+
+func mergeJSON(base, over map[string]any) map[string]any {
+	for k, v := range over {
+		bo, ok1 := base[k].(map[string]any)
+		vo, ok2 := v.(map[string]any)
+		if ok1 && ok2 {
+			base[k] = mergeJSON(bo, vo)
+			continue
+		}
+		base[k] = v
+	}
+	return base
 }
 
 // TestRequest is POST /api/transfers/settings/test: a saved location
