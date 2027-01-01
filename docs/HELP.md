@@ -307,9 +307,9 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 
 Every tool in the chat keeps to the libraries ticked.
 
-In a piko chat, a change of Scope counts from piko's next search or read, and a change under **+**, **Tools** from your next message. piko is told of either with your next message. A chat open in another tab or browser keeps its Scope until a message is sent there, with that browser's choice.
+In a piko chat, a change of Scope counts from piko's next search or read, and a change under **+**, **Tools** from your next message. A message sent into a running answer is held to it too. piko is told of the change with your next message, not one sent into a running answer.
 
-A message typed in piko in a terminal has the chat's last Scope. Scope holds the Studio's tools, not piko's own shell and file tools. A chat through ACTIVATE's relay uses the Studio's tools as you, so Scope does not hold it. piko and the assistant call a library by the name you see.
+Another tab or browser keeps its own Scope until it sends. A message typed in piko in a terminal has the chat's last Scope. Scope holds the Studio's tools, not piko's own shell and file tools, nor a chat through ACTIVATE's relay. piko and the assistant call a library by the name you see.
 
 ### At the top
 

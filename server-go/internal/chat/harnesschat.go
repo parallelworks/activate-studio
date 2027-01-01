@@ -241,7 +241,10 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 		}
 	}
 	link.Agent = agent.ID
+	// What the harness was told last of the Scope, by id (scopetold.go).
+	was := m.toldOf(r, link.Library, link.LabelScope, link.ScopeTold, link.ScopeNote)
 	scope := m.harnessScope(r, body, link)
+	now := m.scopeHeld(r, link.Library, link.LabelScope, scope)
 	if err := m.harnessFolder(r, in.ID, convID, content, link); err != nil {
 		return fail(in.Name+" has no folder to work in: "+err.Error(), "harness")
 	}
@@ -283,15 +286,16 @@ func (m *Module) answerHarness(r *http.Request, res *sseWriter, body *streamBody
 	}
 	fresh := s.ID() != link.Session
 	if fresh {
-		link.Session, link.LastMessage, link.ScopeNote = s.ID(), "", ""
+		link.Session, link.LastMessage, link.ScopeNote, link.ScopeTold = s.ID(), "", "", nil
+		was = nil
 	}
-	text := m.harnessText(r, c, link, scope, content, turnIDs, fresh)
-	link.ScopeNote = scope
+	text := m.harnessText(r, c, link, was, now, content, turnIDs, fresh)
+	link.ScopeNote, link.ScopeTold = scope, now
 	m.Conv.UpdateHarness(convID, in.ID, func(l *conversations.HarnessLink) {
 		if fresh {
 			l.Session, l.Folder, l.Path, l.LastMessage = link.Session, link.Folder, link.Path, ""
 		}
-		l.ScopeNote = scope
+		l.ScopeNote, l.ScopeTold = scope, now
 	})
 
 	before, _ := s.Files(ctx)
@@ -414,9 +418,10 @@ func (m *Module) harnessFolder(r *http.Request, id, convID, message string, link
 }
 
 // harnessText is the message as the harness gets it: what the Studio is, to
-// a new session; the chat's scope where it changed; the turns it has not
+// a new session; what it is told of the chat's Scope, told was last (nil:
+// nothing, a new session) and now (scopeToTell); the turns it has not
 // seen; and what the person wrote.
-func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, link *conversations.HarnessLink, scope, content string, turnIDs []string, fresh bool) string {
+func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, link *conversations.HarnessLink, was, now *conversations.ScopeTold, content string, turnIDs []string, fresh bool) string {
 	var b strings.Builder
 	if fresh {
 		if in := m.mcpInstructions(m.harnessTools(r), true, true); in != "" {
@@ -426,8 +431,9 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 			b.WriteString(note + "\n\n")
 		}
 	}
-	if scope != link.ScopeNote {
+	if kind, scope := scopeToTell(was, now); kind != tellNothing {
 		switch {
+		case kind != tellChanged:
 		case scope == "":
 			scope = "The person no longer limits this conversation to some of the libraries or labels."
 		case link.LastMessage != "":

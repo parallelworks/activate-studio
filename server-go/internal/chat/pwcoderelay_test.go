@@ -65,7 +65,7 @@ func TestContinueASessionOnAnotherMachineThroughTheRelay(t *testing.T) {
 	if !strings.Contains(sse, `"content":"Hello"`) || len(remote.messages) != 1 || !strings.HasSuffix(remote.messages[0], "try a finer mesh") || len(local.messages) != 0 {
 		t.Errorf("message: remote %q, local %q\n%s", remote.messages, local.messages, sse)
 	}
-	if strings.Contains(remote.messages[0], "Scope from the Studio's chat bar") {
+	if strings.Contains(remote.messages[0], "Scope from the Studio's chat bar") || strings.Contains(remote.messages[0], "scoped this conversation") {
 		t.Errorf("a session without the Studio's tools is told of their scope: %q", remote.messages[0])
 	}
 

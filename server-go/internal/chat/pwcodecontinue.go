@@ -245,7 +245,7 @@ func continuedHistory(items []any, model string, now string) (msgs []conversatio
 		str := func(k string) string { return jsonv.String(jsonv.Path(o, k)) }
 		switch str("kind") {
 		case "user":
-			typed, _, _ := strings.Cut(str("text"), relayInstructionsHead)
+			typed := typedOf(str("text"))
 			turns = append(turns, &turn{user: typed})
 		case "assistant", "recap", "plan_view", "goal_view":
 			if t := strings.TrimSpace(str("text")); t != "" {

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
@@ -68,17 +67,25 @@ func scopeOfRequest(r *http.Request) *scopeSent {
 }
 
 // takeScope keeps s on the chat's link: its tool calls run in it from now
-// on. It answers what the session is to be told of it (scopeSaid).
-func (m *Module) takeScope(r *http.Request, c *conversations.Conversation, s *scopeSent) string {
+// on. It answers what the session was told last of its Scope (toldOf) and
+// the Scope now, with what the session is to be told of it (scopeWords):
+// scopeToTell says what it is told. A link from before ScopeTold keeps
+// the Scope it had as the one the session was told of, for a change made
+// before its next message.
+func (m *Module) takeScope(r *http.Request, c *conversations.Conversation, s *scopeSent) (was, now *conversations.ScopeTold) {
+	l := c.PWCode
+	was = m.toldOf(r, l.Library, l.LabelScope, l.ScopeTold, l.ScopeNote)
 	var next conversations.PWCodeLink
 	said := m.pwScope(r, &s.body, &next)
+	now = m.scopeHeld(r, next.Library, next.LabelScope, said)
 	m.changeLink(c, func(l *conversations.PWCodeLink) {
+		l.ScopeTold = toldKept(l.ScopeTold, l.ScopeNote, was)
 		l.Library, l.LabelScope = next.Library, next.LabelScope
 		if s.tools {
 			l.Tools = next.Tools
 		}
 	})
-	return said
+	return was, now
 }
 
 // scopeChangeRule is what a session told of a narrower Scope is to do with
@@ -120,9 +127,11 @@ func (m *Module) scopeRoutes(h func(pattern string, fn func(http.ResponseWriter,
 			took = true
 		}
 		if l := c.Harness; l != nil && l.ID != "" {
+			was := m.toldOf(r, l.Library, l.LabelScope, l.ScopeTold, l.ScopeNote)
 			var next conversations.HarnessLink
 			m.harnessScope(r, &s.body, &next)
 			m.Conv.UpdateHarness(c.ID, l.ID, func(l *conversations.HarnessLink) {
+				l.ScopeTold = toldKept(l.ScopeTold, l.ScopeNote, was)
 				l.Library, l.LabelScope = next.Library, next.LabelScope
 				if s.tools {
 					l.Tools = next.Tools
@@ -132,15 +141,4 @@ func (m *Module) scopeRoutes(h func(pattern string, fn func(http.ResponseWriter,
 		}
 		return reqbody.OK(w, reqbody.O("took", took))
 	})
-}
-
-// scopeNoteFor is the words a message from piko's view takes after what
-// the person typed, where the Scope it carries (said) is not the one the
-// session was told last: "" where it is the same, or the message is one
-// pw code reads as a command.
-func scopeNoteFor(l *conversations.PWCodeLink, said, text string) string {
-	if said == l.ScopeNote || strings.TrimSpace(text) == "" || slashLine.MatchString(strings.TrimSpace(text)) {
-		return ""
-	}
-	return scopeChanged(said)
 }

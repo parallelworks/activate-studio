@@ -15,10 +15,25 @@ const TYPED = "\n\nThe person's new message:\n\n"
 // another machine (relayInstructionsHead, pwcodestart.go).
 const TOLD = '\n\nFrom ACTIVATE Studio, for this session (the person did not type this):\n\n'
 
+// The opening a chat's first message had before the Studio put the Scope
+// after what the person typed (scopeOpening, server-go chat scopetold.go):
+// the Scope's words, a paragraph or two.
+const OPENING = "Scope from the Studio's chat bar: "
+const OPENING_MORE = ['The user has scoped this conversation to', 'The person has scoped this conversation to', 'No library is open in this conversation', 'The shared library follows']
+
+/** A message without the opening a chat made before had, where it has it. */
+function withoutOpening(text: string): string {
+  if (!text.startsWith(OPENING)) return text
+  const paras = text.split('\n\n')
+  let n = 1
+  while (n < paras.length && OPENING_MORE.some(p => paras[n].startsWith(p))) n++
+  return paras.slice(n).join('\n\n')
+}
+
 /** What the person typed, from a message the Studio sent a session. */
 export function typedPart(sent: string): string {
   const told = sent.indexOf(TOLD)
-  const text = told < 0 ? sent : sent.slice(0, told)
+  const text = withoutOpening(told < 0 ? sent : sent.slice(0, told))
   if (!HEADS.some(h => text.startsWith(h))) return text
   const at = text.indexOf(TYPED)
   return at < 0 ? text : text.slice(at + TYPED.length)
@@ -111,7 +126,7 @@ export function withEarlier<L extends readonly ChatMessage[] | undefined>(messag
   for (const m of messages) {
     if (i++ === before) draw(owes, !owed?.after)
     if (m.role === 'user') {
-      const text = textOf(m)
+      const text = withoutOpening(textOf(m))
       const head = HEADS.find(h => text.startsWith(h))
       const at = typedAt(record, typedPart(text).trim(), from)
       if (at >= 0) {
