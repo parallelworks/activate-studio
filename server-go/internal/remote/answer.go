@@ -19,7 +19,8 @@ import (
 // askFirst, the master is asked for a session that runs `true`. The far
 // side's confirmation, or the command's end, says the connection works,
 // and the call waits on, asked again after each askAgain of silence. No
-// confirmation within answerWait says it does not answer: the call ends
+// confirmation within answerWait (20 s, past the queue of a slow uplink,
+// longer after slow answers: waitFor) says it does not answer: the call ends
 // with the computer's name and the time it waited, and the connection is
 // marked silent, so the person's next press proves it and goes over a new
 // one (stale.go). Nothing is ended here, and nobody signs in.
@@ -35,10 +36,52 @@ var (
 	// askAgain is how long a call that was answered for hears nothing
 	// before the master is asked again.
 	askAgain = 30 * time.Second
-	// answerWait is how long the master has to answer: one round trip,
-	// whatever the far side's shell.
-	answerWait = 4 * time.Second
+	// answerWait is how long the master has to answer. ssh has one TCP
+	// stream for the whole master, so the question waits behind what is
+	// queued ahead of it on a slow uplink: a paste in a terminal, or an
+	// upload on another connection that fills the router's queue, held
+	// the answer 5 to 17 s on a link of 1 Mbit with a queue of 1 MB.
+	// Writes the Studio makes on the master (a transfer, the terminal)
+	// count as heard while they go through, so no question is asked
+	// beside them.
+	answerWait = 20 * time.Second
+	// A master that answered slowly lately has slowTimes its slowest
+	// answer in the last slowKept, where that is longer than answerWait,
+	// at most answerMost: the queue of a slow link grows as an upload
+	// beside it goes on (on 256 kbit with a queue of 1 MB, answers took
+	// 9, 11 and then 17 s as a copy on another connection went on).
+	slowTimes  = 3
+	slowKept   = 5 * time.Minute
+	answerMost = 90 * time.Second
 )
+
+// slowAnswer is how long a master took to answer, and when.
+type slowAnswer struct {
+	took time.Duration
+	at   time.Time
+}
+
+// noteAnswer keeps how long sock's master took to answer, where it is the
+// slowest of the last slowKept.
+func (p *Pool) noteAnswer(sock string, took time.Duration) {
+	p.staleMu.Lock()
+	defer p.staleMu.Unlock()
+	if was, ok := p.slow[sock]; !ok || took >= was.took || time.Since(was.at) > slowKept {
+		p.slow[sock] = slowAnswer{took, time.Now()}
+	}
+}
+
+// waitFor is how long sock's master has to answer: wait, or slowTimes its
+// slowest answer of the last slowKept where that is longer, at most
+// answerMost.
+func (p *Pool) waitFor(sock string, wait time.Duration) time.Duration {
+	p.staleMu.Lock()
+	defer p.staleMu.Unlock()
+	if was, ok := p.slow[sock]; ok && time.Since(was.at) <= slowKept {
+		return max(wait, min(time.Duration(slowTimes)*was.took, answerMost))
+	}
+	return wait
+}
 
 // askWaits is askFirst, askAgain and answerWait, as a call read them when
 // it began: a timer may ask after the call.
@@ -106,10 +149,11 @@ func (p *Pool) ask(site, sock string, w askWaits) bool {
 			once.Do(func() { close(confirmed) })
 		}
 	})
-	limit := time.NewTimer(w.wait)
+	limit := time.NewTimer(p.waitFor(sock, w.wait))
 	defer limit.Stop()
 	select {
 	case <-confirmed:
+		p.noteAnswer(sock, time.Since(start))
 		return true
 	case e := <-end:
 		if e.code == 0 && !strings.Contains(e.stderr, sessionLine) {

@@ -39,7 +39,7 @@ func TestAQueryOverADeadConnectionGivesUpInItsOwnTime(t *testing.T) {
 	before := s.signIns()
 	s.dropOld()
 	began := time.Now()
-	_, err := s.p.Run(press(), s.site, "", []string{"echo", "q"}, 30*time.Second)
+	_, err := s.p.Run(press(), s.site, "", []string{"echo", "q"}, 120*time.Second)
 	took := time.Since(began)
 	if err == nil || !strings.Contains(err.Error(), SiteName(s.site)+" did not answer in ") || took > longest {
 		t.Fatalf("the query over the dead connection: %v after %v", err, took)
@@ -70,7 +70,7 @@ func TestACallRunOnceOverADeadConnectionGivesUpInItsOwnTime(t *testing.T) {
 	before := s.signIns()
 	s.dropOld()
 	began := time.Now()
-	_, err := s.p.RunOnce(press(), s.site, "", []string{"echo", "q"}, 30*time.Second, nil)
+	_, err := s.p.RunOnce(press(), s.site, "", []string{"echo", "q"}, 120*time.Second, nil)
 	took := time.Since(began)
 	if err == nil || !strings.Contains(err.Error(), SiteName(s.site)+" did not answer in ") || took > longest {
 		t.Fatalf("the call over the dead connection: %v after %v", err, took)

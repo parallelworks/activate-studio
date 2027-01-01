@@ -203,7 +203,8 @@ Each library has 20 seconds to answer by default. **Settings**, **Indexing**, **
 - Tick rows with a path to label them or **Transfer…** them.
 - Across libraries, a file in a library inside another's folder is one row, under the inner library. Totals by type or owner count it in both, and a line above the rows says which libraries.
 - **GUFI command** shows what ran, ready to copy.
-- After this computer sleeps and wakes, or changes network, a query on another computer may wait on a dead connection. After 10 seconds without a word, the Studio checks that the computer answers. If not, the query stops within seconds and says so, and the next try connects again. A long query that works is not stopped.
+- After this computer sleeps or changes network, a query on another computer may wait on a dead connection. After 10 seconds without a word, the Studio checks that the computer answers. With no answer in 20 seconds more, the query stops and says so, and the next try connects again. A long query that works is not stopped.
+- A large upload on a slow link can hold that answer back. The Studio counts what its own transfers and terminal send, and waits longer after slow answers, but on a very slow, busy link a query that works may still stop. Press again.
 
 ### Export
 
@@ -228,7 +229,7 @@ Click a file in the **Library**, or a search result, to open it. Tabs above the 
 - **Email** (`.eml`, `.emlx`) opens as its message.
 - Other files show their text, or offer **Download**.
 
-A file on another computer, opened over a dead connection, stops within seconds and says the computer did not answer, as a query does. A large file that is still arriving over a slow link is not stopped.
+A file on another computer, opened over a dead connection, stops after about 30 seconds and says the computer did not answer, as a query does. A large file that is still arriving over a slow link is not stopped.
 
 ### Zoom and find
 

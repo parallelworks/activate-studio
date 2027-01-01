@@ -25,8 +25,9 @@ func TestASignInInTheTerminalClearsAKeptRefusal(t *testing.T) {
 	}
 	s.refuse(false)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go s.p.WatchSignIn(ctx, s.site)
+	watched := make(chan struct{})
+	go func() { s.p.WatchSignIn(ctx, s.site); close(watched) }()
+	defer func() { cancel(); <-watched }()
 	cmd, err := s.p.InteractiveCommand(s.site, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -60,8 +61,9 @@ func TestARefusedSignInInTheTerminalClearsNothing(t *testing.T) {
 		t.Fatal("the refused call answered")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go s.p.WatchSignIn(ctx, s.site)
+	watched := make(chan struct{})
+	go func() { s.p.WatchSignIn(ctx, s.site); close(watched) }()
+	defer func() { cancel(); <-watched }()
 	cmd, err := s.p.InteractiveCommand(s.site, "", "")
 	if err != nil {
 		t.Fatal(err)
