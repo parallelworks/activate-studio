@@ -1005,6 +1005,11 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 		return Result{}, err
 	}
 	defer t.done()
+	if err := ctx.Err(); err != nil {
+		// Given up before it started (its time went on what came before):
+		// no ssh is started, and nothing is noted of the host.
+		return Result{}, err
+	}
 	if t != nil {
 		// The try holds other logins there only until the login is known
 		// to be taken: at the first byte the command writes, or once the
@@ -2201,6 +2206,11 @@ func (p *Pool) pickNow(ctx context.Context, id, site, key, sock string) (*channe
 			}
 			return nil, wait, nil
 		}
+		if err := ctx.Err(); err != nil {
+			// Given up: no session is opened for it.
+			t.doneLocked()
+			return nil, nil, err
+		}
 		ch, err := p.open(id, site, key, t, "")
 		if err != nil {
 			t.doneLocked()
@@ -2344,6 +2354,14 @@ func (p *Pool) pickPerson(ctx context.Context, id, site, key string, me *turn) (
 			}
 			mayOpen = false
 		}
+	}
+	if mayOpen && ctx.Err() != nil {
+		// Given up: no login is opened for it.
+		t.doneLocked()
+		if len(fresh)+len(stale) == 0 {
+			return nil, nil, ctx.Err()
+		}
+		mayOpen = false
 	}
 	if mayOpen {
 		ch, err := p.open(id, site, key, t, login)

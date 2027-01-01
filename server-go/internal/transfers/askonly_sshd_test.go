@@ -29,7 +29,10 @@ type anSSHD struct {
 	keys string
 }
 
-var sshdConnRe = regexp.MustCompile(`(?m)Connection from 127\.0\.0\.1 port`)
+// sshdConnRe is the line sshd writes once for each connection it takes;
+// another that names the connection (ssh_dispatch_run_fatal: Connection
+// from ..., as one ends before its login) does not count.
+var sshdConnRe = regexp.MustCompile(`(?m)Connection from 127\.0\.0\.1 port \d+ on `)
 
 // logins is how many connections it has taken: each a login, refused or
 // not, since one riding on a master makes none.
@@ -272,6 +275,8 @@ func TestEachPressOverRealSSHD(t *testing.T) {
 // and shows the locations of the other as they are.
 func TestTheListWithAComputerThatDoesNotAnswerOverRealSSHD(t *testing.T) {
 	r := newSSHDRig(t)
+	// The rig's own check that the sshd listens is one connection.
+	b0, _ := r.settledLogins()
 	r.box.d.Process.Signal(syscall.SIGSTOP)
 	for i := 0; i < 3; i++ {
 		t0 := time.Now()
@@ -299,15 +304,16 @@ func TestTheListWithAComputerThatDoesNotAnswerOverRealSSHD(t *testing.T) {
 		t.Errorf("after its ask ended: %+v", l)
 	}
 	// Within the minute it is not asked again: once the sshd goes on, it
-	// has taken the connections of one ask for all those lists (one ask
-	// makes 3 there, as on main).
+	// has taken the one connection of one ask for all those lists. The
+	// ask's calls after its time was up start no ssh.
 	for i := 0; i < 3; i++ {
 		r.s.Locations(press(), single)
 	}
 	r.box.d.Process.Signal(syscall.SIGCONT)
 	b, _ := r.settledLogins()
+	b -= b0
 	t.Logf("the quiet computer took %d connections for seven lists", b)
-	if b > 3 {
+	if b > 1 {
 		t.Errorf("the quiet computer took %d connections for seven lists, more than one ask makes", b)
 	}
 	// A plan from it, stopped again, says what to do as for a computer

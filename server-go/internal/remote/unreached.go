@@ -228,6 +228,11 @@ func (p *Pool) BeginLogin(ctx context.Context, site, key string) (*Login, error)
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		// Given up before its program starts: nothing is noted.
+		t.done()
+		return nil, err
+	}
 	l := &Login{p: p, site: site, key: key, t: t}
 	if t != nil {
 		// As in run: other logins there wait no longer than a refused

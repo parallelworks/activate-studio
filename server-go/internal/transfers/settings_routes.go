@@ -339,7 +339,10 @@ func (s *Service) TestSettings(ctx context.Context, v Viewer, in TestRequest) (T
 	probe := stagingPrefix + "test-" + newID()
 	w := fs.Mkdir(c, probe) == nil
 	if w {
-		fs.RemoveStaging(c, probe)
+		// Removed in its own time, should the test's end meanwhile.
+		cc, cancel := context.WithTimeout(context.WithoutCancel(c), cleanWait)
+		fs.RemoveStaging(cc, probe)
+		cancel()
 	}
 	out.Writable = &w
 	return out, nil
