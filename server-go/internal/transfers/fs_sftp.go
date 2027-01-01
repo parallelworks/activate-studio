@@ -431,6 +431,10 @@ func (r *RemoteFS) sftpList(ctx context.Context, rel string, max int) ([]Entry, 
 		return nil, false, r.named(400, p+" leads outside the location")
 	}
 	items, err := op.c.ReadDirContext(ctx, op.abs(rel))
+	if errors.Is(err, fs.ErrPermission) {
+		// As the helper says it (codeNoEntry).
+		return nil, false, r.named(403, p+": the account there may not open this folder")
+	}
 	if err != nil {
 		return nil, false, op.fail(err, p, "could not be listed")
 	}

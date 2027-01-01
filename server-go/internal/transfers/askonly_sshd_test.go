@@ -295,4 +295,13 @@ func TestTheListWithAComputerThatDoesNotAnswerOverRealSSHD(t *testing.T) {
 	if b > 3 {
 		t.Errorf("the quiet computer took %d connections for seven lists, more than one ask makes", b)
 	}
+	// A plan from it, stopped again, says what to do as for a computer
+	// that timed out, though its ask ended before ssh said so.
+	r.box.d.Process.Signal(syscall.SIGSTOP)
+	_, err := r.s.Plan(press(), single, req(ActionCopy, "saved:drop", []string{"f"}, "saved:scratch", "in"))
+	r.box.d.Process.Signal(syscall.SIGCONT)
+	t.Logf("a plan from it: %v", err)
+	if msg := messageOf(err); !strings.Contains(msg, "did not answer in 10 seconds") || !strings.Contains(msg, "Make the plan again once it answers") {
+		t.Errorf("a plan from the quiet computer: %q", msg)
+	}
 }

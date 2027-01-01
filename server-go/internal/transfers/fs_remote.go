@@ -68,6 +68,10 @@ R=$(cd -P -- "$root" 2>/dev/null && pwd -P) || fail 3 "cannot open $root"
 cd -- "$R" || fail 3 "cannot open $root"
 Rp=${R%/}/
 inside() { local d; d=$(cd -P -- "$1" 2>/dev/null && pwd -P) || return 1; case "$d/" in "$Rp"*) return 0;; esac; return 1; }
+# noentry: a folder, not a link, in a folder inside the location, that
+# this account cannot enter, ends with that said. Anything else returns,
+# for "leads outside": where it cannot be told, it is that.
+noentry() { [ ! -L "$1" ] && inside "$(dirof "$1")" && ! (cd -- "$1") 2>/dev/null && fail 18 "$1: the account there may not open this folder"; return 1; }
 # dirof is the folder of a path. One whose name ends in a line break is
 # given with /. after it, the same folder, since $(...) drops a trailing one;
 # the folder of that is the one above it.
@@ -102,7 +106,8 @@ list)
   p=${1:-.}
   [ -e "$p" ] || [ -L "$p" ] || fail 4 "$p: no such folder"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
-  inside "$p" || fail 6 "$p leads outside the location"
+  inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
+  [ -r "$p" ] || fail 18 "$p: the account there may not open this folder"
   if [ $G = 1 ]; then find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -printf "$F"
   else bsd "$p"; find -- "$p" -mindepth 1 -maxdepth 1 ! -name '.*' -exec stat -f "$SF" {} + | tr '\n' '\0'; fi ;;
 list2)
@@ -113,7 +118,8 @@ list2)
   p=${1:-.}
   [ -e "$p" ] || [ -L "$p" ] || fail 4 "$p: no such folder"
   [ -d "$p" ] && [ ! -L "$p" ] || fail 5 "$p is not a folder"
-  inside "$p" || fail 6 "$p leads outside the location"
+  inside "$p" || noentry "$p" || fail 6 "$p leads outside the location"
+  [ -r "$p" ] || fail 18 "$p: the account there may not open this folder"
   # Without its trailing slashes, so every find below names entries the same
   # way ("a/" and "a//" as "a/x"), and the pattern for what is below a hidden
   # folder is built from it ("/" gives "/.*").

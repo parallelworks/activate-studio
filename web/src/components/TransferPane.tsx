@@ -65,6 +65,13 @@ function unknownWrite(l: TransferLocation): boolean {
   return l.kind === 'host' && !l.available
 }
 
+/** What a location or a listing was told, and what to do about it where
+ *  the server says (a saved location's computer refused or did not answer). */
+function Said({ text, todo }: { text: string; todo?: string }) {
+  if (!todo) return <>{text}</>
+  return <><p className="xfer-said">{text}</p><p className="xfer-said">{todo}</p></>
+}
+
 /** A location's lines in the chooser: where it is, and beside it whether it
  *  is indexed and read only. Where it says why it is read only or cannot be
  *  used, that takes the whole width, with those before it. */
@@ -169,9 +176,14 @@ export function TransferPane({
   const asking = useRef({ away, asks })
   asking.current = { away, asks }
   const libraries = useAppConfig().libraries ?? []
-  const [listing, setListing] = useState<BrowseResult | null>(null)
+  const [held, setHeld] = useState<{ of: string; r: BrowseResult } | null>(null)
+  // A listing shows under the location it was asked for only: files of the
+  // location chosen before are not left to be picked under the next one's
+  // name.
+  const listing = held && held.of === location?.id ? held.r : null
+  const heldFor = useRef<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<{ status: number; text: string; away?: boolean } | null>(null)
+  const [error, setError] = useState<{ status: number; text: string; away?: boolean; todo?: string } | null>(null)
   const [filter, setFilter] = useState('')
   const [typedPath, setTypedPath] = useState(state.path)
   const anchor = useRef<string | null>(null)
@@ -187,24 +199,28 @@ export function TransferPane({
   const load = useCallback(async (auto = false) => {
     const { away: isAway, asks: isAsking } = asking.current
     if (!location || !listable || !canList || (isAway && auto)) {
-      setListing(null); setError(null); onLoaded({ location, entries: [] })
+      setHeld(null); setError(null); onLoaded({ location, entries: [] })
       return
     }
     const mine = ++seq.current
     setLoading(true)
-    // Asking its computer can take a while: what another location listed
-    // is not left showing meanwhile.
-    if (isAsking) { setListing(null); setError(null) }
+    // Asking its computer can take a while: what another location listed,
+    // or said, is not left showing meanwhile, nor its files to the page.
+    if (isAsking || heldFor.current !== location.id) {
+      setHeld(null); setError(null)
+      if (heldFor.current !== location.id) onLoaded({ location, entries: [] })
+    }
+    heldFor.current = location.id
     try {
       const r = await transferApi.browse(location.id, state.path, auto)
       if (mine !== seq.current) return
-      setListing(r); setError(null)
+      setHeld({ of: location.id, r }); setError(null)
       onLoaded({ location, entries: r.entries })
       if (isAsking) onAsked?.(location.id, { available: true })
     } catch (e) {
       if (mine !== seq.current) return
       const err = e as TransferError
-      setListing(null); setError({ status: err.status ?? 0, text: err.message, away: err.away })
+      setHeld(null); setError({ status: err.status ?? 0, text: err.message, away: err.away, todo: err.todo })
       onLoaded({ location, entries: [] })
       // A location that was asked takes the answer; one that is available
       // is marked away only by its computer (the server's away), never by
@@ -341,17 +357,17 @@ export function TransferPane({
           <EmptyState variant="bare" title="This location cannot be listed" description="Type a path above. As a source, the path typed is what is sent; as a destination, files land in it." />
         )}
         {away && !error && !loading && (
-          <Callout tone="warning" size="sm" title={`${location.label} is not reachable`} action={tryAgain}>{location.why ?? 'Try again later.'}</Callout>
+          <Callout tone="warning" size="sm" title={`${location.label} is not reachable`} action={tryAgain}><Said text={location.why ?? 'Try again later.'} todo={location.todo} /></Callout>
         )}
         {listable && canList && error && (
           <Callout tone={unreached(error) ? 'warning' : 'error'} size="sm"
             title={error.status === 404 ? 'This folder no longer exists' : unreached(error) ? `Cannot reach ${location!.label}` : 'Cannot list this folder'}
             action={away ? tryAgain : state.path ? toTop : undefined}>
-            {error.text}
+            <Said text={error.text} todo={error.todo} />
           </Callout>
         )}
         {listable && canList && !error && !listing && loading && (
-          <div className="muted xfer-pad"><Loader inline size={16} label={asks ? 'Asking its computer…' : 'Listing…'} /></div>
+          <div className="muted xfer-pad"><Loader inline size={16} label={asks || remoteKind ? 'Asking its computer…' : 'Listing…'} /></div>
         )}
         {listing && !error && (
           entries.length === 0

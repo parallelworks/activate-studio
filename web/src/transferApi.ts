@@ -19,6 +19,9 @@ export interface TransferLocation {
   browsable: boolean
   available: boolean
   why?: string
+  /** What to do about a saved location whose computer refused or did not
+   *  answer, as its pane says it. */
+  todo?: string
   /** Why a reachable library is read only for transfers. */
   readOnly?: string
   /** For a library whose files Studio cannot reach or write, with sign-in
@@ -39,7 +42,7 @@ export interface TransferLocation {
 export const NOT_ASKED = 'Not checked yet; choosing it asks its computer'
 
 /** What a location's first listing found of its computer. */
-export interface Heard { available: boolean; why?: string }
+export interface Heard { available: boolean; why?: string; todo?: string }
 
 /** What a failed listing says of its computer, as the server tells it:
  *  away, it refused or did not answer, so it is not available; any other
@@ -47,7 +50,7 @@ export interface Heard { available: boolean; why?: string }
  *  null where the Studio itself did not answer, or failed, and nothing was
  *  heard of the computer. */
 export function heardOf(e: TransferError): Heard | null {
-  if (e.away) return { available: false, why: e.message }
+  if (e.away) return { available: false, why: e.message, ...(e.todo ? { todo: e.todo } : {}) }
   if (e.status === 0 || (e.status >= 500 && e.status !== 502)) return null
   return { available: true }
 }
@@ -63,7 +66,7 @@ export function isRemoteLocation(l: TransferLocation | null | undefined): boolea
  *  not checked yet, or one on another computer (isRemoteLocation). */
 export function heardAt(locations: TransferLocation[], id: string, heard: Heard): TransferLocation[] {
   return locations.map(l => (l.id === id && (l.unasked || isRemoteLocation(l))
-    ? { ...l, available: heard.available, why: heard.why, unasked: false, ...(heard.available ? { browsable: true } : {}) }
+    ? { ...l, available: heard.available, why: heard.why, todo: heard.todo, unasked: false, ...(heard.available ? { browsable: true } : {}) }
     : l))
 }
 
@@ -264,8 +267,9 @@ export function fieldError(message: string): { field: string; text: string } | n
 /** A refused request, with the server's reason and its status. */
 export class TransferError extends Error {
   /** away: the location's own computer refused or did not answer (a
-   *  browse says so); any other failure is about what was asked for. */
-  constructor(message: string, readonly status: number, readonly away = false) { super(message) }
+   *  browse says so); any other failure is about what was asked for. todo:
+   *  what to do about a saved location away, as its pane says it. */
+  constructor(message: string, readonly status: number, readonly away = false, readonly todo?: string) { super(message) }
 }
 
 const BASE = '/api/transfers'
@@ -284,8 +288,8 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   } catch (e) {
     throw new TransferError(`Studio did not answer: ${(e as Error).message}`, 0)
   }
-  const body = await res.json().catch(() => ({})) as { error?: string; message?: string; reason?: string; why?: string; away?: boolean }
-  if (!res.ok) throw new TransferError(body.error ?? body.message ?? body.reason ?? body.why ?? `The request failed (HTTP ${res.status})`, res.status, body.away === true)
+  const body = await res.json().catch(() => ({})) as { error?: string; message?: string; reason?: string; why?: string; away?: boolean; todo?: string }
+  if (!res.ok) throw new TransferError(body.error ?? body.message ?? body.reason ?? body.why ?? `The request failed (HTTP ${res.status})`, res.status, body.away === true, typeof body.todo === 'string' ? body.todo : undefined)
   return body as T
 }
 

@@ -194,6 +194,19 @@ func TestSFTPFS(t *testing.T) {
 	if es, more, _ := fs.List(ctx, "", 2); len(es) != 2 || !more {
 		t.Fatalf("cut %v %v", es, more)
 	}
+	// What the account may not open, and what leads outside, say as the
+	// helper says them (TestAFolderTheAccountMayNotOpenSaysSo).
+	if os.Geteuid() > 0 {
+		for rel, want := range noEntryCases(t, filepath.Join(root, "ne"), filepath.Join(dir, "outside2")) {
+			_, _, err := fs.List(ctx, "ne/"+rel, 10)
+			if got, want := statusSaid(err), strings.Replace(want, " ", " ne/", 1); got != want {
+				t.Errorf("SFTP list ne/%s: %q, want %q", rel, got, want)
+			}
+		}
+		os.Chmod(filepath.Join(root, "ne", "locked"), 0o755)
+		os.Chmod(filepath.Join(root, "ne", "xonly"), 0o755)
+		os.RemoveAll(filepath.Join(root, "ne"))
+	}
 	for rel, want := range map[string]int{"missing": 404, "a.txt": 400, "out": 400, "in": 400} {
 		if _, _, err := fs.List(ctx, rel, 10); statusOf(err) != want {
 			t.Fatalf("list %s: %v", rel, err)

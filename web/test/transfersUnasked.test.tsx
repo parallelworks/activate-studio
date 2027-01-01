@@ -300,4 +300,83 @@ describe('the copy library form', () => {
     expect(await screen.findByRole('button', { name: 'runs/' })).toBeInTheDocument()
     expect(browses).toEqual([false, false])
   })
+
+  it('does not list a location chosen before under the next one, when its answer comes in late', async () => {
+    const scratch: TransferLocation = { ...answered, id: 'saved:scratch', label: 'Scratch' }
+    let release: () => void = () => {}
+    vi.stubGlobal('fetch', vi.fn((input: string) => {
+      const url = String(input)
+      const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { 'Content-Type': 'application/json' } })
+      if (url.startsWith('/api/transfers/locations')) return Promise.resolve(json({ locations: [answered, scratch] }))
+      if (url.includes('saved%3Ascratch')) return new Promise<Response>(() => {})
+      if (url.startsWith('/api/transfers/browse')) {
+        return new Promise<Response>(res => { release = () => res(json({ location: answered.id, path: '', parent: null, entries: [{ name: 'runs', type: 'dir', size: 0, mtime: '2026-12-01T09:00:00Z' }], truncated: false })) })
+      }
+      return Promise.resolve(json({}))
+    }))
+    render(<CopyLibraryForm />)
+    const u = userEvent.setup()
+    await u.click(await screen.findByRole('combobox', { name: 'Location' }))
+    await u.click(await screen.findByRole('option', { name: /Lab disk/ }))
+    await u.click(screen.getByRole('combobox', { name: 'Location' }))
+    await u.click(await screen.findByRole('option', { name: /Scratch/ }))
+    release()
+    await new Promise(r => setTimeout(r, 50))
+    expect(screen.queryByRole('button', { name: 'runs/' })).toBeNull()
+    expect(screen.getByText('Asking its computer…')).toBeInTheDocument()
+  })
+})
+
+const KEY_TODO = 'The account there did not take a key from this computer. Add this computer\'s public key (such as ~/.ssh/id_ed25519.pub) to ~/.ssh/authorized_keys there, or name a key it takes with -i in the location\'s ssh options, and run ssh -p 22 ada@box.example in a terminal to see why. Then press Try again.'
+
+describe('what to do about a saved location whose computer refused', () => {
+  it('the pane says it, from what the server says, and ends with Try again', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: refused.why, away: true, todo: KEY_TODO }), { status: 502, headers: { 'Content-Type': 'application/json' } })))
+    let list: TransferLocation[] = []
+    render(<RefusedPage state={{ locationId: refused.id, path: '', selected: [] }} onList={ls => { list = ls }} />)
+    expect(await screen.findByText('Cannot reach File drop')).toBeInTheDocument()
+    expect(screen.getByText(refused.why!)).toBeInTheDocument()
+    expect(screen.getByText(KEY_TODO)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+    await waitFor(() => expect(list.find(l => l.id === refused.id)?.todo).toBe(KEY_TODO))
+  })
+
+  it('a pane restored on it says it too, from the list, and asks nothing', async () => {
+    const browses = serveInTurn([])
+    const withTodo = { ...refused, todo: KEY_TODO }
+    render(<TransferPane name="First location" locations={[answered, withTodo]} state={{ locationId: refused.id, path: '', selected: [], picked: true }}
+      onChange={() => {}} onLoaded={() => {}} refreshKey={0} />)
+    expect(await screen.findByText('File drop is not reachable')).toBeInTheDocument()
+    expect(screen.getByText(KEY_TODO)).toBeInTheDocument()
+    await new Promise(r => setTimeout(r, 50))
+    expect(browses()).toEqual([])
+  })
+})
+
+describe('the listing of the location chosen before', () => {
+  const scratch: TransferLocation = { ...answered, id: 'saved:scratch', label: 'Scratch' }
+  /** Lab disk lists notes.txt; Scratch's computer hangs. */
+  function serveDiskThenHang() {
+    vi.stubGlobal('fetch', vi.fn((input: string) => {
+      if (String(input).includes('saved%3Ascratch')) return new Promise<Response>(() => {})
+      return Promise.resolve(new Response(JSON.stringify({ location: answered.id, path: '', parent: null, entries: [{ name: 'notes.txt', type: 'file', size: 4, mtime: '2026-12-01T09:00:00Z' }], truncated: false }), { headers: { 'Content-Type': 'application/json' } }))
+    }))
+  }
+
+  it('is not shown under the next location\'s name while its computer is asked', async () => {
+    serveDiskThenHang()
+    const loaded: { location: string | undefined; entries: number }[] = []
+    const pane = (locationId: string) => (
+      <TransferPane name="First location" locations={[answered, scratch]} state={{ locationId, path: '', selected: [] }} onChange={() => {}}
+        onLoaded={x => loaded.push({ location: x.location?.id, entries: x.entries.length })} refreshKey={0} />
+    )
+    const { rerender } = render(pane(answered.id))
+    expect(await screen.findByText('notes.txt')).toBeInTheDocument()
+    rerender(pane(scratch.id))
+    expect(await screen.findByText('Asking its computer…')).toBeInTheDocument()
+    expect(screen.queryByText('notes.txt')).toBeNull()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    // The page holds no files of Lab disk for Scratch.
+    expect(loaded.at(-1)).toEqual({ location: scratch.id, entries: 0 })
+  })
 })

@@ -198,10 +198,15 @@ func (s *Service) Routes(mux *http.ServeMux, log *slog.Logger, viewer func(*http
 		if v.AuthOn {
 			return s.SaveSettings(r.Context(), v, SettingsPut{})
 		}
-		var in SettingsPut
-		if err := decode(r, &in); err != nil {
+		var raw json.RawMessage
+		if err := decode(r, &raw); err != nil {
 			return nil, err
 		}
+		var in SettingsPut
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, apierr.New(400, "the request is not valid JSON of the expected shape: %s", err.Error())
+		}
+		in.raw = raw
 		return s.SaveSettings(r.Context(), v, in)
 	})
 	h("POST /api/transfers/settings/locations", func(w http.ResponseWriter, r *http.Request, v Viewer) (any, error) {

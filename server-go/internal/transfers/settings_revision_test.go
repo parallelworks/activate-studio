@@ -188,3 +188,45 @@ func TestTestAndSaveShowsInGet(t *testing.T) {
 		t.Fatalf("after stale PUT %+v", l)
 	}
 }
+
+// A PUT that leaves a field out keeps its value; an explicit false still
+// turns it off. The page sends the whole section, so it saves as before.
+func TestSettingsPutKeepsWhatItLeavesOut(t *testing.T) {
+	r := newRig(t)
+	a := newAPI(t, r)
+	_, page := a.do("GET", "/api/transfers/settings", "", nil)
+	before := r.set.S
+	if !before.Movers.Rsync.Enabled || !before.Movers.Rclone.Enabled || !before.Defaults.PreserveTimes || !before.HostLocations.Enabled {
+		t.Fatalf("the rig's section %+v", before)
+	}
+	// Only the checksum default, named.
+	st, out := a.do("PUT", "/api/transfers/settings", "", map[string]any{"revision": page["revision"], "defaults": map[string]any{"checksum": true}})
+	if st != 200 {
+		t.Fatalf("partial PUT %d %v", st, out)
+	}
+	got := r.set.S
+	if !got.Defaults.Checksum || !got.Movers.Rsync.Enabled || got.Movers.Rsync.Path != before.Movers.Rsync.Path || !got.Movers.Rclone.Enabled ||
+		!got.Defaults.PreserveTimes || got.Defaults.Parallel != before.Defaults.Parallel || !got.HostLocations.Enabled || len(got.SavedLocations) != len(before.SavedLocations) {
+		t.Fatalf("a field left out changed: %+v", got)
+	}
+	// Explicit falses turn things off.
+	st, out = a.do("PUT", "/api/transfers/settings", "", map[string]any{"revision": out["revision"],
+		"movers":        map[string]any{"rsync": map[string]any{"enabled": false}, "rclone": map[string]any{"enabled": false}},
+		"defaults":      map[string]any{"preserveTimes": false},
+		"hostLocations": map[string]any{"enabled": false}})
+	if st != 200 {
+		t.Fatalf("PUT of falses %d %v", st, out)
+	}
+	got = r.set.S
+	if got.Movers.Rsync.Enabled || got.Movers.Rclone.Enabled || got.Defaults.PreserveTimes || got.HostLocations.Enabled || !got.Defaults.Checksum || got.Movers.Rsync.Path != before.Movers.Rsync.Path {
+		t.Fatalf("explicit falses: %+v", got)
+	}
+	// The page's whole section, as an older page sends it, saves as before.
+	_, now := a.do("GET", "/api/transfers/settings", "", nil)
+	m := clone(now)
+	m["movers"].(map[string]any)["rsync"].(map[string]any)["enabled"] = true
+	m["savedLocations"] = []any{}
+	if st, out := a.do("PUT", "/api/transfers/settings", "", m); st != 200 || !r.set.S.Movers.Rsync.Enabled || r.set.S.Movers.Rclone.Enabled || len(r.set.S.SavedLocations) != 0 {
+		t.Fatalf("the whole section %d %v %+v", st, out, r.set.S)
+	}
+}
