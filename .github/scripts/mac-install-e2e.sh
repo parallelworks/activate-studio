@@ -4,14 +4,19 @@
 # downloaded and marked as downloaded by a browser (quarantine), opened in
 # Finder, and the app on it opened through LaunchServices; macOS's prompt
 # for an app from the internet and the app's own Install dialog are clicked
-# through System Events; the installed copy in ~/Applications is checked
-# (signature, no quarantine), its server waited for, and stopped.
+# through System Events; the installed copy's server is waited for, its
+# window shown, and it is stopped.
 #
-# Usage: mac-install-e2e.sh DMG_URL OUT_DIR [readonly-agents] [replace]
-#   readonly-agents  make ~/Library/LaunchAgents read-only first (a managed
-#                    Mac), so the app must start its server without one
-#   replace          afterwards, open the image's app again and check that
-#                    it asks to replace the installed copy; Cancel is chosen
+# What the install itself does (launcher.sh --install: the copy, its
+# signature, no quarantine mark, the LaunchAgent, or none where
+# ~/Library/LaunchAgents is read-only) and the image's layout are checked
+# on every build by mac-app.yml (check_app.sh --launch --dmg). This test
+# is for what only the desktop shows: the published, notarized image as
+# Gatekeeper takes it, macOS's prompt, and the app's own dialogs.
+#
+# Usage: mac-install-e2e.sh DMG_URL OUT_DIR [replace]
+#   replace  afterwards, open the image's app again and check that it asks
+#            to replace the installed copy; Cancel is chosen
 #
 # OUT_DIR gets summary.txt (each step, timed), ui.txt (the windows and
 # buttons seen at each look), shots/*.png, and logs/ (the Studio's own).
@@ -20,13 +25,11 @@ set -uo pipefail
 
 URL="$1"
 OUT="$2"
-READONLY="${3:-}"
-REPLACE="${4:-}"
+REPLACE="${3:-}"
 APP_NAME="ACTIVATE Studio"
 VOL="/Volumes/$APP_NAME"
 DEST="$HOME/Applications/$APP_NAME.app"
 DATA="$HOME/Library/Application Support/$APP_NAME"
-AGENT="$HOME/Library/LaunchAgents/com.parallelworks.activate-studio.plist"
 mkdir -p "$OUT/shots"
 SUMMARY="$OUT/summary.txt"
 T0=$(date +%s)
@@ -127,11 +130,6 @@ log "runner: $(sw_vers -productName) $(sw_vers -productVersion) ($(uname -m)), u
 log "Gatekeeper: $(spctl --status 2>&1)"
 log "System Events can see processes: $(osascript -e 'tell application "System Events" to count processes' 2>&1)"
 
-if [ -n "$READONLY" ]; then
-  mkdir -p "$HOME/Library/LaunchAgents"
-  chmod 555 "$HOME/Library/LaunchAgents"
-  log "~/Library/LaunchAgents is now read-only: $(stat -f '%Sp' "$HOME/Library/LaunchAgents")"
-fi
 [ -e "$DEST" ] && fail "$DEST exists before the install"
 
 # 1. The image, marked as a browser marks a download.
@@ -139,7 +137,9 @@ DMG="$OUT/../activate-studio.dmg"
 curl -fsSL -o "$DMG" "$URL" || fail "the disk image could not be downloaded from $URL"
 xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "$DMG"
 log "downloaded $(du -h "$DMG" | cut -f1), quarantine: $(xattr -p com.apple.quarantine "$DMG")"
-log "Gatekeeper on the image: $(spctl -a -t open --context context:primary-signature -v "$DMG" 2>&1 | tr '\n' ' ')"
+gk="$(spctl -a -t open --context context:primary-signature -v "$DMG" 2>&1 | tr '\n' ' ')"
+log "Gatekeeper on the image: $gk"
+case "$gk" in *accepted*) ;; *) fail "Gatekeeper does not accept the image" ;; esac
 shot desktop
 
 # 2. Opened as a double-click in Finder does: mounted and shown.
@@ -148,8 +148,6 @@ for _ in $(seq 1 60); do [ -d "$VOL/$APP_NAME.app" ] && break; sleep 1; done
 [ -d "$VOL/$APP_NAME.app" ] || fail "the image did not mount at $VOL"
 sleep 3
 log "mounted at $VOL; it holds: $(ls -1A "$VOL" | tr '\n' '|')"
-[ -f "$VOL/Installing $APP_NAME.txt" ] || fail "the install note is missing"
-[ -L "$VOL/Applications" ] && fail "the image still has an Applications link"
 log "the app on the image: quarantine $(xattr -p com.apple.quarantine "$VOL/$APP_NAME.app" 2>&1 | head -1)"
 log "version on the image: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$VOL/$APP_NAME.app/Contents/Info.plist")"
 shot image-window
@@ -189,12 +187,8 @@ done
 [ -n "$prompt_seen" ] || log "macOS showed no prompt about an app downloaded from the internet"
 log "installed in $DEST at ${installed_at}s"
 
-# 4. The installed copy.
+# 4. The installed copy, as Gatekeeper sees it.
 sleep 2
-codesign --verify --deep --strict "$DEST" 2>>"$SUMMARY" || fail "the installed copy's signature does not verify"
-log "the installed copy's signature verifies"
-if xattr -p com.apple.quarantine "$DEST" >/dev/null 2>&1; then fail "the installed copy still has the quarantine mark"; fi
-log "the installed copy has no quarantine mark"
 log "Gatekeeper on the installed copy: $(spctl -a -vv "$DEST" 2>&1 | tr '\n' ' ')"
 
 # 5. Its server, and its window.
@@ -206,16 +200,6 @@ sleep 8
 ui_state "the Studio running"
 shot studio-window
 log "processes: $(pgrep -fl 'ACTIVATE Studio' | sed 's/^/[/;s/$/]/' | tr '\n' ' ')"
-
-if [ -n "$READONLY" ]; then
-  [ -e "$AGENT" ] && fail "a LaunchAgent was written although the folder is read-only"
-  [ -s "$DATA/server.pid" ] || fail "no server.pid, so the app did not start the server itself"
-  log "no LaunchAgent; the app started the server itself (server.pid $(head -1 "$DATA/server.pid"))"
-else
-  [ -f "$AGENT" ] || fail "no LaunchAgent was installed"
-  launchctl print "gui/$(id -u)/com.parallelworks.activate-studio" >/dev/null 2>&1 || fail "the LaunchAgent is not loaded"
-  log "the LaunchAgent is installed and loaded"
-fi
 
 # 6. Asked again from the image, with a copy installed: Replace, then Cancel.
 if [ -n "$REPLACE" ]; then

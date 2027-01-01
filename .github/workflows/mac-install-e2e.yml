@@ -1,18 +1,35 @@
-# Installs the macOS app from a published disk image on a runner's desktop,
-# the way a person does, and keeps what each step showed: the image is
-# downloaded and marked as a browser marks a download, opened in Finder,
-# and the app on it opened; macOS's prompt for an app from the internet and
-# the app's Install dialog are clicked through System Events; the copy in
-# ~/Applications is checked, its server waited for and stopped. One pass
-# installs normally (and then checks the Replace dialog); the other first
-# makes ~/Library/LaunchAgents read-only, as on a managed Mac, so the app
-# must start its server without a LaunchAgent. The screenshots, a timed
-# summary, the windows and buttons seen, and the Studio's logs are kept as
-# an artifact, also when a step fails. See .github/scripts/mac-install-e2e.sh.
+# The published macOS app on a runner's desktop, as a person meets it:
 #
-# It tests the image already published (the macos release by default), so
-# a pull request that changes only this test runs it against the current
-# release. It never builds or publishes anything.
+# - install: the disk image downloaded and marked as a browser marks a
+#   download, opened in Finder, the app on it opened; macOS's prompt for an
+#   app from the internet and the app's Install dialog are clicked through
+#   System Events; the installed copy's server and window are waited for;
+#   the image's app opened again asks to Replace, and Cancel keeps the copy.
+#   See .github/scripts/mac-install-e2e.sh.
+# - update: the release people have (from_release, v1.239) installed and
+#   opened, a shell open in the Studio's terminal, and updated to the
+#   release under test as Settings, Updates installs a version; the open
+#   terminal must end with its shell and a new one answer; then uninstalled.
+#   See .github/scripts/mac-update-e2e.sh.
+# - restart: a library built at Text + OCR across a stop that interrupts its
+#   rebuild, with ~/Library/LaunchAgents read-only. See
+#   .github/scripts/mac-restart-e2e.sh.
+#
+# What the other macOS workflows check on every build is not repeated here:
+# mac-app.yml's check_app.sh --run --launch --dmg (the image's layout, the
+# install by launcher.sh --install with its signature, quarantine mark and
+# LaunchAgent, a read-only ~/Library/LaunchAgents, --stop, the uninstall
+# plan, indexing, search, Query, OCR and a library over ssh), its bridge job
+# (updates from the Node releases through their own updaters) and
+# mac-upgrade-e2e.yml (libraries kept across an update to a new GUFI).
+#
+# It tests published disk images, never a build of its own: the release
+# input names one (blank for the macos release, what people download). A
+# pull request that changes this test runs it on the macos release and on
+# the newest Preview that has a macOS build. It builds and publishes
+# nothing, and writes to no release.
+#
+#   gh workflow run mac-install-e2e.yml -f release=v1.239.4
 #
 # No job on a macOS runner uses harden-runner: there it can only audit
 # egress, not block it (see gufi-macos.yml).
@@ -21,26 +38,22 @@ name: mac-install-e2e
 on:
   workflow_dispatch:
     inputs:
-      dmg_url:
-        description: The disk image to install from
-        default: https://github.com/parallelworks/activate-studio/releases/download/macos/activate-studio-macos-arm64.dmg
-      from_dmg_url:
-        description: The older release's disk image the update job starts from
-        default: https://github.com/parallelworks/activate-studio/releases/download/v1.170/activate-studio-macos-arm64.dmg
-      restart_dmg_url:
-        description: The disk image the restart job installs
-        default: https://github.com/parallelworks/activate-studio/releases/download/macos/activate-studio-macos-arm64.dmg
-      readonly_agents:
-        description: Run only the passes with ~/Library/LaunchAgents read-only
+      release:
+        description: A published release whose macOS disk image to test, such as v1.239.4; blank for the macos release (what people download)
+        default: ""
+      from_release:
+        description: The release the update job starts from
+        default: v1.239
+      restart:
+        description: Also run the restart job (about 45 minutes)
         type: boolean
-        default: false
+        default: true
   pull_request:
     paths:
       - .github/workflows/mac-install-e2e.yml
       - .github/scripts/mac-install-e2e.sh
       - .github/scripts/mac-update-e2e.sh
-      - .github/scripts/mac-usecase-e2e.sh
-      - .github/scripts/mac-usecase-e2e.mjs
+      - .github/scripts/mac-terminal-e2e.py
       - .github/scripts/mac-restart-e2e.sh
       - .github/scripts/mac-restart-e2e.mjs
 
@@ -51,7 +64,55 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The disk images to test, each with its version, on a Linux runner.
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.find.outputs.images }}
+      restart: ${{ steps.find.outputs.restart }}
+    steps:
+      - name: find them
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+          RESTART: ${{ github.event_name == 'pull_request' || inputs.restart }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          asset=activate-studio-macos-arm64
+          # One image: its release tag, the version its signed manifest
+          # names, and its address.
+          one() {
+            [[ "$1" =~ ^(macos|v[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]] || { echo "not a release: $1"; exit 1; }
+            v="$(gh release download "$1" -R "$GITHUB_REPOSITORY" -p "$asset.manifest.json" -O - | jq -r .version)"
+            gh release view "$1" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx "$asset.dmg" \
+              || { echo "$1 has no $asset.dmg"; exit 1; }
+            jq -nc --arg r "$1" --arg v "$v" --arg u "https://github.com/$GITHUB_REPOSITORY/releases/download/$1/$asset.dmg" \
+              '{release: $r, version: $v, dmg: $u}'
+          }
+          if [ "$EVENT" = pull_request ]; then
+            preview=
+            for t in $(gh release list -R "$GITHUB_REPOSITORY" --limit 30 --json tagName,isPrerelease -q '.[] | select(.isPrerelease) | .tagName'); do
+              if gh release view "$t" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep -qx "$asset.dmg"; then preview="$t"; break; fi
+            done
+            [ -n "$preview" ] || { echo "no Preview with a macOS build among the last 30 releases"; exit 1; }
+            images="$(jq -sc . <(one macos) <(one "$preview"))"
+          else
+            images="$(jq -sc . <(one "${RELEASE:-macos}"))"
+          fi
+          restart="$images"
+          [ "$RESTART" = true ] || restart='[]'
+          echo "images=$images" >>"$GITHUB_OUTPUT"
+          echo "restart=$restart" >>"$GITHUB_OUTPUT"
+          { echo "### Disk images"; echo '```'; jq . <<<"$images"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+
   install:
+    needs: images
+    name: install (${{ matrix.image.release }}, ${{ matrix.image.version }})
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -59,37 +120,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pass: [normal, readonly-agents]
+        image: ${{ fromJSON(needs.images.outputs.images) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ !(inputs.readonly_agents && matrix.pass == 'normal') }}
         with:
           persist-credentials: false
 
       - name: install from the disk image
-        if: ${{ !(inputs.readonly_agents && matrix.pass == 'normal') }}
         env:
-          DMG_URL: ${{ inputs.dmg_url || 'https://github.com/parallelworks/activate-studio/releases/download/macos/activate-studio-macos-arm64.dmg' }}
-          PASS: ${{ matrix.pass }}
-        run: |
-          if [ "$PASS" = readonly-agents ]; then
-            bash .github/scripts/mac-install-e2e.sh "$DMG_URL" "$RUNNER_TEMP/e2e/$PASS" readonly-agents
-          else
-            bash .github/scripts/mac-install-e2e.sh "$DMG_URL" "$RUNNER_TEMP/e2e/$PASS" "" replace
-          fi
+          DMG_URL: ${{ matrix.image.dmg }}
+        run: bash .github/scripts/mac-install-e2e.sh "$DMG_URL" "$RUNNER_TEMP/e2e/install" replace
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() && !(inputs.readonly_agents && matrix.pass == 'normal') }}
+        if: always()
         with:
-          name: mac-install-e2e-${{ matrix.pass }}
-          path: ${{ runner.temp }}/e2e/${{ matrix.pass }}
-          retention-days: 14
+          name: mac-install-e2e-${{ matrix.image.version }}
+          path: ${{ runner.temp }}/e2e/install
+          retention-days: 30
           if-no-files-found: warn
 
-  # An older release installed in ~/Applications updates itself to the
-  # newest, through the Studio's own update routes, then is uninstalled
-  # (keeping the data). See .github/scripts/mac-update-e2e.sh.
   update:
+    needs: images
+    name: update (${{ inputs.from_release || 'v1.239' }} to ${{ matrix.image.version }})
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
@@ -97,77 +149,58 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pass: [normal, readonly-agents]
+        image: ${{ fromJSON(needs.images.outputs.images) }}
+    env:
+      FROM: ${{ inputs.from_release || 'v1.239' }}
+      TO: ${{ matrix.image.version }}
     steps:
+      - name: is there an update
+        id: is
+        run: |
+          if [ "${FROM#v}" = "${TO#v}" ]; then
+            echo "$TO is the release the update starts from: nothing to update" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ !(inputs.readonly_agents && matrix.pass == 'normal') }}
+        if: steps.is.outputs.run == 'true'
         with:
           persist-credentials: false
 
-      - name: update from an older release, then uninstall
-        if: ${{ !(inputs.readonly_agents && matrix.pass == 'normal') }}
+      - name: update with a terminal open, then uninstall
+        if: steps.is.outputs.run == 'true'
         env:
-          FROM_URL: ${{ inputs.from_dmg_url || 'https://github.com/parallelworks/activate-studio/releases/download/v1.170/activate-studio-macos-arm64.dmg' }}
-          PASS: ${{ matrix.pass }}
-          # For the Studio's release check, through a local proxy: GitHub's
+          # For the Studio's release list, through a local proxy: GitHub's
           # unauthenticated API limit is often spent on shared runners.
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$PASS" = readonly-agents ]; then
-            bash .github/scripts/mac-update-e2e.sh "$FROM_URL" "$RUNNER_TEMP/e2e/$PASS" readonly-agents
-          else
-            bash .github/scripts/mac-update-e2e.sh "$FROM_URL" "$RUNNER_TEMP/e2e/$PASS"
-          fi
+          [[ "$FROM" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "from_release must be a release tag"; exit 1; }
+          bash .github/scripts/mac-update-e2e.sh \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$FROM/activate-studio-macos-arm64.dmg" \
+            "$TO" "$RUNNER_TEMP/e2e/update"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() && !(inputs.readonly_agents && matrix.pass == 'normal') }}
+        if: always() && steps.is.outputs.run == 'true'
         with:
-          name: mac-update-e2e-${{ matrix.pass }}
-          path: ${{ runner.temp }}/e2e/${{ matrix.pass }}
-          retention-days: 14
+          name: mac-update-e2e-${{ matrix.image.version }}
+          path: ${{ runner.temp }}/e2e/update
+          retention-days: 30
           if-no-files-found: warn
 
-  # A new user's first session through the Studio's pages (Playwright and
-  # Chromium on the runner): setup with a main folder, an existing index
-  # connected read only over ssh to this machine, search, Query across both
-  # libraries, and Settings, Updates. See .github/scripts/mac-usecase-e2e.sh.
-  usecase:
-    if: ${{ !inputs.readonly_agents }}
-    runs-on: macos-15
-    timeout-minutes: 40
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-
-      - name: setup, an ssh library, search and query
-        env:
-          DMG_URL: ${{ inputs.dmg_url || 'https://github.com/parallelworks/activate-studio/releases/download/macos/activate-studio-macos-arm64.dmg' }}
-        run: bash .github/scripts/mac-usecase-e2e.sh "$DMG_URL" "$RUNNER_TEMP/e2e/usecase"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() }}
-        with:
-          name: mac-usecase-e2e
-          path: ${{ runner.temp }}/e2e/usecase
-          retention-days: 14
-          if-no-files-found: warn
-
-  # A library built here, at Text + OCR, across a stop that interrupts its
-  # rebuild, with ~/Library/LaunchAgents read-only: its names, sizes and
-  # words are counted through Search and Query at each stage. See
-  # .github/scripts/mac-restart-e2e.sh.
   restart:
+    needs: images
+    if: needs.images.outputs.restart != '[]'
+    name: restart (${{ matrix.image.version }})
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.images.outputs.restart) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -179,13 +212,13 @@ jobs:
 
       - name: a built library across an interrupted rebuild and a restart
         env:
-          DMG_URL: ${{ inputs.restart_dmg_url || 'https://github.com/parallelworks/activate-studio/releases/download/macos/activate-studio-macos-arm64.dmg' }}
+          DMG_URL: ${{ matrix.image.dmg }}
         run: bash .github/scripts/mac-restart-e2e.sh "$DMG_URL" "$RUNNER_TEMP/e2e/restart"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ always() }}
+        if: always()
         with:
-          name: mac-restart-e2e
+          name: mac-restart-e2e-${{ matrix.image.version }}
           path: ${{ runner.temp }}/e2e/restart
-          retention-days: 14
+          retention-days: 30
           if-no-files-found: warn
