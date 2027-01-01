@@ -1015,25 +1015,28 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
 	var errb tailBuf
-	cmd.Stdout, cmd.Stderr = w, &errb
+	// Held: a kill lets go of the streams, which the master of a shared
+	// connection to a computer that froze holds for 90 s more.
+	h := Hold(cmd)
+	h.Stdout, h.Stderr = w, &errb
 	if input != nil {
-		cmd.Stdin = input
+		h.Stdin = input
 	}
-	if err := cmd.Start(); err != nil {
+	if err := h.Start(); err != nil {
 		return Result{}, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- h.Wait() }()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-done:
 	case <-timer.C:
-		cmd.Process.Kill()
+		h.Kill()
 		<-done
 		return Result{}, apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))
 	case <-ctx.Done():
-		cmd.Process.Kill()
+		h.Kill()
 		<-done
 		return Result{}, ctx.Err()
 	}
@@ -1168,6 +1171,7 @@ func deliver(pd *pending, r pendingResult) {
 type channel struct {
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
+	outs  []io.Closer // its output and error streams, as kill closes them
 	// site and key it was opened for, which an answer says are reached,
 	// and the try it is there (tryLocked), ended as it starts or ends.
 	site, key string
@@ -1305,12 +1309,26 @@ func (c *channel) writeWithin(b []byte, d time.Duration) bool {
 
 // kill ends the session. Its input is closed first, which the loop on
 // the host reads as the end: it stops the command it runs and exits.
+//
+// Its output and error streams are closed letGo later, if they have not
+// ended by then: the master of a shared connection to a computer that
+// froze holds them for 90 s more, and the session's end (fail) waits for
+// them.
 func (c *channel) kill() {
 	if c.stdin != nil {
 		c.stdin.Close()
 	}
 	if c.cmd.Process != nil {
 		c.cmd.Process.Kill()
+	}
+	if outs := c.outs; len(outs) > 0 {
+		time.AfterFunc(letGo, func() {
+			for _, o := range outs {
+				if o != nil {
+					o.Close()
+				}
+			}
+		})
 	}
 }
 
@@ -1350,7 +1368,7 @@ func (p *Pool) open(id, site, key string, t *try, login string) (*channel, error
 	if err := cmd.Start(); err != nil {
 		return nil, apierr.New(502, "%s", siteSaid(site, err.Error()))
 	}
-	ch := &channel{cmd: cmd, stdin: stdin, site: site, key: key, try: t, last: time.Now(), ready: make(chan struct{}), wlock: make(chan struct{}, 1), login: login, born: born, heard: born}
+	ch := &channel{cmd: cmd, stdin: stdin, outs: []io.Closer{stdout, stderr}, site: site, key: key, try: t, last: time.Now(), ready: make(chan struct{}), wlock: make(chan struct{}, 1), login: login, born: born, heard: born}
 	if person {
 		ch.freed = p.signalFree
 		ch.rest = id

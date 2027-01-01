@@ -48,6 +48,12 @@ func noEntryCases(t *testing.T, root, outside string) map[string]string {
 		"xonly":      "403 xonly: the account there may not open this folder",
 		"out/sub":    "400 out/sub leads outside the location",
 		"out/locked": "400 out/locked leads outside the location",
+		// A path below one of them is said of as that folder is.
+		"locked/x":       "403 locked: the account there may not open this folder",
+		"out/locked/x":   "400 out/locked/x leads outside the location",
+		"out/locked/x/y": "400 out/locked/x/y leads outside the location",
+		// One that can be entered says what is not there, as before.
+		"xonly/none": "404 xonly/none: no such folder",
 	}
 }
 

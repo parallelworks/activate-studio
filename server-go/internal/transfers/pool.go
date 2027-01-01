@@ -43,7 +43,7 @@ func (p PoolRunner) Command(site, key string, argv []string) (Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	lc := &loginCmd{execCmd: execCmd{c}, p: p.P, site: site, key: key}
+	lc := &loginCmd{execCmd: execCmd{remote.Hold(c)}, p: p.P, site: site, key: key}
 	c.Stderr = &lc.said
 	return lc, nil
 }
@@ -59,10 +59,10 @@ type loginCmd struct {
 	said      tailWriter
 }
 
-func (c *loginCmd) SetStderr(w io.Writer) { c.Cmd.Stderr = io.MultiWriter(w, &c.said) }
+func (c *loginCmd) SetStderr(w io.Writer) { c.Held.Stderr = io.MultiWriter(w, &c.said) }
 
 func (c *loginCmd) StdoutPipe() (io.ReadCloser, error) {
-	r, err := c.Cmd.StdoutPipe()
+	r, err := c.Held.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (c *loginCmd) Start() error {
 		return err
 	}
 	c.l = l
-	if err := c.Cmd.Start(); err != nil {
+	if err := c.Held.Start(); err != nil {
 		c.l.Failed("", -1)
 		return err
 	}
@@ -83,11 +83,11 @@ func (c *loginCmd) Start() error {
 }
 
 func (c *loginCmd) Wait() error {
-	err := c.Cmd.Wait()
+	err := c.Held.Wait()
 	if code := exitOf(err); err == nil {
 		c.l.Reached()
 	} else {
-		if c.Cmd.ProcessState == nil || !c.Cmd.ProcessState.Exited() {
+		if c.Held.ProcessState == nil || !c.Held.ProcessState.Exited() {
 			code = -1
 		}
 		c.l.Failed(c.said.String(), code)
@@ -138,7 +138,7 @@ func (p PoolRunner) Subsystem(site, key, name string) (Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &execCmd{c}, nil
+	return &execCmd{remote.Hold(c)}, nil
 }
 
 // RemoteShell is how rsync's -e reaches the site.
@@ -161,14 +161,15 @@ func (p PoolRunner) NoteSaid(site, key, said string, sshEnded bool) {
 	p.P.NoteSaid(site, key, said, sshEnded)
 }
 
-type execCmd struct{ *exec.Cmd }
+// execCmd is a command held (remote.Held): its Kill also closes the
+// pipes given out and lets go of its error stream within a second, which
+// the master of a shared connection to a computer that froze holds for
+// 90 s more. So a Stop, a request's end or a grace that ran out ends a
+// read, a write or an SFTP session there within about a second.
+type execCmd struct{ *remote.Held }
 
-func (c *execCmd) SetStderr(w io.Writer) { c.Cmd.Stderr = w }
-func (c *execCmd) Kill() {
-	if c.Cmd.Process != nil {
-		c.Cmd.Process.Kill()
-	}
-}
+func (c *execCmd) SetStderr(w io.Writer) { c.Held.Stderr = w }
+func (c *execCmd) Kill()                 { c.Held.Kill() }
 
 // ExecCmd wraps an exec.Cmd as a Cmd (tests that run commands here).
-func ExecCmd(c *exec.Cmd) Cmd { return &execCmd{c} }
+func ExecCmd(c *exec.Cmd) Cmd { return &execCmd{remote.Hold(c)} }

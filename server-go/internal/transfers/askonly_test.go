@@ -441,3 +441,30 @@ func TestAFolderTheAccountMayNotOpenSaysSo(t *testing.T) {
 		t.Fatalf("Lab disk after: %+v", l)
 	}
 }
+
+// A location whose own folder the account there may enter and not list
+// (mode 0111) stays usable: its listing names the folder in plain words,
+// and a folder in it that may be listed is listed, gone to by its path.
+func TestALocationWhoseFolderMayNotBeListedStaysUsable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens every folder")
+	}
+	r := newTwoComputers(t)
+	data := filepath.Join(r.dir, "data")
+	os.Chmod(data, 0o111)
+	t.Cleanup(func() { os.Chmod(data, 0o755) })
+	if l := byID(r.s.Locations(press(), single), "saved:disk"); !l.Available || l.Why != "" {
+		t.Fatalf("the list: %+v", l)
+	}
+	if _, err := r.s.Browse(press(), single, "saved:disk", nil); statusOf(err) != 403 || awayOf(err) ||
+		messageOf(err) != "ada@disk.example.com: "+data+": the account there may not open this folder" {
+		t.Errorf("its top: %d %q away=%v", statusOf(err), messageOf(err), awayOf(err))
+	}
+	f := "f"
+	if b, err := r.s.Browse(press(), single, "saved:disk", &f); err != nil || len(b.Entries) != 1 || b.Entries[0].Name != "a.txt" {
+		t.Errorf("a folder in it: %+v %v", b, err)
+	}
+	if l := byID(r.s.Locations(press(), single), "saved:disk"); !l.Available {
+		t.Errorf("after: %+v", l)
+	}
+}

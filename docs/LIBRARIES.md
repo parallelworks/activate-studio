@@ -1822,7 +1822,13 @@ per cluster. The sessions to one host share a single ssh connection
 through a socket, which stays open ten minutes after the last session
 closes (`STUDIO_SSH_PERSIST`, in seconds, up to a day; 0 closes it with the
 last session), so a new session does not log in again; `~/.ssh/config` is
-not changed. The connection is compressed (a semantic map's vectors come
+not changed. A host that stops answering while that connection is open (it
+froze, or left the network) holds it until ssh's keepalive gives up, about
+two minutes (`ServerAliveInterval=30`). Meanwhile each call on it still ends
+at its own time limit, or once its caller is gone, within about a second:
+the Studio kills its ssh and closes its own end of that ssh's output, which
+the connection's master holds until it gives up (`remote.Held`). The first
+call after that logs in again. The connection is compressed (a semantic map's vectors come
 back as tens of megabytes); a library's own `-o Compression=no` comes
 first and turns it off. When Search or Query opens, the Studio opens that connection
 for each host of the viewer's libraries over ssh
