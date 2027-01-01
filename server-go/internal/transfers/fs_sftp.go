@@ -171,6 +171,12 @@ func dialSFTP(ctx context.Context, run Runner, site, key string) (*sftpConn, err
 		}
 		login = l
 	}
+	if err := ctx.Err(); err != nil {
+		// Given up before it started: no ssh, no command or pipes made,
+		// nothing noted of the host.
+		login.End()
+		return nil, err
+	}
 	cmd, err := sub.Subsystem(site, key, "sftp")
 	if err != nil {
 		login.Failed("", -1)
@@ -189,11 +195,6 @@ func dialSFTP(ctx context.Context, run Runner, site, key string) (*sftpConn, err
 	var stderr bytes.Buffer
 	errw := &lockedWriter{w: &stderr}
 	cmd.SetStderr(errw)
-	if err := ctx.Err(); err != nil {
-		// Given up before it started: no ssh, nothing noted of the host.
-		login.End()
-		return nil, err
-	}
 	if err := cmd.Start(); err != nil {
 		login.Failed("", -1)
 		return nil, apierr.New(502, "%s: %s", remote.SiteName(site), err.Error())

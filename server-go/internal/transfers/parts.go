@@ -55,6 +55,10 @@ func (r *RemoteFS) WritePart(ctx context.Context, dir string, off, n int64, src 
 	if off%PartUnit != 0 {
 		return apierr.New(400, "a part starts on a whole megabyte")
 	}
+	if err := ctx.Err(); err != nil {
+		// Given up before it started: no ssh, and no command or pipes made.
+		return err
+	}
 	script, w := r.scriptFor(ctx, "part")
 	cmd, err := r.command(toolArgvOf(script, marker(), "part", r.Dir, dir, strconv.FormatInt(off/PartUnit, 10), strconv.FormatInt(n, 10)))
 	if err != nil {
@@ -66,10 +70,6 @@ func (r *RemoteFS) WritePart(ctx context.Context, dir string, off, n int64, src 
 	}
 	var stderr bytes.Buffer
 	cmd.SetStderr(&stderr)
-	if err := ctx.Err(); err != nil {
-		// Given up before it started: no ssh.
-		return err
-	}
 	if err := cmd.Start(); err != nil {
 		return r.named(502, err.Error())
 	}
