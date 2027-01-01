@@ -21,10 +21,11 @@ func historyOf(t *testing.T, items ...map[string]any) []any {
 // Without piko's ids (a pw code that gives none), a message is named by its
 // session, its turn and its place there: read again, it is the same; two
 // that say the same are two. What the Studio added after the person's
-// words is not theirs.
+// words is not theirs: the history is read without it.
 func TestAMessageWithoutPikosIDIsNamedByItsPlace(t *testing.T) {
+	m, _, _, _ := newTestModule(t, nil)
 	history := historyOf(t,
-		map[string]any{"kind": "user", "text": "go" + relayInstructionsHead + "the Studio's"},
+		map[string]any{"kind": "user", "text": "go" + m.studioWords("the Studio's")},
 		map[string]any{"kind": "user", "text": "continue"},
 		map[string]any{"kind": "user", "text": "continue"},
 		map[string]any{"kind": "assistant", "text": "Done."},
@@ -32,6 +33,7 @@ func TestAMessageWithoutPikosIDIsNamedByItsPlace(t *testing.T) {
 		map[string]any{"kind": "user", "text": "with", "messageId": "msg-7", "replyId": "msg-7"},
 		map[string]any{"kind": "turn_end"},
 	)
+	history = jsonv.Arr(m.cutToldOf(history))
 	a, again := pikoTurns("s1", history, ""), pikoTurns("s1", history, "")
 	if len(a) != 2 || len(a[0].users) != 3 || a[0].users[0].text != "go" || a[0].reply != "Done." || !a[0].ended || a[1].users[0].id != "pwm-msg-7" {
 		t.Fatalf("%+v", a)

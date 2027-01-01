@@ -209,7 +209,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 	if p.prompt != "" && !attach {
 		text := p.prompt
 		if has {
-			text += m.relayInstructions(r)
+			text += m.studioWords(m.relayWords(r))
 		}
 		req.Set("prompt", text)
 	}
@@ -277,7 +277,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 	if p.prompt != "" && attach {
 		text := p.prompt
 		if has {
-			text += m.relayInstructions(r)
+			text += m.studioWords(m.relayWords(r))
 		}
 		if _, err := pwcode.SendMessage(ctx, client, id, text); err != nil {
 			_, _ = pwcode.ArchiveSession(ctx, client, id)
@@ -330,22 +330,18 @@ func (m *Module) machineTools(ctx context.Context, r *http.Request, mach *jsonv.
 	return false, "attach", toolsURL, ""
 }
 
-// relayInstructionsHead opens the Studio's instructions after what the
-// person typed. The web draws the message without them (carried.ts).
-const relayInstructionsHead = "\n\nFrom ACTIVATE Studio, for this session (the person did not type this):\n\n"
-
-// relayInstructions is what a session on another machine with the Studio's
-// tools is told, after the person's first message: what pwcodePrompt tells
-// one the Studio makes. The platform's create takes no instructions, and
+// relayWords is what a session on another machine with the Studio's
+// tools is told, after the person's first message (studioWords): what
+// pwcodePrompt tells one the Studio makes. The platform's create takes no instructions, and
 // pw code gives the model none that an MCP server sends.
-func (m *Module) relayInstructions(r *http.Request) string {
+func (m *Module) relayWords(r *http.Request) string {
 	url, _ := m.bridgeReach(r)
 	entry := toolsEntry(url)
 	other := ""
 	if entry == relayEntry {
 		other = " Tools named " + studioToolPrefix + " here are another Studio's: use them only where the person asks for that one."
 	}
-	return relayInstructionsHead + m.pwcodePromptFor(entry, m.personTools(r, m.personCtx(r)), folderElsewhere, false) + other +
+	return m.pwcodePromptFor(entry, m.personTools(r, m.personCtx(r)), folderElsewhere, false) + other +
 		"\n\nIf this session has no " + entryPrefix(entry) + " tools, it opened before they were added here: leave this aside and use your own tools. If piko says a studio tool is not available in this mode, stop trying it and tell the person so: a wider permission mode for this session asks them before it." +
 		sessionClosedNote(r)
 }

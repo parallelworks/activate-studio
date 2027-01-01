@@ -150,38 +150,74 @@ func scopeRenamed(renamed [][2]string) string {
 	return "Libraries in this chat's Scope have new names: " + strings.Join(each, "; ") + "."
 }
 
-// scopeLine is what a piko session is told of its chat's Scope, after
-// what the person typed (relayInstructionsHead before it): "" for nothing.
-func scopeLine(kind scopeTell, words string) string {
-	switch kind {
+// scopeLine is what a piko session told was is told of its chat's Scope
+// now (scopeToTell), in the Studio's words (studioWords): "" for nothing.
+func scopeLine(was, now *conversations.ScopeTold) string {
+	switch kind, words := scopeToTell(was, now); kind {
 	case tellChanged:
-		return scopeChanged(words)
+		return scopeChanged(words, scopeLifted(was, now))
 	case tellAsIs, tellRenamed:
 		return words
 	}
 	return ""
 }
 
+// scopeLifted says what a limit taken away from a Scope that keeps
+// another frees, or nothing. The labels limit search_kb in every kind of
+// library it searches, so lifting them frees it in each.
+func scopeLifted(was, now *conversations.ScopeTold) string {
+	switch {
+	case was == nil || (len(now.Library) == 0 && len(now.Labels) == 0):
+		return ""
+	case len(was.Labels) > 0 && len(now.Labels) == 0:
+		return labelsLifted
+	case len(was.Library) > 0 && len(now.Library) == 0:
+		return librariesLifted
+	}
+	return ""
+}
+
+// labelsLifted and librariesLifted are what scopeLifted says.
+const (
+	labelsLifted    = "search_kb is no longer limited to labeled files: it finds files with or without a label in every library it searches."
+	librariesLifted = "the Studio's tools are no longer limited to some of the libraries: they search every library the person may use."
+)
+
 // scopeOpening began the first message of a chat made before the Scope
 // went after what the person typed: the Scope's words, a paragraph or two.
 const scopeOpening = "Scope from the Studio's chat bar: "
+
+// scopeOpeningFirst are how the Scope's words after scopeOpening began:
+// the Scope's, or where it had none, the person's default libraries.
+var scopeOpeningFirst = append([]string{"the person's default libraries."}, scopeOpeningMore...)
 
 // scopeOpeningMore are the paragraphs after the first that were the
 // Scope's words in such an opening.
 var scopeOpeningMore = []string{"The user has scoped this conversation to", "The person has scoped this conversation to", "No library is open in this conversation", "The shared library follows"}
 
 // typedOf is what the person typed of a message the Studio sent a piko
-// session: before the Studio's words after it (relayInstructionsHead),
-// and without the opening a first message of a chat made before had.
+// session, read without the Studio's words (Module.cutToldOf): without
+// the opening a first message of a chat made before had (withoutOpening).
 func typedOf(sent string) string {
-	typed, _, _ := strings.Cut(sent, relayInstructionsHead)
-	if !strings.HasPrefix(typed, scopeOpening) {
+	return withoutOpening(sent)
+}
+
+// withoutOpening is typed without the opening a first message of a chat
+// made before had: the opening, the Scope's words in a paragraph or two,
+// then what the person typed. A message the person began with the same
+// words, which is not such an opening, is as they typed it.
+func withoutOpening(typed string) string {
+	rest, ok := strings.CutPrefix(typed, scopeOpening)
+	if !ok || !slices.ContainsFunc(scopeOpeningFirst, func(p string) bool { return strings.HasPrefix(rest, p) }) {
 		return typed
 	}
 	paras := strings.Split(typed, "\n\n")
 	n := 1
 	for n < len(paras) && slices.ContainsFunc(scopeOpeningMore, func(p string) bool { return strings.HasPrefix(paras[n], p) }) {
 		n++
+	}
+	if n >= len(paras) || strings.TrimSpace(strings.Join(paras[n:], "\n\n")) == "" {
+		return typed
 	}
 	return strings.Join(paras[n:], "\n\n")
 }

@@ -378,7 +378,7 @@ func (m *Module) codeStream(w http.ResponseWriter, r *http.Request, c *conversat
 	writeStreamed(w, r, func(out io.Writer, flush func()) {
 		// Without the Studio's words after what the person typed
 		// (toldcut.go); the chat's last turn is read from it whole.
-		cut := &toldCutter{out: out}
+		cut := &toldStream{m: m, out: out}
 		defer cut.Flush()
 		buf := make([]byte, 32<<10)
 		reading := true
@@ -431,7 +431,7 @@ func (m *Module) transcriptFromDetail(w http.ResponseWriter, r *http.Request, c 
 	m.settleLost(c.ID, v, readAt)
 	m.settleSteers(c.ID, v, readAt)
 	// The page reads it without the Studio's words (toldcut.go).
-	o = jsonv.Obj(cutToldOf(o))
+	o = jsonv.Obj(m.cutToldOf(o))
 	if !t.relay {
 		o.Set("machineId", directMachine)
 	}
@@ -745,21 +745,21 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			text := sentText
 			if c.PWCode.Untold && strings.TrimSpace(sentText) != "" {
 				told = true
-				text += m.relayInstructions(r)
+				text += m.studioWords(m.relayWords(r))
 			} else if sent != nil {
 				// What the session is told of the Scope is decided by id
 				// (scopetold.go); a line pw code reads as a command is
 				// sent as it is.
 				if plain := strings.TrimSpace(sentText); plain != "" && !slashLine.MatchString(plain) {
-					if note := scopeLine(scopeToTell(wasTold, nowHeld)); note != "" {
-						text += relayInstructionsHead + note
+					if note := scopeLine(wasTold, nowHeld); note != "" {
+						text += m.studioWords(note)
 					}
 					if !sameTold(wasTold, nowHeld) {
 						toldNow = nowHeld
 					}
 				}
 			} else if scope := m.untoldScope(r, c, t, sentText); scope != "" {
-				text += relayInstructionsHead + scope
+				text += m.studioWords(scope)
 				toldNow = m.scopeHeld(r, c.PWCode.Library, c.PWCode.LabelScope, scope)
 			}
 			owed = owedContext(c, sentText)
@@ -913,7 +913,7 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	// What the page reads of the session has none of the Studio's words
 	// after what the person typed (toldcut.go); the readers above had it
 	// whole, and keep what they took of it.
-	v = cutToldOf(v)
+	v = m.cutToldOf(v)
 	if sendAt != "" && v != nil {
 		// Kept before release: a repeat waiting in oneSend finds it.
 		m.keepAnswer(sendAt, v)
@@ -1259,7 +1259,7 @@ func (m *Module) codeFeed(w http.ResponseWriter, r *http.Request) error {
 		// The origin was checked above, against the host the page was sent from.
 		Handshake: func(*websocket.Config, *http.Request) error { return nil },
 		Handler: func(ws *websocket.Conn) {
-			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed, first, took)
+			pipeFeed(ctx, ws, up, time.Duration(beat)*time.Second, timed, first, took, m.cutToldFrame)
 		},
 	}
 	srv.ServeHTTP(hijacker{w}, r)
@@ -1280,8 +1280,8 @@ func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // view reconnects. What first gives, where not "", is sent unless one of
 // up's frames was sent before it (then the daemon holds the session).
 // took, where not nil, is given each of up's frames before it is passed
-// on, from one goroutine.
-func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string, took func(frame string)) {
+// on, from one goroutine; each is passed on as cut leaves it.
+func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, timed bool, first <-chan string, took func(frame string), cut func(frame string) string) {
 	ws.PayloadType = websocket.TextFrame
 	up.MaxPayloadBytes = 32 << 20
 	ws.MaxPayloadBytes = 4 << 10
@@ -1352,7 +1352,7 @@ func pipeFeed(ctx context.Context, ws, up *websocket.Conn, beat time.Duration, t
 			}
 			// The page never gets the Studio's words after what the
 			// person typed (toldcut.go).
-			if sendUp(cutToldFrame(s)) != nil {
+			if sendUp(cut(s)) != nil {
 				return
 			}
 		}

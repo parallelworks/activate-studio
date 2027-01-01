@@ -174,7 +174,7 @@ func TestTheScopeReachesASessionACommandStarted(t *testing.T) {
 	f.mu.Lock()
 	sent := f.messages
 	f.mu.Unlock()
-	note := relayInstructionsHead + "The person has scoped this conversation to material labeled: tides. " + labelsHold
+	note := m.studioWords("The person has scoped this conversation to material labeled: tides. " + labelsHold)
 	if len(sent) != 3 || sent[0] != "/diagnose-run 7" || sent[1] != "say the tide"+note || sent[2] != "and the wind" {
 		t.Errorf("sent %q", sent)
 	}

@@ -881,9 +881,20 @@ func CreateSession(ctx context.Context, c Client, req *jsonv.Object) (*jsonv.Obj
 	return s, err
 }
 
-// ListSessions is GET /v1/sessions.
+// ListSessions is GET /v1/sessions, each preview without the Studio's words.
 func ListSessions(ctx context.Context, c Client) (any, error) {
-	return c.Call(ctx, http.MethodGet, "/v1/sessions", nil, 0)
+	v, err := c.Call(ctx, http.MethodGet, "/v1/sessions", nil, 0)
+	// Each session's preview without the Studio's words (studiowords.go).
+	for _, row := range jsonv.Arr(v) {
+		if o := jsonv.Obj(row); o != nil {
+			if p, ok := o.Get("preview"); ok {
+				if s, ok := p.(string); ok && HasStudioWords(s) {
+					o.Set("preview", WithoutPreviewWords(s))
+				}
+			}
+		}
+	}
+	return v, err
 }
 
 // GetSession is GET /v1/sessions/:id.

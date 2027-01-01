@@ -224,6 +224,7 @@ const (
 // person's message, then one reply with the turn's text and tool calls, as
 // the Studio records a pw code turn. The first is a note that says where
 // the session came from; dropped is how many earlier turns are left out.
+// items are read without the Studio's words (Module.cutToldOf).
 func continuedHistory(items []any, model string, now string) (msgs []conversations.Message, dropped int) {
 	type turn struct {
 		user  string
@@ -481,7 +482,7 @@ func (m *Module) pwcodeContinueRoutes(h func(pattern string, fn func(http.Respon
 			}
 		}
 		now := time.Now().UTC().Format(time.RFC3339Nano)
-		hist, dropped := continuedHistory(jsonv.Arr(jsonv.Path(d, "history")), link.Model, now)
+		hist, dropped := continuedHistory(jsonv.Arr(m.cutToldOf(jsonv.Path(d, "history"))), link.Model, now)
 		note := conversations.Message{ID: fmt.Sprintf("note-continued-%d", time.Now().UnixMilli()), Role: "assistant", Content: sp(continueNote(v, dropped)), Timestamp: now}
 		if len(hist) > 0 {
 			hist[0].ParentID = &note.ID
@@ -623,7 +624,7 @@ func (m *Module) continueRelayed(w http.ResponseWriter, r *http.Request, mach *c
 	// Studio's instructions with the chat's first message, as one started
 	// from here is: nothing has told it of them.
 	link.HasTools, link.Untold = has, set
-	hist, dropped := continuedHistory(jsonv.Arr(jsonv.Path(d, "history")), model, now)
+	hist, dropped := continuedHistory(jsonv.Arr(m.cutToldOf(jsonv.Path(d, "history"))), model, now)
 	note := conversations.Message{ID: fmt.Sprintf("note-continued-%d", time.Now().UnixMilli()), Role: "assistant", Content: sp(continueNote(v, dropped, relayNote(mach.Name, set))), Timestamp: now}
 	if len(hist) > 0 {
 		hist[0].ParentID = &note.ID

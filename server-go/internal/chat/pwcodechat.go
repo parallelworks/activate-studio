@@ -1718,7 +1718,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 			scopeTail = toldWords
 			toldNow = now
 		case !sameTold(was, now):
-			scopeTail = scopeLine(scopeToTell(was, now))
+			scopeTail = scopeLine(was, now)
 			toldNow = now
 		}
 	}
@@ -1726,7 +1726,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	// its first message: nothing else takes them there.
 	told := ""
 	if link.Untold {
-		told = m.relayInstructions(r)
+		told = m.relayWords(r)
 	}
 	m.changeLink(c, func(l *conversations.PWCodeLink) {
 		l.Library, l.LabelScope, l.Tools = link.Library, link.LabelScope, link.Tools
@@ -1776,14 +1776,9 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 		after = int64(n)
 	}
 	images, note := m.pwcodeAttachments(ctx, r, t.client, link.Session, attached, jsonv.Path(d, "history"))
-	text := carried + withAttachments(content, images, note) + told
-	if scopeTail != "" {
-		if told == "" {
-			text += relayInstructionsHead
-		} else {
-			text += "\n\n"
-		}
-		text += scopeTail
+	text := carried + withAttachments(content, images, note)
+	if words := strings.Join(nonEmpty(told, scopeTail), "\n\n"); words != "" {
+		text += m.studioWords(words)
 	}
 
 	// The turn runs on past the request, so its reply is recorded when the
@@ -2107,8 +2102,12 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 		}
 	case "tool_end":
 		if t.mine(ev) {
+			// Without the Studio's words above its answer (tooltold.go).
 			id, result := str("callId"), str("result")
-			name, _ := studioTool(str("name"))
+			name, studios := studioTool(str("name"))
+			if studios {
+				result = t.m.cutAnswer(result)
+			}
 			// piko marks a failed call of its own tools by its words
 			// alone (stepfailed.go).
 			bad := jsonv.Truthy(jsonv.Path(ev, "isError")) || stepFailed(str("name"), result)

@@ -18,7 +18,9 @@ package keycookie
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -239,6 +241,21 @@ func (s *Sealer) Encrypt(plain []byte) (string, error) {
 	data, tag := sealed[:len(sealed)-16], sealed[len(sealed)-16:]
 	e := base64.StdEncoding.EncodeToString
 	return fmt.Sprintf("v1:%s:%s:%s", e(iv), e(tag), e(data)), nil
+}
+
+// Sum is a keyed sum of data for purpose (HMAC-SHA256 with a key made
+// from the server secret for that purpose alone): the same after a
+// restart, and made by nothing without the secret.
+func (s *Sealer) Sum(purpose string, data []byte) ([]byte, error) {
+	key, err := s.secret()
+	if err != nil {
+		return nil, err
+	}
+	k := hmac.New(sha256.New, key)
+	k.Write([]byte("activate-studio sum: " + purpose))
+	h := hmac.New(sha256.New, k.Sum(nil))
+	h.Write(data)
+	return h.Sum(nil), nil
 }
 
 // Decrypt is credentials.ts's decrypt.

@@ -431,22 +431,32 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 			b.WriteString(note + "\n\n")
 		}
 	}
-	if kind, scope := scopeToTell(was, now); kind != tellNothing {
-		switch {
-		case kind != tellChanged:
-		case scope == "":
-			scope = "The person no longer limits this conversation to some of the libraries or labels."
-		case link.LastMessage != "":
-			// A change in a chat the harness has answered in (scopeChanged).
-			scope += " " + scopeChangeRule
-		}
-		b.WriteString(scope + "\n\n")
+	if words := harnessScopeWords(was, now, link); words != "" {
+		b.WriteString(words + "\n\n")
 	}
 	before := contextBetween(c, forHarness, link.LastMessage, "", turnIDs...)
 	if before == "" && b.Len() > 0 {
 		before = "The person's message:\n\n"
 	}
 	return b.String() + before + content
+}
+
+// harnessScopeWords is what a harness's session told was is told of its
+// chat's Scope now (scopeToTell), "" for nothing.
+func harnessScopeWords(was, now *conversations.ScopeTold, link *conversations.HarnessLink) string {
+	kind, scope := scopeToTell(was, now)
+	switch {
+	case kind != tellChanged:
+	case scope == "":
+		return "The person no longer limits this conversation to some of the libraries or labels."
+	case link.LastMessage != "":
+		// A change in a chat the harness has answered in (scopeChanged).
+		scope += " " + scopeChangeRule
+	}
+	if lifted := scopeLifted(was, now); kind == tellChanged && lifted != "" {
+		scope = "The person lifted a limit: " + lifted + " " + scope
+	}
+	return scope
 }
 
 // harnessTools are the Studio's tools an outside harness gets: those that
@@ -590,7 +600,8 @@ func (t *harnessTurn) result(id, text string, bad bool) {
 	if bad {
 		p.Status = "error"
 	}
-	text = resultLead.ReplaceAllString(text, "")
+	// Without the Studio's words above a tool's answer (tooltold.go).
+	text = resultLead.ReplaceAllString(t.m.cutAnswer(text), "")
 	p.Result = sp(sliceRunes(text, 4000))
 	t.res.event("tool", reqbody.O("phase", "result", "id", id, "name", p.Name, "summary", firstLine(text, 160), "error", bad))
 }

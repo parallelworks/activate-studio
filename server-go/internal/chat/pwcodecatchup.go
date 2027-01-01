@@ -44,7 +44,8 @@ type pikoEnded struct {
 
 // pikoEndedTurns is a session's history by the turns that ended, in order,
 // as pikoTurns divides it. live is the turn the session runs ("" for
-// none), which has not ended.
+// none), which has not ended. history is read without the Studio's
+// words (Module.cutToldOf).
 func pikoEndedTurns(history []any, live string) []pikoEnded {
 	var out []pikoEnded
 	var cur *pikoEnded
@@ -292,7 +293,8 @@ func (m *Module) catchUp(convID, session string, d any, own *ownTurn, follow str
 	}
 	now := time.Now()
 	var keep []conversations.PikoKept
-	for _, t := range pikoEndedTurns(history, live) {
+	// Read without the Studio's words, as the page reads them (toldcut.go).
+	for _, t := range pikoEndedTurns(jsonv.Arr(m.cutToldOf(history)), live) {
 		piko := t.answers()
 		if piko == "" {
 			continue
