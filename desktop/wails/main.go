@@ -176,9 +176,9 @@ func main() {
 		// The web view's own data (local storage, cache) with the
 		// Studio's, not beside the executable.
 		WebviewUserDataPath: filepath.Join(cfg.DataDir, "webview"),
-		// The zoom the last launch ended with (zoom.go). Ctrl and the
-		// wheel do not zoom on their own: the shell holds the level.
-		ZoomFactor: app.launchZoom(),
+		// No ZoomFactor: nativeWindow gives the zoom the last launch ended
+		// with (zoom_windows.go). Ctrl and the wheel do not zoom on their
+		// own: the shell holds the level.
 	}
 	// Windows: the caption in the page's color and the window maximized if
 	// it was closed so (window_windows.go).

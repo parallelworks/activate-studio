@@ -132,6 +132,8 @@ func (a *App) nativeWindow() {
 	barAttach(a.ctx)
 	a.limitPermissions()
 	a.allowPopups()
+	// The zoom the last launch ended with, before the window shows.
+	webviewZoom(a.ctx, a.launchZoom())
 	a.restorePlace()
 }
 
