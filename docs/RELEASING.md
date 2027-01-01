@@ -145,6 +145,8 @@ One person releases at a time. Tell the others before you start: nothing else me
 
    It checks that the release is "latest" and not a prerelease; carries the macOS, Linux and Windows apps with their signed manifests (none signed for Preview), the two Windows setup exes, and `index-extract-linux-x86_64` and `-aarch64`; that the `macos`, `linux` and `windows` releases' manifests name `vX.Y`; and that the newest run of each of the five workflows for the tag passed.
 
+   The published Mac app, on a runner's desktop, for a Stable or a Preview release once its `mac-app` run has attached the app: `gh workflow run mac-install-e2e.yml -f release=vX.Y`. It installs from the disk image through macOS's prompt and the app's Install dialog, updates to it from an older release (`from_release`, v1.239) with a terminal open, and restarts a library's rebuild (about 12 minutes in all).
+
 The same steps by hand, to redo one:
 
 ```
