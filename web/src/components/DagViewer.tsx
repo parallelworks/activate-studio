@@ -1,10 +1,14 @@
-import { Suspense, useEffect, useRef, useState } from 'react'
-import { Button, Callout, IconButton, Loader, Table, Tabs, type TabItem } from '@parallelworks/ui'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Button, Callout, IconButton, Loader, Tabs, type TabItem } from '@parallelworks/ui'
 import { Editor } from '@parallelworks/ui/editor'
 import { DependencyGraphPreview } from '@parallelworks/ui/graph'
 import { ZoomInIcon, ZoomOutIcon } from '@parallelworks/ui/icons'
+import type { FormJson } from './WorkflowFormPreview'
 import { PartBoundary } from './PartBoundary'
+import { withLibrary } from '../api'
 import { AUTO_REQUEST } from '../ownRequest'
+
+const WorkflowFormPreview = lazy(() => import('./WorkflowFormPreview').then(m => ({ default: m.WorkflowFormPreview })))
 
 interface DagData {
   name: string
@@ -13,7 +17,8 @@ interface DagData {
   edges: { from: string; to: string }[]
   /** The workflow document, rendered by the platform's own graph. */
   yaml?: Record<string, unknown>
-  form?: Record<string, { label?: string; type?: string; default?: unknown; tooltip?: string }> | null
+  /** The workflow's inputs in the platform's form shape. */
+  form?: FormJson | null
   yamlText?: string
   /** Present for corpus files: why the platform would reject this YAML. */
   schemaErrors?: string[]
@@ -64,7 +69,9 @@ function layout(dag: DagData) {
   return { pos, width, height }
 }
 
-export function DagViewer({ workflow, path }: { workflow?: string; path?: string }) {
+/** `inLibrary`: the path is the Library's own, in the library it shows; a
+ *  reply's is in the main library. */
+export function DagViewer({ workflow, path, inLibrary }: { workflow?: string; path?: string; inLibrary?: boolean }) {
   const [dag, setDag] = useState<DagData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [selectedNode, setSelectedNode] = useState<string | null>(null)
@@ -82,8 +89,9 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
     setView(null)
     // A corpus path renders a generated workflow.yaml straight from the
     // library; a name goes through the platform. Same payload either way.
+    const file = `/api/kb/dag?path=${encodeURIComponent(path ?? '')}`
     const url = path
-      ? `/api/kb/dag?path=${encodeURIComponent(path)}`
+      ? inLibrary ? withLibrary(file) : file
       : `/api/workflows/${encodeURIComponent(workflow ?? '')}`
     // Drawn after the file's own read (the person's try), and in a chat
     // reply's embed each time the chat is shown: the page's own read.
@@ -91,7 +99,7 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
       .then(r => (r.ok ? r.json() : r.json().then((b: { error?: string }) => Promise.reject(new Error(b?.error ?? `${r.status}`)), () => Promise.reject(new Error(`${r.status}`)))))
       .then(setDag)
       .catch(e => setError(String(e?.message ?? e)))
-  }, [workflow, path])
+  }, [workflow, path, inLibrary])
 
   if (error) return <div className="viewer"><Callout tone="error" className="dag-message">Could not load workflow {path ?? workflow}: {error}</Callout></div>
   if (!dag) return <div className="viewer"><div className="dag-message"><Loader size={28} label={`Loading workflow ${path ?? workflow}…`} /></div></div>
@@ -99,7 +107,7 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
   const schemaWarnings = dag.schemaErrors ?? []
   const tabs: TabItem<Tab>[] = [
     { value: 'dag', label: 'DAG' },
-    ...(dag.form && Object.keys(dag.form).length > 0 ? [{ value: 'inputs' as const, label: 'Inputs' }] : []),
+    ...(dag.form && Object.keys(dag.form).length > 0 ? [{ value: 'inputs' as const, label: 'Form' }] : []),
     { value: 'yaml', label: 'workflow.yaml' },
   ]
   const { pos, width, height } = layout(dag)
@@ -166,24 +174,7 @@ export function DagViewer({ workflow, path }: { workflow?: string; path?: string
           </PartBoundary>
         </div>
       ) : tab === 'inputs' && dag.form ? (
-        // What a run of this workflow asks for, as the platform's parser
-        // resolves it from the document.
-        <div className="viewer-body">
-          <Table density="compact">
-            <Table.Header>Input</Table.Header>
-            <Table.Header>Type</Table.Header>
-            <Table.Header>Default</Table.Header>
-            <Table.Header>Description</Table.Header>
-            {Object.entries(dag.form).map(([id, f]) => (
-              <tr key={id}>
-                <Table.Item>{f?.label || id}</Table.Item>
-                <Table.Item><code>{f?.type ?? 'string'}</code></Table.Item>
-                <Table.Item>{f?.default === undefined || f?.default === '' ? '-' : <code>{String(f.default)}</code>}</Table.Item>
-                <Table.Item wrap>{f?.tooltip ?? ''}</Table.Item>
-              </tr>
-            ))}
-          </Table>
-        </div>
+        <PartBoundary><Suspense fallback={<div className="dag-message"><Loader size={24} label="Loading form…" /></div>}><WorkflowFormPreview form={dag.form} /></Suspense></PartBoundary>
       ) : dag.yaml ? (
         // The platform's own dependency graph, so the workflow reads the
         // same here as it does in ACTIVATE.

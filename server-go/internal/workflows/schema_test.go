@@ -4,7 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,7 +28,9 @@ func schemaPlatform(t *testing.T, withSchema bool) *platform.Platform {
 	return platform.New(platform.Options{IndexBase: ix, Home: t.TempDir(), LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok }})
 }
 
-// Each error set matches ajv's, up to order (schema.go).
+// Each error set matches ajv's, up to order and repeats (schema.go), with an
+// expression's pattern in words. Errors below the inputs are told by field
+// instead (fielderrors_test.go).
 func TestSchemaErrorsAsAjv(t *testing.T) {
 	s := NewSchema(schemaPlatform(t, true))
 	b, _ := os.ReadFile("testdata/schema-cases.json")
@@ -44,11 +46,14 @@ func TestSchemaErrorsAsAjv(t *testing.T) {
 		}
 		var we []string
 		for _, e := range jsonv.Arr(jsonv.Path(want, "errors")) {
-			we = append(we, jsonv.Str(e))
+			we = append(we, strings.Replace(jsonv.Str(e), `must match pattern "^\${{.*}}$"`, "must be an expression, written ${{ ... }}", 1))
 		}
-		got := append([]string(nil), v.Errors...)
-		sort.Strings(got)
-		sort.Strings(we)
+		if len(we) > 0 && strings.HasPrefix(we[0], "/on/execute/inputs/") {
+			continue
+		}
+		got := v.Errors
+		slices.Sort(we)
+		we = slices.Compact(we)
 		if strings.Join(got, "\n") != strings.Join(we, "\n") {
 			t.Errorf("case %d\n go:  %s\n ajv: %s", i, strings.Join(v.Errors, " | "), strings.Join(we, " | "))
 		}

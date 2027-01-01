@@ -78,6 +78,14 @@ From the Sessions list, a session the Studio can relay (see the side view below)
 
 In chat, `list_sessions` and `watch_run` give the assistant each session with the markdown that shows it, `![name](/?embed=session&user=<owner>&name=<session>)`: a card with the session's state and buttons that open it. When a run launched from chat opens a session, the run watcher adds it to that conversation once it is running.
 
+## A workflow file in the Library
+
+A workflow YAML opened in the Library, or drawn in a reply, comes from `GET /api/kb/dag?path=` (with `library=` for another library than the main one), which checks it against the platform's published schema (`<platform>/workflow.schema.json`, cached beside the index).
+
+- `schemaErrors` is at most 20 lines, `<path>: <rule>`, in the order of their paths, each once.
+- The schema describes an input as one of every input type, so one fault fails each of them, at every group above it. Below `on.execute.inputs` a failure is told by the alternative for the `type` the input declares, and for a layout by the node's type, so a fault is one line that names its field: `/on/execute/inputs/sched/items/account/default: must be an expression, written ${{ ... }}`. A value with several forms, such as a `width`, gets one line with what each form asks for.
+- **Form** draws the run form with the platform's form library and the Studio's pickers. A layout that names a missing field or places one twice passes the schema, but the form library drops it and draws those fields in order; the tab says so, and where in the layout.
+
 ## The side view
 
 When a reply launches a workflow, a side view opens beside the chat and follows the run. **Form** shows the workflow's form filled with the inputs the run was given, as the platform drew it. **Graph** is the platform's graph of the run, its jobs colored by state and refreshed every few seconds until the run ends (`GET /api/runs/item?slug=`, which reads `/api/workflow-runs/<slug>` with the viewer's key). **Session** shows the web session the run opened, such as a study viewer, inside the pane. The pane moves from the form to the graph to the session as each becomes worth watching, unless the viewer picks a tab. A conversation opened later starts with the side view hidden and a button to bring it back; it follows the newest run that `run_workflow`, `watch_run`, or `workflow_run_detail` named.

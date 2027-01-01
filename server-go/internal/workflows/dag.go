@@ -220,9 +220,9 @@ func readError(abs string, err error) string {
 // without being registered, with the schema's verdict.
 func (r *Routes) kbDag(w http.ResponseWriter, req *http.Request) (any, error) {
 	rel := platform.Q(req, "path")
-	if foldergate.ReadsAsPerson(req.Context()) {
-		// The shared library read as the person: its file comes through
-		// kb, read on its system as them.
+	if lib := platform.Q(req, "library"); lib != "" && lib != kb.PrimaryID || foldergate.ReadsAsPerson(req.Context()) {
+		// Another library's file, or the shared library's read on its
+		// system as the person, comes through kb.
 		if kb.Default == nil {
 			return nil, platform.KbError(503, "the file view is not available")
 		}
