@@ -2,6 +2,67 @@
 
 Every version, newest first. Each entry is the description of the pull request that made the change, which is written as a change note when the change is made.
 
+## v1.240 (2027-01-01)
+
+### Scope in a piko chat (#1718, #1721, #1722)
+
+- A change of **Scope** in a running piko chat counts from piko's next search or read. Before, the chat kept the libraries and labels of its first message, also where the menu showed fewer (#1718).
+- A change under **+**, **Tools** counts from the next message (#1718).
+- piko is told of a change once, with your next message: what it found before in a library or label you took away is not used unless you ask. Your message shows as you typed it. A message you send into a running answer is held to the change as well, and piko is told with the one after it (#1718, #1722).
+- A new chat's first message shows only what you typed. Before, a chat with a limited **Scope** showed the Studio's words about it in your message, also after a reload (#1721).
+- A library you rename is called by its new name in the piko chats that use it, from your next message (#1721).
+- A chat limited to one library says so to the assistant and to piko, as one limited to several does (#1718).
+- A chat open in another tab or browser keeps its own Scope until you send a message there. A message typed in piko's own terminal has the chat's last Scope (#1718).
+- Scope holds the Studio's tools. piko's own shell and file tools are not held to it (#1718).
+
+### Libraries by their names (#1718)
+
+- The assistant and piko see each library by its name, and call it by that name in answers. An id is added only where two libraries would be taken for each other (#1718).
+- A search or read takes a library's name as well as its id. A name two libraries share is not guessed at: the answer lists both (#1718).
+- A library outside the chat's Scope is refused by name, with the ones you chose (#1718).
+
+### Transfers and other computers (#1709, #1711, #1713, #1715, #1716)
+
+- A press about one saved location contacts only that location's computer. Before, a plan, a listing, **Update now** and the page itself each tried every computer with a saved location, also one that had refused the sign-in (#1709).
+- The page no longer waits for a computer that does not answer: its locations say **Not checked yet**, and the list opens in about two seconds. It took ten (#1709).
+- A saved location that refused or did not answer can be chosen. Choosing it asks its computer once, and the pane has **Try again** (#1709).
+- A file typed as the path, or a folder your account there may not read, says so and offers **Go to the top**. The location stays available (#1709).
+- A computer that does not answer is named, with what to check (#1709).
+- A plan that a location refused says to make the plan again, where it said to start the transfer again. A copy library being added, and **Update now**, say what to do there (#1711).
+- In New transfer's list a copy library always says what kind of place it copies (#1711).
+- While a location's computer is being asked, its pane says **Asking its computer…**. Before, it kept the files of the location chosen before it, under the new name, for up to ten seconds (#1713).
+- A saved location that refused the sign-in says in its pane what to do about it, as a plan does (#1713).
+- A computer that does not answer gets the same advice as one that timed out: in a plan, a start, a copy library being added and **Update now** (#1713).
+- A folder your account there may not open says so in plain words (#1713).
+- A copy library set to look **Only when I ask** no longer speaks of a timed look (#1713).
+- Transfers settings written through the API keep each field the request leaves out. The Settings page saves as before (#1713).
+- A computer that stops responding while the Studio is connected to it says so after about 10 seconds. Before, a pane could wait two minutes (#1715).
+- After this computer sleeps, changes network or reconnects to a VPN, the first **Try again** lists over a new connection within a few seconds. Before, each one failed for up to two minutes. A computer with `-J` in its ssh options still takes as long as before; a jump host in `~/.ssh/config` is fine (#1716).
+- A saved location whose own folder cannot be listed stays usable: type the path of a folder in it (#1715).
+- The listing of a location chosen before no longer reaches the page after you choose another (#1715).
+
+### Updates and the terminal (#1710, #1712, #1714)
+
+- Closing the Linux app's window asks first where a program runs in a terminal, as an update does. With only idle shells it closes at once. On a Mac and on Windows the window closes as before (#1710).
+- After **Reopen now**, the first shell says it is a new one (#1710).
+- **Settings**, **General**, **Updates** follows what an update waits for while the page is open (#1710).
+- **An update is already verifying** no longer shows under the progress of an update you started. The update from v1.239 shows it once more, since the page is still v1.239's (#1712).
+- A page where you press **Update now**, **Install** or **Roll back** while another page's update runs follows that one, with no error (#1712).
+- A page left open while the Studio is updated from another page loads the new version as soon as the Studio is back. Before, it kept the old one for up to two minutes (#1714).
+- **Install** or **Roll back** pressed while another update runs says under the button that it did not start, and what is under way. **Update now** shows where the update stands in place of an error (#1714).
+- The notice about the app's window uses the full width on a narrow page (#1714).
+
+### Libraries on other computers (#1711)
+
+- A library's card says **Checking** while a Check runs, also on a page opened or reloaded meanwhile (#1711).
+
+### Query (#1712, #1714)
+
+- In a query by folder, a library's top folder is named, as in **Papers (top folder)**, where it showed the index's own path. That holds in the table, in exports, in Largest directories and in chats. Choosing the row opens the library (#1712).
+- A folder's row opens that folder in its library's tree. Before, a library's top row did nothing and a deeper one opened as a file (#1714).
+- Ticking another library, or **Reset**, stops the query already running. Before, each one ran to its end behind the new one (#1714).
+- Closing or updating the Studio ends the queries under way at once (#1714).
+
 ## v1.239 (2026-12-31)
 
 ### Several passages from each file, straight from the index (#1664, #1674, #1675, #1682, #1690)
