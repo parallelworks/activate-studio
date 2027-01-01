@@ -13,8 +13,8 @@ import { useChatScope } from '../src/chatScope'
 import { LibraryTicks } from '../src/components/LibraryScope'
 import { getChatLibrary, setChatLibrary, setChatTools, setLabelScope } from '../src/labelScope'
 import { pwClient } from '../src/pwcode/api'
-import { heldWhile } from '../src/pwcode/session/heldSends'
-import { SCOPE_HEADER } from '../src/pwcode/sentScope'
+import { heldWhile, rescopeHeld } from '../src/pwcode/session/heldSends'
+import { SCOPE_HEADER, tellChatScope } from '../src/pwcode/sentScope'
 import { showSessionOf } from '../src/pwcode/sessionChat'
 import { resetScopesForTests } from '../src/scope'
 
@@ -41,7 +41,8 @@ const scopeOf = (r: Request) => {
   const h = r.headers.get(SCOPE_HEADER)
   return h === null ? null : JSON.parse(decodeURIComponent(h))
 }
-const post = (route: string, body: object) => pwClient.POST(`/api/code/machines/{machine}/sessions/{id}/${route}` as never, { params: { path: { machine: 'studio', id: 's1' } }, body } as never)
+const post = (route: string, body: object, id = 's1') => pwClient.POST(`/api/code/machines/{machine}/sessions/{id}/${route}` as never, { params: { path: { machine: 'studio', id } }, body } as never)
+const OTHER = '22222222-0000-4000-8000-0000000000b2'
 
 beforeEach(() => { setChatLibrary(null); setLabelScope([]); setChatTools(null) })
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -88,6 +89,54 @@ describe("a running piko chat's messages", () => {
     await heldWhile(CHAT, 'studio', 's1', () => post('messages', { text: 'next', sendId: 'snd-10' }))
     expect(scopeOf(seen.at(-1)!)?.library).toEqual(['desktop'])
     stop()
+  })
+})
+
+describe("a change in the open chat's Scope menu", () => {
+  it("goes to the chat's sends under way, so one that goes later does not take it back", async () => {
+    const seen = studio()
+    const stops = [showSessionOf(CHAT, 'studio', 's1'), showSessionOf(OTHER, 'studio', 's2')]
+    setChatLibrary('all')
+    let go!: () => void
+    const waited = new Promise<void>(r => { go = r })
+    // Both sent with every library; the person unticks one with the first
+    // chat open, and its sends are told.
+    const mine = heldWhile(CHAT, 'studio', 's1', async () => { await waited; return post('messages', { text: 'mine', sendId: 'snd-20' }) })
+    const theirs = heldWhile(OTHER, 'studio', 's2', async () => { await waited; return post('messages', { text: 'theirs', sendId: 'snd-21' }, 's2') })
+    setChatLibrary(['desktop'])
+    rescopeHeld(CHAT)
+    go()
+    await Promise.all([mine, theirs])
+    const to = (id: string) => scopeOf(seen.find(r => r.url.includes(`/sessions/${id}/messages`))!)
+    expect(to('s1')?.library).toEqual(['desktop'])
+    // Another chat's send keeps the Scope it was sent with.
+    expect(to('s2')?.library).toBe('all')
+    stops.forEach(s => s())
+  })
+
+  it('goes one at a time, and of those waiting only the newest', async () => {
+    const bodies: unknown[] = []
+    let answer!: () => void
+    const held = new Promise<void>(r => { answer = r })
+    vi.stubGlobal('fetch', vi.fn(async (_u: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)).library)
+      if (bodies.length === 1) await held
+      return new Response('{"took":true}', { status: 200 })
+    }))
+    setChatLibrary(['desktop', 'papers'])
+    tellChatScope(CHAT)
+    setChatLibrary(['desktop'])
+    tellChatScope(CHAT)
+    setChatLibrary(['projects'])
+    tellChatScope(CHAT)
+    await Promise.resolve()
+    // The first is held back: nothing else goes while it is on its way.
+    expect(bodies).toEqual([['desktop', 'papers']])
+    answer()
+    await vi.waitFor(() => expect(bodies).toHaveLength(2))
+    expect(bodies).toEqual([['desktop', 'papers'], ['projects']])
+    await new Promise(r => setTimeout(r, 20))
+    expect(bodies).toHaveLength(2)
   })
 })
 

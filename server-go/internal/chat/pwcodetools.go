@@ -416,10 +416,37 @@ func (m *Module) pwScope(r *http.Request, body *streamBody, link *conversations.
 		slices.Sort(on)
 		link.Tools = &on
 	}
-	// Where the shared library is closed to the person, the session's own
-	// instructions say so (sessionClosedNote): the scope said here is the
-	// person's choice, as they made it, less the shared library.
-	return scopeSaid(m.calledFor(r, saidScope(r, library)), labels)
+	return m.scopeWords(r, library, labels)
+}
+
+// scopeWords is what a session is told of a chat's Scope: "" only where it
+// does not limit the Studio's tools (every library, or the person's only
+// one, and no labels). Where the shared library is closed to the person,
+// the session's own instructions say so (sessionClosedNote): the scope
+// said here is the person's choice, as they made it, less the shared
+// library, and where that leaves none, that the chat reads no library.
+func (m *Module) scopeWords(r *http.Request, library, labels []string) string {
+	said := saidScope(r, library)
+	if note := scopeSaid(m.scopedFor(r, said), labels); note != "" {
+		return note
+	}
+	if scopeChosen(library) && len(said) == 0 {
+		return noLibrarySaid
+	}
+	return ""
+}
+
+// scopedFor is the libraries of a Scope as the model reads them (calledFor),
+// nil where it does not limit them: every library, none chosen, or a
+// person with only one.
+func (m *Module) scopedFor(r *http.Request, scope []string) []string {
+	if !scopeChosen(scope) || isNoLibrary(scope) {
+		return nil
+	}
+	if m.Corpus != nil && m.Corpus.Reg != nil && len(m.personLibraries(ToolCtx{UserID: strOrNil(userID(r))})) < 2 {
+		return nil
+	}
+	return m.calledFor(r, scope)
 }
 
 // scopeSaid is what a session is told of the chat's scope, or "": its

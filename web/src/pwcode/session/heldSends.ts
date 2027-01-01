@@ -106,6 +106,15 @@ export function forgetHeld(ids: Iterable<string>): void {
 // each of its tries carries (sentScope.ts).
 interface Under { chat: string; scope: string; ids: Set<string>; seen: Seen | null | undefined; begun: boolean; ended?: Ended; text?: string }
 
+/** A change the person made in the chat's Scope menu: the chat's sends
+ *  under way from this page carry it in their tries from now on, so one
+ *  that goes again later does not take back what the person changed.
+ *  Another chat's keep their own. */
+export function rescopeHeld(chat: string): void {
+  const now = scopeHeaderNow()
+  for (const set of under.values()) for (const u of set) if (u.chat === chat) u.scope = now
+}
+
 /** An answer that ended a send before its tries did: its status and body. */
 export interface Ended { status: number; body: string }
 

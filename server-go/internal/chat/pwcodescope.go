@@ -85,8 +85,9 @@ func (m *Module) takeScope(r *http.Request, c *conversations.Conversation, s *sc
 // what it found before.
 const scopeChangeRule = "What came earlier in this chat from a library or label outside this scope is not to be used for this request unless the person asks for it, and do not read those libraries' folders in other ways (your own shell or file tools) either."
 
-// scopeChanged is what a session is told of a Scope changed from was (what
-// it was told last) to said, with the person's next message.
+// scopeChanged is what a session is told of a Scope changed to said (what
+// scopeWords says of it), with the person's next message: "" is a Scope
+// with no limit.
 func scopeChanged(said string) string {
 	if said == "" {
 		return "The person changed this chat's Scope: it no longer limits the libraries or labels, so the Studio's tools search every library the person may use again."

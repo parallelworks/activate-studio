@@ -117,11 +117,15 @@ func (e *severalLibraries) Error() string {
 }
 
 // libraryScopeNote tells the model which libraries the chat searches when
-// the user chose some of them (said: as the model reads them, calledOf):
-// nothing for the main one, one other or all.
+// the user chose some of them (said: as the model reads them, calledOf),
+// one library as several: nothing for none or all (scopedFor leaves out a
+// Scope that does not limit them).
 func libraryScopeNote(said []string) string {
-	if len(said) < 2 {
+	switch {
+	case len(said) == 0 || scopeAll(said):
 		return ""
+	case len(said) == 1:
+		return "\n\nThe user has scoped this conversation to one library: " + said[0] + ". search_kb and query_corpus search it, and only it: \"all\" means it, and a library outside it is not searched. read_kb_file, read_original and list_kb_dir work in it."
 	}
 	return "\n\nThe user has scoped this conversation to these libraries: " + calledList(said) + ". search_kb and query_corpus search them, and only them: \"all\" means all of these, and a library outside them is not searched. read_kb_file, read_original and list_kb_dir work in one library at a time: pass the library a search result names."
 }

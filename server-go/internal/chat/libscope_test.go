@@ -160,10 +160,14 @@ func TestLibraryScopeNoteAndCitations(t *testing.T) {
 	if n := libraryScopeNote([]string{"Desktop", "Projects"}); !strings.Contains(n, "these libraries: Desktop, Projects.") {
 		t.Errorf("note for two: %q", n)
 	}
-	for _, s := range [][]string{nil, {"all"}, {"desktop"}} {
+	for _, s := range [][]string{nil, {"all"}} {
 		if n := libraryScopeNote(s); n != "" {
 			t.Errorf("note for %q: %q", s, n)
 		}
+	}
+	// One library is said as several are.
+	if n := libraryScopeNote([]string{"Desktop"}); !strings.Contains(n, "one library: Desktop.") || !strings.Contains(n, `"all" means it`) {
+		t.Errorf("note for one: %q", n)
 	}
 	for _, c := range []struct {
 		scope []string

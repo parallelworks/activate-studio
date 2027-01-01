@@ -26,13 +26,29 @@ export function scopeHeaderNow(): string {
   return encodeURIComponent(JSON.stringify(scopeBody()))
 }
 
+// The changes of each chat on their way: one at a time, so an older one
+// never lands after a newer, and of those waiting only the newest goes.
+const telling = new Map<string, { next: string | null }>()
+
 /** A change the person made in the open chat's Scope menu: it counts from
  *  the chat's next tool call. Nothing comes of a failure: the chat's next
  *  message carries the Scope anyway. */
 export function tellChatScope(conversationId: string): void {
-  void fetch(`/api/chat/pwcode/${encodeURIComponent(conversationId)}/scope`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(scopeBody()),
-  }).catch(() => undefined)
+  const body = JSON.stringify(scopeBody())
+  const going = telling.get(conversationId)
+  if (going) { going.next = body; return }
+  const q = { next: body as string | null }
+  telling.set(conversationId, q)
+  void (async () => {
+    while (q.next !== null) {
+      const b = q.next
+      q.next = null
+      await fetch(`/api/chat/pwcode/${encodeURIComponent(conversationId)}/scope`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: b,
+      }).catch(() => undefined)
+    }
+    telling.delete(conversationId)
+  })()
 }

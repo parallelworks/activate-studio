@@ -688,10 +688,13 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 	scopeTold := false
 	// The Scope the page had when the person sent it: the session's tool
 	// calls run in it from now on (pwcodescope.go). A session over a relay
-	// calls the tools as the person, with no chat's Scope.
+	// calls the tools as the person, with no chat's Scope. A send the
+	// Studio has already (again, or an answer kept for it) takes none: it
+	// carries the Scope it began with, and a change the person made since
+	// is the one that holds.
 	var sent *scopeSent
 	said := ""
-	if scopeTakers[key] && !t.relay {
+	if scopeTakers[key] && !t.relay && !again && !m.sentAlready(sendAt) {
 		if sent = scopeOfRequest(r); sent != nil {
 			said = m.takeScope(r, c, sent)
 		}

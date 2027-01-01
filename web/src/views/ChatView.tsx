@@ -50,6 +50,7 @@ import { type AppConfig, useAppConfig } from '../config'
 import { fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
 import { EFFORT_WORDS, setChatTools, setLabelScope, setPersona } from '../labelScope'
 import { tellChatScope } from '../pwcode/sentScope'
+import { rescopeHeld } from '../pwcode/session/heldSends'
 import { ChatHeader, ChatHeadRow } from '../components/ChatHeader'
 import { ChatScopeLine, type ChatScopeState } from '../components/ChatScope'
 import { useChatScope } from '../chatScope'
@@ -666,7 +667,11 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
   // its Scope is told to at once: from its next tool call, not its next
   // message (pwcode/sentScope.ts).
   const scopeTold = useRef<string | null>(null)
-  const tellScope = useCallback(() => { if (scopeTold.current) tellChatScope(scopeTold.current) }, [])
+  const tellScope = useCallback(() => {
+    if (!scopeTold.current) return
+    rescopeHeld(scopeTold.current)
+    tellChatScope(scopeTold.current)
+  }, [])
   const toggleScope = (tag: string) => {
     const next = new Set(scope)
     if (next.has(tag)) next.delete(tag)

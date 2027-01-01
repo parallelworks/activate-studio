@@ -73,7 +73,7 @@ func (m *Module) untoldScope(r *http.Request, c *conversations.Conversation, t *
 	if c.ID == "" || t.relay || l.Continued || l.ScopeNote != "" || strings.TrimSpace(text) == "" || slashLine.MatchString(strings.TrimSpace(text)) {
 		return ""
 	}
-	return scopeSaid(m.calledFor(r, saidScope(r, l.Library)), l.LabelScope)
+	return m.scopeWords(r, l.Library, l.LabelScope)
 }
 
 // pwNeedsAt is whether a viewer's pw code needed a model, when last asked.

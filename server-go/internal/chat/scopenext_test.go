@@ -8,12 +8,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 )
 
 // scopeBed is a piko chat over eight libraries whose first message went
@@ -423,5 +425,75 @@ func TestAScopeNamingALibraryThatIsGone(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(c.want, ",") {
 			t.Errorf("%v: the chat holds %v, want %v", c.library, got, c.want)
 		}
+	}
+}
+
+// TestWhatASessionIsToldOfEachScope: narrowed to one library, moved to
+// another, a label taken off, the main library alone, and back to every
+// library: each said as it is, and "no longer limits" only where the chat
+// has no limit. Read back from the message the session got each time.
+func TestWhatASessionIsToldOfEachScope(t *testing.T) {
+	b := newScopeBed(t)
+	for i, c := range []struct {
+		library any
+		labels  []string
+		want    string
+	}{
+		{[]any{"desktop"}, nil, "one library: Desktop."},
+		{[]any{"desktop", "papers"}, nil, "these libraries: Desktop, Papers."},
+		{[]any{"desktop"}, nil, "one library: Desktop."},
+		{[]any{"archive"}, nil, "one library: Archive."},
+		{[]any{"desktop"}, []string{"finance"}, "labeled: finance."},
+		{[]any{"desktop"}, nil, "one library: Desktop."},
+		{[]any{"desktop", "papers"}, nil, "these libraries: Desktop, Papers."},
+		{[]any{"kb"}, nil, "one library: " + b.m.primaryLabel() + "."},
+		{"all", nil, "no longer limits the libraries or labels"},
+	} {
+		text := "Step " + strconv.Itoa(i) + "."
+		if code, out := b.viewPost("/messages", `{"text":"`+text+`","sendId":"step-`+strconv.Itoa(i)+`"}`, scopeOf(c.library, c.labels, nil)); code != 200 {
+			t.Fatalf("step %d: %d %s", i, code, out)
+		}
+		typed, note, _ := strings.Cut(b.lastSent(), relayInstructionsHead)
+		limited := c.library != "all"
+		if typed != text || !strings.Contains(note, c.want) || strings.Contains(note, "no longer limits") == limited || strings.Contains(note, scopeChangeRule) != limited {
+			t.Errorf("step %d %v %v: %q", i, c.library, c.labels, b.lastSent())
+		}
+	}
+	// The main library alone, closed to the person: the chat reads none,
+	// and is told so, not that it has no limit.
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	closed := r.WithContext(foldergate.Close(r.Context(), &foldergate.Refusal{Status: 403, Reason: "closed for the test"}))
+	if said := b.m.scopeWords(closed, []string{"kb"}, nil); said != noLibrarySaid {
+		t.Errorf("closed: %q", said)
+	}
+	if said := b.m.scopeWords(closed, []string{"kb", "papers"}, nil); !strings.Contains(said, "one library: Papers.") {
+		t.Errorf("closed, with another: %q", said)
+	}
+	if said := b.m.scopeWords(r, []string{"all"}, nil); said != "" {
+		t.Errorf("every library: %q", said)
+	}
+}
+
+// TestAMessageSentAgainKeepsALaterChange: a message that went with every
+// library, whose answer the page did not get; the person unticks one; the
+// page sends the message again, with the Scope it began with. The chat
+// keeps the person's later choice.
+func TestAMessageSentAgainKeepsALaterChange(t *testing.T) {
+	b := newScopeBed(t)
+	body := `{"text":"Look again.","sendId":"snd-again"}`
+	if code, out := b.viewPost("/messages", body, scopeOf("all", nil, nil)); code != 200 {
+		t.Fatalf("send: %d %s", code, out)
+	}
+	if code := b.scopePost(`{"library":` + mustJSON(allBut("papers")) + `}`); code != 200 {
+		t.Fatalf("scope: %d", code)
+	}
+	if code, out := b.viewPost("/messages", body, scopeOf("all", nil, nil)); code != 200 {
+		t.Fatalf("again: %d %s", code, out)
+	}
+	if lib := b.link().Library; scopeAll(lib) || slices.Contains(lib, "papers") {
+		t.Errorf("widened back: %v", lib)
+	}
+	if got := b.call("search_kb", `{"query":"reservoir","library":"papers"}`); !strings.Contains(got, "outside this chat's scope") {
+		t.Errorf("search_kb: %s", got)
 	}
 }

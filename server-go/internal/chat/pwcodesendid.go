@@ -76,6 +76,16 @@ func (m *Module) answerKept(k string) (any, bool) {
 	return v, err == nil
 }
 
+// sentAlready is whether the send of the name k has its answer kept: a
+// repeat of one that went.
+func (m *Module) sentAlready(k string) bool {
+	if k == "" {
+		return false
+	}
+	_, ok := m.answerKept(k)
+	return ok
+}
+
 // sentMessageID is the chat's id of a message the view sent: one with a
 // name keeps an id made from it, so a repeat finds the message the first
 // kept, after a restart too.
