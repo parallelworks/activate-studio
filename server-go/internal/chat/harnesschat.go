@@ -438,7 +438,11 @@ func (m *Module) harnessText(r *http.Request, c *conversations.Conversation, lin
 	if before == "" && b.Len() > 0 {
 		before = "The person's message:\n\n"
 	}
-	return b.String() + before + content
+	conv := ""
+	if c != nil {
+		conv = c.ID
+	}
+	return b.String() + before + content + m.linkedNote(r, conv, content)
 }
 
 // harnessScopeWords is what a harness's session told was is told of its

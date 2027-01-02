@@ -4,6 +4,7 @@
 // and looks again as the first message starts the session.
 import { toast } from '@parallelworks/ui'
 import { type MentionLibrary, mentionToken } from '../components/MentionPalette'
+import { MENTION_MOST } from '../mentionScan'
 import { buildOpenHash } from '../nav'
 import { VIEWER_CACHES_CLEARED } from '../viewerCache'
 import { clearModelPick } from './newChatPick'
@@ -83,10 +84,12 @@ export function askPlace(item: LibraryItem): Promise<PlaceAnswer> {
   return read
 }
 
-/** A file as a message names it, a link to it in the library. */
+/** A file as a message names it, a link to it in the library: a token
+ *  where one holds it, else a citation link. */
 export function fileReference(path: string, library: string, libraries: readonly MentionLibrary[]): string {
-  if (!/[\]\n]/.test(path)) return mentionToken(path, library, libraries)
-  const hash = buildOpenHash({ kind: 'file', target: path, lib: library }).replace(/[()]/g, c => (c === '(' ? '%28' : '%29'))
+  const token = mentionToken(path, library, libraries)
+  if (!path.includes('\n') && token.length - 3 <= MENTION_MOST) return token
+  const hash = buildOpenHash({ kind: 'file', target: path, lib: library })
   return `[${(path.split('/').pop() ?? path).replace(/[[\]]/g, '')}](${hash})`
 }
 

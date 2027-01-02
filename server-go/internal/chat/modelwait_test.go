@@ -75,7 +75,7 @@ func TestAModelThatStopsSendingIsNamedAsTheReason(t *testing.T) {
 	gw.load([]reply{{frames: []any{delta(map[string]any{"role": "assistant", "content": ""}), delta(map[string]any{"content": "Late."}), finish("stop")}, wait: release}})
 	sse := post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c-stops", "userMessageId": "u1",
 		"messages": []any{map[string]any{"role": "user", "content": "hello"}}})
-	if !strings.Contains(sse, "The model sent nothing for 1 seconds, so the reply was stopped.") || strings.Contains(sse, "internal error") {
+	if !strings.Contains(sse, "The model sent nothing for 1 second, so the reply was stopped.") || strings.Contains(sse, "internal error") {
 		t.Errorf("%q", sse)
 	}
 }

@@ -1,9 +1,11 @@
 import { useEffect } from 'react'
 import { buildOpenHash } from '../nav'
 import { libraryNamesOf, type MentionLibrary } from './MentionPalette'
+import { mentionSpans } from '../mentionScan'
 
 /**
- * The @[path] tokens in sent messages read as links and open their file.
+ * The @[path] tokens in sent messages read as links and open their file,
+ * read as the server reads them (mentionScan).
  * The chat package draws a user's message as plain text, and React owns
  * those text nodes, so nothing here changes the DOM: the tokens are styled
  * with the CSS Custom Highlight API (::highlight(studio-mention) in
@@ -11,7 +13,6 @@ import { libraryNamesOf, type MentionLibrary } from './MentionPalette'
  * the pointer. A browser without highlights shows the tokens as plain text
  * and clicks still open them.
  */
-const TOKEN = /@\[([^\]\n]{1,500})\]/g
 const LIB = /^([a-z0-9][a-z0-9_-]{0,39}):(.+)$/
 
 /** The file a token names: by a name of its library's, as the person sees
@@ -44,9 +45,8 @@ function bubbleTexts(root: HTMLElement): Text[] {
 }
 
 function tokenAt(node: Text, offset: number): string | null {
-  TOKEN.lastIndex = 0
-  for (let m = TOKEN.exec(node.data); m; m = TOKEN.exec(node.data)) {
-    if (offset >= m.index && offset <= m.index + m[0].length) return m[1]
+  for (const m of mentionSpans(node.data)) {
+    if (offset >= m.start && offset <= m.end) return m.body
   }
   return null
 }
@@ -74,11 +74,10 @@ export function MentionLinks({ canvas, libraries }: { canvas: React.RefObject<HT
       if (!css?.highlights || !HighlightCtor) return
       const ranges: Range[] = []
       for (const t of bubbleTexts(root)) {
-        TOKEN.lastIndex = 0
-        for (let m = TOKEN.exec(t.data); m; m = TOKEN.exec(t.data)) {
+        for (const m of mentionSpans(t.data)) {
           const r = document.createRange()
-          r.setStart(t, m.index)
-          r.setEnd(t, m.index + m[0].length)
+          r.setStart(t, m.start)
+          r.setEnd(t, m.end)
           ranges.push(r)
         }
       }

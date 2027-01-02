@@ -123,6 +123,8 @@ func since(rel string) string {
 		return "The transfers that were in it are not listed since."
 	case rel == "held-tool-calls.json":
 		return "The calls that waited in it for approval cannot be approved since."
+	case rel == "computers.json":
+		return "The threads set for computers in it are not used since."
 	case rel == "library-names.json":
 		return "The names given to libraries in it are not shown since."
 	case rel == "saved-queries.json":
