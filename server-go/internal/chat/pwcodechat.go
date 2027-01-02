@@ -2063,12 +2063,12 @@ func (t *pwTurn) handle(ev *jsonv.Object) bool {
 			turn = own
 		}
 		if t.link != nil && turn != "" && turn == own {
-			dropped := t.m.steerSeen(t.convID, t.link.Session, str("noteId"), turn)
+			dropped := t.m.steerSeen(t.convID, t.link.Session, str("noteId"), turn, str("type") == "user_note")
 			// One with "before" (the message it lands ahead of) was held
 			// over from a turn of this daemon's that was stopped while it
 			// waited, under that turn: the newest of its note goes.
 			if !dropped && str("type") == "user_note" && str("before") != "" {
-				t.m.dropNewestNote(t.convID, t.link.Session, str("noteId"))
+				t.m.dropNewestNote(t.convID, t.link.Session, str("noteId"), true)
 			}
 		}
 	case "state":

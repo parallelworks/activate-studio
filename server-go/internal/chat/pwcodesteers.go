@@ -124,6 +124,8 @@ func (m *Module) noteSteer(r *http.Request, c *conversations.Conversation, body,
 	_, landed := m.pw.steerLanded[steerKey(session, note, turn)]
 	m.pw.mu.Unlock()
 	if landed && turn != "" {
+		// Its frame came first: it is in the turn already.
+		m.Conv.KeepSteered(c.ID, text)
 		return
 	}
 	owner := ""
@@ -147,21 +149,22 @@ func (m *Module) steerWithdrawn(c *conversations.Conversation, answer any) {
 		if note == "" {
 			continue
 		}
-		if m.steerSeen(c.ID, session, note, turn) {
+		if m.steerSeen(c.ID, session, note, turn, false) {
 			continue
 		}
 		// piko has just taken this note back: where the Studio follows no
 		// turn (one begun in a terminal, on the web, or before the Studio
 		// started), or knew the steer by another, the newest of that note
 		// goes, whatever its turn.
-		m.dropNewestNote(c.ID, session, note)
+		m.dropNewestNote(c.ID, session, note, false)
 	}
 }
 
 // dropNewestNote takes the newest steer of the session with this note off
 // the list, whatever its turn: piko's note ids are its daemon's, so the
-// newest is the one this daemon gave.
-func (m *Module) dropNewestNote(convID, session, note string) {
+// newest is the one this daemon gave. One that landed keeps its words with
+// the chat (steerSeen).
+func (m *Module) dropNewestNote(convID, session, note string, landed bool) {
 	var newest *conversations.PikoSteer
 	for _, p := range m.Conv.PikoSteers(convID) {
 		if p.Session == session && p.Note == note && p.Message == "" {
@@ -170,14 +173,20 @@ func (m *Module) dropNewestNote(convID, session, note string) {
 		}
 	}
 	if newest != nil {
-		m.Conv.DropPikoSteers(convID, newest.Same)
+		for _, p := range m.Conv.DropPikoSteers(convID, newest.Same) {
+			if landed {
+				m.Conv.KeepSteered(convID, p.Text)
+			}
+		}
 	}
 }
 
 // steerSeen is a frame that a steer landed in the turn, or was taken back:
 // its entry, of that turn, goes, and the frame is kept a moment for an
-// answer that comes after it.
-func (m *Module) steerSeen(convID, session, note, turn string) bool {
+// answer that comes after it. The words of one that landed stay with the
+// chat (KeepSteered): the person named its files, and the chat has the
+// steer as a message only once the session's history is read.
+func (m *Module) steerSeen(convID, session, note, turn string, landed bool) bool {
 	if note == "" || turn == "" {
 		return false
 	}
@@ -193,9 +202,15 @@ func (m *Module) steerSeen(convID, session, note, turn string) bool {
 	}
 	m.pw.steerLanded[steerKey(session, note, turn)] = now
 	m.pw.mu.Unlock()
-	return len(m.Conv.DropPikoSteers(convID, func(p conversations.PikoSteer) bool {
+	gone := m.Conv.DropPikoSteers(convID, func(p conversations.PikoSteer) bool {
 		return p.Session == session && p.Note == note && p.Turn == turn
-	})) > 0
+	})
+	if landed {
+		for _, p := range gone {
+			m.Conv.KeepSteered(convID, p.Text)
+		}
+	}
+	return len(gone) > 0
 }
 
 // dropQueuedText takes a steer kept from the chat's queue with these words

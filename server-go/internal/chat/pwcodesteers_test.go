@@ -249,12 +249,12 @@ func TestAFrameDropsOnlyTheSteerOfItsOwnTurn(t *testing.T) {
 	m, _ := pwModule(t, &fakePW{}, nil)
 	conv := steerChat(m, unfinishedReply(), time.Now(), "bravo")
 	m.Conv.AddPikoSteer(conv, conversations.PikoSteer{Session: "s1", Note: "note-1", Text: "unknown turn", At: m.Conv.Now()})
-	m.steerSeen(conv, "s1", "note-1", "tn-b")
-	m.steerSeen(conv, "s1", "note-1", "")
+	m.steerSeen(conv, "s1", "note-1", "tn-b", true)
+	m.steerSeen(conv, "s1", "note-1", "", true)
 	if got := m.Conv.PikoSteers(conv); len(got) != 2 {
 		t.Fatalf("a frame of another turn, or of none, dropped: %+v", got)
 	}
-	m.steerSeen(conv, "s1", "note-1", "tn-a")
+	m.steerSeen(conv, "s1", "note-1", "tn-a", true)
 	if got := m.Conv.PikoSteers(conv); len(got) != 1 || got[0].Text != "unknown turn" {
 		t.Fatalf("after the frame of its own turn: %+v", got)
 	}

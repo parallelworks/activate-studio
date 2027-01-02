@@ -230,6 +230,10 @@ func (m *Module) personSaid(ctx ToolCtx) *personSaid {
 			for _, f := range c.Wrote {
 				p.wrote[[2]string{f.Library, f.Path}] = true
 			}
+			// Steers piko took into a turn, as the person sent them.
+			for _, t := range c.Steered {
+				said(t)
+			}
 			for _, msg := range c.Messages {
 				if msg.Role == "user" {
 					said(deref(msg.Content))
