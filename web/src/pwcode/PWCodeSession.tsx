@@ -72,6 +72,7 @@ import { AgentModelControls } from '../code/AgentModelControls'
 import { useSession } from '../components/PWCodeEngine'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
 import { claimLostCopies, mayBeLost, NotSent, pikoKeptItSilently, Unfinished, unfinishedOf, unsentOf, withoutClaimed, type Unsent } from './session/NotSent'
+import { useEarlierMessages } from './session/earlierMessages'
 import { dismissUnsent, resendThroughStream } from './session/resendUnsent'
 
 import { needsActivate } from '../accounts'
@@ -379,7 +380,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // that learns it), not as it was last drawn.
   const said = usePikoSaid(sessionId, conversationId)
   const keepGone = useCallback(() => pikoSaid(sessionId, conversationId) === 'gone', [sessionId, conversationId])
-  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, numbering: imageNumbers, keep: { in: pikoGoneImages, as: sessionId, when: keepGone }, onError: notify })
+  const composerImages = useComposerImages({ machine, sessionId, messages: transcript?.messages, after: conversation.imageSeq, numbering: imageNumbers, keep: { in: pikoGoneImages, as: sessionId, when: keepGone }, onError: notify })
   const { connected, disconnected } = pwCode.useSessionEvents(machine, sessionId, fresh ? conversation.cursor : undefined, onFeed)
   const staleFor = useStaleFor(detail, connected)
   const page = usePwCodeComposer({
@@ -553,7 +554,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   // The chat list and the menu mark the chat as the session is now, and a
   // reply that ends in front of the person is seen.
   const running = page.turn.running
-  useNoticeState(conversationId, running, transcript ? pendingApprovals(transcript).length : 0, personsMessages(transcript?.messages))
+  useNoticeState(conversationId, running, transcript ? pendingApprovals(transcript).length : 0, personsMessages(transcript?.messages.slice(transcript.paged ?? 0)))
 
   // Until the session's transcript first arrives, the chat's own record of
   // it (read as this person, chatRecord.ts) is drawn, as before the session
@@ -682,6 +683,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     if (!transcript || stored) return
     if (firstIds.current?.session !== sessionId) { firstIds.current = { session: sessionId, ids: new Set(messages?.map(m => m.id)) }; return }
     const now = settings.model.value ?? ''
+    for (const m of transcript.messages.slice(0, transcript.paged ?? 0)) firstIds.current.ids.add(m.id)
     const fresh = (messages ?? []).filter(m => m.role !== 'user' && !firstIds.current!.ids.has(m.id) && !(m.id in seenOn) && m.parts?.some(p => p.kind === 'error'))
     if (fresh.length && now) setSeenOn(was => ({ ...was, ...Object.fromEntries(fresh.map(m => [m.id, now])) }))
   }, [transcript, stored, sessionId, messages, settings.model.value, seenOn])
@@ -822,6 +824,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
           agent={agent} onSelectAgent={setAgent} switcher={switcher} />
       : undefined
   const banner = <SessionBanner banner={screen.banner} />
+  const earlier = useEarlierMessages(conversation, describeError)
   const contextRow = detail && !!detail.pullRequests?.length && <SessionPullRequests machine={machine} sessionId={sessionId} pullRequests={detail.pullRequests} />
   const place = detail && (
     <SessionPlace machine={machine} sessionId={sessionId} machineName={page.machineName} on={machineRead.machine ?? undefined}
@@ -876,10 +879,12 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   {restart}
                 </div>
               ) : undefined}
-              banners={banner}
+              banners={<>{banner}{earlier.notice}</>}
               label="piko session"
               flush
               find
+              {...earlier.view}
+              loadingStart={earlier.loadingStart}
               workingIndicator={false}
               dropFiles
               footer={<>

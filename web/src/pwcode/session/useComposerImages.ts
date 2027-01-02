@@ -67,6 +67,7 @@ export function useComposerImages({
   machine,
   sessionId,
   messages,
+  after,
   numbering,
   keep,
   onError,
@@ -76,6 +77,9 @@ export function useComposerImages({
   sessionId?: string
   /** The live transcript: the fetched history misses what the terminal sent since. */
   messages: readonly { content?: string | null | undefined }[] | undefined
+  /** The highest image number the messages before those hold (a long
+   *  session is read from its end). */
+  after?: number
   /** The counter every composer on one session numbers its images from. */
   numbering?: { current: number }
   /** Where the images waiting here go while this composer is closed, and come
@@ -89,6 +93,7 @@ export function useComposerImages({
     machine,
     sessionId,
     messages,
+    after,
     numbering,
     onError,
     describeError,

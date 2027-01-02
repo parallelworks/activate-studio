@@ -96,7 +96,11 @@ const toldMark = pwcode.StudioMark
 // "user_message", or an object with neither, as a queued message is), the
 // text of a Studio tool's answer (kind "tool_result", whose call, where
 // the history has it, is a Studio tool's; type "tool_end" of a Studio
-// tool), and a session's preview. v is not changed: what is cut is a
+// tool), the person's earlier messages named beside the end of a
+// transcript ("prompt", "prompts"), and a session's preview. A tool's
+// answer whose call is not in v (a page of a history begins after it) is
+// taken as a Studio tool's: only words with the Studio's keyed sum are left
+// out of it. v is not changed: what is cut is a
 // copy, one level deep along the way to each string cut, and v itself
 // when nothing is, as the Studio's readers of a session may still hold
 // parts of it (fillOnOpen reads its history past the request).
@@ -170,7 +174,9 @@ func (w *toldWalk) object(o *jsonv.Object) (any, bool) {
 				}
 			}
 		case *jsonv.Object, []any:
-			if lookedInto(o) {
+			if list, ok := x.([]any); ok && k == "prompts" && !isItem(o) && !o.Has("type") {
+				n, cut = w.prompts(list)
+			} else if lookedInto(o) {
 				n, cut = w.copy(x)
 			}
 		}
@@ -185,6 +191,20 @@ func (w *toldWalk) object(o *jsonv.Object) (any, bool) {
 		return c, true
 	}
 	return o, false
+}
+
+// prompts is a list of the person's messages, each without the Studio's
+// words, and whether any had them.
+func (w *toldWalk) prompts(in []any) (any, bool) {
+	out, cut := append([]any(nil), in...), false
+	for i, e := range in {
+		if s, ok := e.(string); ok && pwcode.HasStudioWords(s) {
+			if typed := w.m.cutMessage(s); typed != s {
+				out[i], cut = typed, true
+			}
+		}
+	}
+	return out, cut
 }
 
 // isItem is whether o is a history item.
@@ -234,7 +254,7 @@ func (w *toldWalk) rule(o *jsonv.Object) func(key string) func(string) string {
 		switch k {
 		case "preview":
 			return pwcode.WithoutPreviewWords
-		case "text", "content":
+		case "text", "content", "prompt":
 			return w.m.cutMessage
 		}
 		return nil

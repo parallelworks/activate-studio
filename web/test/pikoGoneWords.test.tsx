@@ -29,6 +29,10 @@ const machine = { id: 'studio', name: 'box', kind: 'existing', status: 'connecte
 const MISSING = { state: 'missing', byHand: { command: 'curl -fsSL https://activate.example/cli/install.sh | bash' } }
 const INSTALLED = { state: 'ready', signIn: 'endpoint', installed: { path: '/home/alex/.local/bin/pw', kind: 'pw', version: 'v8.5.0' }, ours: true }
 
+/** A picture's name. Its number goes past every picture sent from this page
+ *  to the session before, which the tests here share. */
+const IMAGE = /^\[Image #\d+\]$/
+
 /** What piko was given, in order, as a message or as direction. */
 let got: string[]
 /** The pictures each message piko was given went with. */
@@ -346,32 +350,32 @@ describe('a message refused as piko is gone from this computer', () => {
     await chatOpen()
     await sessionView()
     fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
-    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    expect(await screen.findAllByRole('img', { name: IMAGE }, { timeout: 5000 })).toHaveLength(1)
     await settle(300)
     act(() => { markPikoGone({ session: 's1' }) })
     expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toBeInTheDocument()
     await settle(300)
-    expect(screen.getAllByRole('img', { name: '[Image #1]' })).toHaveLength(1)
+    expect(screen.getAllByRole('img', { name: IMAGE })).toHaveLength(1)
     offer = INSTALLED
     act(() => { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)) })
     await waitFor(() => expect(screen.queryByTestId('piko-gone')).toBeNull(), { timeout: 5000 })
-    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    expect(await screen.findAllByRole('img', { name: IMAGE }, { timeout: 5000 })).toHaveLength(1)
   }, 20000)
 
   it('put back by a refusal and taken out in a box that stays open, does not come back as the box closes', async () => {
     await chatOpen()
     await sessionView()
     fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
-    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    expect(await screen.findAllByRole('img', { name: IMAGE }, { timeout: 5000 })).toHaveLength(1)
     // Refused without piko said gone: the session's view stays, the
     // picture back in its box.
     gone = 'plain'
     await send('look at this')
     await settle(500)
     expect(screen.queryByTestId('piko-gone')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Remove [Image #1]' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Remove \[Image #\d+\]$/ }))
     await settle(100)
-    expect(screen.queryAllByRole('img', { name: '[Image #1]' })).toHaveLength(0)
+    expect(screen.queryAllByRole('img', { name: IMAGE })).toHaveLength(0)
     act(() => { markPikoGone({ session: 's1' }) })
     expect(await screen.findByTestId('piko-gone', {}, { timeout: 5000 })).toBeInTheDocument()
     await settle(300)
@@ -382,7 +386,7 @@ describe('a message refused as piko is gone from this computer', () => {
     await chatOpen()
     await sessionView()
     fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
-    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    expect(await screen.findAllByRole('img', { name: IMAGE }, { timeout: 5000 })).toHaveLength(1)
     await settle(300)
     page.rerender(wrap(false))
     await settle(300)
@@ -395,12 +399,12 @@ describe('a message refused as piko is gone from this computer', () => {
     await chatOpen()
     await sessionView()
     fireEvent.paste(box(), { clipboardData: { files: [new File(['png'], 'shot.png', { type: 'image/png' })], getData: () => '' } })
-    expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+    expect(await screen.findAllByRole('img', { name: IMAGE }, { timeout: 5000 })).toHaveLength(1)
     gone = true
     await send('look at this')
     await lineWith('look at this')
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove [Image #1]' }))
-    expect(screen.queryAllByRole('img', { name: '[Image #1]' })).toHaveLength(0)
+    fireEvent.click(await screen.findByRole('button', { name: /^Remove \[Image #\d+\]$/ }))
+    expect(screen.queryAllByRole('img', { name: IMAGE })).toHaveLength(0)
     await backAndSent('look at this')
     expect(screen.queryAllByRole('img', { name: /\[Image #\d\]/ })).toHaveLength(0)
     expect(gotImages).toEqual([0])
@@ -420,7 +424,7 @@ describe('a message refused as piko is gone from this computer', () => {
       const plus = document.querySelector<HTMLInputElement>('input[type="file"]')!
       Object.defineProperty(plus, 'files', { configurable: true, value: [new File(['png'], 'shot.png', { type: 'image/png' })] })
       fireEvent.change(plus)
-      expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+      expect(await screen.findAllByRole('img', { name: IMAGE }, { timeout: 5000 })).toHaveLength(1)
       gone = true
       late = ms
       fireEvent.change(box(), { target: { value: 'look at this' } })
@@ -429,16 +433,16 @@ describe('a message refused as piko is gone from this computer', () => {
       await settle(ms + 500)
       await lineWith('look at this')
       // The line's box: the picture, kept to go with the words.
-      expect(screen.getAllByRole('img', { name: '[Image #1]' })).toHaveLength(1)
+      expect(screen.getAllByRole('img', { name: IMAGE })).toHaveLength(1)
       gone = false
       offer = INSTALLED
       act(() => { window.dispatchEvent(new CustomEvent(PIKO_OFFER_EVENT)) })
       await waitFor(() => expect(screen.queryByTestId('piko-gone')).toBeNull(), { timeout: 5000 })
-      expect(await screen.findAllByRole('img', { name: '[Image #1]' }, { timeout: 5000 })).toHaveLength(1)
+      expect(await screen.findAllByRole('img', { name: IMAGE }, { timeout: 5000 })).toHaveLength(1)
       await settle(300)
       expect(box().value).toBe('look at this')
       fireEvent.keyDown(box(), { key: 'Enter' })
-      await waitFor(() => expect(got).toContain('look at this [Image #1]'), { timeout: 5000 })
+      await waitFor(() => expect(got).toContainEqual(expect.stringMatching(/^look at this \[Image #\d+\]$/)), { timeout: 5000 })
       expect(gotImages).toEqual([1])
     }, 20000)
   }
