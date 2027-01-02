@@ -20,6 +20,8 @@ import (
 var endpointRoutes = map[string]bool{
 	"GET ":                            true,
 	"GET /transcript":                 true,
+	"GET /history":                    true,
+	"GET /search":                     true,
 	"GET /palette":                    true,
 	"GET /subagents":                  true,
 	"GET /models":                     true,

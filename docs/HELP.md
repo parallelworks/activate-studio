@@ -286,11 +286,11 @@ Labels group files without moving them. Label a folder and everything in it carr
 
 ## Assistant
 
-Ask in plain language. The assistant searches your libraries, reads the files that matter, and links each source it used. A link opens the file in the Library, in the library it came from.
+Ask in plain language. The assistant searches your libraries, reads the files that matter, and links each source it used, which opens in the Library.
 
 ### Start a chat
 
-1. Open **Assistant**. An empty chat is open, or the chat you had open, after a reload, an update or a restart of the app. **New chat**, in the list, opens another; a tab or window you open yourself starts with it.
+1. Open **Assistant**. An empty chat is open, or the chat you had open, after a reload, update or restart. **New chat**, in the list, opens another; a tab or window you open yourself starts with it.
 2. Type a question and press Enter. The starters under the box are examples to click.
 
 Chats are kept in the Studio, and go into a library only when you save one; see [The chat list](#view=help:the-chat-list).
@@ -300,7 +300,7 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 - **+**, then **Add files**, attaches files or images. On a Studio you sign in to they go to `uploads/chat` in My library, read by you alone. **Attachments**, in the chat list, lists them.
 - **+**, then **Tools**, turns kinds of tools on or off, such as workflows, transfers or an MCP server. A dot on **+** means something is off.
 - **@** points at a library file. The assistant gets its text with your question.
-- **/** lists the commands, skills, agents and personas the chat can run. `/help` lists them all.
+- **/** lists the commands, skills, agents and personas the chat can run.
 - The button at the right of the box names the model and its effort, such as **Coder, high**, and one menu sets both. **Effort** is how long the model reasons before it answers; **Default** leaves it to the model.
 
 ### The line under the box
@@ -325,17 +325,17 @@ Another tab or browser keeps its own Scope until it sends. A message typed in pi
 ### While a reply is written
 
 - Thinking and tool calls fold to one line each; click one to open it.
-- A tool call that failed has a red dot and the tool's own words for why. A command that failed gives its exit code first, then the last lines it wrote to STDERR, or of its output.
-- A message you send meanwhile steers the reply, which takes it in at its next step.
+- A tool call that failed has a red dot and the tool's own words for why; a command's exit code comes first, then the last lines it wrote.
+- A message you send meanwhile is taken in at the reply's next step.
 - Escape or **Stop** stops the reply.
 - Closing the Studio while it writes keeps what the reply has so far, with a line under it; send a message to have it go on. A message it had not begun to answer is kept as not sent, with **Send again**.
-- Ctrl+F (⌘F on a Mac) finds text in the conversation.
+- Ctrl+F (⌘F on a Mac) finds text in the whole conversation. Scrolling up in a long one reads back to its first message.
 
 ### In an answer
 
-- **Copy** and the other actions show under a reply as you point at it. How long it took and when it ended are in its details, after the actions. In a piko chat the last reply's stay in view.
+- **Copy** and the other actions show under a reply as you point at it. Its details, after them, say how long it took and when it ended. In a piko chat the last reply's stay in view.
 - Equations are typeset. A picture, page or 3D model of a library file shows in place.
-- When a reply ends, chips above the box, and above any card over it, suggest what to do next.
+- When a reply ends, chips above the box suggest what to do next.
 
 ### Messages
 

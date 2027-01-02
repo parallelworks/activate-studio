@@ -344,6 +344,8 @@ func TestEndpointDaemonIsSentWhatIsListed(t *testing.T) {
 		body          any
 	}{
 		{"GET", "/v1/sessions/e1", nil},
+		{"GET", "/v1/sessions/e1/history?before=9&prefix=p", nil},
+		{"GET", "/v1/sessions/e1/search?q=a&before=9&prefix=p", nil},
 		{"POST", "/v1/sessions/e1/messages", jsonv.NewObject("text", "hi")},
 		{"POST", "/v1/sessions/e1/commands", jsonv.NewObject("name", "goal", "args", "tests pass")},
 		{"POST", "/v1/sessions/e1/commands", jsonv.NewObject("name", "compact")},

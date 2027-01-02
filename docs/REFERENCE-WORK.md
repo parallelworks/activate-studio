@@ -336,7 +336,7 @@ A piko chat is shown with `@parallelworks/piko` and `@parallelworks/ui/ai`, comp
 
 Only what the view uses passes (`pwcode.ProxyRoute`, `server-go/internal/pwcode/proxyroutes.go`, which the relay client also uses), as piko on the web's session page uses it and the platform relays it:
 
-- `GET` of the session, `transcript`, `palette`, `models`, `worktree`, `pull-requests`, `claude-code/accounts`, `subagents` and `subagents/{id}`, `images/{ref}` and `github-images/{asset}`;
+- `GET` of the session, `transcript`, `history`, `search`, `palette`, `models`, `worktree`, `pull-requests`, `claude-code/accounts`, `subagents` and `subagents/{id}`, `images/{ref}` and `github-images/{asset}`;
 - `POST` of `messages`, `direction`, `direction/withdraw`, `interrupt`, `stop`, `texts`, `images`, `approvals/{id}`, `background`, `recap`, `goal`, `clear`, `compact`, `plan`, `shell`, `commands`, `subagents/stop-all` and `subagents/{id}/` `messages`, `direction`, `direction/withdraw`, `stop` and `dismiss`;
 - `DELETE` of `queued/{turn}`;
 - `PATCH` of `settings`.
@@ -424,6 +424,14 @@ The event feed the package opens at `/ws/code/...` is `/api/pwcode-feed/...`. `m
 ### Switching chats
 
 `GET .../transcript` is passed on as it arrives (`pwcode.StreamGetter`, on both paths, with a 2 minute limit), gzipped for a browser that takes it, so the end the session sends first is drawn while the rest comes. Only a `200` with `application/json` passes (502 otherwise), with `nosniff` and none of the machine's or platform's other headers, after the same ownership check and route allowlist as every other route. A daemon without the route (404 or 405) is read once whole by the Studio and answered in the same form, end first (`tail`, 200 history items by default), so the page asks once rather than twice in a row.
+
+The page asks for the end alone (`older=omit`), and for what comes before as the person reaches it:
+
+- `GET .../history?before=&prefix=&limit=&previews=refs` is the page of history items before the ones held (`{items, start, prefix}`), and `GET .../search?q=&before=&prefix=` is where a text is in the items before (`{matches, truncated}`), which Find in the chat reads back to. `before` and `prefix` are what the transcript's end said (`historyStart`, `historyPrefix`), then what the last page said.
+- Both are passed on with the checks of every other route here, and the Studio's own words are left out of a page as out of the transcript. A tool answer whose call is in another page is taken as a Studio tool's: only words with the Studio's keyed sum are left out of it.
+- A session whose earlier part was rewritten meanwhile, as by a rewind, answers 409 `agents_history_changed`, and the page reads the transcript again.
+- A machine, a relay or a desktop app that does not know the routes (404, 405 or 501) leaves the chat at the part it has, with no line. Any other failure says **Earlier messages could not be read**, with **Try again** (`web/src/pwcode/session/earlierMessages.tsx`).
+- The place the person reads stays where it is as a page comes in, and only the rows near it are drawn, however many messages are held.
 
 In the page:
 

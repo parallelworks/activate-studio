@@ -218,7 +218,7 @@ func TestASessionInAnothersChatIsAnsweredAsNone(t *testing.T) {
 	// One that bob's own sign-in does reach is refused while a chat of ada's
 	// holds it, and nothing reaches it.
 	m.Conv.CreateWith(&title, "ada", nil, &conversations.PWCodeLink{Site: pwcode.RelaySite("m2"), Relay: true, Session: "s1", Machine: "m2", MachineName: "other-box", CreatedAt: m.Conv.Now()})
-	for _, c := range [][2]string{{"GET", ""}, {"POST", "messages"}, {"POST", "interrupt"}} {
+	for _, c := range [][2]string{{"GET", ""}, {"GET", "history"}, {"GET", "search"}, {"POST", "messages"}, {"POST", "interrupt"}} {
 		if code, out := ask("s1", c[0], c[1]); code != 404 || !strings.Contains(out, noPageSession) {
 			t.Errorf("s1 %s %s: %d %s", c[0], c[1], code, out)
 		}
@@ -226,7 +226,7 @@ func TestASessionInAnothersChatIsAnsweredAsNone(t *testing.T) {
 	if remote.calls+local.calls != 0 || remote.interrupts != 0 || len(remote.messages) != 0 {
 		t.Error("ada's session was reached")
 	}
-	for _, c := range [][2]string{{"GET", ""}, {"GET", "transcript"}, {"POST", "archive"}} {
+	for _, c := range [][2]string{{"GET", ""}, {"GET", "transcript"}, {"GET", "history"}, {"GET", "search"}, {"POST", "archive"}} {
 		code, got := ask("s9", c[0], c[1])
 		wantCode, want := ask("s-none", c[0], c[1])
 		if code != 404 || code != wantCode || got != want {
@@ -304,7 +304,7 @@ func TestASessionAnothersChatContinuedIsStillTheViewersOwn(t *testing.T) {
 		l.Site, l.Relay, l.Session, l.Machine, l.Continued = pwcode.RelaySite("m2"), true, "s1", "m2", true
 		m.Conv.SetPWCode(chat.ID, &l)
 		calls := len(plat.relayed)
-		for _, c := range [][2]string{{"GET", ""}, {"POST", "messages"}, {"POST", "interrupt"}} {
+		for _, c := range [][2]string{{"GET", ""}, {"GET", "history"}, {"GET", "search"}, {"POST", "messages"}, {"POST", "interrupt"}} {
 			if code, out := ask("m2", "s1", c[0], c[1], `{"text":"x"}`); code != http.StatusNotFound || !strings.Contains(out, noPageSession) {
 				t.Errorf("started by the chat (%+v) %s %s: %d %s", l, c[0], c[1], code, out)
 			}
