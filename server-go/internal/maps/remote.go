@@ -60,6 +60,12 @@ const entriesInit = " CREATE TABLE ek (i TEXT, t INT64, inode, sname, sroll, nam
 
 var (
 	entriesFill = "DELETE FROM ek; INSERT INTO ek SELECT " + gufi.InodeText("inode") + ", mtime, inode, sname, sroll, name FROM vrpentries; "
+	// entriesDone, at the end of a list, gives ek's pages back to the
+	// thread's database as soon as the folder is done; a list that stops
+	// before it leaves them to the next folder's entriesFill.
+	entriesDone = " DELETE FROM ek;"
+	// foldersDone is entriesDone with the fetch's passages.
+	foldersDone = "DELETE FROM " + passagesTable + ";" + entriesDone
 	// entrySQL joins the Studio's earlier ext_vectors_by_file (source
 	// "external") to its entries. CROSS JOIN keeps the vectors first.
 	entrySQL = "CROSS JOIN ek e ON e.i = " + gufi.InodeText("x.vinode") + " AND e.t = CAST(x.vmtime AS INT64)"
@@ -127,10 +133,10 @@ func CountStages(external *string) []string {
 		st[1] += entriesInit
 		st = append(st, "--external-copy", *external,
 			entriesFill+"INSERT INTO t SELECT 'e', x.vector_model_name, count(DISTINCT e.inode), count(*), total(length(x.chunk_content)) FROM extdb.ext_vectors_by_file x "+entrySQL+" "+
-				"WHERE x.vector_model_name LIKE "+lit(extModels)+" AND length(x.embedding) >= 1536 GROUP BY x.vector_model_name;",
+				"WHERE x.vector_model_name LIKE "+lit(extModels)+" AND length(x.embedding) >= 1536 GROUP BY x.vector_model_name;"+entriesDone,
 			"--external-copy", *external,
 			entriesFill+"INSERT INTO t SELECT 'x', x.vector_model_name, count(DISTINCT e.inode), count(*), total(length(x.chunk_content)) FROM extdb.ext_vectors x "+commonSQL+" "+
-				"WHERE x.vector_model_name LIKE "+lit(extModels)+" AND "+commonVec+" GROUP BY x.vector_model_name;")
+				"WHERE x.vector_model_name LIKE "+lit(extModels)+" AND "+commonVec+" GROUP BY x.vector_model_name;"+entriesDone)
 	}
 	return append(st,
 		"-E", "INSERT INTO t SELECT 's', (SELECT model FROM gvecmodel LIMIT 1), count(DISTINCT g.fname), count(*), total(g.cid * (unicode(g.h) % 89 + 1)) "+
@@ -169,6 +175,15 @@ func FetchStages(model, source string, below, textBelow int64, external *string)
 			"SELECT h, p, round(vec_distance_l2(s, vec_sub(s, s)) / c, 5), hex(vec_quantize_int8(vec_normalize(s), 'unit')), " + text("h", "x") + " " +
 			"FROM acc WHERE rn = c;"
 	}
+	// Only the first passage of a file keeps its path, and its text only
+	// where the file's text comes along, as much as comes: the fold takes
+	// both from there, and the table holds the folder's passages at once.
+	// The window's sort holds what its rows carry, so each row is cut to
+	// what is kept (the first 1536 bytes of its vector, the text that
+	// comes along) in a query of its own, which SQLite does not fold into
+	// the window's: a row of GUFI's format carries 4096 floats.
+	cut := fmt.Sprintf("substr(x.chunk_content, 1, %d)", RemoteTextChars)
+	firstOnly := fmt.Sprintf("CASE WHEN rn = 1 THEN p END, CASE WHEN rn = 1 AND h < %d THEN x END", textBelow)
 	st := []string{"-I", "CREATE TABLE t (" + cols + ");", "-K", "CREATE TABLE agg (" + cols + ");"}
 	if source == "ext" {
 		if external == nil {
@@ -176,10 +191,10 @@ func FetchStages(model, source string, below, textBelow int64, external *string)
 		}
 		st[1] += entriesInit + passagesInit
 		st = append(st, "--external-copy", *external,
-			entriesFill+"DELETE FROM "+passagesTable+"; INSERT INTO "+passagesTable+" SELECT e.inode AS i, "+
-				"row_number() OVER (PARTITION BY e.inode ORDER BY x.chunk_id) AS rn, count(*) OVER (PARTITION BY e.inode) AS c, substr(x.embedding, 1, 1536) AS e, "+hashSQL("e.inode")+" AS h, "+
-				"rpath(e.sname, e.sroll)||'/'||e.name AS p, x.chunk_content AS x FROM extdb.ext_vectors x "+commonSQL+" "+
-				"WHERE x.vector_model_name = "+lit(model)+" AND "+commonVec+" AND "+hashSQL("e.inode")+" < "+strconv.FormatInt(below, 10)+"; INSERT INTO t WITH RECURSIVE "+fold("i", passagesTable, "CROSS JOIN"),
+			entriesFill+"DELETE FROM "+passagesTable+"; INSERT INTO "+passagesTable+" SELECT i, rn, c, e, h, "+firstOnly+" FROM (SELECT i, "+
+				"row_number() OVER (PARTITION BY i ORDER BY k) AS rn, count(*) OVER (PARTITION BY i) AS c, e, h, p, x FROM (SELECT e.inode AS i, x.chunk_id AS k, substr(x.embedding, 1, 1536) AS e, "+hashSQL("e.inode")+" AS h, "+
+				"rpath(e.sname, e.sroll)||'/'||e.name AS p, "+cut+" AS x FROM extdb.ext_vectors x "+commonSQL+" "+
+				"WHERE x.vector_model_name = "+lit(model)+" AND "+commonVec+" AND "+hashSQL("e.inode")+" < "+strconv.FormatInt(below, 10)+")); INSERT INTO t WITH RECURSIVE "+fold("i", passagesTable, "CROSS JOIN")+" "+foldersDone,
 			"-E", "SELECT 1 WHERE 0;")
 	} else if source == "external" {
 		if external == nil {
@@ -187,10 +202,10 @@ func FetchStages(model, source string, below, textBelow int64, external *string)
 		}
 		st[1] += entriesInit + passagesInit
 		st = append(st, "--external-copy", *external,
-			entriesFill+"DELETE FROM "+passagesTable+"; INSERT INTO "+passagesTable+" SELECT e.inode AS i, "+
-				"row_number() OVER (PARTITION BY e.inode ORDER BY x.page_number) AS rn, count(*) OVER (PARTITION BY e.inode) AS c, substr(x.embedding, 1, 1536) AS e, "+hashSQL("e.inode")+" AS h, "+
-				"rpath(e.sname, e.sroll)||'/'||e.name AS p, x.chunk_content AS x FROM extdb.ext_vectors_by_file x "+entrySQL+" "+
-				"WHERE x.vector_model_name = "+lit(model)+" AND length(x.embedding) >= 1536 AND "+hashSQL("e.inode")+" < "+strconv.FormatInt(below, 10)+"; INSERT INTO t WITH RECURSIVE "+fold("i", passagesTable, "CROSS JOIN"),
+			entriesFill+"DELETE FROM "+passagesTable+"; INSERT INTO "+passagesTable+" SELECT i, rn, c, e, h, "+firstOnly+" FROM (SELECT i, "+
+				"row_number() OVER (PARTITION BY i ORDER BY k) AS rn, count(*) OVER (PARTITION BY i) AS c, e, h, p, x FROM (SELECT e.inode AS i, x.page_number AS k, substr(x.embedding, 1, 1536) AS e, "+hashSQL("e.inode")+" AS h, "+
+				"rpath(e.sname, e.sroll)||'/'||e.name AS p, "+cut+" AS x FROM extdb.ext_vectors_by_file x "+entrySQL+" "+
+				"WHERE x.vector_model_name = "+lit(model)+" AND length(x.embedding) >= 1536 AND "+hashSQL("e.inode")+" < "+strconv.FormatInt(below, 10)+")); INSERT INTO t WITH RECURSIVE "+fold("i", passagesTable, "CROSS JOIN")+" "+foldersDone,
 			"-E", "SELECT 1 WHERE 0;")
 	} else {
 		st = append(st, "-E",
@@ -214,7 +229,7 @@ func NeighborStages(model, source, queryHex string, k int, external *string) ([]
 		st[1] += entriesInit
 		st = append(st, "--external-copy", *external,
 			entriesFill+"INSERT INTO t SELECT rpath(e.sname, e.sroll)||'/'||e.name, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), (SELECT qe FROM q))) "+
-				"FROM extdb.ext_vectors x "+commonSQL+" WHERE x.vector_model_name = "+lit(model)+" AND "+commonVec+" ORDER BY 2 LIMIT "+strconv.Itoa(k+4)+";",
+				"FROM extdb.ext_vectors x "+commonSQL+" WHERE x.vector_model_name = "+lit(model)+" AND "+commonVec+" ORDER BY 2 LIMIT "+strconv.Itoa(k+4)+";"+entriesDone,
 			"-E", trim)
 	} else if source == "external" {
 		if external == nil {
@@ -223,7 +238,7 @@ func NeighborStages(model, source, queryHex string, k int, external *string) ([]
 		st[1] += entriesInit
 		st = append(st, "--external-copy", *external,
 			entriesFill+"INSERT INTO t SELECT rpath(e.sname, e.sroll)||'/'||e.name, sqrt(2.0 * vec_distance_cosine(substr(x.embedding, 1, 1536), (SELECT qe FROM q))) "+
-				"FROM extdb.ext_vectors_by_file x "+entrySQL+" WHERE x.vector_model_name = "+lit(model)+" AND length(x.embedding) >= 1536 ORDER BY 2 LIMIT "+strconv.Itoa(k+4)+";",
+				"FROM extdb.ext_vectors_by_file x "+entrySQL+" WHERE x.vector_model_name = "+lit(model)+" AND length(x.embedding) >= 1536 ORDER BY 2 LIMIT "+strconv.Itoa(k+4)+";"+entriesDone,
 			"-E", trim)
 	} else {
 		st = append(st, "-E", trim+" INSERT INTO t SELECT "+dirSQL+"||'/'||g.fname, n.distance FROM "+

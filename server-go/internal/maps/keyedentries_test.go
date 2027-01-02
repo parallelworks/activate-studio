@@ -198,7 +198,7 @@ func TestTheMapReadsAFoldersEntriesOnce(t *testing.T) {
 	// Each file's passages, once for each inode: two of the first model,
 	// and a.txt's two of a second model in the same folder. c.txt's are of
 	// another mtime. The earlier schema has the same rows, its inode an
-	// integer.
+	// integer. d.txt's text is longer than a map takes of it.
 	unit := func(a, b string) string {
 		return "vec_f32(unhex(hex(vec_normalize(vec_f32('[' || " + a + " || ',' || " + b + " || ',1' || rtrim(replace(hex(zeroblob(381)), '00', ',0'), ',') || ']'))) || hex(zeroblob(14848))))"
 	}
@@ -207,7 +207,7 @@ func TestTheMapReadsAFoldersEntriesOnce(t *testing.T) {
 		"CREATE TABLE f AS SELECT "+gufi.InodeText("inode")+" AS i, min(name) AS n, mtime + (name = 'c.txt') AS t FROM ix.vrpentries WHERE type = 'f' GROUP BY 1; "+
 		"CREATE TABLE m (k INTEGER, name TEXT); INSERT INTO m VALUES (0, 'sentence-transformers/all-MiniLM-L6-v2'), (1, 'another/all-MiniLM-L6-v2'); "+
 		"INSERT INTO ext_vectors (inode, mtime, chunk_id, vector_model_name, vector_native_dimensions, chunk_content, embedding) "+
-		"SELECT f.i, f.t, c.value, m.name, 384, f.n || ' part ' || c.value, "+unit("(unicode(f.n) % 7 + 1)", "(c.value + m.k + 1)")+" "+
+		"SELECT f.i, f.t, c.value, m.name, 384, f.n || ' part ' || c.value || iif(f.n = 'd.txt', ' ' || hex(zeroblob(700)), ''), "+unit("(unicode(f.n) % 7 + 1)", "(c.value + m.k + 1)")+" "+
 		"FROM f, (SELECT 0 AS value UNION ALL SELECT 1) c, m WHERE m.k = 0 OR f.n = 'a.txt'; "+
 		"CREATE TABLE ext_vectors_by_file (vinode INTEGER, vmtime INTEGER, vector_model_name TEXT, page_number INTEGER, chunk_content TEXT, embedding BLOB); "+
 		"INSERT INTO ext_vectors_by_file SELECT iif(inode = '"+big+"', -59, CAST(inode AS INTEGER)), mtime, vector_model_name, chunk_id, chunk_content, substr(embedding, 1, 1536) FROM ext_vectors; "+
@@ -224,8 +224,11 @@ func TestTheMapReadsAFoldersEntriesOnce(t *testing.T) {
 	ext := `^ext_gr\.db$`
 	model := "sentence-transformers/all-MiniLM-L6-v2"
 	query := "0000803F0000003F0000803F" + strings.Repeat("00000000", 381)
-	type pair struct{ now, before []string }
-	sets := []pair{{CountStages(&ext), beforeCountStages(&ext)}}
+	type pair struct {
+		now, before []string
+		sample      bool
+	}
+	sets := []pair{{CountStages(&ext), beforeCountStages(&ext), false}}
 	for _, source := range []string{"ext", "external"} {
 		for _, m := range []string{model, "another/all-MiniLM-L6-v2"} {
 			f, err := FetchStages(m, source, HashRange, HashRange, &ext)
@@ -233,12 +236,16 @@ func TestTheMapReadsAFoldersEntriesOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			fb, _ := beforeFetchStages(m, source, HashRange, HashRange, &ext)
+			// A sample, and the text of some files alone. The second
+			// model's one file may fall outside the sample.
+			fs, _ := FetchStages(m, source, HashRange/4*3, HashRange/3, &ext)
+			fsb, _ := beforeFetchStages(m, source, HashRange/4*3, HashRange/3, &ext)
 			n, err := NeighborStages(m, source, query, 3, &ext)
 			if err != nil {
 				t.Fatal(err)
 			}
 			nb, _ := beforeNeighborStages(m, source, query, 3, &ext)
-			sets = append(sets, pair{f, fb}, pair{n, nb})
+			sets = append(sets, pair{f, fb, false}, pair{n, nb, false}, pair{fs, fsb, m != model})
 		}
 	}
 	for i, st := range sets {
@@ -246,7 +253,7 @@ func TestTheMapReadsAFoldersEntriesOnce(t *testing.T) {
 		if got != want {
 			t.Errorf("stages %d: now\n%s\nbefore\n%s", i, got, want)
 		}
-		if strings.Count(got, "\n") == 0 {
+		if strings.Count(got, "\n") == 0 && !st.sample {
 			t.Errorf("stages %d gave no rows", i)
 		}
 	}
