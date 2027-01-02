@@ -1777,9 +1777,7 @@ func (m *Module) streamPWCode(r *http.Request, res *sseWriter, body *streamBody,
 	}
 	images, note := m.pwcodeAttachments(ctx, r, t.client, link.Session, attached, jsonv.Path(d, "history"))
 	text := carried + withAttachments(content, images, note)
-	if words := strings.Join(nonEmpty(told, scopeTail), "\n\n"); words != "" {
-		text += m.studioWords(words)
-	}
+	text = m.withStudioWords(text, told, scopeTail, m.linkedWords(r, convID, content))
 
 	// The turn runs on past the request, so its reply is recorded when the
 	// person has left; the request writes its events while it lasts.

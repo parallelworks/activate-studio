@@ -128,7 +128,11 @@ describe('New piko chat here', () => {
     expect(startOf(null)).toEqual({ folder: '/kb/plans', library: { id: 'kb', path: 'plans/budget.md', machineName: 'box' } })
     expect(fileReference('runs/a.md', 'u-work', LIBS)).toBe('@[Work:runs/a.md]')
     expect(fileReference('notes/a.md', 'u-space-studio', LIBS)).toBe('@[My library:notes/a.md]')
-    expect(fileReference('runs/a [1] (x).md', 'u-work', LIBS)).toBe('[a 1 (x).md](#open=file:runs/a%20%5B1%5D%20%28x%29.md&lib=u-work)')
+    // Brackets that balance stay in the token, one that does not has a
+    // backslash; a name no token holds (a newline) is a link.
+    expect(fileReference('runs/a [1] (x).md', 'u-work', LIBS)).toBe('@[Work:runs/a [1] (x).md]')
+    expect(fileReference('runs/a]1 (x).md', 'u-work', LIBS)).toBe('@[Work:runs/a\\]1 (x).md]')
+    expect(fileReference('runs/a [1]\n(x).md', 'u-work', LIBS)).toBe('[a 1\n(x).md](#open=file:runs/a%20%5B1%5D%0A%28x%29.md&lib=u-work)')
   })
 
   it('says why it cannot, and opens nothing', async () => {

@@ -32,7 +32,7 @@ func labeledTree(t *testing.T) *Module {
 		if l.ID != "desktop" && l.ID != libraries.PrimaryID {
 			continue
 		}
-		for _, f := range []string{"plans/yes.txt", "plans/no.txt", "deep/in/yes.txt", "deep/in/no.txt", "signed/sub/any.txt", "other/no.txt", "other/site survey.txt"} {
+		for _, f := range []string{"plans/yes.txt", "plans/no.txt", "deep/in/yes.txt", "deep/in/no.txt", "signed/sub/any.txt", "other/no.txt", "other/site survey.txt", "named/o'neil's [draft] (v2).txt", "named/a]b.txt"} {
 			p := filepath.Join(l.SourceRoot, f)
 			os.MkdirAll(filepath.Dir(p), 0o755)
 			os.WriteFile(p, []byte("text of "+f), 0o644)
@@ -162,6 +162,12 @@ func TestAFileThePersonNamedIsRead(t *testing.T) {
 		{"see @[Desktop:other/no.txt]", other, true},
 		{"see @[Papers:elsewhere.txt]", other, false},
 		{"see [it](#open=file:other/site%20survey.txt&lib=desktop)", "other/site survey.txt", true},
+		// Named by a link with brackets in its name, written as the page
+		// writes it, or pasted.
+		{"see @[named/o'neil's [draft] (v2).txt]", "named/o'neil's [draft] (v2).txt", true},
+		{`see @[Desktop:named/a\]b.txt] now`, "named/a]b.txt", true},
+		{"see [it](#open=file:named/o'neil's%20%5Bdraft%5D%20(v2).txt&lib=desktop)", "named/o'neil's [draft] (v2).txt", true},
+		{"see @[named/o'neil's [draft]", "named/o'neil's [draft] (v2).txt", false},
 		{"compare the site survey.txt", "other/site survey.txt", true},
 		{"no text here", other, false},
 		{"no.txt.bak is old", other, false},

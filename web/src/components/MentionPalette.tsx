@@ -5,6 +5,7 @@ import { labelOfId } from '../libraryLabel'
 import { getChatLibrary } from '../labelScope'
 import { hideNameTip, nameTip, showNameTip } from './NameTip'
 import { AUTO_REQUEST } from '../ownRequest'
+import { mentionWritten } from '../mentionScan'
 import type { Omission } from './OmittedLine'
 
 /**
@@ -49,10 +50,12 @@ export function mentionName(lib: string, libraries: readonly MentionLibrary[]): 
 }
 
 /** The token a chosen file becomes in the message: the main library's
- *  file by its path, another's with the library's name. */
+ *  file by its path, another's with the library's name, written so it reads
+ *  back whole (mentionScan): a bracket that does not balance with a
+ *  backslash before it. */
 export function mentionToken(path: string, lib: string, libraries: readonly MentionLibrary[]): string {
   const primaryId = (libraries.find(l => l.primary) ?? libraries[0])?.id ?? 'kb'
-  return lib && lib !== primaryId ? `@[${mentionName(lib, libraries)}:${path}]` : `@[${path}]`
+  return `@[${mentionWritten(lib && lib !== primaryId ? `${mentionName(lib, libraries)}:${path}` : path)}]`
 }
 
 /** The @ query the caret is in, if any: the text after an @ that starts a

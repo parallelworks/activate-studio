@@ -98,7 +98,11 @@ export function textPaths(text: string): TextPath[][] {
 
 /* ---- the files a chat's steps name in full ---- */
 
-const OPEN_LINK = /#open=file:([^)\s&"\]]+)(?:&q=[^)\s&"\]]*)?(?:&lib=([a-z0-9][a-z0-9_-]*))?/g
+// A path may hold parentheses that balance, as a Markdown link's may,
+// "(v2).txt", where the link's own ")" follows (group 1); elsewhere, and in
+// a link that does not end so, it is read as before, to the first ")"
+// (group 2). The server reads a pasted link the same way (mentionLinkRe).
+const OPEN_LINK = /#open=file:(?:((?:[^()\s&"\]]|\([^()\s&"\]]*\))+)(?=(?:&q=[^)\s&"\]]*)?(?:&lib=[a-z0-9][a-z0-9_-]*)?\))|([^)\s&"\]]+))(?:&q=[^)\s&"\]]*)?(?:&lib=([a-z0-9][a-z0-9_-]*))?/g
 // A search hit's library, by its name with its id after it, as results
 // mark it now, or by its id alone, as they did and as a chat kept them.
 const IN_LIBRARY = /\[library (?:[^\]\n]*? \(id ([a-z0-9][a-z0-9_-]*)\)|([a-z0-9][a-z0-9_-]*))\] ([^\n]+)/g
@@ -126,7 +130,7 @@ export function stepFiles(messages: readonly ChatMessage[]): Map<string, Also[]>
   }
   const links = (s: string) => {
     if (!s.includes('#open=file:')) return
-    for (const m of s.matchAll(OPEN_LINK)) add(unescaped(m[1]), m[2] ?? 'kb')
+    for (const m of s.matchAll(OPEN_LINK)) add(unescaped(m[1] ?? m[2]), m[3] ?? 'kb')
   }
   for (const m of messages) {
     if (m.role !== 'assistant') continue
