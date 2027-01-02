@@ -256,6 +256,24 @@ func (s spaceFiles) List(r *http.Request, lib kb.Library, rel string) ([]kb.Entr
 	return s.read(r.Context(), k, fs, rel)
 }
 
+// FilesUnder is kb.SpaceWalker's.
+func (s spaceFiles) FilesUnder(r *http.Request, lib kb.Library, rel string, limit int) ([]string, bool, error) {
+	rel, err := inSpace(rel)
+	if err != nil {
+		return nil, false, err
+	}
+	fs, _, _, _, err := s.target(r, lib)
+	if err != nil {
+		return nil, false, err
+	}
+	w, err := fs.Walk(r.Context(), []string{rel}, limit)
+	files := make([]string, len(w.Files))
+	for i, f := range w.Files {
+		files[i] = f.Rel
+	}
+	return files, err == nil && w.Skipped.Hidden == 0 && w.Skipped.Links == 0, err
+}
+
 type listTwo interface {
 	ListTwo(ctx context.Context, rel string, max int) (transfers.TwoLevels, error)
 }

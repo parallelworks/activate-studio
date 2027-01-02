@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
@@ -330,5 +331,169 @@ func TestChangesInMyLibraryKeepToTheLabels(t *testing.T) {
 	o := run("move_kb_files", `{"paths":["notes/zz.md","notes/todo.md"],"dest":"My library/moved"}`)
 	if o.Failed || b.space.files["space-ada:moved/todo.md"] == "" || b.space.files["space-ada:notes/idea.md"] != "# Idea\n" || !strings.Contains(o.Result, "notes/zz.md was not moved") {
 		t.Errorf("%+v %v", o, b.space.files)
+	}
+}
+
+// A folder the person named that the look does not find, or cannot look
+// through, is not taken for a file, and hidden files in it count.
+func TestAFolderThatCannotBeLookedAtIsAskedAbout(t *testing.T) {
+	b := newChangeBed(t)
+	root := b.m.A.Cfg.KBRoot
+	for _, f := range []string{"top/old/one.md", "top/.drafts/one.md", "top/new/.in/two.md", "top/new/build/x.md", "top/shut/in/three.md", "top/mine/.DS_Store"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(root, f)), 0o755)
+		os.WriteFile(filepath.Join(root, f), []byte("secret text"), 0o644)
+	}
+	if err := os.Symlink(filepath.Join(root, "signed"), filepath.Join(root, "way")); err != nil {
+		t.Fatal(err)
+	}
+	b.begin("Work on the folders top/old, top/.drafts, top/new, top/shut, top/mine and top/none, please.")
+	if o := b.run("write_kb_file", `{"path":"top/mine/a.md","content":"mine"}`); o.Failed {
+		t.Fatalf("%+v", o)
+	}
+	asked := func(tool, args string, unread int, more bool) {
+		t.Helper()
+		o := b.run(tool, args)
+		if !o.Failed || o.ask == nil || len(o.ask.items) != 1 || o.ask.items[0].unread != unread || o.ask.items[0].more != more {
+			t.Errorf("%s %s: %+v %+v", tool, args, o, o.ask)
+		}
+	}
+	each := func() {
+		t.Helper()
+		for _, c := range []struct {
+			rel    string
+			unread int
+			more   bool
+		}{{"top/old", 1, false}, {"top/.drafts", 1, false}, {"top/new", 2, false}, {"top/shut", 0, true}} {
+			asked("apply_labels", `{"paths":"`+c.rel+`","add":"review"}`, c.unread, c.more)
+			asked("copy_kb_files", `{"paths":["`+c.rel+`"],"dest":"signed"}`, c.unread, c.more)
+		}
+	}
+	os.Chmod(filepath.Join(root, "top/shut"), 0o300)
+	each()
+	os.Chmod(filepath.Join(root, "top"), 0o300)
+	t.Cleanup(func() { os.Chmod(filepath.Join(root, "top"), 0o755); os.Chmod(filepath.Join(root, "top/shut"), 0o755) })
+	each()
+	// To where the label holds under another name.
+	asked("copy_kb_files", `{"paths":["top/old"],"dest":"way/deeper"}`, 1, false)
+	asked("copy_kb_files", `{"paths":["top/old"],"dest":"Signed"}`, 1, false)
+	for _, f := range []string{"signed/old", "signed/new", "signed/.drafts", "signed/shut", "signed/deeper", "Signed"} {
+		if b.has(f) {
+			t.Errorf("%s was copied", f)
+		}
+	}
+	// One that is not there is the tool's to answer, and the chat's own
+	// files, with what a Mac leaves beside them, need no card.
+	if o := b.run("copy_kb_files", `{"paths":["top/none"],"dest":"signed"}`); !o.Failed || o.ask != nil {
+		t.Errorf("%+v", o)
+	}
+	if o := b.run("copy_kb_files", `{"paths":["top/mine"],"dest":"signed"}`); o.Failed || o.ask != nil || !b.has("signed/mine/a.md") {
+		t.Errorf("%+v", o)
+	}
+}
+
+// walkingSpace is a space on another computer whose listings fail and whose
+// files are found in one answer.
+type walkingSpace struct {
+	*spaceFake
+	shut  bool
+	files []string
+	whole bool
+}
+
+func (s *walkingSpace) List(r *http.Request, lib kbpkg.Library, rel string) ([]kbpkg.Entry, error) {
+	if s.shut {
+		return nil, apierr.New(502, "no answer")
+	}
+	return s.spaceFake.List(r, lib, rel)
+}
+
+func (s *walkingSpace) FilesUnder(*http.Request, kbpkg.Library, string, int) ([]string, bool, error) {
+	return s.files, s.whole, nil
+}
+
+// The same in a person's own library on another computer, and the card's
+// yes there does what was asked.
+func TestAFolderInMyLibraryIsAskedAbout(t *testing.T) {
+	b := newWhereBed(t)
+	space := &walkingSpace{spaceFake: b.space, whole: true, files: []string{"notes/idea.md", "notes/todo.md"}}
+	kbpkg.SpaceFiles = space
+	r := b.req(true)
+	conv := b.m.Conv.Create(nil, "ada").ID
+	b.m.Conv.RecordUserTurn(conv, "u1", "Move the folder notes of My library, and notes/none", nil, "")
+	ctx := ToolCtx{ConversationID: sp(conv), UserID: sp("1"), LabelScope: []string{"review"}}
+	run := func(args string) *Outcome {
+		o, _ := b.m.executeInGo(r, "move_kb_files", args, ctx)
+		return o
+	}
+	const move = `{"paths":["notes"],"library":"space-ada","dest":"moved"}`
+	if _, err := b.m.Corpus.Search.Tags.Library.Set(b.space.libs[1], "moved", []string{"review"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		shut, whole bool
+		unread      int
+		more        bool
+	}{{false, true, 2, false}, {false, false, 2, true}, {true, true, 0, true}} {
+		space.shut, space.whole = c.shut, c.whole
+		o := run(move)
+		if !o.Failed || o.ask == nil || o.ask.items[0].unread != c.unread || o.ask.items[0].more != c.more || o.ask.library != "My library" {
+			t.Errorf("%+v: %+v %+v", c, o, o.ask)
+		}
+	}
+	space.shut = false
+	if o := run(`{"paths":["notes/none"],"library":"space-ada","dest":"moved"}`); o.ask != nil {
+		t.Errorf("%+v", o)
+	}
+	o := run(move)
+	if o.ask == nil {
+		t.Fatalf("%+v", o)
+	}
+	b.space.handed = nil
+	if said, _, failed := b.m.answerLabels(r, heldAsk(conv, "move_kb_files", o)); failed || !contains(b.space.handed, "moved") {
+		t.Errorf("after the yes: %s %v", said, b.space.handed)
+	}
+}
+
+// heldAsk is the call as it is held for the card.
+func heldAsk(conv, tool string, o *Outcome) *HeldCall {
+	args, _ := json.Marshal(o.ask.args)
+	return &HeldCall{ConversationID: conv, Tool: tool, Args: string(args), Labels: &labelHold{Scope: []string{"review"}}}
+}
+
+// In an added library of a folder on this computer a folder copied or moved
+// under a label is asked about, hidden files counted, and a yes does it.
+func TestAFolderInAnAddedLibraryIsAskedAbout(t *testing.T) {
+	b := newWhereBed(t)
+	src := t.TempDir()
+	for _, f := range []string{"up/old/one.md", "up/old/.in/two.md"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(src, f)), 0o755)
+		os.WriteFile(filepath.Join(src, f), []byte("text"), 0o644)
+	}
+	lib := kbpkg.Library{ID: "field", Label: "Field notes", Local: true, Writable: true, SourceRoot: src, IndexRoot: filepath.Join(t.TempDir(), "field")}
+	b.space.libs = append(b.space.libs, lib)
+	kbpkg.SetLocalHooks(&kbpkg.LocalHooks{Allowed: func() bool { return true }})
+	t.Cleanup(func() { kbpkg.SetLocalHooks(nil) })
+	if _, err := b.m.Corpus.Search.Tags.Library.Set(lib, "signed", []string{"review"}); err != nil {
+		t.Fatal(err)
+	}
+	r := b.req(true)
+	conv := b.m.Conv.Create(nil, "ada").ID
+	b.m.Conv.RecordUserTurn(conv, "u1", "Work on the folder up/old of Field notes", nil, "")
+	ctx := ToolCtx{ConversationID: sp(conv), UserID: sp("1"), LabelScope: []string{"review"}}
+	os.Chmod(filepath.Join(src, "up"), 0o300)
+	t.Cleanup(func() { os.Chmod(filepath.Join(src, "up"), 0o755) })
+	for _, c := range [][2]string{{"copy_kb_files", "signed/copied"}, {"move_kb_files", "signed"}} {
+		if c[0] == "move_kb_files" {
+			os.Chmod(filepath.Join(src, "up"), 0o755)
+		}
+		at := filepath.Join(src, c[1], "old/.in/two.md")
+		o, _ := b.m.executeInGo(r, c[0], `{"paths":["up/old"],"library":"field","dest":"`+c[1]+`"}`, ctx)
+		if _, err := os.Stat(at); err == nil || !o.Failed || o.ask == nil || o.ask.items[0].unread != 2 || o.ask.items[0].more {
+			t.Fatalf("%v: %+v %+v", c, o, o.ask)
+		}
+		said, _, failed := b.m.answerLabels(r, heldAsk(conv, c[0], o))
+		if _, err := os.Stat(at); err != nil || failed {
+			t.Errorf("%v after the yes: %s %v", c, said, err)
+		}
 	}
 }

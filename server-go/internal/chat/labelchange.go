@@ -3,14 +3,21 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonobj"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
+	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
@@ -122,6 +129,8 @@ func (i labelItem) shown() string {
 	switch {
 	case !i.dir:
 		return i.rel
+	case i.unread == 0 && i.more:
+		return i.rel + "/ (a folder, not all of it could be looked at)"
 	case i.unread == 0:
 		return i.rel + "/ (a folder)"
 	case i.more:
@@ -135,46 +144,47 @@ const maxLooked, maxLookedDirs = 5000, 500
 
 var lookedFor = 10 * time.Second
 
-// labelItems looks at each of rels in lib.
-func (m *Module) labelItems(c context.Context, l *chatLabels, rels []string) []labelItem {
+// labelItems looks at each of rels in l's library, which p is, if it is one
+// of the person's (known).
+func (m *Module) labelItems(r *http.Request, l *chatLabels, p place, known bool, rels []string) []labelItem {
 	out := make([]labelItem, len(rels))
-	c, cancel := context.WithTimeout(c, lookedFor)
+	c, cancel := context.WithTimeout(reqCtx(r), lookedFor)
 	defer cancel()
-	above := map[string][]kb.Entry{}
+	k := &labelLook{m: m, r: r.WithContext(c), l: l, p: p, known: known, above: map[string]looked{}}
 	for i, rel := range rels {
 		it := labelItem{rel: rel}
 		clean := cleanRel(rel)
 		it.why = l.refuses(clean)
 		it.may = it.why == ""
-		if it.may && l.covers(clean) {
+		// Where the labels cannot be read it is looked at too: they may be
+		// when its files are next asked for.
+		if it.may && l.labels() != nil && l.covers(clean) {
 			it.there = true
 			out[i] = it
 			continue
 		}
+		sure := true
 		if clean == "" {
 			it.dir, it.there = true, true
 		} else {
-			dir := parentOf(clean)
-			list, ok := above[dir]
-			if !ok {
-				list, _ = m.folderEntries(c, l.lib, dir)
-				above[dir] = list
-			}
-			for _, e := range list {
-				if e.Name == path.Base(clean) {
-					it.there, it.dir = true, e.Type == "dir"
-				}
-			}
+			it.there, it.dir, sure = k.at(clean)
 		}
+		named := func() bool { return clean != "" && l.said().namesFolder(l.lib, clean) }
 		switch {
+		case !sure:
+			// Not known to be a file, nor to be missing: where the call may
+			// take it, it is taken for a folder that may hold others.
+			if it.may || named() {
+				it.may, it.why, it.there, it.dir, it.more = true, "", true, true, true
+			}
 		case !it.dir:
 			if it.there && !it.may {
 				it.unread = 1
 			}
 		default:
 			var some bool
-			it.unread, it.more, some = m.unreadIn(c, l, clean)
-			if !it.may && (some && !it.opens() || clean != "" && l.said().namesFolder(l.lib, clean)) {
+			it.unread, it.more, some = k.unreadIn(clean)
+			if !it.may && (some && !it.opens() || named()) {
 				it.may, it.why = true, ""
 			}
 		}
@@ -183,32 +193,171 @@ func (m *Module) labelItems(c context.Context, l *chatLabels, rels []string) []l
 	return out
 }
 
-// unreadIn counts the files under dir the chat may not read. more is that
-// not all was looked at; some, that there is a file in it.
-func (m *Module) unreadIn(c context.Context, l *chatLabels, dir string) (n int, more, some bool) {
-	queue, files := []string{dir}, 0
-	for at := 0; at < len(queue); at++ {
-		if at >= maxLookedDirs || files >= maxLooked || c.Err() != nil {
-			return n, true, some
-		}
-		list, err := m.folderEntries(c, l.lib, queue[at])
+// labelLook looks at what a library has, hidden names too: the chat may not
+// read those files either, and could after.
+type labelLook struct {
+	m     *Module
+	r     *http.Request // ends when the look does
+	l     *chatLabels
+	p     place
+	known bool
+	above map[string]looked
+}
+
+// looked is a folder's entries; whole, that there are no others.
+type looked struct {
+	list  []kb.Entry
+	whole bool
+}
+
+// here is whether the library's files are on this computer.
+func (k *labelLook) here() bool { return k.l.lib.Site == "" && k.l.lib.SourceRoot != "" }
+
+// at is what is at rel, and whether that could be told. The disk is asked
+// for rel itself: a folder above that cannot be listed hides nothing, and a
+// name in another case is found where the disk takes it for the same.
+func (k *labelLook) at(rel string) (there, dir, sure bool) {
+	main := k.known && !k.p.space && k.p.lib.Primary
+	if k.here() && !main {
+		abs, err := kb.Resolve(rel, k.l.lib.SourceRoot)
 		if err != nil {
-			more = true
-			continue
+			return false, false, true // refused by the tool
 		}
-		for _, e := range list {
-			if e.Type == "dir" {
-				queue = append(queue, e.Path)
+		st, err := reach.Stat(k.l.lib.SourceRoot, abs)
+		if err != nil {
+			return false, false, errors.Is(err, fs.ErrNotExist)
+		}
+		return true, st.IsDir(), true
+	}
+	if !k.here() {
+		dir := parentOf(rel)
+		got, ok := k.above[dir]
+		if !ok {
+			got = k.in(dir)
+			k.above[dir] = got
+		}
+		for _, e := range got.list {
+			if e.Name == path.Base(rel) {
+				return true, e.Type == "dir", true
+			}
+		}
+	}
+	if !main && !(k.known && k.p.space) {
+		return false, false, false // only its index is known
+	}
+	_, err := k.p.read(rel, 1)
+	switch {
+	case err == nil || errors.Is(err, errTooLarge):
+		return true, false, true
+	case errors.Is(err, errIsFolder):
+		return true, true, true
+	case errors.Is(err, os.ErrNotExist):
+		return false, false, true
+	}
+	return false, false, k.here()
+}
+
+// in lists the folder rel.
+func (k *labelLook) in(rel string) looked {
+	if k.here() {
+		root := k.l.lib.SourceRoot
+		abs, err := kb.Resolve(rel, root)
+		if err != nil {
+			return looked{}
+		}
+		names, err := reach.ReadDir(root, abs)
+		out := looked{whole: err == nil}
+		for _, d := range names {
+			if d.Name() == ownfile.Name && ownfile.At(filepath.Join(abs, d.Name())) {
 				continue
 			}
-			files++
-			some = true
-			if l.refuses(cleanRel(e.Path)) != "" {
-				n++
+			out.list = append(out.list, kb.Entry{Name: d.Name(), Path: path2(rel, d.Name()), Type: map[bool]string{true: "dir", false: "file"}[d.IsDir()]})
+		}
+		return out
+	}
+	var list []kb.Entry
+	var err error
+	if k.known && k.p.space && kb.FilesOf(k.p.lib) != nil {
+		list, err = kb.FilesOf(k.p.lib).List(k.r, k.p.lib, rel)
+	} else {
+		list, err = k.m.Corpus.Search.RemoteTree(k.r.Context(), k.l.lib.IndexRoot, rel)
+	}
+	out := looked{list: slices.Clone(list), whole: err == nil && len(list) < maxListed}
+	for i, e := range out.list {
+		out.list[i].Path = path2(rel, e.Name)
+	}
+	return out
+}
+
+// maxListed is where a bucket's listing of a folder stops, without a word.
+const maxListed = 10000
+
+// finderFile is what a Mac leaves in each folder it shows.
+const finderFile = ".DS_Store"
+
+// unreadIn counts the files under dir the chat may not read. more is that
+// not all was looked at; some, that there is a file in it.
+func (k *labelLook) unreadIn(dir string) (n int, more, some bool) {
+	files := 0
+	count := func(rel string) {
+		if path.Base(rel) == finderFile {
+			return
+		}
+		files++
+		some = true
+		if k.l.refuses(cleanRel(rel)) != "" {
+			n++
+		}
+	}
+	if k.known && k.p.space && !k.here() {
+		if w, ok := kb.FilesOf(k.p.lib).(kb.SpaceWalker); ok {
+			list, whole, err := w.FilesUnder(k.r, k.p.lib, dir, maxLooked)
+			for _, rel := range list {
+				count(rel)
+			}
+			return n, !whole || err != nil, some
+		}
+	}
+	queue := []string{dir}
+	for at := 0; at < len(queue); at++ {
+		if at >= maxLookedDirs || files >= maxLooked || k.r.Context().Err() != nil {
+			return n, true, some
+		}
+		got := k.in(queue[at])
+		more = more || !got.whole
+		for _, e := range got.list {
+			if e.Type == "dir" {
+				queue = append(queue, e.Path)
+			} else {
+				count(e.Path)
 			}
 		}
 	}
 	return n, more, some
+}
+
+// bringsIn is whether what goes to rel comes under one of the chat's
+// labels: by rel, by a name the disk may take for the same, and by the
+// folder a link in it leads to.
+func (k *labelLook) bringsIn(rel string) bool {
+	if k.l.covers(rel) || k.l.labels().HasLike(rel, foldName) {
+		return true
+	}
+	if !k.here() {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(k.l.lib.SourceRoot)
+	if err != nil {
+		return false
+	}
+	for dir, rest := rel, ""; dir != ""; dir = parentOf(dir) {
+		if real, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(dir))); err == nil {
+			to, err := filepath.Rel(root, real)
+			return err == nil && k.l.covers(cleanRel(path.Join(filepath.ToSlash(to), rest)))
+		}
+		rest = path.Join(path.Base(dir), rest)
+	}
+	return false
 }
 
 /* ---- the plans ---- */
@@ -231,7 +380,11 @@ func holdsOthers(i labelItem, ctx ToolCtx) string {
 	if !i.may {
 		return i.why
 	}
-	return "this chat's Scope is limited to files " + search.WithLabels(ctx.LabelScope) + ", and this folder holds files that are not, which would then be read. The person can name those files in a message, or set the label in the Library."
+	holds := "holds"
+	if i.unread == 0 {
+		holds = "may hold"
+	}
+	return "this chat's Scope is limited to files " + search.WithLabels(ctx.LabelScope) + ", and this folder " + holds + " files that are not, which would then be read. The person can name those files in a message, or set the label in the Library."
 }
 
 // labelingPlan is apply_labels: labels change on the files the chat may
@@ -269,7 +422,8 @@ func (m *Module) labelingPlan(r *http.Request, args map[string]any, ctx ToolCtx)
 	p := &labelPlan{}
 	var do []string
 	ask := &labelAsk{labels: into}
-	for _, i := range m.labelItems(reqCtx(r), l, rels) {
+	at, known := m.placeNamed(r, lib.ID)
+	for _, i := range m.labelItems(r, l, at, known, rels) {
 		switch {
 		case i.may && (len(into) == 0 || !i.opens()):
 			do = append(do, i.rel)
@@ -346,8 +500,12 @@ func (m *Module) personNamed(ctx ToolCtx, rel string) bool {
 func (m *Module) limitOf(r *http.Request, p place, ctx ToolCtx) *chatLabels {
 	lib, err := m.namedLibrary(p.id(), ctx)
 	if err != nil {
-		// Its labels cannot be read then; what was named or written counts.
+		// What was named or written counts, and its labels where they are kept
+		// for its index.
 		lib = libraries.Library{ID: p.id(), Label: p.label()}
+		if p.space {
+			lib.IndexRoot, lib.Site, lib.SourceRoot = p.lib.IndexRoot, p.lib.Site, p.lib.SourceRoot
+		}
 	}
 	l := m.chatLabels(reqCtx(r), lib, ctx)
 	l.how = toChange
@@ -398,7 +556,8 @@ func (m *Module) planInto(r *http.Request, args map[string]any, ctx ToolCtx, mov
 		ask.library = p.label()
 	}
 	var do []string
-	for _, i := range m.labelItems(reqCtx(r), l, rels) {
+	k := &labelLook{m: m, r: r, l: l, p: p, known: true}
+	for _, i := range m.labelItems(r, l, p, true, rels) {
 		switch {
 		case !i.may:
 			plan.left = append(plan.left, notDone(p.shown(i.rel), did, i.why))
@@ -407,7 +566,7 @@ func (m *Module) planInto(r *http.Request, args map[string]any, ctx ToolCtx, mov
 			if stays {
 				to = parentOf(cleanRel(i.rel))
 			}
-			if !l.covers(to) && !l.covers(path2(to, orStr(name, path.Base(i.rel)))) {
+			if !k.bringsIn(to) && !k.bringsIn(path2(to, orStr(name, path.Base(i.rel)))) {
 				do = append(do, i.rel)
 				continue
 			}
