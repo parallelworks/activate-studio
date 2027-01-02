@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"io/fs"
 	"math"
@@ -588,54 +589,17 @@ func RecordDeniedFile(file string, folders []string, files int) {
 func (ix *Indexer) recordDenied(folders []string) { RecordDeniedFile(ix.deniedFile(), folders, 0) }
 
 var (
-	deniedLineRe = regexp.MustCompile(`(?i)Operation not permitted|Permission denied|EPERM|EACCES`)
-	mkdirFailRe  = regexp.MustCompile(`^mkdir /.*/db\.db failure:`)
-	deniedPathRe = regexp.MustCompile("[\"'`]?(/[^\"'`\\n]*?)[\"'`]?(?::\\s|\\s\\(|$)")
+	deniedLineRe = gufi.DeniedLine
 	errorLineRe  = regexp.MustCompile(`(?i)^Error\b|Could not|cannot|failed`)
 )
 
 // DeniedPaths are the absolute paths named in permission errors a tool
 // printed, one per line.
-func DeniedPaths(stderr string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, line := range strings.Split(stderr, "\n") {
-		if !deniedLineRe.MatchString(line) || mkdirFailRe.MatchString(line) {
-			continue
-		}
-		if m := deniedPathRe.FindStringSubmatch(line); m != nil {
-			p := strings.TrimRight(m[1], "/")
-			if !seen[p] {
-				seen[p] = true
-				out = append(out, p)
-			}
-		}
-	}
-	return out
-}
-
-var missingLineRe = regexp.MustCompile(`(?i)No such file or directory|ENOENT`)
+func DeniedPaths(stderr string) []string { return gufi.DeniedPaths(stderr) }
 
 // MissingPaths are the absolute paths named in "not there" errors a tool
-// printed (GUFI's Could not stat directory "...": No such file or
-// directory), one per line.
-func MissingPaths(stderr string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, line := range strings.Split(stderr, "\n") {
-		if !missingLineRe.MatchString(line) {
-			continue
-		}
-		if m := deniedPathRe.FindStringSubmatch(line); m != nil {
-			p := strings.TrimRight(m[1], "/")
-			if !seen[p] {
-				seen[p] = true
-				out = append(out, p)
-			}
-		}
-	}
-	return out
-}
+// printed, one per line.
+func MissingPaths(stderr string) []string { return gufi.MissingPaths(stderr) }
 
 // OnlyDenied reports whether a tool's failure was only folders or files it
 // may not read.

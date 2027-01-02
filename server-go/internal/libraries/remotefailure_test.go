@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -65,7 +66,7 @@ func TestALongRefusedSignInIsStillOne(t *testing.T) {
 	}
 }
 
-func TestRemoteDeniedReason(t *testing.T) {
+func TestUnreadReason(t *testing.T) {
 	l := Library{ID: "u-lab", Label: "Lab index", Site: "me@192.0.2.7", SSHSite: "ssh://me@lab-index"}
 	for _, c := range []struct {
 		root    string
@@ -80,7 +81,7 @@ func TestRemoteDeniedReason(t *testing.T) {
 		{"~/idx/src", []string{"/home/me/idx/src/shut"}, "the account on me@lab-index may not open a folder of its index, such as shut; the rest was searched", true},
 		{"/data/idx/src", []string{"/elsewhere/x"}, "", false},
 	} {
-		got, partial := RemoteDeniedReason(l, c.root, c.paths)
+		got, partial, _ := UnreadReason(l, c.root, gufi.Unread{Denied: c.paths})
 		if got != c.want || partial != c.partial {
 			t.Errorf("%s %q: %q %v, want %q %v", c.root, c.paths, got, partial, c.want, c.partial)
 		}
@@ -96,6 +97,18 @@ func TestALibraryLeftOutWholeSaysOnlyWhy(t *testing.T) {
 	om.Add(Omission{ID: "u-q", Label: "Field notes", Reason: "a folder could not be read (x)", Partial: true})
 	got := om.Items()
 	if len(got) != 1 || got[0].Partial || got[0].Reason != "its index is not there on lab (deleted or moved), so none of it was searched" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A reason of more than one part is said once, however many walks give it.
+func TestAReasonOfTwoPartsIsSaidOnce(t *testing.T) {
+	om := &Omissions{}
+	why := "the account on box may not open a folder of its index, such as shut; the rest was searched"
+	om.Add(Omission{ID: "a", Reason: "its index has no extracted text", Partial: true})
+	om.Add(Omission{ID: "a", Reason: why, Partial: true, Quiet: true})
+	om.Add(Omission{ID: "a", Reason: why, Partial: true, Quiet: true})
+	if got := om.Items(); len(got) != 1 || got[0].Reason != "its index has no extracted text; "+why || got[0].Quiet {
 		t.Fatalf("%+v", got)
 	}
 }

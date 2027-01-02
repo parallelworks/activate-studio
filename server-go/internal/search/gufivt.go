@@ -65,8 +65,11 @@ type VtFailure struct {
 
 // VtResult is runAcross's answer.
 type VtResult struct {
-	Rows    []VtRow
-	Failed  []VtFailure
+	Rows   []VtRow
+	Failed []VtFailure
+	// Unread is the libraries of whose indexes gufi_query did not read
+	// some folders, or none.
+	Unread  []libraries.Omission
 	Elapsed time.Duration
 }
 
@@ -683,6 +686,7 @@ func (e *Engine) RunAcross(ctx context.Context, items []VtItem, order *VtOrder) 
 		}
 		return VtResult{}, errors.New(jsSlice(strings.Join(lines, " "), 300))
 	}
+	unread := e.vtUnread(items, locs, res)
 	byID := map[string]vtLoc{}
 	for _, l := range locs {
 		byID[l.id] = l
@@ -720,7 +724,46 @@ func (e *Engine) RunAcross(ctx context.Context, items []VtItem, order *VtOrder) 
 		}
 		rows = append(rows, VtRow{member.id, out})
 	}
-	return VtResult{Rows: rows, Failed: failed, Elapsed: time.Since(t0)}, nil
+	return VtResult{Rows: rows, Failed: failed, Unread: unread, Elapsed: time.Since(t0)}, nil
+}
+
+// vtUnread is what of the indexes of items the gufi_query of each of locs
+// did not read: those here say so in res, the statement's own run, and
+// each other computer's in its answer.
+func (e *Engine) vtUnread(items []VtItem, locs []vtLoc, res gufi.Result) []libraries.Omission {
+	here := gufi.UnreadOf(res.Stderr, res.StderrCut)
+	gone := gufi.MissingPaths(res.Stderr)
+	var out []libraries.Omission
+	for _, l := range locs {
+		u, missing := here, gone
+		if l.remote != nil {
+			vtMu.Lock()
+			loc := vtTokens[l.remote.token]
+			var ran *vtRan
+			if loc != nil {
+				ran = loc.ran
+			}
+			vtMu.Unlock()
+			if ran == nil || ran.note.Stderr == nil {
+				continue
+			}
+			u, missing = gufi.UnreadOf(*ran.note.Stderr, ran.note.Cut), gufi.MissingPaths(*ran.note.Stderr)
+		}
+		if u.None() && len(missing) == 0 {
+			continue
+		}
+		for _, m := range l.members {
+			for _, it := range items {
+				if it.Lib.ID != m.id {
+					continue
+				}
+				if om := e.unreadIn(it.Lib, u, missing); om != nil {
+					out = append(out, *om)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // checkRemote is checkRemote: the members of a remote group whose index

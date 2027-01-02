@@ -159,6 +159,7 @@ func (e *Engine) runLocalIn(ctx context.Context, args []string, stdin []byte, ti
 			return "", fmt.Errorf("gufi_query failed: %s", why)
 		}
 	}
+	noteUnread(ctx, res.Stderr, res.StderrCut)
 	noteMissing(ctx, res.Stderr)
 	return stdout, nil
 }
@@ -307,7 +308,7 @@ func (e *Engine) RemoteQuery(ctx context.Context, root string, args []string, su
 		return "", apierr.New(502, "gufi_query on %s failed: %s", remote.SiteName(t.Site), why)
 	}
 	if !t.AsPerson {
-		noteRemoteDenied(ctx, r.Stderr)
+		noteUnread(ctx, r.Stderr, r.StderrCut)
 	}
 	noteMissing(ctx, r.Stderr)
 	return r.Stdout, nil
@@ -364,7 +365,7 @@ func (e *Engine) RemoteQueryMany(ctx context.Context, roots, args []string) (str
 		}
 		return "", apierr.New(502, "%s", msg)
 	}
-	noteRemoteDenied(ctx, r.Stderr)
+	noteUnread(ctx, r.Stderr, r.StderrCut)
 	noteMissing(ctx, r.Stderr)
 	return r.Stdout, nil
 }

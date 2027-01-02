@@ -79,6 +79,14 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 	failed := func(l libraries.Library, err error, partial bool, what string) {
 		o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: what + e.failureReason(ctx, l, err), Partial: partial})
 	}
+	// Each of a library's walks names the folders it did not read: they are
+	// said once.
+	var unreadSaid sync.Map
+	sayUnread := func(om libraries.Omission) {
+		if _, had := unreadSaid.LoadOrStore(om.ID, true); !had || !om.Partial {
+			o.leaveOut(om)
+		}
+	}
 	const sep = "\x01"
 	nameLimit := o.NameLimit
 	if nameLimit == 0 {
@@ -106,6 +114,9 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 		r, err := e.RunAcross(ctx, items, nil)
 		if err != nil {
 			return
+		}
+		for _, om := range r.Unread {
+			sayUnread(om)
 		}
 		bad := map[string]bool{}
 		for _, f := range r.Failed {
@@ -173,6 +184,7 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 			done := make(chan kinds, 1)
 			lctx, stop := context.WithCancel(ctx)
 			defer stop()
+			lctx, unread := e.heedUnread(lctx, l)
 			go func() {
 				var k kinds
 				var inner sync.WaitGroup
@@ -206,6 +218,9 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 					}()
 				}
 				inner.Wait()
+				if om := unread(); om != nil {
+					sayUnread(*om)
+				}
 				done <- k
 			}()
 			if deadline == 0 {

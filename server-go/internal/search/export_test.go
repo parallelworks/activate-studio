@@ -801,7 +801,7 @@ func TestExportWarnsOfAWritableExportFolder(t *testing.T) {
 
 // A folder gufi_query cannot read leaves its rows out of an export, which
 // says so, and the other folders' rows are written.
-func TestExportWarnsOfAFolderItCouldNotRead(t *testing.T) {
+func TestExportNamesAFolderItCouldNotRead(t *testing.T) {
 	const n = 200
 	e, _ := exportEngine(t, n)
 	if err := os.WriteFile(filepath.Join(e.GufiIndex, "d3", "db.db"), bytes.Repeat([]byte("x"), 4096), 0o644); err != nil {
@@ -811,10 +811,9 @@ func TestExportWarnsOfAFolderItCouldNotRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Rows != n-n/10 || !strings.HasPrefix(res.Warning, "gufi_query ") || len(res.Warning) <= len("gufi_query ") {
-		t.Fatalf("%d of %d rows, warning %q", res.Rows, n, res.Warning)
+	if res.Rows != n-n/10 || res.Warning != "" || len(res.Omitted) != 1 || !res.Omitted[0].Partial || res.Omitted[0].Reason != "the database of a folder of its index is damaged: d3; the rest was searched" {
+		t.Fatalf("%d of %d rows, warning %q, %+v", res.Rows, n, res.Warning, res.Omitted)
 	}
-	t.Logf("warning: %s", res.Warning)
 }
 
 // An export a full volume may have cut short is refused, and the export it
