@@ -105,6 +105,7 @@ func NotePages(ctx context.Context, o NoteOptions) (PagesNoted, error) {
 	if _, err := os.Stat(o.CacheRoot); err != nil {
 		return out, nil
 	}
+	useCache(o.CacheRoot)
 	began := time.Now()
 	var seen noted
 	if b, err := os.ReadFile(filepath.Join(o.CacheRoot, notedFile)); err == nil {
@@ -261,10 +262,13 @@ func noteEntry(ctx context.Context, file, src string) (rec pagesread.Record, mar
 	if _, ok := pagesread.FromHead(out); !ok {
 		return pagesread.Record{}, false, true // no first line to carry it
 	}
-	if now, err := os.Stat(file); err != nil || !now.ModTime().Equal(before.ModTime()) || now.Size() != before.Size() {
-		return pagesread.Record{}, false, true
-	}
-	if err := writeAs(file, out); err != nil {
+	err = withEntries(ctx, file, false, func() error {
+		if now, err := os.Stat(file); err != nil || !now.ModTime().Equal(before.ModTime()) || now.Size() != before.Size() {
+			return errSourceChanged
+		}
+		return writeHeld(file, out)
+	})
+	if err != nil {
 		return pagesread.Record{}, false, true
 	}
 	return rec, true, true

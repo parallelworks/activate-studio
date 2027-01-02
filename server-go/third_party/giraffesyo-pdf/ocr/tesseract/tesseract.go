@@ -52,6 +52,9 @@ type Engine struct {
 	MinImageSize int
 	// Args are appended to the command line, after the options above.
 	Args []string
+	// Run runs the command made for one image, as cmd.Run does, which it
+	// does when nil: a caller can start it at a lower priority, say.
+	Run func(cmd *exec.Cmd) error
 }
 
 // ExtractPage OCRs each image on the page and returns the words found,
@@ -115,7 +118,11 @@ func (e *Engine) run(ctx context.Context, im pdf.Image) ([]pdf.Glyph, error) {
 	cmd.Stdin = bytes.NewReader(input)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	run := e.Run
+	if run == nil {
+		run = (*exec.Cmd).Run
+	}
+	if err := run(cmd); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("tesseract: %w: %s", err, lastLine(msg))
 		}

@@ -2,6 +2,7 @@ package extract
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -203,6 +204,11 @@ var errSourceChanged = errors.New("the source changed while it was read")
 
 // writeAs writes an entry's text whole, or leaves the entry as it was.
 func writeAs(file, text string) error {
+	return withEntries(context.Background(), file, false, func() error { return writeHeld(file, text) })
+}
+
+// writeHeld is writeAs by one that holds the entries' lock already.
+func writeHeld(file, text string) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
@@ -414,14 +420,17 @@ func readHead(file string, n int) string {
 // fails leaves the old stamp, which names the old times: the next pass
 // hashes the source again and tries once more.
 func restampEntry(file, stamp string) {
-	b, err := os.ReadFile(file)
-	if err != nil {
-		return
-	}
-	text := pytext.Newlines(pytext.Decode(b))
-	pages, _ := pagesread.FromHead(text)
-	prov, body := entryParts(text)
-	writeAs(file, composeEntry(prov, body, stamp, pages))
+	// Read and written under the lock: what ReadRest adds is not lost.
+	withEntries(context.Background(), file, false, func() error {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		text := pytext.Newlines(pytext.Decode(b))
+		pages, _ := pagesread.FromHead(text)
+		prov, body := entryParts(text)
+		return writeHeld(file, composeEntry(prov, body, stamp, pages))
+	})
 }
 
 // EntryPages is the record an entry keeps of a PDF's pages not read, ok
