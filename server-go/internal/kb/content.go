@@ -103,7 +103,13 @@ func ReadFileContent(rel, root, cacheRoot string) (*Obj, error) {
 		// text pass puts it in the index, which may not hold it yet, or
 		// at all (the index log says why).
 		if content, truncated, format, ok := CachedText(rel, cacheRoot); ok {
-			return out.Set("content", content).Set("truncated", truncated).Set("format", format).Set("source", "extracted").Set("textFrom", "read"), nil
+			out.Set("content", content).Set("truncated", truncated).Set("format", format).Set("source", "extracted").Set("textFrom", "read")
+			// A scanned document read in part says which pages are
+			// not in its text, from the same entry's first line.
+			if rec, partial := CachedPages(rel, cacheRoot); partial {
+				out.Set("pagesNotRead", O("pages", rec.Pages, "unread", rec.Unread(), "said", rec.Sentence()))
+			}
+			return out, nil
 		}
 		return out.Set("truncated", false).Set("content", nil).Set("source", "none"), nil
 	case KindBinary:

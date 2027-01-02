@@ -19,14 +19,15 @@ import (
 	gpdf "github.com/giraffesyo/pdf"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/ocrmark"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/render"
 )
 
 // OCR budgets, as enrich.py and preextract.ts set them.
 const (
-	ocrMaxPages     = 30  // pages OCR'd per document
-	ocrCharsPerPage = 120 // below this per page a PDF's text layer is thin
+	ocrMaxPages     = pagesread.ScannedLimit // pages OCR'd per document
+	ocrCharsPerPage = 120                    // below this per page a PDF's text layer is thin
 	ocrTextCeiling  = ocrCharsPerPage * ocrMaxPages
 	ocrRenderDPI    = "200" // pdftoppm -r
 	dmMinGlyphs     = 50    // downmark's "thin" policy floor
@@ -122,18 +123,28 @@ func (x *Extractor) tesseract(ctx context.Context, path string, timeout time.Dur
 // for its page count (enrich.py's ocr_if_thin): fewer than 120 characters
 // a page, on at most 30 pages, read by rendering each page with pdftoppm
 // and running tesseract on it. Text downmark's OCR or an earlier pass
-// already read as ink is left as it is.
-func (x *Extractor) ocrIfThin(ctx context.Context, path, text string) string {
-	if pages, thin := x.thinText(ctx, path, text); thin {
-		if ocr := x.pdfOCR(ctx, path, pages); ocr != "" {
-			// Keep both: the text layer may hold a header the scan blurs.
-			if pytext.Strip(text) != "" {
-				return text + "\n\n" + ocr
-			}
-			return ocr
-		}
+// already read as ink is left as it is. pages is the record of the pages
+// the OCR did not read, zero where it read them all; ran says whether the
+// text was thin and the OCR ran to its end, so that what it gave stands.
+func (x *Extractor) ocrIfThin(ctx context.Context, path, text string) (out string, pages pagesread.Record, ran bool) {
+	n, thin := x.thinText(ctx, path, text)
+	if !thin {
+		return text, pagesread.Record{}, false
 	}
-	return text
+	ocr, unread := x.pdfOCR(ctx, path, n)
+	if unread == nil {
+		// The OCR did not run, or the pass stopped: nothing was learnt.
+		return text, pagesread.Record{}, false
+	}
+	pages = pagesread.Build(n, unread)
+	if ocr == "" {
+		return text, pages, true
+	}
+	// Keep both: the text layer may hold a header the scan blurs.
+	if pytext.Strip(text) != "" {
+		return text + "\n\n" + ocr, pages, true
+	}
+	return ocr, pages, true
 }
 
 // thinText reports whether ocrIfThin reads a PDF with OCR, and its page
@@ -181,30 +192,50 @@ func pdfinfoPages(ctx context.Context, bin, path string) (int, bool) {
 
 // pdfOCR renders the first pages of a PDF and reads them with tesseract
 // (enrich.py's _pdf_ocr). The pages are read side by side within the
-// pass's OCR slots and joined in page order.
-func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) string {
+// pass's OCR slots and joined in page order. unread are the pages of the
+// document's pages it did not read, and why; nil where it did not run, or
+// the pass stopped.
+func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) (string, map[int]pagesread.Why) {
 	if !x.ocr {
-		return ""
+		return "", nil
 	}
 	limit := min(pages, ocrMaxPages)
 	tmp, err := tempFolder("studio-ocr-")
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	defer os.RemoveAll(tmp)
 	err = x.render(ctx, path, limit, filepath.Join(tmp, "page"))
 	if ctx.Err() != nil {
-		return "" // the pass stopped
+		return "", nil // the pass stopped
 	}
 	pngs, _ := filepath.Glob(filepath.Join(tmp, "page*.png"))
 	sort.Strings(pngs)
+	// Pages not drawn: out of time where the render ran out of it, else
+	// pages the renderer could not draw.
+	notDrawn := pagesread.Failed
 	if err != nil {
 		// The render ran out of time: the pages it drew are read, and the
 		// one it was writing only where it is whole.
 		pngs = drawnPages(pngs)
+		notDrawn = pagesread.TimeLimit
 		x.log("the pages of %s took more than %s to draw: %d of %d are read", path, ocrRenderTimeout, len(pngs), limit)
 	}
+	unread := map[int]pagesread.Why{}
+	for p := limit + 1; p <= pages; p++ {
+		unread[p] = pagesread.PageLimit
+	}
+	drawn := map[int]bool{}
+	for _, png := range pngs {
+		drawn[pageOfPNG(png)] = true
+	}
+	for p := 1; p <= limit; p++ {
+		if !drawn[p] {
+			unread[p] = notDrawn
+		}
+	}
 	parts := make([]string, len(pngs))
+	failed := make([]bool, len(pngs))
 	var wg sync.WaitGroup
 	for i, png := range pngs {
 		wg.Add(1)
@@ -212,10 +243,22 @@ func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) string {
 			defer wg.Done()
 			if t, err := x.tesseract(ctx, png, ocrPageTimeout); err == nil {
 				parts[i] = pytext.Strip(t)
+			} else {
+				failed[i] = true
 			}
 		}()
 	}
 	wg.Wait()
+	if ctx.Err() != nil {
+		return "", nil // the pass stopped: the pages were not read, nor failed
+	}
+	for i, png := range pngs {
+		if failed[i] {
+			if p := pageOfPNG(png); p > 0 {
+				unread[p] = pagesread.Failed
+			}
+		}
+	}
 	var keep []string
 	for _, p := range parts {
 		if p != "" {
@@ -223,9 +266,24 @@ func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) string {
 		}
 	}
 	if len(keep) == 0 {
-		return ""
+		return "", unread
 	}
-	return OCRHeader + "\n" + strings.Join(keep, "\n\n")
+	return OCRHeader + "\n" + strings.Join(keep, "\n\n"), unread
+}
+
+// pageOfPNG is the page number of a rendered page, prefix-NN.png: 0 where
+// the name carries none.
+func pageOfPNG(path string) int {
+	name := strings.TrimSuffix(filepath.Base(path), ".png")
+	i := strings.LastIndexByte(name, '-')
+	if i < 0 {
+		return 0
+	}
+	n, err := strconv.Atoi(name[i+1:])
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // drawnPages are the pages a render that ran out of time left whole: every

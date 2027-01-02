@@ -1108,9 +1108,12 @@ func (ix *Indexer) atStart(ctx context.Context) {
 func (ix *Indexer) Start(ctx context.Context, afterSweep func(ctx context.Context, log func(string))) {
 	ix.mu.Lock()
 	ix.sweepTimerOn = true
+	ix.pagesCtx = ctx
 	ix.mu.Unlock()
 	log := ix.Log.Write
 	ix.atStart(ctx)
+	// A cache from before the pages record is looked over once.
+	ix.lookPages()
 	// A file of what is indexed that cannot be read is said at once
 	// (Notices, the status), not first at the first sweep.
 	ix.unreadWaits()

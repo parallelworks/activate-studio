@@ -88,7 +88,7 @@ func (x *Extractor) webPage(ctx context.Context, in io.ReaderAt, size int64) str
 	defer cancel()
 	text := ""
 	_ = guard(func() error {
-		res, err := x.engineFor(false).Convert(ctx, io.NewSectionReader(in, 0, size), downmark.StreamInfo{Extension: ".html"})
+		res, err := x.shared.Convert(ctx, io.NewSectionReader(in, 0, size), downmark.StreamInfo{Extension: ".html"})
 		if err == nil {
 			text = pytext.JSONSafe(res.Markdown)
 		}

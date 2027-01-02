@@ -941,6 +941,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
         )}
         {stale && <p className="muted index-stale" role="status">{stale}</p>}
         <Callout tone="warning" size="sm" className="index-note">{indexedTextNote(file)}</Callout>
+        {file.pagesNotRead && <p className="muted pages-not-read" role="status">{file.pagesNotRead.said}</p>}
         {(isMarkdown || extractedMarkdown) && file.content.length <= MARKDOWN_FORMAT_MAX
           ? <div className="md-body"><MathMarkdown key={file.content}>{file.content}</MathMarkdown></div>
           : <pre className="text-body">{file.content}</pre>}

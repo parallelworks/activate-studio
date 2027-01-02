@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 )
 
 // ExportOptions are ExportTree's.
@@ -255,7 +256,7 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 				}
 			}
 			st.Files++
-			if have[k] == StateText && vecs[k.FileUUID()] == len(fv) {
+			if have[k] == StateText && vecs[k.FileUUID()] == len(fv) && a.SaysPages(k, ft.pages[f.Inode]) {
 				st.perDir(dir)
 				continue
 			}
@@ -268,9 +269,11 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 			st.perDir(dir)
 			r := route(f.Name)
 			ext := strings.ToLower(filepath.Ext(f.Name))
-			meta, _ := json.Marshal(map[string]any{"bytes": f.Size, "chars": len([]rune(text)), "chunks": len(chunks), "reader": r, "extension": ext})
+			metaKeys := map[string]any{"bytes": f.Size, "chars": len([]rune(text)), "chunks": len(chunks), "reader": r, "extension": ext}
 			prov := map[string]any{"extractor": "studio-index", "source": "the Studio's own index tables (words, gchunks, gvec)",
 				"bm25": map[string]any{"engine": "sqlite_fts5", "tokenize": "unicode61", "chunk_chars": ChunkChars}}
+			PagesKeys(metaKeys, prov, ft.pages[f.Inode])
+			meta, _ := json.Marshal(metaKeys)
 			if len(fv) > 0 {
 				prov["semantic"] = map[string]any{"model_name": fv[0].ModelName, "native_dimensions": fv[0].Dims, "stored_dimensions": StoredDims,
 					"normalized": true, "distance_metric": VectorsMetric, "chunks": "the passages search by meaning cut"}
@@ -292,6 +295,9 @@ func ExportTree(ctx context.Context, tree, artifact string, o ExportOptions) (Ex
 // vectors by inode, the names its rows give, and the inodes in the order
 // read.
 type folderText struct {
+	// pages are the records of the folder's files read in part
+	// (studio_pages), by inode.
+	pages map[uint64]pagesread.Record
 	texts map[uint64]string
 	vecs  map[uint64][]Vector
 	names map[uint64]string
@@ -346,6 +352,26 @@ func readFolderText(dbFile string) (folderText, error) {
 			}
 			ft.texts[n] = text.String
 			ft.saw(n, name.String)
+		}
+		rows.Close()
+	}
+	if names["studio_pages"] {
+		rows, err = db.Query("SELECT tinode, record FROM studio_pages")
+		if err != nil {
+			return ft, err
+		}
+		for rows.Next() {
+			var ino, record sql.NullString
+			if rows.Scan(&ino, &record) != nil {
+				continue
+			}
+			n, ok := ParseInode(ino.String)
+			if rec, has := pagesread.FromComment(record.String); ok && has {
+				if ft.pages == nil {
+					ft.pages = map[uint64]pagesread.Record{}
+				}
+				ft.pages[n] = rec
+			}
 		}
 		rows.Close()
 	}

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Button, toast } from '@parallelworks/ui'
-import { api, type BuildNotes, type UnreadFile } from '../api'
+import { api, type BuildNotes, type PagesNotRead, type UnreadFile } from '../api'
 import { plural } from '../plural'
 
 /**
@@ -14,6 +14,7 @@ export function buildNotes(id: string, b: BuildNotes, onChanged: () => unknown):
   const out: ReactNode[] = []
   if (b.unread) out.push(<UnreadFiles key="unread" count={b.unread} files={b.unreadFiles ?? []} />)
   if (b.notIndexed) out.push(<span key="not-indexed">{notIndexedLine(b.notIndexed)}</span>)
+  if (b.pagesNotRead?.documents) out.push(<PagesNotReadNote key="pages-not-read" count={b.pagesNotRead} />)
   const set = (download: boolean) => {
     api.setLibraryDownload(id, download).then(
       () => { toast.success(download ? 'Downloading and reading the files kept online only.' : 'Files kept online only are no longer downloaded.'); onChanged() },
@@ -54,6 +55,27 @@ export function UnreadFiles({ count, files, noun = 'document' }: { count: number
         {files.map(f => <li key={f.path}><span className="lib-unread-path">{f.path}</span>: {f.reason}</li>)}
       </ul>
       {more > 0 && <p>And {more.toLocaleString()} more; the index log names them.</p>}
+    </details>
+  )
+}
+
+/** "2 scanned documents were read in part: 300 pages not read",
+ *  opening to each one's path and which pages; their pages not read are
+ *  not in search or in what the assistant reads. */
+export function PagesNotReadNote({ count }: { count: PagesNotRead }) {
+  const line = `${plural(count.documents, 'scanned document was', 'scanned documents were')} read in part: ${plural(count.pages, 'page')} not read`
+  const files = count.files ?? []
+  const more = count.documents - files.length
+  return (
+    <details className="lib-unread" data-testid="pages-not-read">
+      <summary>{line}</summary>
+      <p>Search and the assistant have the pages that were read.</p>
+      {files.length > 0 && (
+        <ul aria-label="Documents read in part">
+          {files.map(f => <li key={f.path}><span className="lib-unread-path">{f.path}</span>: {f.said}</li>)}
+        </ul>
+      )}
+      {more > 0 && <p>And {more.toLocaleString()} more.</p>}
     </details>
   )
 }

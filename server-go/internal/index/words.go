@@ -22,6 +22,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/dataless"
 	"github.com/parallelworks/activate-studio/server-go/internal/embed"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
@@ -562,10 +563,12 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 	}
 	texts := make([]string, len(wd.files))
 	read := make([]bool, len(wd.files))
+	records := make([]pagesread.Record, len(wd.files))
 	spare(len(wd.files), sem, func(i int) {
-		texts[i], read[i] = readWordText(wd.files[i], wd.rel, o)
+		texts[i], records[i], read[i] = readWordTextPages(wd.files[i], wd.rel, o)
 	})
 	var rows []wordRow
+	var pageRows []pagesRow
 	seen = map[string]*DocCount{}
 	for i, f := range wd.files {
 		text, ok := texts[i], read[i]
@@ -588,9 +591,17 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 		if document {
 			texted = append(texted, f.name)
 		}
+		if records[i].Partial() {
+			pageRows = append(pageRows, pagesRow{fmt.Sprint(f.ino), f.name, records[i]})
+		}
 	}
 	if len(rows) > 0 && clone != nil {
 		if k, ok := keepWords(wd.db, clone, rows, o.KeepVectors, o.Mirror != nil); ok {
+			if len(pageRows) > 0 {
+				if err := writePagesTable(wd.db, pageRows); err != nil {
+					return 0, 0, seen, nil, err
+				}
+			}
 			return len(rows), k, seen, texted, nil
 		}
 	}
@@ -610,6 +621,9 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec("DROP TABLE IF EXISTS words"); err != nil {
+		return 0, 0, seen, nil, err
+	}
+	if err := putPages(tx, pageRows); err != nil {
 		return 0, 0, seen, nil, err
 	}
 	// A folder rewritten in place (a change of depth) keeps its passages
@@ -643,6 +657,13 @@ func writeDir(wd wordDir, o WordsOptions, sem chan struct{}) (n, kept int, seen 
 // readWordText is f's text as its words row holds it; ok is false where
 // there is none to read.
 func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool) {
+	text, _, ok = readWordTextPages(f, rel, o)
+	return text, ok
+}
+
+// readWordTextPages is readWordText with the record its cache entry keeps
+// of a PDF's pages not read (pagesread), zero for a document read whole.
+func readWordTextPages(f wordFile, rel string, o WordsOptions) (text string, pages pagesread.Record, ok bool) {
 	abs := filepath.Join(o.KBRoot, rel, f.name)
 	if f.text {
 		b, err := readTextFile(abs, f, o)
@@ -650,9 +671,9 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 			if o.Unread != nil {
 				o.Unread(extract.Unread{Path: filepath.ToSlash(filepath.Join(rel, f.name)), Reason: extract.ReasonFor(abs, err)})
 			}
-			return "", false
+			return "", pagesread.Record{}, false
 		}
-		return pytext.ReadText(b, extract.MaxText), true
+		return pytext.ReadText(b, extract.MaxText), pagesread.Record{}, true
 	}
 	// An entry is the text of the file listed, not of one that was at its
 	// path before, nor of one put there since it was listed: the cache is
@@ -660,17 +681,18 @@ func readWordText(f wordFile, rel string, o WordsOptions) (text string, ok bool)
 	// a file's permissions are asked, they must allow it.
 	entry := extract.CacheFile(o.Cache, filepath.ToSlash(filepath.Join(rel, f.name)))
 	if !extract.Of(entry, abs, f.st) || !stillListed(abs, f, o) {
-		return "", false
+		return "", pagesread.Record{}, false
 	}
 	b, err := os.ReadFile(entry)
 	if err != nil {
-		return "", false
+		return "", pagesread.Record{}, false
 	}
 	text = pytext.ReadText(b, extract.MaxText)
 	if extract.ImageSuffixes[f.suffix] && pytext.Strip(text) == "" && o.VisionModel {
-		return "", false
+		return "", pagesread.Record{}, false
 	}
-	return extract.IndexText(text), true
+	pages, _ = pagesread.FromHead(text)
+	return extract.IndexText(text), pages, true
 }
 
 // readTextFile is the head of a text file. One online only, to be

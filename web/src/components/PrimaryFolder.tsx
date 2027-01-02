@@ -4,7 +4,7 @@ import type { IndexJob as ApiIndexJob, PublicLibrary } from '../api'
 import { chooseFolderNatively, hasNativeFolderChooser } from '../nativeShell'
 import { kickIndexStatus } from '../indexActivity'
 import { leavePage } from '../unsaved'
-import { IndexJobView, jobOutcome } from './IndexActivity'
+import { IndexJobView, jobOutcome, unreadOf } from './IndexActivity'
 import { UnreadFiles, notIndexedLine } from './BuildNotes'
 import { askTerminalsEnd, TerminalsEndNote } from '../terminalsEnd'
 
@@ -308,10 +308,6 @@ export function useIndexBuild({ pollMs = 1000, onDone }: { pollMs?: number; onDo
   const building = !!job && (job.state === 'queued' || job.state === 'running')
   return { job, error, building, start, follow, reset }
 }
-
-/** The files a job could not read: those its passes named, or, from an
- *  older server, its warnings. */
-const unreadOf = (job: IndexJob) => job.unreadCount ?? job.warningCount ?? 0
 
 /** A build's progress while it runs, phase by phase, then how it ended. A
  *  job without phases (from an older server) shows its one count. */

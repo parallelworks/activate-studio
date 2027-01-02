@@ -12,6 +12,7 @@
 package libraries
 
 import (
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"strings"
 
@@ -92,6 +93,10 @@ type BuildNotes struct {
 	// Share is the type of the network share the folder is on ("smbfs",
 	// "nfs4"), "" for a file system of this computer.
 	Share string `json:"share,omitempty"`
+	// PagesNotRead counts the scanned documents read in part, from
+	// the records of the library's extraction cache; nil where there are
+	// none, or no look over the cache has ended yet.
+	PagesNotRead *pagesread.Count `json:"pagesNotRead,omitempty"`
 }
 
 type localBuildJSON struct {

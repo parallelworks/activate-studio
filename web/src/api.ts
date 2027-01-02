@@ -376,9 +376,14 @@ export interface BuildNotes {
   share?: string
   /** The folder is in a cloud storage provider's folder, whose files can be online only. */
   cloud?: boolean
+  /** Scanned documents read in part, from the library's extraction cache. */
+  pagesNotRead?: PagesNotRead
 }
 /** A file a pass could not read, and why in a few plain words. */
 export interface UnreadFile { path: string; reason: string }
+/** The scanned documents a library read in part: how many, the pages
+ *  they left unread in all, and the first 50 with what was not read. */
+export interface PagesNotRead { documents: number; pages: number; files?: { path: string; said: string }[] }
 /** A user's own library on one of their clusters, or on another machine over ssh. */
 /** A system on the platform, as pw ssh names it. */
 export interface PwSystem {
@@ -885,6 +890,10 @@ export interface FileContent {
    *  the index may not hold. */
   textFrom?: 'index' | 'read'
   format?: 'markdown' | 'text'
+  /** The pages of a scanned document not in its text, when the
+   *  library read it in part: how many pages it has, how many were not
+   *  read, and a sentence saying which and why. */
+  pagesNotRead?: { pages: number; unread: number; said: string }
   /** Why the Indexed text is not the file's as it is, when the index is
    *  the reason: indexing now, the file is newer than the index (shown
    *  with no text, or above the older text), or no index yet. A library
@@ -1041,6 +1050,8 @@ export interface IndexStatus {
   indexDir?: string
   /** The index log, for those who may read it: the administrators, where people sign in. */
   log?: { path: string; bytes: number; reveal: boolean }
+  /** The main folder's scanned documents read in part; null for none, or before the first look at its cache ends. */
+  pagesNotRead?: PagesNotRead | null
 }
 
 export interface IndexPhase {
