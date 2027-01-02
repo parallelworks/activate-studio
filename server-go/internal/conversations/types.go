@@ -542,6 +542,11 @@ type Conversation struct {
 	// Wrote is the files the chat's own tools wrote, where they are now
 	// (KeepWrote, MoveWrote): its labels do not keep it from reading them.
 	Wrote []WroteFile `json:"wrote,omitempty"`
+	// Steered is the words of the person's steers that piko took into a
+	// turn, as the person sent them (KeepSteered): a name in them counts as
+	// the person's before the session's history brings the steer into the
+	// chat.
+	Steered []string `json:"steered,omitempty"`
 	// Extra is the stored conversation's other fields and key order.
 	Extra Extra `json:"-"`
 }
@@ -814,6 +819,7 @@ func (c *Conversation) Clone() *Conversation {
 		d.SessionName = &n
 	}
 	d.Wrote = append([]WroteFile(nil), c.Wrote...)
+	d.Steered = append([]string(nil), c.Steered...)
 	d.Messages = make([]Message, len(c.Messages))
 	for i, m := range c.Messages {
 		d.Messages[i] = m

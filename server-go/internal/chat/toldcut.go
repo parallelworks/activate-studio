@@ -20,12 +20,12 @@ import (
 // change of Scope, a new chat's Scope), and at the start of a Studio
 // tool's answer (a change of Scope the session was not told of,
 // tooltold.go), closed by an end with a keyed sum of them. piko keeps
-// them and hands them back: in the feed's user_message and tool_end, in
-// the session's history, its queued messages and its preview. The page
-// never gets them: what the Studio passes on from a session leaves them
-// out (cutToldOf), in the feed, the session's detail, its transcript and
-// what a request answers, in what the Studio keeps of a turn, and in the
-// session lists (ListSessions). Only the Studio's own words are left out
+// them and hands them back: in the feed's user_message, user_note and
+// tool_end, in the session's history, its queued messages and its
+// preview. The page never gets them: what the Studio passes on from a
+// session leaves them out (cutToldOf), in the feed, the session's
+// detail, its transcript and what a request answers, in what the Studio
+// keeps of a turn, and in the session lists (ListSessions). Only the Studio's own words are left out
 // of what the page shows: the text of a message, at its end, and of a
 // Studio tool's answer, at its start. An assistant's text and the
 // answers of piko's own tools are as piko gave them. piko's package
@@ -93,7 +93,8 @@ const toldMark = pwcode.StudioStart
 // cutToldOf is v (a decoded JSON value: what a session's daemon answers,
 // a feed frame) without the Studio's words where they are put: the text
 // of a message (a history item of kind "user", a frame of type
-// "user_message", or an object with neither, as a queued message is), the
+// "user_message" or "user_note", a steer that landed, or an object with
+// neither, as a queued message is), the
 // text of a Studio tool's answer (kind "tool_result", whose call, where
 // the history has it, is a Studio tool's; type "tool_end" of a Studio
 // tool), the person's earlier messages named beside the end of a
@@ -214,7 +215,7 @@ func isItem(o *jsonv.Object) bool {
 
 // closedFrames are the feed's frames whose parts are not looked into: an
 // assistant's text, the tools' calls and answers, and what piko says.
-var closedFrames = map[string]bool{"chunk": true, "reasoning": true, "tool_start": true, "tool_end": true, "user_message": true,
+var closedFrames = map[string]bool{"chunk": true, "reasoning": true, "tool_start": true, "tool_end": true, "user_message": true, "user_note": true,
 	"error": true, "notice": true, "warning": true, "approval_request": true, "approval_resolved": true, "done": true}
 
 // lookedInto is whether the objects and arrays in o are looked into: not
@@ -241,7 +242,7 @@ func (w *toldWalk) rule(o *jsonv.Object) func(key string) func(string) string {
 	}
 	if o.Has("type") {
 		switch str("type") {
-		case "user_message":
+		case "user_message", "user_note":
 			return keyed(w.m.cutMessage, "content", "text")
 		case "tool_end":
 			if _, studios := studioTool(str("name")); studios {

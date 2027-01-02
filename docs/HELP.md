@@ -525,7 +525,7 @@ Where pw is not on this computer, the checklist's step is **Install pw yourself*
 
 A chat searches all your libraries until you choose fewer. In a chat the Studio answers, click the line under the box, such as **Searches all libraries**. In a piko chat, open **Scope** in the **…** menu. Tick libraries, labels or both.
 
-The Studio's tools keep to the libraries ticked and to files with a label ticked; one you name, link with **@** or had written is read without it.
+The Studio's tools keep to the libraries ticked and to files with a label ticked; one you name, link with **@** or had written is read without it, also when you name it in a message while piko works.
 
 A chat's labels hold for the tools that change files too. The Studio's assistant asks you before a file without the label gets it; piko says what it left out and why.
 

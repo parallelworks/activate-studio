@@ -730,8 +730,17 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			return m.writeErr(w, err)
 		}
 	case "POST /direction", "POST /subagents/{sub}/messages", "POST /subagents/{sub}/direction":
-		if err := m.refusedLine(jsonv.String(jsonv.Path(body, "text"))); err != nil {
+		steer := jsonv.String(jsonv.Path(body, "text"))
+		if err := m.refusedLine(steer); err != nil {
 			return m.writeErr(w, err)
+		}
+		// A steer into the chat's turn carries the paths of its @[...]
+		// links in the Studio's words, as a message does: the page and the
+		// chat have the person's words (noteSteer, cutToldOf).
+		if o := jsonv.Obj(body); o != nil && key == "POST /direction" {
+			if with := m.withStudioWords(steer, m.linkedWords(r, c.ID, steer)); with != steer {
+				o.Set("text", with)
+			}
 		}
 	case "POST /messages":
 		sentText = jsonv.String(jsonv.Path(body, "text"))

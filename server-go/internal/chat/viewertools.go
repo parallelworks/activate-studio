@@ -92,15 +92,22 @@ func (m *Module) toolApplyLabels(r *http.Request, args map[string]any, ctx ToolC
 		}
 		kb.Wrote(r, lib)
 	}
+	// Each path as the other tools name it: an added library's with the
+	// library's name in front, however the call spelled the library (the
+	// main library's labels are the ones on its files).
+	shown := m.mainPlace(r).shown
+	if stored != "files" && label != "" {
+		shown = func(rel string) string { return label + "/" + rel }
+	}
 	lines := make([]string, len(keys))
 	for i, k := range keys {
-		lines[i] = k + ": [" + strings.Join(updated[k], ", ") + "]"
+		lines[i] = shown(k) + ": [" + strings.Join(updated[k], ", ") + "]"
 	}
 	where := "on the files, and re-indexed"
 	if stored != "files" {
 		where = "kept by the Studio for " + label
 	}
-	return &Outcome{Result: "Labels updated (" + where + "):\n" + strings.Join(lines, "\n"), Summary: itoaInt(len(paths)) + " paths labeled"}, nil
+	return &Outcome{Result: "Labels updated (" + where + "):\n" + strings.Join(lines, "\n"), Summary: itoaInt(len(paths)) + " path" + plural(len(paths)) + " labeled"}, nil
 }
 
 var (
