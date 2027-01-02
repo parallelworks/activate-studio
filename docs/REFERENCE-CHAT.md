@@ -174,6 +174,24 @@ A transfer asked for in a chat ("copy the reports/2026 folder from the library t
 - With piko gone from this computer, Stop says so, and that nothing is running. Where the page cannot tell which machine a session is on, Stop is not sent, and the chat says so: open the chat again and press it once more. A Stop that comes just as the reply ends says nothing.
 - **Retry** right after **Stop** waits until the stopped reply has ended, up to the 10 seconds Stop itself waits, and is then answered.
 
+### What a running reply waits for
+
+The line over the box says what the reply waits for, with the time since the message was sent:
+
+- **Waiting for** and the model's name, as the picker shows it and cut in the middle where it is long, until the model sends anything.
+- **Thinking**, while only reasoning comes.
+- What a known step does: **Reading**, **Searching**, **Editing**, **Running a command**, or the Studio tool's own words.
+- **Waiting for your answer**, while an approval is open.
+- **Trying again**, while the endpoint was too busy or refused and is asked again.
+- **Starting piko**, before a new piko chat has its session.
+- Otherwise one of the lively words, as while the model writes.
+
+After 20 seconds in which the model sent nothing, a quiet line under it says for how long. It shows in the middle of a reply too, and only where the model is what the reply waits for: not while a step or a subagent runs, an approval is open, the endpoint is asked again, or the page does not hear the Studio. A screen reader is told once. A chat opened again, or a page loaded again, goes on with the same times.
+
+For the Studio's own assistant the server says what the model does, in the stream's `model` event: `asked`, `thinks`, `writes` (also for a tool call being written and for text the server holds back, which the page is not shown) and `again`. `GET /api/chat/conversations/{id}/generating` has the same in `model`, with `beganMs` and `heardMs`, the milliseconds since the reply began and since the model was last asked or heard. piko's feed does not tell that its model writes a tool call, so in a piko chat the line says that there is nothing to show, and what the model may be doing. An outside agent tells none of it, and has no quiet line.
+
+The Studio's assistant stops a reply whose model began its answer and then sent nothing for 5 minutes (`STUDIO_STREAM_IDLE_MS`), and says so. A model that has not begun to answer has no such limit, only the 2 hours any reply of the Studio's may take, and a piko turn has none: **Stop** ends both.
+
 ### When a reply fails or is cut off
 
 - A reply with no answer says why and offers **Retry with** links to the other models. Nothing goes to another model until one is clicked. A provider that rate limits is retried twice. A message whose reply was cut off offers **Retry**.

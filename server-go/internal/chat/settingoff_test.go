@@ -26,6 +26,8 @@ import (
 // the change to it.
 var updateSettingOff = flag.Bool("update-setting-off", false, "write testdata/settingoff.golden")
 
+var modelEvents = regexp.MustCompile(`event: model\ndata: [^\n]*\n\n`)
+
 // TestWithTheSettingOffAChatIsAsBefore: with the shared library's folder
 // permissions off, a chat in all libraries, one in the main library alone,
 // one naming it, one naming another library and a piko chat's tool calls
@@ -123,7 +125,9 @@ func TestWithTheSettingOffAChatIsAsBefore(t *testing.T) {
 		for k, v := range sc.more {
 			body[k] = v
 		}
-		sse := post("/api/chat/stream", body, nil)
+		// Less what the page is told of the model (modelwait.go), which
+		// came after this was recorded and is the same with the setting on.
+		sse := modelEvents.ReplaceAllString(post("/api/chat/stream", body, nil), "")
 		out.WriteString("== " + sc.name + "\n-- stream\n" + sse + "\n")
 		gw.mu.Lock()
 		for i, q := range gw.requests {

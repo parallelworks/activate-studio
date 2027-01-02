@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChatProvider, useChat, type ChatAdapter } from '@parallelworks/ui/ai'
 import { PWCodeSession } from '../src/pwcode/PWCodeSession'
 import { forgetChat } from '../src/chatRecord'
+import { modelFound } from '../src/modelWait'
 
 // What piko's view shows of the turn that runs: a new chat's first reply as
 // the page's own stream brings it, while the session's transcript is still
@@ -225,6 +226,22 @@ describe('what the first turn waits for while the transcript is still read', () 
     await act(async () => { transcript.release(); await new Promise(r => setTimeout(r, 300)) })
     await waitFor(() => expect(screen.queryByText(/^piko asks to run/)).toBeNull())
     act(() => { window.dispatchEvent(new CustomEvent('ade-pwcode-approval-resolved', { detail: { approvalId: 'a2' } })) })
+  }, 20000)
+})
+
+describe('the line over the box while piko\'s turn runs', () => {
+  it('names the model that is waited for, and counts from when the message was sent', async () => {
+    // Sent 40 s ago; piko had its session and began the turn just now.
+    modelFound('c1', { phase: 'asked', spoke: false, beganMs: 40_000, heardMs: 40_000 })
+    render(page(makeAdapter(), true))
+    await waitFor(() => expect(screen.getByText(/^Waiting for m/)).toBeInTheDocument(), { timeout: 5000 })
+    expect(document.body.textContent).toMatch(/\(4\d ?s/)
+    const feed = feeds.filter(f => f.url.includes(`/sessions/${sid}`)).at(-1)!
+    await waitFor(() => expect(feed.readyState).toBe(1))
+    act(() => feed.say({ turnId: 't1', seq: 2, type: 'reasoning', content: 'The basin' }))
+    await waitFor(() => expect(screen.queryByText(/^Waiting for m/)).toBeNull())
+    act(() => feed.say({ turnId: 't1', seq: 3, type: 'tool_start', callId: 'k1', name: 'Bash', args: '{"command":"sound-depth"}' }))
+    await waitFor(() => expect(screen.getByText(/^Running a command/)).toBeInTheDocument())
   }, 20000)
 })
 

@@ -205,11 +205,13 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			obj, emulating := p.object(streamThis, foldSystem, nonce, drop, dropEffort || m.noEffort(model))
 			var t *llm.Turn
 			var err error
+			cb := st.callbacks
+			cb.OnData = modelSends(res)
 			if !emulating {
-				t, err = m.LLM.StreamTurn(ctx, obj, st.allocation, st.callbacks, st.userKey, st.userBase, st.userEndpoint)
+				t, err = m.LLM.StreamTurn(ctx, obj, st.allocation, cb, st.userKey, st.userBase, st.userEndpoint)
 			} else {
 				buffered := ""
-				muted := st.callbacks
+				muted := cb
 				muted.OnContent = func(s string) { buffered += s }
 				t, err = m.LLM.StreamTurn(ctx, obj, st.allocation, muted, st.userKey, st.userBase, st.userEndpoint)
 				if err == nil {
@@ -333,6 +335,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 				if attempt > 0 {
 					wait = 8 * time.Second
 				}
+				res.event("model", reqbody.O("phase", "again"))
 				m.A.Log.Warn("provider rate limited; waiting before retrying", "attempt", attempt, "wait", wait.Milliseconds(), "model", model)
 				res.event("reasoning", reqbody.O("text", fmt.Sprintf("\n↳ %s is rate limited; retrying in %d s\n", lastSeg(orStr(model, "the model")), int(wait.Seconds()))))
 				st.citedMu.Lock()

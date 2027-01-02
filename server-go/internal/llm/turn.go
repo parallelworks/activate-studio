@@ -143,6 +143,16 @@ type Turn struct {
 type Callbacks struct {
 	OnContent   func(string)
 	OnReasoning func(string)
+	// OnData is called for each piece of the answer the model sends,
+	// whatever it is of: text, reasoning, or a tool call it writes, which
+	// the others say nothing of. An empty piece is none.
+	OnData func(reasoning bool)
+}
+
+func (cb Callbacks) data(reasoning bool) {
+	if cb.OnData != nil {
+		cb.OnData(reasoning)
+	}
 }
 
 var harmonyRe = regexp.MustCompile(`<\|(call|channel|message|constrain|end)\|`)
@@ -230,6 +240,9 @@ func (c *Client) StreamTurn(ctx context.Context, body *jsonobj.Object, allocatio
 			content, isStr := ch.Message.Content.(string)
 			if isStr && (harmonyRe.MatchString(content) || toRe.MatchString(content)) {
 				content = ""
+			}
+			if (isStr && content != "") || len(ch.Message.ToolCalls) > 0 {
+				cb.data(false)
 			}
 			if isStr && content != "" && cb.OnContent != nil {
 				cb.OnContent(content)
@@ -367,12 +380,14 @@ func (c *Client) StreamTurn(ctx context.Context, body *jsonobj.Object, allocatio
 		if ch.Delta != nil {
 			if s, ok := ch.Delta.Content.(string); ok && s != "" {
 				t.Content += s
+				cb.data(false)
 				if cb.OnContent != nil {
 					cb.OnContent(s)
 				}
 			}
 			if s, ok := ch.Delta.ReasoningContent.(string); ok && s != "" {
 				t.Reasoning += s
+				cb.data(true)
 				if cb.OnReasoning != nil {
 					cb.OnReasoning(s)
 				}
@@ -400,6 +415,9 @@ func (c *Client) StreamTurn(ctx context.Context, body *jsonobj.Object, allocatio
 					cur.ID = tc.ID
 				}
 				if tc.Function != nil {
+					if tc.Function.Name != "" || tc.Function.Arguments != "" {
+						cb.data(false)
+					}
 					cur.Function.Name += tc.Function.Name
 					cur.Function.Arguments += tc.Function.Arguments
 				}
