@@ -24,6 +24,10 @@ func (t *Tags) DirEntries(ctx context.Context) []gufi.LabelEntry {
 	return out
 }
 
+// OverlayFiles are the files of the main library whose labels the Studio
+// keeps beside it, as their filesystem takes none, by path.
+func (t *Tags) OverlayFiles(ctx context.Context) []gufi.LabelEntry { return t.maps(ctx).over }
+
 // EntriesForIndexRoot is libraryLabelsForIndexRoot: the labels kept for
 // the library whose index is at root, in its file's order; ok false when
 // no library there has any.

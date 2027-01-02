@@ -3,6 +3,8 @@ package gufi
 import (
 	"encoding/json"
 	"path"
+	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -67,8 +69,13 @@ func (l *LabelSet) Init() string {
 	if l.File != "" {
 		return "ATTACH '" + l.File + "' AS studio_l;"
 	}
-	s := "CREATE TEMP TABLE " + labelTable + " (k TEXT PRIMARY KEY) WITHOUT ROWID;"
-	for _, r := range l.Roots {
+	return labelRows(labelTable, l.Roots)
+}
+
+// labelRows makes the table of labeled paths, of roots, from literals.
+func labelRows(table string, roots []LabeledRoot) string {
+	s := "CREATE TEMP TABLE " + table + " (k TEXT PRIMARY KEY) WITHOUT ROWID;"
+	for _, r := range roots {
 		// By folder, each once. JSON takes UTF-8 alone: a path that is not
 		// is a literal of its own.
 		byDir := map[string][]string{}
@@ -89,10 +96,10 @@ func (l *LabelSet) Init() string {
 			enc := json.NewEncoder(&b)
 			enc.SetEscapeHTML(false)
 			enc.Encode(byDir)
-			s += " INSERT OR IGNORE INTO " + labelTable + " SELECT " + q(labelKey(r.Root, "")) + "||j.key||v.value FROM json_each(" + q(strings.TrimSpace(b.String())) + ") j, json_each(j.value) v;"
+			s += " INSERT OR IGNORE INTO " + table + " SELECT " + q(labelKey(r.Root, "")) + "||j.key||v.value FROM json_each(" + q(strings.TrimSpace(b.String())) + ") j, json_each(j.value) v;"
 		}
 		if len(raw) > 0 {
-			s += " INSERT OR IGNORE INTO " + labelTable + " VALUES " + strings.Join(raw, ", ") + ";"
+			s += " INSERT OR IGNORE INTO " + table + " VALUES " + strings.Join(raw, ", ") + ";"
 		}
 	}
 	return s
@@ -110,4 +117,36 @@ const labelFiles = "lf"
 func labelView(entries string) string {
 	return "CREATE TEMP VIEW " + labelFiles + " AS SELECT * FROM (SELECT sname, sroll, name, inode, size, mtime, rpath(sname, sroll)||'/'||name||'/' AS f FROM " + entries + ") " +
 		"WHERE (SELECT substr(f, 1, length(k)) = k FROM " + labelTable + " WHERE k <= f ORDER BY k DESC LIMIT 1) LIMIT -1;"
+}
+
+// labelInline is the most bytes of labeled paths a label condition of
+// Query writes into the statement each folder runs, about ten paths; more
+// are in a table made once (longLabels). Every folder's statement reads the
+// written ones again: 80 took three times as long as in a table.
+const labelInline = 1024
+
+// longLabels is a label condition over paths of the index, folders with
+// all they hold and files, too many to write into each folder's statement:
+// a seek in a table made in -I, which the plan gets (Planner.tables).
+func (p *Planner) longLabels(paths []string) string {
+	has := map[string]bool{}
+	for _, rel := range paths {
+		has[rel] = true
+	}
+	// None inside another, as the seek needs.
+	outer := paths[:0:0]
+	for rel := range has {
+		inside := false
+		for i := strings.LastIndexByte(rel, '/'); i >= 0 && !inside; i = strings.LastIndexByte(rel[:i], '/') {
+			inside = has[rel[:i]]
+		}
+		if !inside {
+			outer = append(outer, rel)
+		}
+	}
+	sort.Strings(outer)
+	t := "ql" + strconv.Itoa(len(p.tables))
+	p.tables = append(p.tables, labelRows(t, []LabeledRoot{{Root: p.RootPath(), Paths: outer}}))
+	f := pathExpr + "||'/'"
+	return "IFNULL((SELECT substr(" + f + ", 1, length(k)) = k FROM " + t + " WHERE k <= " + f + " ORDER BY k DESC LIMIT 1), 0)"
 }

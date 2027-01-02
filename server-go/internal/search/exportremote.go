@@ -425,6 +425,9 @@ func (e *Engine) remoteGufiExport(ctx context.Context, t *libraries.Target, p *g
 		if err != nil {
 			return remote.Result{}, err
 		}
+		if err := tooLongThere(t.Site, plan); err != nil {
+			return remote.Result{}, err
+		}
 		cmd := append(append([]string{libraries.GufiTool(t.GufiBin, "")}, args...), target)
 		r, err := e.RemoteGufi(ctx, t.Site, t.Key, cmd, GufiOpts{Timeout: ExportTimeout})
 		if err != nil {

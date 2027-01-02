@@ -134,6 +134,7 @@ var noRequestSites = map[string]string{
 	"folder chat/readtools.go:Module.indexTextForTool":         "its library comes from namedLibrary, which asks the registry with the call's gate and refuses a closed call",
 	"folder chat/savechat.go:Module.saveChatHere":              "ResolveShared asks the gate of the request first",
 	"folder chat/searchtools.go:Module.buildContext":           "called only by retrieve, which asks mainGate first; /v1 is refused by the first line (piece 8)",
+	"folder chat/searchtools.go:Module.contextHits":            "called only by buildContext, after mainGate",
 	"folder chat/searchtools.go:Module.toolSearchKB":           "greps the folder only after reg.Scope, which refuses the shared library where the call may not reach it",
 	"folder chat/studiofolder.go:Module.folderKind":            "compares a session's workspace with the folder; reads nothing",
 	"folder chat/studiofolder.go:Module.studioSection":         "writes through agentsmd FolderToWrite, which asks the gate; on a Studio with no sign-in only",
