@@ -3,6 +3,7 @@ package pwcode
 import (
 	"crypto/subtle"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 )
@@ -26,7 +27,8 @@ import (
 // StudioHead opens the Studio's words.
 const StudioHead = "From ACTIVATE Studio, for this session (the person did not type this):"
 
-// StudioMark is text every string with the Studio's words has.
+// StudioMark is text every string with the Studio's words has, but for a
+// preview cut short inside it.
 const StudioMark = "From ACTIVATE Studio, for this session"
 
 // messageHead is StudioHead after what the person typed.
@@ -91,10 +93,14 @@ func QuotedStudioWords(answer string) string {
 	return answer
 }
 
+// StudioStart is the least of the Studio's words a preview cut short may
+// have: a shorter piece, "From ACTIVATE", may be a person's.
+const StudioStart = "From ACTIVATE S"
+
 // HasStudioWords is whether s may have the Studio's words, for a quick
 // look before any is left out.
 func HasStudioWords(s string) bool {
-	return strings.Contains(s, StudioMark)
+	return strings.Contains(s, StudioStart)
 }
 
 // sumIs is whether got is sum's for words of kind.
@@ -174,12 +180,13 @@ var previewEnd = strings.Join(strings.Fields(StudioEndOpen), " ")
 // run together and maybe cut short with "...") without the Studio's words
 // at its end: from the head to the end of the preview, where it is cut
 // short inside the head, or the words after it open as the Studio's do or
-// hold their end.
+// hold their end. A head cut short before previewMark ends counts where
+// piko cut the preview, at pikoPreview, right after it.
 func WithoutPreviewWords(s string) string {
 	for at := 0; ; {
 		i := strings.Index(s[at:], previewMark)
 		if i < 0 {
-			return s
+			return withoutHeadStart(s)
 		}
 		i += at
 		rest := s[i+1:]
@@ -194,6 +201,27 @@ func WithoutPreviewWords(s string) string {
 		}
 		at = i + len(previewMark)
 	}
+}
+
+// pikoPreview is how many bytes of a message piko's preview has before its
+// "..." where it cuts one; less, up to 3, where the last character was cut
+// through.
+const pikoPreview = 80
+
+// withoutHeadStart is a preview piko cut inside the head, without what is
+// there of it, from StudioStart on, and without the "...": nothing the
+// person typed was cut.
+func withoutHeadStart(s string) string {
+	short, cut := strings.CutSuffix(s, "...")
+	if !cut || len(short) <= pikoPreview-utf8.UTFMax {
+		return s
+	}
+	for n := len(previewMark); n > len(StudioStart); n-- {
+		if typed, ok := strings.CutSuffix(short, previewMark[:n]); ok {
+			return strings.TrimRight(typed, " ")
+		}
+	}
+	return s
 }
 
 // CutPreview leaves the Studio's words out of the preview of session, a

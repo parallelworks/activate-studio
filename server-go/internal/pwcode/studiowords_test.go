@@ -106,6 +106,43 @@ func TestAPreviewHasNoStudioWords(t *testing.T) {
 	}
 }
 
+// pikoCut is a first message as piko's session list gives it: its spaces
+// run together, cut at 80 bytes with "..." after.
+func pikoCut(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 80 {
+		s = strings.ToValidUTF8(s[:80], "") + "..."
+	}
+	return s
+}
+
+// TestAPreviewCutInTheHeadHasNoStudioWords: wherever piko's cut falls in
+// the head, what there is of it goes, as long as it can only be the
+// Studio's; a shorter piece stays, and so does a line that was itself cut,
+// or a person's own words that end so.
+func TestAPreviewCutInTheHeadHasNoStudioWords(t *testing.T) {
+	sum := testSum("k1")
+	for _, char := range []string{"m", "é", "深"} {
+		for n := 30; n <= 90; n++ {
+			line := strings.Repeat(char, n/len(char)) + strings.Repeat("x", n%len(char))
+			in := pikoCut(line + MessageWords(sum, "The user has scoped this conversation to one library: Desktop."))
+			want := line
+			if n > 80-len(" From ACTIVATE S") {
+				want = in
+			}
+			if got := WithoutPreviewWords(in); got != want {
+				t.Errorf("a line of %d: %q of %q, want %q", n, got, in, want)
+			}
+		}
+	}
+	// Not cut by piko: the person's own.
+	for _, s := range []string{"Ask about From ACTIVATE Studio...", "What comes From ACTIVATE Studio, for", strings.Repeat("m", 62) + " From ACTIVATE Studio", strings.Repeat("m", 62) + " From ACTIVATE Studio…"} {
+		if got := WithoutPreviewWords(s); got != s {
+			t.Errorf("%q became %q", s, got)
+		}
+	}
+}
+
 // listClient answers every call with rows.
 type listClient struct{ rows string }
 
