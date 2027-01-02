@@ -103,10 +103,10 @@ func idsAsMainStill(body []byte) string {
 	return string(out)
 }
 
-// idsAsMainWrites is the count of changes in the index's status, which the
-// Studio at BASE did not give; it counts every change since the program
-// started, so it is left out.
-var idsAsMainWrites = regexp.MustCompile(`,"writes":\d+`)
+// idsAsMainWrites is the counts of changes in the index's status, which the
+// Studio at BASE did not give; they count every change since the program
+// started, so they are left out.
+var idsAsMainWrites = regexp.MustCompile(`,"writes":\{[^}]*\}`)
 
 // idsAsMainSince are answers changed on purpose after BASE: the recording,
 // which runs at BASE, writes each route's answer there with the old words

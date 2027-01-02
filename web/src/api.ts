@@ -733,6 +733,8 @@ const defaultLibrary = (count: number): string => (count > 1 ? ALL : PRIMARY)
 let current: string = stored() ?? (() => { try { return defaultLibrary(Number(localStorage.getItem(COUNT_KEY)) || 0) } catch { return PRIMARY } })()
 const listeners = new Set<(id: string) => void>()
 export function currentLibrary(): string { return current }
+/** Whether what the page shows is, or takes in, the library id. */
+export function showsLibrary(id: string): boolean { return current === ALL || current === id }
 export function setLibrary(id: string): void {
   current = id || PRIMARY
   try { sessionStorage.setItem(LIB_KEY, current) } catch { /* storage unavailable */ }
@@ -1043,9 +1045,10 @@ export interface IndexStatus {
   /** How many times the main folder's index has changed since the server
    *  started: a job, a re-index after a transfer or an upload, a sync. */
   changes?: number
-  /** Differs once files or labels were changed in a library the person may
-   *  have open: here, in a chat, by a transfer or in another tab. */
-  writes?: number
+  /** By library id, a number that differs once files or labels in it were
+   *  changed: here, in a chat, by a transfer or in another tab. Only the
+   *  libraries changed since the server started. */
+  writes?: Record<string, number>
   indexed?: boolean
   incomplete?: boolean
   threads?: number

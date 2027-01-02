@@ -272,7 +272,10 @@ func (s *Service) land(ctx context.Context, r *rec, p *planRec) error {
 // spacesChanged queues the index build of each space a landing may have
 // changed: the destination, and the source of a move.
 func (s *Service) spacesChanged(p *planRec) {
-	mainlib.TouchFor(accountOf(p))
+	mainlib.Wrote(accountOf(p), p.dst.libID, p.dst.space != "")
+	if p.Action == ActionMove && p.src.libID != p.dst.libID {
+		mainlib.Wrote(accountOf(p), p.src.libID, p.src.space != "")
+	}
 	if s.d.SpaceChanged == nil {
 		return
 	}

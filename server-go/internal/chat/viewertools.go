@@ -70,25 +70,27 @@ func (m *Module) toolApplyLabels(r *http.Request, args map[string]any, ctx ToolC
 			return nil, err
 		}
 	}
+	var lib kb.Library
 	keys, updated, stored, label, known, err := kb.Default.ApplyLabelsIn(r.Context(), want, rels, add, remove)
 	if !known && err == nil {
 		// A library Libs does not hold: the viewer's own, on another system.
-		lib, err := m.namedLibrary(want, ctx)
+		l, err := m.namedLibrary(want, ctx)
 		if err != nil {
 			return nil, err
 		}
-		label = lib.Label
-		keys, updated, stored, err = kb.Default.ApplyLabelsInLibrary(r.Context(), libapi.ToKB(lib), rels, add, remove)
+		lib, label = libapi.ToKB(l), l.Label
+		keys, updated, stored, err = kb.Default.ApplyLabelsInLibrary(r.Context(), lib, rels, add, remove)
 	}
 	if err != nil {
 		return nil, &toolError{err.Error()}
 	}
 	if stored == "files" {
 		mainlib.Changed(m.A.Log, r, "label", keys...)
-	} else if p, ok := m.placeNamed(r, want); ok {
-		kb.LabelsChanged(r, p.lib)
 	} else {
-		mainlib.Touch()
+		if known {
+			lib, _, _ = kb.Default.Libs.Get(want)
+		}
+		kb.Wrote(r, lib)
 	}
 	lines := make([]string, len(keys))
 	for i, k := range keys {

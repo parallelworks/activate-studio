@@ -61,12 +61,8 @@ func (m *Module) changedMoves(r *http.Request, action string, moved []Moved) {
 	}
 }
 
-// LabelsChanged tells open pages that labels the Studio keeps for lib were
-// changed by r's person; the main library's tell them as its files do.
-func LabelsChanged(r *http.Request, lib Library) {
-	if lib.AsViewer() || lib.Bucket {
-		mainlib.TouchFor(mainlib.Account(r))
-		return
-	}
-	mainlib.Touch()
+// Wrote tells open pages that r's person changed files, or labels the
+// Studio keeps, in lib; the main library's changes tell them by themselves.
+func Wrote(r *http.Request, lib Library) {
+	mainlib.Wrote(mainlib.Account(r), lib.ID, lib.AsViewer() || lib.Owned)
 }

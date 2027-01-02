@@ -10,6 +10,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	kbpkg "github.com/parallelworks/activate-studio/server-go/internal/kb"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
@@ -20,12 +21,19 @@ func TestEveryChangeAChatMakesIsCounted(t *testing.T) {
 	b := newChangeBed(t)
 	b.begin("Work on the folder old.")
 	one := httptest.NewRequest("GET", "/", nil)
-	moves := func(what string, r *http.Request, want bool, do func() *Outcome) {
+	// want is the one library counted, "" for none.
+	moves := func(what, want string, do func() *Outcome) {
 		t.Helper()
-		was, _ := mainlib.Writes(r)
+		was, _ := mainlib.Writes(one)
 		o := do()
-		if now, _ := mainlib.Writes(r); now != was != want {
-			t.Errorf("%s: counted %v: %+v", what, now != was, o)
+		now, _ := mainlib.Writes(one)
+		for id, n := range now {
+			if n != was[id] != (id == want) {
+				t.Errorf("%s: %s counted %v: %+v", what, id, n != was[id], o)
+			}
+		}
+		if want != "" && now[want] == was[want] {
+			t.Errorf("%s: not counted in %s: %+v", what, want, o)
 		}
 	}
 	for _, c := range [][2]string{
@@ -37,10 +45,31 @@ func TestEveryChangeAChatMakesIsCounted(t *testing.T) {
 		{"rename_kb_file", `{"path":"mine/a.md","name":"b.md"}`},
 		{"move_kb_files", `{"paths":["mine/b.md"],"dest":"moved"}`},
 	} {
-		moves(c[0]+" "+c[1], one, true, func() *Outcome { return b.run(c[0], c[1]) })
+		in := kbpkg.PrimaryID
+		if strings.Contains(c[1], "desktop") {
+			in = "desktop"
+		}
+		moves(c[0]+" "+c[1], in, func() *Outcome { return b.run(c[0], c[1]) })
 	}
-	moves("read", one, false, func() *Outcome { return b.run("read_kb_file", `{"path":"moved/b.md"}`) })
-	moves("refused", one, false, func() *Outcome { return b.run("edit_kb_file", `{"path":"out/a.md","append":"more"}`) })
+	moves("read", "", func() *Outcome { return b.run("read_kb_file", `{"path":"moved/b.md"}`) })
+	moves("refused", "", func() *Outcome { return b.run("edit_kb_file", `{"path":"out/a.md","append":"more"}`) })
+}
+
+// A label a chat puts on a file of a person's library on another computer is
+// counted under the id a page that shows the library has.
+func TestALabelInALibraryElsewhereIsCountedUnderItsID(t *testing.T) {
+	b := newChangeBed(t)
+	b.begin("Label data/run.md.")
+	u := b.m.Corpus.Reg.Users()
+	owner := u.OwnerOf("")
+	if err := u.Save(owner, []libraries.UserDef{{ID: "u-proj", Label: "Proj", Site: "cluster", SourceRoot: sp("/work/proj"), IndexRoot: sp("/work/.ix/proj"), GufiBin: sp("/opt/gufi/bin"), State: "ready"}}); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	o := b.run("apply_labels", `{"paths":"data/run.md","add":"draft","library":"u-proj"}`)
+	if all, _ := mainlib.Writes(r); o.Failed || all["u-proj"] != 1 {
+		t.Errorf("%+v %v", o, all)
+	}
 }
 
 func TestAChangeInMyLibraryIsCountedForItsPerson(t *testing.T) {
@@ -49,18 +78,33 @@ func TestAChangeInMyLibraryIsCountedForItsPerson(t *testing.T) {
 		return auth.WithUser(httptest.NewRequest("POST", "/", nil), &auth.User{ID: name, Username: name})
 	}
 	ada, bob := as("ada"), as("bob")
-	a, own := mainlib.Writes(ada)
-	o, _ := mainlib.Writes(bob)
-	kbpkg.LabelsChanged(ada, kbpkg.Library{ID: "space-ada", Space: true})
-	if a2, own2 := mainlib.Writes(ada); a2 == a || own2 == own {
-		t.Error("not counted for ada")
+	count := func(r *http.Request, id string) [2]int64 {
+		all, own := mainlib.Writes(r)
+		return [2]int64{all[id], own[id]}
 	}
-	if o2, _ := mainlib.Writes(bob); o2 != o {
-		t.Error("counted for bob")
-	}
-	kbpkg.LabelsChanged(ada, kbpkg.Library{ID: "field", Local: true})
-	if o2, _ := mainlib.Writes(bob); o2 == o {
-		t.Error("a library for everyone is not counted for bob")
+	for _, c := range []struct {
+		lib  kbpkg.Library
+		mine bool
+	}{
+		{kbpkg.Library{ID: "u-space-ada", Space: true}, true},
+		{kbpkg.Library{ID: "u-work", Mine: true, Site: "cluster"}, true},
+		{kbpkg.Library{ID: "own-bucket", Bucket: true, Owned: true}, true},
+		{kbpkg.Library{ID: "team-bucket", Bucket: true}, false},
+		{kbpkg.Library{ID: "field", Local: true}, false},
+	} {
+		a, b := count(ada, c.lib.ID), count(bob, c.lib.ID)
+		kbpkg.Wrote(ada, c.lib)
+		if now := count(ada, c.lib.ID); now[0] == a[0] || now[1] == a[1] {
+			t.Errorf("%s: not counted for ada", c.lib.ID)
+		}
+		if now := count(bob, c.lib.ID); now[0] != b[0] == c.mine || now[1] != b[1] {
+			t.Errorf("%s: for bob %v, before %v", c.lib.ID, now, b)
+		}
+		if all, _ := mainlib.Writes(bob); c.mine {
+			if _, there := all[c.lib.ID]; there {
+				t.Errorf("%s is named to bob", c.lib.ID)
+			}
+		}
 	}
 }
 

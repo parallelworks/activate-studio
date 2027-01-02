@@ -423,8 +423,7 @@ func record(account, action, path, to string) {
 	if Record != nil {
 		Record(time.Now(), account, action, path, to)
 	}
-	count(account)
-	Touch()
+	Wrote(account, primary, false)
 }
 
 // Touched, when set, is told that files in a library may have changed:
@@ -433,44 +432,58 @@ func record(account, action, path, to string) {
 // as does a write to a person's own library.
 var Touched func()
 
-// Touch counts a change to the files or labels of a library that everyone
-// who signs in may have open (Writes), and tells Touched.
-func Touch() {
-	count("")
+// primary is the main library's id (libraries.PrimaryID, which imports
+// this package).
+const primary = "kb"
+
+// Wrote counts a change account ("" where not known) made to the files or
+// labels of the library lib (Writes), and tells Touched. own is that the
+// library is account's alone, not in everyone's list.
+func Wrote(account, lib string, own bool) {
+	if lib == "" {
+		return
+	}
+	writesMu.Lock()
+	if account != "" {
+		writes[writeKey{account, lib}]++
+	}
+	if !own {
+		writes[writeKey{"", lib}]++
+	}
+	writesMu.Unlock()
 	if Touched != nil {
 		Touched()
 	}
 }
 
-// TouchFor is Touch for a library that is account's alone.
-func TouchFor(account string) {
-	count(account)
-	if Touched != nil {
-		Touched()
-	}
-}
-
-// writes counts the changes since the server started: "" the shared ones,
-// the others by who made them.
+// writes counts the changes since the server started, by who made them
+// and, as "", for the libraries everyone has.
 var (
 	writesMu sync.Mutex
-	writes   = map[string]int64{}
+	writes   = map[writeKey]int64{}
 )
 
-func count(account string) {
-	writesMu.Lock()
-	defer writesMu.Unlock()
-	writes[account]++
-}
+type writeKey struct{ account, lib string }
 
-// Writes is a number that differs once a library the person in r may have
-// open was changed: an open page reads its library again then (GET
-// /api/index/status). own counts only the changes made as them.
-func Writes(r *http.Request) (all, own int64) {
+// Writes has, by library id, a number that differs once that library was
+// changed: an open page that shows it reads it again then (GET
+// /api/index/status). all is of the libraries the person in r has; own
+// counts only the changes made as them.
+func Writes(r *http.Request) (all, own map[string]int64) {
 	account := Account(r)
+	all, own = map[string]int64{}, map[string]int64{}
 	writesMu.Lock()
 	defer writesMu.Unlock()
-	return writes[""] + writes[account], writes[account]
+	for k, n := range writes {
+		switch k.account {
+		case account:
+			all[k.lib] += n
+			own[k.lib] = n
+		case "":
+			all[k.lib] += n
+		}
+	}
+	return all, own
 }
 
 // ChangedTo records an item moved, renamed or copied from one path to

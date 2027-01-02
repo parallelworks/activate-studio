@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { type IndexJob, type IndexPhase, type IndexStatus } from './api'
 import { indexSynced } from './indexSynced'
-import { libraryWritten } from './libraryCatchUp'
+import { writtenElsewhere } from './libraryCatchUp'
 import { readNow, watch, type Watch } from './live'
 import { plural } from './plural'
 
@@ -14,8 +14,9 @@ import { plural } from './plural'
  * changed since the last read (its change count grew: a re-index after a
  * transfer or an upload, or a sync that found changes made outside Studio),
  * the views that read the index are told (ade-kb-changed), whatever page is
- * open. When files or labels of a library were changed, by a chat's tool or
- * in another tab (its write count), the views of files and labels are told.
+ * open. When files or labels were changed in the library the page shows, by
+ * a chat's tool or in another tab (its count in writes), the views of files
+ * and labels are told.
  */
 
 const PATH = '/api/index/status'
@@ -23,7 +24,7 @@ const PATH = '/api/index/status'
 let state: IndexStatus | null = null
 const subs = new Set<() => void>()
 let watching: Watch | null = null
-let seen: { running: boolean; searchable: string | null; changes: number | null; writes: number | null; scan: boolean; read: boolean; synced: string | null } = { running: false, searchable: null, changes: null, writes: null, scan: false, read: false, synced: null }
+let seen: { running: boolean; searchable: string | null; changes: number | null; writes: Record<string, number> | null; scan: boolean; read: boolean; synced: string | null } = { running: false, searchable: null, changes: null, writes: null, scan: false, read: false, synced: null }
 
 let FAST_MS = 1000
 let SLOW_MS = 15_000
@@ -51,16 +52,15 @@ function take(s: IndexStatus): void {
   // at the first reading, which the views made as they opened.
   const synced = s.lastSweepAt ?? null
   const syncEnded = seen.read && !!synced && synced !== seen.synced
-  const writes = typeof s.writes === 'number' ? s.writes : null
-  const written = writes !== null && seen.writes !== null && writes !== seen.writes
+  const writes = s.writes ?? null
+  const before = seen.writes
+  const written = writes && before ? [...new Set([...Object.keys(writes), ...Object.keys(before)])].filter(id => writes[id] !== before[id]) : []
   seen = { running: s.running, searchable, changes, writes, scan: !!s.scan, read: true, synced }
   state = s
   // A scan runs before the job exists; read it at the pace of a running job.
   watching?.every(s.running || s.scan ? FAST_MS : SLOW_MS)
-  if (written) {
-    window.dispatchEvent(new Event('ade-tags-changed'))
-    libraryWritten()
-  } else if (changed) window.dispatchEvent(new Event('ade-kb-changed'))
+  if (changed) window.dispatchEvent(new Event('ade-kb-changed'))
+  writtenElsewhere(written, changed)
   if (syncEnded) indexSynced()
   if (scanStarted) void readNow<IndexStatus>(PATH).then(s2 => { if (s2) take(s2) }).catch(() => {})
   notify()

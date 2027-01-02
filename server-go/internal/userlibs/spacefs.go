@@ -16,7 +16,6 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
-	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 	"github.com/parallelworks/activate-studio/server-go/internal/transfers"
 )
@@ -653,7 +652,7 @@ func (s spaceFiles) Get(r *http.Request, lib kb.Library, rel string, max int64) 
 
 // Changed builds the space's index again once its changes have settled.
 func (s spaceFiles) Changed(r *http.Request, lib kb.Library, _ []string) {
-	mainlib.TouchFor(mainlib.Account(r))
+	kb.Wrote(r, lib)
 	m := s.m
 	w, err := m.whoOf(r)
 	if err != nil {

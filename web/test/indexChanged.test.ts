@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { IndexStatus } from '../src/api'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setLibrary, type IndexStatus } from '../src/api'
 import { refreshIndexStatus, resetIndexStatusForTests } from '../src/indexActivity'
 
 // A re-index after a transfer can start and end between two idle reads, so
@@ -37,24 +37,42 @@ describe('the index changing between two reads', () => {
 })
 
 describe('files or labels changed in a library between two reads', () => {
-  it('tells the views of files and of labels when the write count moves', async () => {
-    resetIndexStatusForTests()
-    const files = vi.fn(), labels = vi.fn()
+  const files = vi.fn(), labels = vi.fn()
+  const calls = () => [files.mock.calls.length, labels.mock.calls.length]
+  const read = async (...reads: IndexStatus[]) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(reads.shift()), { status: 200 })))
+    for (let n = reads.length; n > 0; n--) await refreshIndexStatus()
+  }
+  beforeEach(() => {
+    resetIndexStatusForTests(); files.mockClear(); labels.mockClear()
     window.addEventListener('ade-kb-changed', files)
     window.addEventListener('ade-tags-changed', labels)
-    const reads = [status(3, { writes: 1 }), status(3, { writes: 1 }), status(3, { writes: 2 }), status(4, { writes: 3 }), status(4)]
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(reads.shift()), { status: 200 })))
-    await refreshIndexStatus()
-    await refreshIndexStatus()
-    expect([files.mock.calls.length, labels.mock.calls.length]).toEqual([0, 0])
-    await refreshIndexStatus()
-    expect([files.mock.calls.length, labels.mock.calls.length]).toEqual([1, 1])
-    // With the index's own count: told once.
-    await refreshIndexStatus()
-    expect([files.mock.calls.length, labels.mock.calls.length]).toEqual([2, 2])
-    await refreshIndexStatus()
-    expect([files.mock.calls.length, labels.mock.calls.length]).toEqual([2, 2])
+  })
+  afterEach(() => {
     window.removeEventListener('ade-kb-changed', files)
     window.removeEventListener('ade-tags-changed', labels)
+    setLibrary('kb')
+  })
+
+  it('tells the views once for the library the page shows, and not for another', async () => {
+    setLibrary('field')
+    await read(status(3, { writes: {} }), status(3, { writes: { kb: 1, 'field-two': 4 } }), status(3, { writes: { kb: 2, 'field-two': 5 } }))
+    expect(calls()).toEqual([0, 0])
+    await read(status(3, { writes: { kb: 2, 'field-two': 5, field: 1 } }))
+    expect(calls()).toEqual([1, 1])
+    await read(status(3, { writes: { kb: 2, 'field-two': 5, field: 1 } }))
+    expect(calls()).toEqual([1, 1])
+    // With the index's own count: told once.
+    await read(status(4, { writes: { kb: 2, 'field-two': 5, field: 2 } }))
+    expect(calls()).toEqual([2, 2])
+    // A restarted server starts again with none; an older one gives none.
+    await read(status(4, { writes: {} }), status(4))
+    expect(calls()).toEqual([3, 3])
+  })
+
+  it('tells a page that shows All libraries of each', async () => {
+    setLibrary('all')
+    await read(status(3, { writes: {} }), status(3, { writes: { kb: 1, field: 1 } }))
+    expect(calls()).toEqual([1, 1])
   })
 })
