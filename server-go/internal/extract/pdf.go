@@ -92,21 +92,35 @@ var errTooLarge = errors.New("exceeds the converter's input limit")
 // pdfText is enrich.py's extract_pdf for a PDF downmark did not convert:
 // pdftotext -layout where installed and allowed, then, where that gave
 // nothing, the PDF reader downmark is built on, in pypdf's place, then the
-// OCR of a thin text layer.
+// OCR of a thin text layer. A pdftotext that runs out of time keeps the
+// pages it wrote, and the reader, where allowed, goes on from the next.
 func (x *Extractor) pdfText(ctx context.Context, path string) string {
-	text := ""
+	text, from := "", 1
 	if x.tools.Pdftotext != "" && (x.opt.PDFReader == "auto" || x.opt.PDFReader == "pdftotext") {
 		// -layout keeps columns and table cells apart.
-		cmd, _, cancel := helper(ctx, pdftotextTimeout, x.tools.Pdftotext, "-layout", "-q", path, "-")
+		cmd, hctx, cancel := helper(ctx, pdftotextTimeout, x.tools.Pdftotext, "-layout", "-q", path, "-")
 		var out bytes.Buffer
 		cmd.Stdout = &out
-		if cmd.Run() == nil {
+		switch err := cmd.Run(); {
+		case err == nil:
 			text = pytext.Newlines(pytext.Decode(out.Bytes()))
+		case hctx.Err() != nil && ctx.Err() == nil:
+			// Out of time: the pages it wrote whole are kept. pdftotext
+			// ends each page with a form feed.
+			if i := bytes.LastIndexByte(out.Bytes(), '\f'); i >= 0 {
+				text = pytext.Newlines(pytext.Decode(out.Bytes()[:i+1]))
+				from += bytes.Count(out.Bytes()[:i+1], []byte{'\f'})
+			}
+			x.log("pdftotext took more than %s on %s: it wrote %d pages", pdftotextTimeout, path, from-1)
 		}
 		cancel()
 	}
-	if pytext.Strip(text) == "" && (x.opt.PDFReader == "auto" || x.opt.PDFReader == "pypdf") {
-		text = readerText(ctx, path)
+	if x.opt.PDFReader == "auto" || x.opt.PDFReader == "pypdf" {
+		if from > 1 {
+			text += readerText(ctx, path, from)
+		} else if pytext.Strip(text) == "" {
+			text = readerText(ctx, path, 1)
+		}
 	}
 	return x.ocrIfThin(ctx, path, text)
 }
@@ -120,7 +134,8 @@ const readerPages = 32
 // which reads the PDFs downmark leaves (those over its 64 MB input limit
 // among them) where there is no pdftotext. Like that step it stops past
 // MaxText characters or after pdftotext's timeout, keeping the pages read.
-func readerText(ctx context.Context, path string) string {
+// It begins at page first.
+func readerText(ctx context.Context, path string, first int) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -134,7 +149,7 @@ func readerText(ctx context.Context, path string) string {
 	defer cancel()
 	var parts []string
 	size := 0
-	for first, total := 1, -1; total < 0 || first <= total; first += readerPages {
+	for total := -1; total < 0 || first <= total; first += readerPages {
 		var doc *gpdf.Document
 		err := guard(func() error {
 			var err error

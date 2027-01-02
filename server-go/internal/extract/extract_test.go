@@ -783,7 +783,7 @@ func TestOOXMLAgainstPython(t *testing.T) {
 	dir := t.TempDir()
 	cases := map[string]map[string]string{
 		"a.docx": {"word/document.xml": "<w:p><w:r><w:t>a &amp;lt; b</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p>x</w:p></w:tc><w:tc>y</w:tc></w:tr></w:tbl>\xff\r\n z \x1c"},
-		"b.pptx": {"ppt/slides/slide10.xml": "<a:p><a:t>ten</a:t><a:t>more</a:t></a:p>", "ppt/slides/slide2.xml": "<a:p><a:t>two</a:t></a:p>", "ppt/slides/slideX.xml": "<a:t>no</a:t>"},
+		"b.pptx": {"ppt/slides/slide3.xml": "<a:p><a:t>three</a:t><a:t>more</a:t></a:p>", "ppt/slides/slide2.xml": "<a:p><a:t>two</a:t></a:p>", "ppt/slides/slideX.xml": "<a:t>no</a:t>"},
 		"c.xlsx": {"xl/sharedStrings.xml": "<si><t>s1</t></si><si><t>s2</t></si>", "xl/worksheets/sheet1.xml": "<row><c><v>1</v></c><c><v>2.5</v></c></row>"},
 	}
 	for name, files := range cases {
@@ -975,5 +975,37 @@ func TestPlanPassesByTypesLeftOut(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "a.docx" {
 		t.Errorf("plan %v", got)
+	}
+}
+
+// TestPartsInTheirOrder: the flat readers take slides and sheets in their
+// own order, slide2 before slide10.
+func TestPartsInTheirOrder(t *testing.T) {
+	dir := t.TempDir()
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"a.pptx": {map[string]string{
+			"ppt/slides/slide10.xml": "<a:p><a:t>ten</a:t></a:p>", "ppt/slides/slide2.xml": "<a:p><a:t>two</a:t></a:p>",
+			"ppt/slides/slide1.xml": "<a:p><a:t>one</a:t></a:p>", "ppt/slides/slide11.xml": "<a:p><a:t>eleven</a:t></a:p>",
+		}, "one\ntwo\nten\neleven"},
+		"b.xlsx": {map[string]string{
+			"xl/sharedStrings.xml": "<si><t>shared</t></si>", "xl/worksheets/sheet10.xml": "<row><c><v>10</v></c></row>",
+			"xl/worksheets/sheet9.xml": "<row><c><v>9</v></c></row>",
+		}, "shared\n9\n10"},
+	} {
+		p := filepath.Join(dir, name)
+		put(t, p, zipOf(t, c.files))
+		f, _ := os.Open(p)
+		st, _ := f.Stat()
+		got := ooxmlPptx(f, st.Size())
+		if filepath.Ext(name) == ".xlsx" {
+			got = ooxmlXlsx(f, st.Size())
+		}
+		f.Close()
+		if got != c.want {
+			t.Errorf("%s: got %q, want %q", name, got, c.want)
+		}
 	}
 }
