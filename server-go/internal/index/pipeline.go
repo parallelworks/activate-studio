@@ -1564,12 +1564,14 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	if err := c.meaning(ms, early); err != nil {
 		return err
 	}
+	saves := c.compareSaves(cleaned, built, false)
+	defer saves.over()
 	if err := c.placing(func() error {
 		if _, err := c.mirrorTo(cleaned, built, false, true); err != nil {
 			return err
 		}
 		c.closeOld(filepath.Join(ix.P.GufiIndex, cleaned))
-		defer c.noteSaves(cleaned, built, false)()
+		defer c.noteSaves(saves)()
 		return swapInUnder(built, filepath.Join(ix.P.GufiIndex, cleaned), c.made())
 	}); err != nil {
 		return err
@@ -1631,8 +1633,10 @@ func (c *jobCtx) indexAlone(rel string) error {
 	// one it replaced could not be finished (placeDatabase); the folder is
 	// searchable, and the error says it is read again.
 	var placed error
+	saves := c.compareSaves(rel, built, true)
+	defer saves.over()
 	if err := c.placing(func() error {
-		defer c.noteSaves(rel, built, true)()
+		defer c.noteSaves(saves)()
 		var err error
 		placed, err = c.placeAlone(rel, built)
 		return err
@@ -2188,6 +2192,11 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 			return err
 		}
 	}
+	var saves *saveCompare
+	if !early {
+		saves = c.compareSaves("", built, false)
+		defer saves.over()
+	}
 	if err := c.placing(func() error {
 		if !early {
 			if _, err := c.mirrorTo("", built, false, true); err != nil {
@@ -2207,7 +2216,7 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 				}
 			}
 			c.closeOld(dest)
-			noted := c.noteSaves("", built, false)
+			noted := c.noteSaves(saves)
 			err := swapIn(built, dest)
 			noted()
 			if err != nil {

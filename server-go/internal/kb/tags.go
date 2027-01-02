@@ -573,8 +573,8 @@ func (t *Tags) Apply(ctx context.Context, rawPaths, addRaw, removeRaw []string) 
 		for i, p := range paths {
 			rels[i] = trimSlashes(p)
 		}
-		LabelsChanged(rels)
-		defer LabelsChanged(rels)
+		LabelsChanged(rels, true)
+		defer LabelsChanged(rels, false)
 	}
 	updated := O()
 	values := map[string][]string{}
@@ -664,7 +664,11 @@ var LabelWithheld func() func(dir, file *os.File, db string) bool
 
 // LabelsChanged is index's: a person changes the labels of rels, so none
 // noted of the files there before is carried over to them (CarryOver).
-var LabelsChanged func(rels []string)
+// before is whether the labels are still to be read.
+var LabelsChanged func(rels []string, before bool)
+
+// PathsAsked, for tests, is called as PathsOf asks the index.
+var PathsAsked func()
 
 // RefuseXattrs, for tests, makes every disk one that takes no labels.
 var RefuseXattrs atomic.Bool
@@ -702,6 +706,9 @@ func (t *Tags) CarryOver(rel string, tags []string, id Identity, was string) (in
 // PathsOf is where the index has each of inodes, and whether all of the
 // index was read for them.
 func (t *Tags) PathsOf(ctx context.Context, inodes []string) (at map[string][]string, all bool) {
+	if PathsAsked != nil {
+		PathsAsked()
+	}
 	at = map[string][]string{}
 	for some := range slices.Chunk(inodes, 500) {
 		rows, left, err := t.rowsRead(ctx, "SELECT rpath(sname, sroll)||'/'||name, CAST(inode AS TEXT) FROM vrpentries WHERE CAST(inode AS TEXT) IN ('"+strings.Join(some, "','")+"');")

@@ -47,6 +47,9 @@ type oldFile struct {
 	Born int64     `json:"born"` // seconds, 0 where the disk has none
 	UID  int64     `json:"uid"`
 	At   time.Time `json:"at"`
+	// Changed: a person changed the labels of the file there now, so these
+	// are not added to them.
+	Changed bool `json:"changed,omitempty"`
 }
 
 // leftFile is a file that is not at its path any more.
@@ -65,12 +68,14 @@ type saveNotes struct {
 }
 
 // saves holds the notes; mu is held while a database is put in place, so
-// that a decision never looks at an index half replaced.
+// that a decision never looks at an index half replaced. Taken before
+// said's, and let go with unlock.
 type saves struct {
 	mu    sync.Mutex
 	n     *saveNotes
 	kept  unread.Kept
 	wrote time.Time
+	said  saidLabels
 }
 
 func (ix *Indexer) keepsSaves() bool {
@@ -174,57 +179,45 @@ func fileRows(db string) (rows map[string]fileRow, ok bool) {
 	return rows, rs.Err() == nil
 }
 
-// noteSaves notes what changes as built takes the place of the index of the
-// folder rel, with the folders in it unless alone; built is "" where that
-// index goes. Call placed once it is in place.
-func (c *jobCtx) noteSaves(rel, built string, alone bool) (placed func()) {
+// saveCompare is what differs between an index folder and the one built to
+// take its place.
+type saveCompare struct {
+	gone, left map[string]fileRow // by path
+	paths      map[string]*oldFile
+	end        func()
+}
+
+// compareSaves compares built with the index of the folder rel it is to
+// replace, with the folders in it unless alone; built is "" where that index
+// goes. It is made before the tree is held for the placing, and noteSaves
+// takes it in then; end ends it where nothing was placed.
+func (c *jobCtx) compareSaves(rel, built string, alone bool) *saveCompare {
 	ix := c.ix
+	d := &saveCompare{gone: map[string]fileRow{}, left: map[string]fileRow{}, paths: map[string]*oldFile{}, end: func() {}}
 	if !ix.keepsSaves() || c.apart {
-		return func() {}
+		return nil
 	}
 	s := &ix.saves
 	s.mu.Lock()
-	n := s.notes(ix)
+	none := len(s.notes(ix).Paths) == 0
+	// What a person changes from here on is kept till the end: the old rows
+	// may be read before it or after.
+	s.reading(true)
+	s.unlock(ix)
+	d.end = sync.OnceFunc(func() {
+		s.reading(false)
+		s.heed(ix)
+	})
 	// A whole tree takes two reads a folder: not where nothing is labeled.
-	if !alone && len(n.Paths) == 0 && overlayTags().NoMainLabels(c.ctx) {
-		return s.mu.Unlock
+	if !alone && none && overlayTags().NoMainLabels(c.ctx) {
+		return d
 	}
-	looked := n.Looked
-	if st, err := os.Stat(ix.P.SweepState); err == nil && st.ModTime().After(looked) {
-		looked = st.ModTime()
-	}
-	late := time.Since(looked) > savesKept
-	changed, left := false, len(n.Left)
 	old := filepath.Join(ix.P.GufiIndex, filepath.FromSlash(rel))
-	one := func(sub string, was, now map[string]fileRow) {
-		for name, w := range was {
-			p := path.Join(rel, filepath.ToSlash(sub), name)
-			is, there := now[name]
-			if there && w.same(is) {
-				continue
-			}
-			if len(n.Left) < leftMax {
-				n.Left[w.ino] = &leftFile{p, w.born}
-			} else {
-				n.Full = true
-			}
-			switch tags := splitLabels(w.tags); {
-			case !there:
-				changed = changed || n.Paths[p] != nil
-				delete(n.Paths, p)
-			case len(tags) == 0:
-			case late:
-				ix.labelNotKept(c.log, p, tags, "the library was last looked at more than 7 days ago, so a save cannot be told from another file put there")
-			default:
-				n.Paths[p], changed = &oldFile{tags, w.ino, w.born, w.uid, time.Now()}, true
-			}
-		}
-	}
 	subs := []string{""}
 	if !alone {
 		subs = nil
-		filepath.WalkDir(old, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && d.IsDir() {
+		filepath.WalkDir(old, func(p string, e fs.DirEntry, err error) error {
+			if err == nil && e.IsDir() {
 				if sub, err := filepath.Rel(old, p); err == nil {
 					subs = append(subs, sub)
 				}
@@ -242,14 +235,84 @@ func (c *jobCtx) noteSaves(rel, built string, alone bool) (placed func()) {
 				continue
 			}
 		}
-		one(sub, was, now)
+		for name, w := range was {
+			is, there := now[name]
+			if there && w.same(is) {
+				continue
+			}
+			p := path.Join(rel, filepath.ToSlash(sub), name)
+			d.left[p] = w
+			if !there {
+				d.gone[p] = w
+			} else if o := w.oldFile(); o != nil {
+				d.paths[p] = o
+			}
+		}
 	}
+	return d
+}
+
+// over ends d, placed or not.
+func (d *saveCompare) over() {
+	if d != nil {
+		d.end()
+	}
+}
+
+func (r fileRow) oldFile() *oldFile {
+	tags := splitLabels(r.tags)
+	if len(tags) == 0 {
+		return nil
+	}
+	return &oldFile{Tags: tags, Ino: r.ino, Born: r.born, UID: r.uid, At: time.Now()}
+}
+
+// noteSaves notes what d found, right before the new index goes in place.
+// Call placed once it is.
+func (c *jobCtx) noteSaves(d *saveCompare) (placed func()) {
+	if d == nil {
+		return func() {}
+	}
+	ix := c.ix
+	s := &ix.saves
+	s.mu.Lock()
+	n := s.notes(ix)
+	looked := n.Looked
+	if st, err := os.Stat(ix.P.SweepState); err == nil && st.ModTime().After(looked) {
+		looked = st.ModTime()
+	}
+	late := time.Since(looked) > savesKept
+	changed := false
+	for p, w := range d.left {
+		if len(n.Left) < leftMax {
+			n.Left[w.ino] = &leftFile{p, w.born}
+		} else {
+			n.Full = true
+		}
+	}
+	for p := range d.gone {
+		changed = changed || n.Paths[p] != nil
+		delete(n.Paths, p)
+	}
+	for p, o := range d.paths {
+		if had := n.Paths[p]; had != nil && had.Changed && had.Ino == o.Ino {
+			// Its row had the labels a person gave the new file already.
+			continue
+		}
+		if late {
+			ix.labelNotKept(c.log, p, o.Tags, "the library was last looked at more than 7 days ago, so a save cannot be told from another file put there")
+			continue
+		}
+		n.Paths[p], changed = o, true
+	}
+	changed = s.hear(ix) || changed
 	// Before the old one goes: a stop right after has its labels noted.
-	if changed || len(n.Left) != left && time.Since(s.wrote) > time.Second {
+	if changed || len(d.left) > 0 && time.Since(s.wrote) > time.Second {
 		s.write(ix)
 	}
 	return func() {
-		s.mu.Unlock()
+		s.unlock(ix)
+		d.end()
 		if changed && c.kind() != "sweep" {
 			// One folder after a write here: its label is back soon, not at
 			// the next sync on the interval.
@@ -273,24 +336,151 @@ func labelWords(tags []string) string {
 	return "labels " + strings.Join(tags, ", ")
 }
 
-// forgetSaves ends what is noted of paths a person changed the labels of.
-func (ix *Indexer) forgetSaves(rels []string) {
+// saidLabels are the paths a person changed the labels of, for the notes to
+// take in. Its lock is held for one file at most, so nobody who changes a
+// label waits for a comparison or a decision over the library (saves.mu).
+type saidLabels struct {
+	mu      sync.Mutex
+	paths   map[string]*saidLabel
+	reading bool
+}
+
+type saidLabel struct {
+	// old is the labeled file the index still had at the path, another than
+	// the one labeled.
+	old   *oldFile
+	heard bool
+}
+
+// labelsChanged is kb.LabelsChanged: a person changes the labels of rels,
+// before: they are not read or written yet.
+func (ix *Indexer) labelsChanged(rels []string, before bool) {
 	if !ix.keepsSaves() {
 		return
 	}
-	s := &ix.saves
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n, changed := s.notes(ix), false
-	for _, r := range rels {
-		if n.Paths[r] != nil {
-			delete(n.Paths, r)
-			changed = true
+	s, olds := &ix.saves, map[string]*oldFile{}
+	if before {
+		folders := map[string]map[string]fileRow{}
+		for _, r := range rels {
+			id, ok := kb.Identify(filepath.Join(ix.P.KBRoot, filepath.FromSlash(r)))
+			if !ok || id.Dir {
+				continue
+			}
+			dir := parentOf(r)
+			rows, read := folders[dir]
+			if !read {
+				rows, _ = fileRows(filepath.Join(ix.P.GufiIndex, filepath.FromSlash(dir), "db.db"))
+				folders[dir] = rows
+			}
+			if w, there := rows[path.Base(r)]; there && !w.same(rowOf(id)) {
+				olds[r] = w.oldFile()
+			}
 		}
 	}
-	if changed {
-		s.write(ix)
+	s.said.mu.Lock()
+	if s.said.paths == nil {
+		s.said.paths = map[string]*saidLabel{}
 	}
+	for _, r := range rels {
+		old := olds[r]
+		if was := s.said.paths[r]; was != nil && was.old != nil {
+			old = was.old
+		}
+		s.said.paths[r] = &saidLabel{old: old}
+	}
+	s.said.mu.Unlock()
+	s.heed(ix)
+}
+
+// hear notes that a person changed the labels of the paths said: whether the
+// notes changed. Call with mu.
+func (s *saves) hear(ix *Indexer) (changed bool) {
+	n := s.notes(ix)
+	s.said.mu.Lock()
+	defer s.said.mu.Unlock()
+	for r, l := range s.said.paths {
+		if o := n.Paths[r]; o != nil && !o.Changed {
+			o.Changed, changed = true, true
+		} else if o == nil && l.old != nil && !l.heard {
+			o := *l.old
+			o.Changed = true
+			n.Paths[r], changed = &o, true
+		}
+		l.heard = true
+		if !s.said.reading {
+			delete(s.said.paths, r)
+		}
+	}
+	return changed
+}
+
+// heed takes in what was said, where nobody has the notes now; who has them
+// does so as they let go (unlock).
+func (s *saves) heed(ix *Indexer) {
+	waits := func() bool {
+		s.said.mu.Lock()
+		defer s.said.mu.Unlock()
+		for _, l := range s.said.paths {
+			if !l.heard {
+				return true
+			}
+		}
+		return false
+	}
+	for waits() && s.mu.TryLock() {
+		if s.hear(ix) {
+			s.write(ix)
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *saves) unlock(ix *Indexer) {
+	s.mu.Unlock()
+	s.heed(ix)
+}
+
+// reading is whether a comparison runs, which what is said is kept for.
+func (s *saves) reading(on bool) {
+	s.said.mu.Lock()
+	defer s.said.mu.Unlock()
+	s.said.reading = on
+	if !on {
+		maps.DeleteFunc(s.said.paths, func(_ string, l *saidLabel) bool { return l.heard })
+	}
+}
+
+// carryOver is kb's CarryOver, unless a person changes the labels of the file
+// or it has some by now (waits): then the next sync says what became of them.
+func (ix *Indexer) carryOver(rel string, o *oldFile, id kb.Identity) (indexed, waits bool, err error) {
+	s := &ix.saves
+	s.said.mu.Lock()
+	defer s.said.mu.Unlock()
+	if s.said.paths[rel] != nil || len(ix.ownLabels(rel)) > 0 {
+		return false, true, nil
+	}
+	indexed, err = overlayTags().CarryOver(rel, o.Tags, id, o.Ino)
+	return indexed, false, err
+}
+
+func (ix *Indexer) ownLabels(rel string) []string {
+	abs := filepath.Join(ix.P.KBRoot, filepath.FromSlash(rel))
+	return overlayTags().ReadBatch([]string{abs})[abs]
+}
+
+// labeledMeanwhile says which of o's labels the file at rel, given its own
+// since the save, does not have.
+func (ix *Indexer) labeledMeanwhile(log func(string), rel string, o *oldFile) {
+	own := ix.ownLabels(rel)
+	lost := slices.DeleteFunc(slices.Clone(o.Tags), func(t string) bool { return slices.Contains(own, t) })
+	if len(own) == 0 || len(lost) == 0 {
+		return
+	}
+	were := " was"
+	if len(lost) > 1 {
+		were = " were"
+	}
+	log(fmt.Sprintf("labels: %s was saved as a new file and given %s meanwhile; its %s%s not added", rel, labelWords(own), labelWords(lost), were))
 }
 
 // settleSaves decides on the files noted, at the end of a sync that saw the
@@ -303,7 +493,7 @@ func (ix *Indexer) settleSaves(ctx context.Context, scan Scan, whole bool, log f
 	}
 	s := &ix.saves
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock(ix)
 	if !ix.keepsSaves() {
 		if overlayTags() != nil {
 			os.Remove(ix.savesFile())
@@ -312,6 +502,7 @@ func (ix *Indexer) settleSaves(ctx context.Context, scan Scan, whole bool, log f
 		return false
 	}
 	n := s.notes(ix)
+	changed := s.hear(ix)
 	had := len(n.Paths) + len(n.Left)
 	tags := overlayTags()
 	// The files there now, of the paths that can be decided.
@@ -321,6 +512,9 @@ func (ix *Indexer) settleSaves(ctx context.Context, scan Scan, whole bool, log f
 		id, ready, done := ix.savedNow(rel, o, scan)
 		switch {
 		case done:
+			if id.Key != "" {
+				ix.labeledMeanwhile(log, rel, o)
+			}
 			delete(n.Paths, rel)
 		case ready && whole:
 			now[rel] = id
@@ -338,26 +532,29 @@ func (ix *Indexer) settleSaves(ctx context.Context, scan Scan, whole bool, log f
 		}
 	}
 	if len(now) > 0 {
-		unseen := scan.Untouched()
+		closed := scan.Denied
 		if d := ix.ReadDenied(); d != nil {
-			unseen = append(slices.Clone(unseen), d.Folders...)
+			closed = append(slices.Clone(closed), d.Folders...)
 		}
-		// A disk's own lost+found is always closed, and nobody moves into it.
-		all = all && !slices.ContainsFunc(unseen, func(rel string) bool { return path.Base(filepath.ToSlash(rel)) != "lost+found" })
+		all = !slices.ContainsFunc(closed, ix.hadFiles)
 		for _, rel := range slices.Sorted(maps.Keys(now)) {
 			if ctx.Err() != nil {
 				break
 			}
 			o, id := n.Paths[rel], now[rel]
-			delete(n.Paths, rel)
 			if why := ix.notASave(rel, o, id, at, all); why != "" {
 				ix.labelNotKept(log, rel, o.Tags, why)
+				delete(n.Paths, rel)
 				continue
 			}
 			folder, abs := parentOf(rel), filepath.Join(ix.P.KBRoot, filepath.FromSlash(rel))
 			before := ScanOne(filepath.Dir(abs), ix.SkipDirs())
 			quiet := before.Latest[""] == scan.Latest[folder] && before.Ctime[""] == scan.Ctime[folder]
-			indexed, err := tags.CarryOver(rel, o.Tags, id, o.Ino)
+			indexed, waits, err := ix.carryOver(rel, o, id)
+			if waits {
+				continue
+			}
+			delete(n.Paths, rel)
 			if err != nil {
 				ix.labelNotKept(log, rel, o.Tags, err.Error())
 				continue
@@ -377,7 +574,7 @@ func (ix *Indexer) settleSaves(ctx context.Context, scan Scan, whole bool, log f
 	if whole {
 		n.Looked = time.Now()
 	}
-	if had != len(n.Paths)+len(n.Left) || whole && stale {
+	if changed || had != len(n.Paths)+len(n.Left) || whole && stale {
 		s.write(ix)
 	}
 	return wrote
@@ -395,13 +592,16 @@ func (ix *Indexer) savedNow(rel string, o *oldFile, scan Scan) (id kb.Identity, 
 	}
 	id, ok := kb.Identify(abs)
 	if !st.Mode().IsRegular() {
-		return id, false, true
+		return kb.Identity{}, false, true
 	}
 	if !ok {
 		return id, false, false
 	}
-	is := fileRow{ino: kb.InodeOf(id.Key), born: bornOf(id)}
-	if is.same(fileRow{ino: o.Ino, born: o.Born}) || len(overlayTags().ReadBatch([]string{abs})[abs]) > 0 {
+	is := rowOf(id)
+	if is.same(fileRow{ino: o.Ino, born: o.Born}) {
+		return kb.Identity{}, false, true
+	}
+	if o.Changed || len(ix.ownLabels(rel)) > 0 {
 		return id, false, true
 	}
 	folder := parentOf(rel)
@@ -418,7 +618,7 @@ func (ix *Indexer) savedNow(rel string, o *oldFile, scan Scan) (id kb.Identity, 
 func (ix *Indexer) notASave(rel string, o *oldFile, id kb.Identity, at map[string][]string, all bool) string {
 	ino, n := kb.InodeOf(id.Key), ix.saves.n
 	if !all {
-		return "a part of the library could not be read, so the old file may have been moved there"
+		return "a folder of the library that was read before is closed now, so the old file may have been moved there"
 	}
 	if n.Full {
 		return "so many files changed place at once that a save cannot be told from a move"
@@ -426,7 +626,7 @@ func (ix *Indexer) notASave(rel string, o *oldFile, id kb.Identity, at map[strin
 	was := fileRow{ino: o.Ino, born: o.Born}
 	isOld := func(abs string) bool {
 		x, ok := kb.Identify(abs)
-		return ok && was.same(fileRow{ino: kb.InodeOf(x.Key), born: bornOf(x)})
+		return ok && was.same(rowOf(x))
 	}
 	abs := filepath.Join(ix.P.KBRoot, filepath.FromSlash(rel))
 	for _, p := range at[o.Ino] {
@@ -458,6 +658,24 @@ func (ix *Indexer) notASave(rel string, o *oldFile, id kb.Identity, at map[strin
 		return "the new file has another owner than the old one"
 	}
 	return ""
+}
+
+func rowOf(id kb.Identity) fileRow { return fileRow{ino: kb.InodeOf(id.Key), born: bornOf(id)} }
+
+// hadFiles is whether the index has files of the folder rel, closed now, from
+// when it was open: one of them may have moved within it or into it.
+func (ix *Indexer) hadFiles(rel string) bool {
+	found := false
+	filepath.WalkDir(filepath.Join(ix.P.GufiIndex, filepath.FromSlash(rel)), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == "db.db" {
+			if rows, _ := fileRows(p); len(rows) > 0 {
+				found = true
+				return fs.SkipAll
+			}
+		}
+		return nil
+	})
+	return found
 }
 
 // bornOf is when a file was made, in seconds as the index has it.

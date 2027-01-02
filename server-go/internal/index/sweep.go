@@ -672,7 +672,7 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	}
 	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) (err error) {
 		for _, rel := range removed {
-			placed := c.noteSaves(rel, "", false)
+			placed := c.noteSaves(c.compareSaves(rel, "", false))
 			rmTree(filepath.Join(ix.P.GufiIndex, rel))
 			placed()
 		}

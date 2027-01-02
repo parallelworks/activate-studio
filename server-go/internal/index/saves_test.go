@@ -21,7 +21,7 @@ type savesBed struct {
 	m *kb.Module
 }
 
-func newSavesBed(t *testing.T, takes bool) *savesBed {
+func newSavesBed(t *testing.T, takes bool, before ...func(kb string)) *savesBed {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		takes = false
@@ -35,6 +35,9 @@ func newSavesBed(t *testing.T, takes bool) *savesBed {
 	t.Cleanup(func() { kb.Default = was; kb.RefuseXattrs.Store(false) })
 	for _, n := range []string{"alpha/a.txt", "alpha/b.txt", "beta/c.txt"} {
 		write(t, filepath.Join(f.kb, n), "the first "+n+"\n")
+	}
+	for _, fn := range before {
+		fn(f.kb)
 	}
 	if j := f.finished(mustBuild(t, f.ix).ID); j.State != "done" {
 		t.Fatalf("build %s", *j.Error)
@@ -273,7 +276,7 @@ func TestALabelNotCarriedOverIsSaid(t *testing.T) {
 		b.sync()
 		os.Chmod(b.at("beta"), 0o755)
 		b.want("alpha/a.txt", "")
-		b.said("alpha/a.txt", "label plan", "could not be read")
+		b.said("alpha/a.txt", "label plan", "closed now")
 		b.sync()
 	}
 
@@ -296,4 +299,112 @@ func TestALabelNotCarriedOverIsSaid(t *testing.T) {
 	b.sync()
 	b.want("alpha/a.txt", "")
 	b.said("alpha/a.txt", "label plan", "more than 7 days ago")
+}
+
+// A folder closed since before the first build, as one person's own in a
+// shared library, says nothing against a save.
+func TestALabelStaysBesideAFolderAlwaysClosed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a folder this account cannot list")
+	}
+	b := newSavesBed(t, true, func(kb string) {
+		write(t, filepath.Join(kb, "private", "in", "own.txt"), "own\n")
+		os.Chmod(filepath.Join(kb, "private"), 0)
+		t.Cleanup(func() { os.Chmod(filepath.Join(kb, "private"), 0o755) })
+	})
+	b.label("alpha/a.txt", "plan")
+	b.writeOver("alpha/a.txt", "saved\n")
+	b.sync()
+	b.want("alpha/a.txt", "plan")
+}
+
+// A person's change of labels waits for no decision, whenever it comes
+// between a save and the sync, and is what the file has after. Where the old
+// label was not added to theirs, the log says so.
+func TestAPersonsLabelWaitsForNothingAndStays(t *testing.T) {
+	said := []string{"alpha/a.txt", "given label own meanwhile", "label plan was not added"}
+	change := func(b *savesBed, add, remove []string) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() {
+			_, err := b.m.Tags.Apply(context.Background(), []string{"alpha/a.txt"}, add, remove)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the change of labels waits for the sync")
+		}
+	}
+	saved := func(t *testing.T, folder bool) *savesBed {
+		b := newSavesBed(t, true)
+		b.label("alpha/a.txt", "plan")
+		b.writeOver("alpha/a.txt", "saved\n")
+		if folder {
+			if _, err := b.ix.IndexDir(context.Background(), "alpha"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return b
+	}
+	for name, folder := range map[string]bool{"before the folder is indexed": false, "after it": true} {
+		t.Run(name, func(t *testing.T) {
+			b := saved(t, folder)
+			change(b, []string{"own"}, nil)
+			b.restart()
+			b.sync()
+			b.want("alpha/a.txt", "own")
+			b.said(said...)
+		})
+	}
+	t.Run("while it is decided", func(t *testing.T) {
+		b := saved(t, false)
+		asked, go_ := make(chan bool), make(chan bool)
+		kb.PathsAsked = func() { asked <- true; <-go_ }
+		t.Cleanup(func() { kb.PathsAsked = nil })
+		ended := make(chan bool)
+		go func() { b.sync(); close(ended) }()
+		<-asked
+		change(b, []string{"own"}, nil)
+		go_ <- true
+		<-ended
+		b.want("alpha/a.txt", "own")
+		kb.PathsAsked = nil
+		b.sync()
+		b.want("alpha/a.txt", "own")
+		b.said(said...)
+	})
+	t.Run("added and taken off while it is decided", func(t *testing.T) {
+		b := saved(t, false)
+		kb.PathsAsked = func() {
+			change(b, []string{"own"}, nil)
+			change(b, nil, []string{"own"})
+		}
+		b.sync()
+		kb.PathsAsked = nil
+		b.sync()
+		b.want("alpha/a.txt", "")
+	})
+	t.Run("while the folder's indexes are compared", func(t *testing.T) {
+		b := saved(t, false)
+		c := &jobCtx{ix: b.ix, ctx: context.Background(), rec: &jobRec{}}
+		b.label("alpha/b.txt", "draft")
+		b.writeOver("alpha/b.txt", "saved\n")
+		d := c.compareSaves("alpha", "", true)
+		d.paths["alpha/b.txt"] = d.left["alpha/b.txt"].oldFile()
+		delete(d.gone, "alpha/b.txt")
+		if _, err := b.m.Tags.Apply(context.Background(), []string{"alpha/b.txt"}, nil, []string{"draft"}); err != nil {
+			t.Fatal(err)
+		}
+		c.noteSaves(d)()
+		if o := b.ix.saves.n.Paths["alpha/b.txt"]; o == nil || !o.Changed {
+			t.Fatalf("the change is not noted: %+v", o)
+		}
+		if len(b.ix.saves.said.paths) > 0 {
+			t.Fatal("what was said is kept")
+		}
+	})
 }
