@@ -129,6 +129,9 @@ type LabelEntry struct {
 type LabelMaps struct {
 	Dirs  []LabelEntry
 	Files []LabelEntry
+	// Unread is why the labels could not be read: a condition on them is
+	// then not to be asked. Part is why some were not, where the rest were.
+	Unread, Part string
 }
 
 // Planner compiles queries for one index.

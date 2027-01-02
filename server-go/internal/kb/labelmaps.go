@@ -15,8 +15,9 @@ import (
 // libraries track's query routes.
 
 // DirEntries is tagMaps().dirTags: the main library's folders' labels.
-func (t *Tags) DirEntries(ctx context.Context) []gufi.LabelEntry {
-	m := t.maps(ctx)
+func (t *Tags) DirEntries(ctx context.Context) []gufi.LabelEntry { return t.maps(ctx).dirEntries() }
+
+func (m *tagMaps) dirEntries() []gufi.LabelEntry {
 	out := make([]gufi.LabelEntry, 0, len(m.dirOrd))
 	for _, p := range m.dirOrd {
 		out = append(out, gufi.LabelEntry{Rel: p, Tags: m.dirs[p]})
@@ -24,9 +25,17 @@ func (t *Tags) DirEntries(ctx context.Context) []gufi.LabelEntry {
 	return out
 }
 
-// OverlayFiles are the files of the main library whose labels the Studio
-// keeps beside it, as their filesystem takes none, by path.
-func (t *Tags) OverlayFiles(ctx context.Context) []gufi.LabelEntry { return t.maps(ctx).over }
+// QueryLabels are the main library's labels as Query takes them: its
+// folders', and those of its files the Studio keeps
+// beside it, as their filesystem takes none, by path. err is why they could
+// not be read; part is why some of them were not, where the rest were.
+func (t *Tags) QueryLabels(ctx context.Context) (dirs, files []gufi.LabelEntry, part string, err error) {
+	m, err := t.readMaps(ctx)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return m.dirEntries(), m.over, m.part, nil
+}
 
 // EntriesForIndexRoot is libraryLabelsForIndexRoot: the labels kept for
 // the library whose index is at root, in its file's order; ok false when
