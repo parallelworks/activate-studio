@@ -347,18 +347,6 @@ Which libraries and labels a chat keeps to, and from when a change counts, is un
 - A message the model failed on stays where you typed it, saying why, with **Retry**, which sends it once.
 - **Sign in to chat**: this Studio asks you to sign in before your first chat. What you wrote stays in the box.
 
-## What a chat can search and change
-
-A chat searches all your libraries until you choose fewer. In a chat the Studio answers, click the line under the box, such as **Searches all libraries**. In a piko chat, open **Scope** in the **…** menu. Tick libraries, labels or both.
-
-The Studio's tools keep to the libraries ticked and to files with a label ticked; one you name, link with **@** or had written is read without it.
-
-A chat's labels hold for the tools that change files too. The Studio's assistant asks you before a file without the label gets it; piko says what it left out and why.
-
-In a piko chat, a change of Scope counts from piko's next search or read, in a running answer too; piko is told of it once, then or with your next message. **+**, **Tools** changes count from your next message.
-
-Another tab or browser keeps its own Scope until it sends. A message typed in piko in a terminal has the chat's last Scope. Scope does not hold piko's own shell and file tools, nor a chat through ACTIVATE's relay. piko and the assistant call a library by the name you see.
-
 ## Choose what answers: piko or the Studio
 
 A chat is answered by the Studio or by piko. The button at the top of the chat, **piko** or **Studio**, names which. Press it to open **What answers this conversation** and choose. The difference:
@@ -532,6 +520,18 @@ The Studio need not be open, though its tools need it; where it is, both show ev
 ### On Windows
 
 Where pw is not on this computer, the checklist's step is **Install pw yourself**. It gives one PowerShell command to paste, which installs pw from your platform and adds it to your own Path. piko on Windows needs bash, which comes with Git for Windows. Then sign in with ACTIVATE.
+
+## What a chat can search and change
+
+A chat searches all your libraries until you choose fewer. In a chat the Studio answers, click the line under the box, such as **Searches all libraries**. In a piko chat, open **Scope** in the **…** menu. Tick libraries, labels or both.
+
+The Studio's tools keep to the libraries ticked and to files with a label ticked; one you name, link with **@** or had written is read without it.
+
+A chat's labels hold for the tools that change files too. The Studio's assistant asks you before a file without the label gets it; piko says what it left out and why.
+
+In a piko chat, a change of Scope counts from piko's next search or read, in a running answer too; piko is told of it once, then or with your next message. **+**, **Tools** changes count from your next message.
+
+Another tab or browser keeps its own Scope until it sends. A message typed in piko in a terminal has the chat's last Scope. Scope does not hold piko's own shell and file tools, nor a chat through ACTIVATE's relay. piko and the assistant call a library by the name you see.
 
 ## The chat list
 
