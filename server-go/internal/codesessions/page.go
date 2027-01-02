@@ -245,6 +245,15 @@ func (s *routes) forwardAbout(w http.ResponseWriter, r *http.Request, t *pageTar
 				ms = append(ms, jsonv.Obj(m))
 			}
 			lookElsewhere(r, s.p, ms)
+			cut := false
+			for _, x := range jsonv.Arr(jsonv.Path(v, "sessions")) {
+				cut = pwcode.CutPreview(jsonv.Obj(x)) || cut
+			}
+			if cut {
+				if b, err := jsonv.Marshal(v); err == nil {
+					raw = b
+				}
+			}
 		}
 		raw = claudeCodeListing(r, raw)
 		raw = twinListing(raw)

@@ -3,6 +3,8 @@ package pwcode
 import (
 	"crypto/subtle"
 	"strings"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 )
 
 // The Studio adds words of its own to what it sends a session, for the
@@ -192,6 +194,21 @@ func WithoutPreviewWords(s string) string {
 		}
 		at = i + len(previewMark)
 	}
+}
+
+// CutPreview leaves the Studio's words out of the preview of session, a
+// session as a list gives it, and says whether it had any.
+func CutPreview(session *jsonv.Object) bool {
+	p := jsonv.String(jsonv.Path(session, "preview"))
+	if !HasStudioWords(p) {
+		return false
+	}
+	cut := WithoutPreviewWords(p)
+	if cut == p {
+		return false
+	}
+	session.Set("preview", cut)
+	return true
 }
 
 // opensAsStudio is whether words open as the Studio's do; cutShort: words
