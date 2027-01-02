@@ -22,7 +22,10 @@ func nodeBin() string {
 
 // TestStagesMatchNode: the gufi_query stages of the remote map (count,
 // fetch, neighbors), the inode hash and the int8 means put back are
-// server/dist/remoteMap.js's, for the same arguments. Skipped without node
+// server/dist/remoteMap.js's, for the same arguments. Node has them as
+// they were before the map read a folder's entries and passages into keyed
+// tables, which TestTheMapReadsAFoldersEntriesOnce holds the Go stages to,
+// so the stages compared here are those (before...). Skipped without node
 // or a built server/dist.
 func TestStagesMatchNode(t *testing.T) {
 	node := nodeBin()
@@ -63,17 +66,17 @@ console.log(JSON.stringify({
 		t.Fatalf("%v: %s", err, out)
 	}
 	ext := "/ext/*.db"
-	f1, _ := FetchStages("minilm-l6-mean-int8", "studio", 2147483648, 1000, nil)
-	f2, err := FetchStages("it's", "external", 12345, 678, &ext)
+	f1, _ := beforeFetchStages("minilm-l6-mean-int8", "studio", 2147483648, 1000, nil)
+	f2, err := beforeFetchStages("it's", "external", 12345, 678, &ext)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f3, _ := FetchStages("sentence-transformers/all-MiniLM-L6-v2", "ext", 999, 99, &ext)
-	n1, _ := NeighborStages("minilm-l6-mean-int8", "studio", hex, 4, nil)
-	n2, _ := NeighborStages("m", "external", hex, 7, &ext)
-	n3, _ := NeighborStages("m", "ext", hex, 5, &ext)
+	f3, _ := beforeFetchStages("sentence-transformers/all-MiniLM-L6-v2", "ext", 999, 99, &ext)
+	n1, _ := beforeNeighborStages("minilm-l6-mean-int8", "studio", hex, 4, nil)
+	n2, _ := beforeNeighborStages("m", "external", hex, 7, &ext)
+	n3, _ := beforeNeighborStages("m", "ext", hex, 5, &ext)
 	got := map[string]any{
-		"count": [][]string{CountStages(nil), CountStages(&ext)},
+		"count": [][]string{beforeCountStages(nil), beforeCountStages(&ext)},
 		"fetch": [][]string{f1, f2, f3},
 		"near":  [][]string{n1, n2, n3},
 	}
