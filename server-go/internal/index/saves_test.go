@@ -276,7 +276,7 @@ func TestALabelNotCarriedOverIsSaid(t *testing.T) {
 		b.sync()
 		os.Chmod(b.at("beta"), 0o755)
 		b.want("alpha/a.txt", "")
-		b.said("alpha/a.txt", "label plan", "closed now")
+		b.said("alpha/a.txt", "label plan", "closed since")
 		b.sync()
 	}
 
@@ -316,6 +316,40 @@ func TestALabelStaysBesideAFolderAlwaysClosed(t *testing.T) {
 	b.writeOver("alpha/a.txt", "saved\n")
 	b.sync()
 	b.want("alpha/a.txt", "plan")
+}
+
+// A folder that closed since the last sync may have the old file. One
+// closed already at that sync does not, though the index has its files, and
+// that is known over a restart.
+func TestOnlyAFolderClosedSinceTheLastSyncHoldsALabelBack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a folder this account cannot list")
+	}
+	b := newSavesBed(t, true)
+	b.label("alpha/a.txt", "plan")
+	b.label("alpha/b.txt", "draft")
+	os.Chmod(b.at("beta"), 0)
+	t.Cleanup(func() { os.Chmod(b.at("beta"), 0o755) })
+	b.writeOver("alpha/a.txt", "saved\n")
+	// The index does not answer, so this sync decides nothing, and the next
+	// still takes beta for closed since.
+	ctx, stop := context.WithCancel(context.Background())
+	kb.PathsAsked = stop
+	t.Cleanup(func() { kb.PathsAsked = nil })
+	time.Sleep(5 * time.Millisecond)
+	b.ix.Sweep(ctx, b.ix.Log.Write)
+	kb.PathsAsked = nil
+	b.sync()
+	b.want("alpha/a.txt", "")
+	b.said("alpha/a.txt", "label plan", "closed since")
+
+	b.writeOver("alpha/b.txt", "saved\n")
+	b.sync()
+	b.want("alpha/b.txt", "draft")
+	b.restart()
+	b.writeOver("alpha/b.txt", "saved again\n")
+	b.sync()
+	b.want("alpha/b.txt", "draft")
 }
 
 // A person's change of labels waits for no decision, whenever it comes

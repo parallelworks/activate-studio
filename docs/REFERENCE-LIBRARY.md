@@ -496,11 +496,11 @@ A file's own labels show green in the viewer, and labels it inherits from a fold
     - the old file is still in the library: moved, linked, or kept beside as a backup, which then has the label;
     - the new file was in the library before, or has labels of its own, or has another owner (not checked on Windows);
     - its path was empty at a sync in between;
-    - a folder that was read before is closed now, so the old file may be in it (one closed since before it was ever indexed, or on a disk not mounted, does not count);
+    - a folder closed since the last sync, so the old file may be in it (one that was closed already, or is on a disk not mounted, does not count);
     - the library was last looked at more than 7 days before, so a file put there weeks later gets none.
   - The index log has a line for each label carried over, and for each that was not, with the path, the label and why. It has none for a file deleted.
   - Labels a person gives the new file before the sync has decided are the ones it has, and a label taken off does not come back. Where the old label was not among those given, the log names it. Nobody who changes a label waits for the sync.
-  - Where a labeled file was deleted, or moved to a folder the Studio never could read, and an unrelated one put at its path between two syncs, by the same account, the new file takes the label, as it does where a file is copied over the old one in place.
+  - Where a labeled file was deleted, or moved to a folder that was closed already, and an unrelated one put at its path between two syncs, by the same account, the new file takes the label, as it does where a file is copied over the old one in place.
   - What waits for the end of a sync is in `INDEX_BASE/label-saves.json`, for 7 days at most, so a stop in between loses no label. A save made while the Studio is closed is found at the next start's sync. After a write through the Studio itself the sync follows at once, where the background sync is on.
   - Writing the label changes the file's ctime and not its modified time. The sync records that ctime as seen, so the next one does not read the folder again for it.
   - With the shared library following its folders' permissions, no label is carried over: the Studio would write it where the person who saved the file may not be allowed to.

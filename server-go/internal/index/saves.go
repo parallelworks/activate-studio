@@ -61,7 +61,10 @@ type leftFile struct {
 type saveNotes struct {
 	Root string `json:"root"`
 	// Looked is when a sync last looked at the whole library, to the hour.
-	Looked time.Time            `json:"looked"`
+	Looked time.Time `json:"looked"`
+	// Closed are the folders that were closed at that look, nil where none
+	// has been: the file a path had cannot have gone into one since.
+	Closed []string             `json:"closed"`
 	Paths  map[string]*oldFile  `json:"paths"`
 	Left   map[string]*leftFile `json:"left"`
 	Full   bool                 `json:"full,omitempty"`
@@ -122,7 +125,10 @@ func (s *saves) take(b []byte) {
 	if s.n.Looked.After(was.Looked) {
 		was.Looked = s.n.Looked
 	}
-	s.n = &saveNotes{Root: was.Root, Looked: was.Looked, Paths: paths, Left: left, Full: was.Full || s.n.Full}
+	if s.n.Closed != nil {
+		was.Closed = s.n.Closed
+	}
+	s.n = &saveNotes{Root: was.Root, Looked: was.Looked, Closed: was.Closed, Paths: paths, Left: left, Full: was.Full || s.n.Full}
 }
 
 // write writes the notes. Call with mu.
@@ -531,12 +537,14 @@ func (ix *Indexer) settleSaves(ctx context.Context, scan Scan, whole bool, log f
 			now = nil
 		}
 	}
+	closed := append([]string{}, scan.Denied...)
+	if d := ix.ReadDenied(); d != nil {
+		closed = append(closed, d.Folders...)
+	}
+	slices.Sort(closed)
+	closed = slices.Compact(closed)
 	if len(now) > 0 {
-		closed := scan.Denied
-		if d := ix.ReadDenied(); d != nil {
-			closed = append(slices.Clone(closed), d.Folders...)
-		}
-		all = !slices.ContainsFunc(closed, ix.hadFiles)
+		all = !slices.ContainsFunc(closed, func(rel string) bool { return !underAny(rel, n.Closed) && ix.hadFiles(rel) })
 		for _, rel := range slices.Sorted(maps.Keys(now)) {
 			if ctx.Err() != nil {
 				break
@@ -573,6 +581,16 @@ func (ix *Indexer) settleSaves(ctx context.Context, scan Scan, whole bool, log f
 	stale := time.Since(n.Looked) > time.Hour
 	if whole {
 		n.Looked = time.Now()
+		if len(n.Paths) > 0 {
+			// What still waits is decided by the folders closed before it.
+			was := n.Closed
+			closed = slices.DeleteFunc(closed, func(rel string) bool { return !underAny(rel, was) })
+			if was == nil {
+				closed = nil
+			}
+		}
+		changed = changed || !slices.Equal(closed, n.Closed) || (closed == nil) != (n.Closed == nil)
+		n.Closed = closed
 	}
 	if changed || had != len(n.Paths)+len(n.Left) || whole && stale {
 		s.write(ix)
@@ -618,7 +636,7 @@ func (ix *Indexer) savedNow(rel string, o *oldFile, scan Scan) (id kb.Identity, 
 func (ix *Indexer) notASave(rel string, o *oldFile, id kb.Identity, at map[string][]string, all bool) string {
 	ino, n := kb.InodeOf(id.Key), ix.saves.n
 	if !all {
-		return "a folder of the library that was read before is closed now, so the old file may have been moved there"
+		return "a folder of the library closed since it was last looked at, so the old file may have been moved there"
 	}
 	if n.Full {
 		return "so many files changed place at once that a save cannot be told from a move"
