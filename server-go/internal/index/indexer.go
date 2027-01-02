@@ -48,6 +48,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/config"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/memlimit"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/skipfile"
@@ -134,6 +135,13 @@ type Indexer struct {
 	// library is the id of the library a LibraryWork's indexer builds,
 	// "" for the main folder's: its log lines carry it (LibraryTag).
 	library string
+
+	// pages looks over the main library's extraction cache for the long
+	// scanned documents read in part, from pagesCtx (under mu, set by
+	// Start), and keeps what it found in pagesNotRead (lookPages).
+	pages        PagesLook
+	pagesCtx     context.Context
+	pagesNotRead atomic.Pointer[pagesread.Count]
 
 	mu sync.Mutex
 	// stopped, under mu: the Studio is stopping (cutJobs), from cutAt; no
@@ -441,6 +449,8 @@ type IndexJob struct {
 	Threads      int      `json:"threads"`
 	Phases       []*Phase `json:"phases"`
 	SearchableAt *string  `json:"searchableAt"`
+	// Warnings are the first 20 warning lines of the job's tools, of
+	// WarningCount: lines, not files (UnreadCount counts those).
 	Warnings     []string `json:"warnings"`
 	WarningCount int      `json:"warningCount"`
 	// UnreadCount counts the files no reader could read; Unread names the
@@ -756,6 +766,10 @@ func (ix *Indexer) pump() {
 				}
 			}
 		}
+		if fin.State == "done" {
+			// Its pages not read, for the card, once the job is over.
+			defer ix.lookPages()
+		}
 		ms := time.Since(t0).Milliseconds()
 		f := isoNow()
 		fin.MS, fin.FinishedAt = &ms, &f
@@ -771,8 +785,10 @@ func (ix *Indexer) pump() {
 		if fin.Error != nil {
 			line += ": " + *fin.Error
 		}
-		if fin.WarningCount > 0 {
-			line += fmt.Sprintf(" (%d files could not be read)", fin.WarningCount)
+		if fin.UnreadCount == 1 {
+			line += " (1 file could not be read)"
+		} else if fin.UnreadCount > 0 {
+			line += fmt.Sprintf(" (%d files could not be read)", fin.UnreadCount)
 		}
 		routine := fin.Kind == "folder" && fin.State == "done"
 		lines := []string{line}
@@ -1454,7 +1470,7 @@ func (ix *Indexer) Status() map[string]any {
 	json.Unmarshal(lastBuild, &lb)
 	changes := ix.Changes()
 	_, err := os.Stat(filepath.Join(ix.P.GufiIndex, "db.db"))
-	return ordered{
+	out := ordered{
 		{"scan", st.Scan},
 		{"lastSweepAt", st.LastSweepAt}, {"lastSweepMs", st.LastSweepMs}, {"lastChanges", st.LastChanges},
 		{"lastError", st.LastError}, {"sweepIntervalSec", st.SweepIntervalSec},
@@ -1462,7 +1478,12 @@ func (ix *Indexer) Status() map[string]any {
 		{"indexed", err == nil}, {"incomplete", ix.incomplete(lastBuild, lb)},
 		{"threads", ix.Settings.Threads("kb")}, {"folder", ix.P.KBRoot}, {"indexDir", ix.P.IndexDir},
 		{"changes", changes},
-	}.Map()
+	}
+	// Only with scanned documents read in part, for the card.
+	if c := ix.PagesNotRead(); c != nil {
+		out = append(out, [2]any{"pagesNotRead", c})
+	}
+	return out.Map()
 }
 
 // ordered is a JSON object with its keys in order.

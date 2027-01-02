@@ -1092,11 +1092,12 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 	defer timer.Stop()
 	select {
 	case <-done:
-	case waited := <-cut:
+	case <-cut:
 		h.Kill()
 		<-done
 		silent(sent)
-		return Result{}, notAnswered(site, waited)
+		// Said as the whole wait, a proof before it included.
+		return Result{}, notAnswered(site, time.Since(began))
 	case <-timer.C:
 		h.Kill()
 		<-done
@@ -1113,6 +1114,12 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 		code = cmd.ProcessState.ExitCode()
 	}
 	stderr := QuietStderr(string(errb.b))
+	if code == 255 && IsSSH(site) && shared != "" && !heard.Load() && muxLost.MatchString(stderr) {
+		// The master it rode on went under it: ended by a proof (stale.go)
+		// or by itself. Not a computer that did not answer, so nothing is
+		// noted of it, and the person's next press goes over a new one.
+		return Result{}, connectionEnded(site)
+	}
 	if code == 255 && IsSSH(site) {
 		last := lastLine(stderr)
 		if last == "" {
@@ -1187,7 +1194,10 @@ func refusedLoop(site string, code int, stderr string) bool {
 // ---- sessions ----
 
 type pending struct {
-	id      uint64
+	id uint64
+	// began: when the request was asked for, a proof and a session's
+	// opening included.
+	began   time.Time
 	argv    []string
 	timeout time.Duration
 	ch      chan pendingResult
@@ -1279,6 +1289,12 @@ type channel struct {
 	// killed: a command outlived its timeout and the session is being
 	// ended; no new request goes to it.
 	killed bool
+	// unanswered: it was ended because its master found the computer
+	// not answering (answer.go); the requests on it are told so.
+	unanswered bool
+	// renewed: it was ended with its connection, which a proof found
+	// dead (stale.go endDead).
+	renewed bool
 	// loud: a person's session dropped for printing too much of its own
 	// (readPersonLine).
 	loud bool
@@ -1879,7 +1895,7 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		folder = m[1]
 	}
 	ch.mu.Lock()
-	loud, killed := ch.loud, ch.killed
+	loud, killed, unanswered, renewed := ch.loud, ch.killed, ch.unanswered, ch.renewed
 	ch.mu.Unlock()
 	if loud {
 		p.setRest(id, loginTooLoud(site))
@@ -1925,6 +1941,18 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		}
 		if gone {
 			deliver(pd, pendingResult{err: loopGoneError{folder}})
+			continue
+		}
+		if unanswered {
+			// Behind a request its master found not answering: so was
+			// this one, for as long as it waited.
+			deliver(pd, pendingResult{err: notAnswered(site, time.Since(pd.began))})
+			continue
+		}
+		if renewed {
+			// Its session went with a connection a proof found dead
+			// (stale.go): the person's next press goes over the new one.
+			deliver(pd, pendingResult{err: connectionEnded(site)})
 			continue
 		}
 		deliver(pd, pendingResult{err: loginErr})
@@ -2499,7 +2527,34 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 		p.proveShared(pctx, site, key)
 		pcancel()
 	}
-	c, err := p.pick(ctx, id, site, key, limit.C)
+	// A session still opening over a live master that does not answer
+	// ends the request in the time a request on it would (answer.go).
+	pickCtx, pickCut := context.WithCancelCause(ctx)
+	if sock := p.sockFor(site, ""); !person && sock != "" && aw.worth(timeout) && masterLive(sock) {
+		watching := make(chan struct{})
+		go p.watchAnswer(site, sock, start, aw, watching, func(waited time.Duration) {
+			pickCut(notAnswered(site, time.Since(start)))
+		})
+		c, err := p.pick(pickCtx, id, site, key, limit.C)
+		close(watching)
+		if err != nil && ctx.Err() == nil {
+			if cause := context.Cause(pickCtx); cause != nil && cause != context.Canceled {
+				pickCut(nil)
+				p.noteSilent(sock, start, least)
+				return Result{}, cause
+			}
+		}
+		pickCut(nil)
+		return p.sendOn(ctx, c, err, id, site, key, argv, hidden, timeout, start, limit, timedOut, person, grace, least, aw)
+	}
+	c, err := p.pick(pickCtx, id, site, key, limit.C)
+	pickCut(nil)
+	return p.sendOn(ctx, c, err, id, site, key, argv, hidden, timeout, start, limit, timedOut, person, grace, least, aw)
+}
+
+// sendOn is the rest of run: the request sent on c, the session pick gave
+// (or err).
+func (p *Pool) sendOn(ctx context.Context, c *channel, err error, id, site, key string, argv, hidden []string, timeout time.Duration, start time.Time, limit *time.Timer, timedOut func() error, person bool, grace, least time.Duration, aw askWaits) (Result, error) {
 	if err == errNowDirect {
 		return p.run(ctx, site, key, argv, hidden, timeout)
 	}
@@ -2516,7 +2571,7 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 	if err != nil {
 		return Result{}, err
 	}
-	pd := &pending{argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), id: requestID.Add(1), wrote: make(chan struct{}), again: ctx.Value(goneOnceKey{}) != nil, acts: Carry(context.Background(), ctx)}
+	pd := &pending{began: start, argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), id: requestID.Add(1), wrote: make(chan struct{}), again: ctx.Value(goneOnceKey{}) != nil, acts: Carry(context.Background(), ctx)}
 	enc := make([]string, 0, len(argv)+len(hidden)+1)
 	if person {
 		enc = append(enc, "i"+strconv.FormatUint(pd.id, 10))
@@ -2634,10 +2689,11 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 				}
 				c.queue = append(c.queue[:i:i], c.queue[i+1:]...)
 				c.killed = true
+				c.unanswered = true
 				c.mu.Unlock()
 				pd.timer.Stop()
 				p.silentSince(c, pd.sent, least)
-				deliver(pd, pendingResult{err: notAnswered(site, waited)})
+				deliver(pd, pendingResult{err: notAnswered(site, time.Since(start))})
 				c.kill()
 			})
 		}

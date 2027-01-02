@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/ocrmark"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/fsctime"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
@@ -168,7 +169,15 @@ func CacheFile(cacheRoot, rel string) string {
 // An entry is the text of a file that may be private, so it is the
 // builder's alone (0600, in folders of 0700) whoever else can reach the
 // index: only the account that builds the index reads it back.
-func writeEntry(file, text, src string, st os.FileInfo) error {
+//
+// prov is downmark's provenance line where downmark wrote the text, ""
+// for another reader's text; body is what follows the first line. The
+// first line is the Studio's alone, whatever body holds: body is never
+// read for a provenance line, a stamp or a record. pages is the record of
+// a PDF whose pages were not all read, which goes on the first line
+// (pagesread); zero for a document read whole, whose entry is as it
+// always was.
+func writeEntry(file, prov, body, src string, st os.FileInfo, pages pagesread.Record) error {
 	stamp, ok := stampOf(src, st)
 	if !ok {
 		// The source changed while it was read: a stamp would name a
@@ -176,8 +185,12 @@ func writeEntry(file, text, src string, st os.FileInfo) error {
 		// next pass.
 		return errSourceChanged
 	}
-	return writeStamped(file, text, stamp)
+	return writeAs(file, composeEntry(prov, body, stamp, pages))
 }
+
+// readerEntry is writeEntry's parts for a reader's text: no provenance
+// line, the text whole.
+func readerEntry(text string) (prov, body string) { return "", text }
 
 // rename is os.Rename, which a test makes fail as a full disk would.
 var rename = os.Rename
@@ -188,9 +201,8 @@ var rename = os.Rename
 // source again.
 var errSourceChanged = errors.New("the source changed while it was read")
 
-// writeStamped is writeEntry with the stamp already decided.
-func writeStamped(file, text, stamp string) error {
-	text = withStamp(stripStamp(text), stamp)
+// writeAs writes an entry's text whole, or leaves the entry as it was.
+func writeAs(file, text string) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
@@ -398,52 +410,6 @@ func readHead(file string, n int) string {
 	return string(buf[:k])
 }
 
-// withStamp puts the stamp in an entry's first line: after downmark's
-// provenance line where the text has one, so the readers that skip that
-// line skip the stamp too; otherwise on a line of its own before the text.
-func withStamp(text, stamp string) string {
-	if stamp == "" {
-		return text
-	}
-	line := kb.StampPrefix + stamp + kb.StampEnd
-	if strings.HasPrefix(text, ProvenancePrefix) {
-		nl := strings.IndexByte(text, '\n')
-		if nl < 0 {
-			return text + " " + line
-		}
-		first, cr := text[:nl], ""
-		if strings.HasSuffix(first, "\r") {
-			first, cr = first[:len(first)-1], "\r"
-		}
-		return first + " " + line + cr + text[nl:]
-	}
-	return line + "\n" + text
-}
-
-// stripStamp takes the stamp out of an entry's text, so a rewritten entry
-// carries exactly one.
-func stripStamp(text string) string {
-	s, ok := stampFromHead(text)
-	if !ok || s == "" {
-		return text
-	}
-	nl := strings.IndexByte(text, '\n')
-	if strings.HasPrefix(text, ProvenancePrefix) {
-		if nl < 0 {
-			return ""
-		}
-		first := text[:nl]
-		if i := strings.Index(first, kb.StampPrefix); i >= 0 {
-			first = strings.TrimRight(first[:i], " ")
-		}
-		return first + text[nl:]
-	}
-	if nl < 0 {
-		return ""
-	}
-	return text[nl+1:]
-}
-
 // restampEntry rewrites an entry's stamp, keeping its text. A rewrite that
 // fails leaves the old stamp, which names the old times: the next pass
 // hashes the source again and tries once more.
@@ -452,7 +418,75 @@ func restampEntry(file, stamp string) {
 	if err != nil {
 		return
 	}
-	writeStamped(file, pytext.Newlines(pytext.Decode(b)), stamp)
+	text := pytext.Newlines(pytext.Decode(b))
+	pages, _ := pagesread.FromHead(text)
+	prov, body := entryParts(text)
+	writeAs(file, composeEntry(prov, body, stamp, pages))
+}
+
+// EntryPages is the record an entry keeps of a PDF's pages not read, ok
+// false where it keeps none (a document read whole, or an entry written
+// before the record).
+func EntryPages(file string) (pagesread.Record, bool) {
+	return pagesread.FromHead(readHead(file, pagesread.HeadLimit))
+}
+
+// stampLen is the longest a stamp's comment is: the prefix, a size of 20
+// digits, two times of 19, the hash and the end.
+const stampLen = len("<!-- studio source ") + 20 + 1 + 19 + 1 + 19 + 1 + 64 + len(" -->")
+
+// entryParts splits an entry the Studio wrote into downmark's provenance
+// line, without the stamp and the record ("" for another reader's entry),
+// and what follows its first line. An entry from before the stamp whose
+// first line is neither is body whole.
+func entryParts(entry string) (prov, body string) {
+	first, rest, found := strings.Cut(entry, "\n")
+	first = strings.TrimSuffix(first, "\r")
+	switch {
+	case strings.HasPrefix(first, ProvenancePrefix):
+		if i := strings.Index(first, " "+kb.StampPrefix); i >= 0 {
+			first = first[:i]
+		}
+		prov = pagesread.Strip(first)
+	case strings.HasPrefix(first, kb.StampPrefix):
+	default:
+		return "", entry
+	}
+	if !found {
+		return prov, ""
+	}
+	return prov, rest
+}
+
+// composeEntry is an entry from its parts: a first line of the provenance
+// line where there is one, the record, and the stamp, and body after it.
+// The record goes before the stamp after a provenance line and after it
+// on a stamp line (see pagesread), within the first pagesread.HeadLimit
+// bytes, room counted for the longest stamp, or not at all. With no stamp
+// and no provenance line there is no first line, and body is the entry.
+func composeEntry(prov, body, stamp string, pages pagesread.Record) string {
+	line := ""
+	if stamp != "" {
+		line = kb.StampPrefix + stamp + kb.StampEnd
+	}
+	switch {
+	case prov != "":
+		room := pagesread.HeadLimit - 1 - len(prov) - 1 - (1 + stampLen)
+		if c := pages.Comment(room); c != "" {
+			prov += " " + c
+		}
+		if line != "" {
+			prov += " " + line
+		}
+		return prov + "\n" + body
+	case line != "":
+		room := pagesread.HeadLimit - 1 - 1 - stampLen
+		if c := pages.Comment(room); c != "" {
+			line += " " + c
+		}
+		return line + "\n" + body
+	}
+	return body
 }
 
 // closeDir closes a cache folder an earlier version made 0755: its listing

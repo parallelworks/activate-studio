@@ -1,0 +1,124 @@
+package extract
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	dmocr "github.com/giraffesyo/downmark/ocr"
+	gpdf "github.com/giraffesyo/pdf"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
+)
+
+// pageLimiter bounds the OCR of one document as downmark's ocr.Limit does
+// (at most maxPages pages, perPage a page, total for them all from the
+// first), with the same pages read and the same warnings, and notes each
+// page it did not read and why: refused for the page or the time limit,
+// or asked and failed. A document whose pages were all read has nothing
+// noted, and its entry is what ocr.Limit gave.
+type pageLimiter struct {
+	engine   gpdf.OCR
+	maxPages int
+	perPage  time.Duration
+	total    time.Duration
+
+	pages     atomic.Int64
+	startOnce sync.Once
+	start     time.Time
+	reported  atomic.Bool
+
+	mu     sync.Mutex
+	unread map[int]pagesread.Why
+}
+
+func newPageLimiter(engine gpdf.OCR, maxPages int, perPage, total time.Duration) *pageLimiter {
+	return &pageLimiter{engine: engine, maxPages: maxPages, perPage: perPage, total: total, unread: map[int]pagesread.Why{}}
+}
+
+func (l *pageLimiter) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]gpdf.Glyph, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// A page that paints no picture OCR would read has nothing to read: it
+	// is never in the record, whatever befalls it.
+	page := req.PageNumber
+	if !paintsPicture(req.Page) {
+		page = 0
+	}
+	l.startOnce.Do(func() { l.start = time.Now() })
+	if n := l.maxPages; n > 0 && l.pages.Add(1) > int64(n) {
+		l.note(page, pagesread.PageLimit)
+		return l.refuse(fmt.Errorf("%w: page budget of %d reached, later pages were not read", dmocr.ErrBudget, n))
+	}
+	var deadline time.Time
+	if d := l.total; d > 0 {
+		deadline = l.start.Add(d)
+		if !time.Now().Before(deadline) {
+			l.note(page, pagesread.TimeLimit)
+			return l.refuse(fmt.Errorf("%w: total budget of %s spent, later pages were not read", dmocr.ErrBudget, d))
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	if d := l.perPage; d > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
+	}
+	glyphs, err := l.engine.ExtractPage(ctx, req)
+	if err != nil && len(glyphs) == 0 {
+		why := pagesread.Failed
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			why = pagesread.TimeLimit
+		}
+		l.note(page, why)
+	}
+	return glyphs, err
+}
+
+// minPicture is the least width and height of an image the OCR reads, as
+// downmark's tesseract engine skips smaller ones.
+const minPicture = 16
+
+// paintsPicture says whether a page paints an image the OCR reads.
+func paintsPicture(p gpdf.Page) bool {
+	for _, im := range p.Images {
+		if min(im.Width, im.Height) >= minPicture {
+			return true
+		}
+	}
+	return false
+}
+
+// refuse reports err for the first page refused and stays quiet for the
+// rest, as ocr.Limit does.
+func (l *pageLimiter) refuse(err error) ([]gpdf.Glyph, error) {
+	if l.reported.CompareAndSwap(false, true) {
+		return nil, err
+	}
+	return nil, nil
+}
+
+func (l *pageLimiter) note(page int, why pagesread.Why) {
+	if page < 1 {
+		return
+	}
+	l.mu.Lock()
+	l.unread[page] = why
+	l.mu.Unlock()
+}
+
+// notRead are the pages noted, by page number.
+func (l *pageLimiter) notRead() map[int]pagesread.Why {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make(map[int]pagesread.Why, len(l.unread))
+	for p, w := range l.unread {
+		out[p] = w
+	}
+	return out
+}

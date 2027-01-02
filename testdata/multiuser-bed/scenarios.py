@@ -1627,7 +1627,7 @@ def fp_matrix(when, links):
         fp_line(f"{when}, {u}, the assistant", "goes on with the shared library left out, and names nothing of its files",
                 bool(cid) and st == 200 and b"does not read it" not in b and not any(w.encode() in b for _, w, _ in FP_KINDS.values()), f"{st} {b[:200]!r}")
         st, b, _ = fp_call(u, "GET", "/api/chat/pwcode/start/library")
-        fp_line(f"{when}, {u}, pw code (piko)", "refuses with its sentence", st == 403 and b"pw code does not read it as you yet" in b, f"{st} {b[:200]!r}")
+        fp_line(f"{when}, {u}, pw code (piko)", "refuses with its sentence", st == 403 and b"piko does not read it as you yet" in b, f"{st} {b[:200]!r}")
 
 
 def fp_sees(u, word):

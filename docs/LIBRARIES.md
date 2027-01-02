@@ -873,7 +873,10 @@ The reasons:
 | the reader's message | anything else: its last line, up to 160 characters |
 
 A build's job (`GET /api/index/status`) carries the same, `unreadCount`
-and `unread`; the main folder's build shows them when it ends.
+and `unread`; the main folder's build shows them when it ends, and the
+job's line in the index log ("(3 files could not be read)"). A job's
+`warningCount` counts its tools' warning lines, several of which may be
+about one file, so no count of files is taken from it.
 
 ### Documents read but not in the index
 
@@ -903,6 +906,71 @@ and no record in its shards, is named in the index log ("library HPC:
 text: not in the index: Staffing Plans/plan.pptx: its folder in the
 index has no words table") and counted in `build.notIndexed`, with the same
 card line. **Rebuild** puts the text back from what was read.
+
+### Long scanned documents read in part
+
+A build reads at most 30 scanned pages of a file (OCR), in a time it
+gives each file. A document with more has the pages it read in its text,
+and its cache entry says what was not read, on its first line, the line
+only the Studio writes (after downmark's provenance line, or after the
+stamp):
+`<!-- studio pages 180, not read: 31-180 (page limit) -->`, with the
+reasons `page limit`, `time limit` (the file's time ran out first),
+`failed` (a page that gave an error, or did not finish in its own time)
+and `text limit` (past the 500,000 characters the Studio keeps of a
+file's text, where a page would add nothing). The line
+stays within the 256 bytes an earlier Studio reads of it; where the
+pages do not fit, each reason runs from its first page to its last,
+and where that does not fit either, the entry has no record. A
+document read whole has no such line: its entry, words and passages are
+byte for byte what the version before wrote, so the update reads,
+embeds and indexes nothing again. The text itself is never read for the
+record, so a file whose own text holds such a line is read whole
+(`server-go/internal/extract/pagesread`). A page that paints no picture,
+such as a blank page of a typed book, has nothing for OCR to read and is
+never in the record.
+
+Where it is said:
+
+- the library's card, `build.pagesNotRead` (`documents`, `pages`, and
+  `files`, the first 50 with `path` and `said`), and for the main folder
+  `pagesNotRead` in `GET /api/index/status`, only where there are some:
+  "3 scanned documents were read in part: 412 pages not read",
+  opening to each;
+- the file's **Indexed text**, `pagesNotRead` in `GET /api/kb/file`
+  (`pages`, `unread` and `said`, a sentence saying which pages and why);
+- `read_kb_file`, and a file linked in a chat, a line after the one that
+  says where the text is from, for the assistant to say so;
+- the index, a table `studio_pages` (`tinode`, `fname`, `pages`,
+  `unread`, `record`) in the folder's `db.db` beside `words`, one row a
+  document read in part and no table where there is none; in GUFI's
+  format, `pages` in the file's `file_metadata` and `text_pages`
+  (`not_read`, as the record gives it, and `unread`) in its
+  `indexing_provenance`, for those documents alone.
+
+The card and the file's line come from the extraction cache: a library
+with no cache here, or one the Studio only reads, says nothing of pages.
+After the update, a look over each cache in the background counts the
+records with no build (`extract.NotePages`, at start and after each
+build, once the library's passes end, and after the last look at least a
+minute or twenty times what it took, whichever is longer). One look over
+a cache of 100,000 PDF entries and 300,000 others takes about a second.
+An entry written before the record, of a document read with OCR, gets it
+there: the pages downmark asks OCR about past the first 30 that paint a
+picture and have no OCR mark, or after the fallback reader's OCR the
+pages past the 30th, from the PDF's text layer alone, about 5 ms a file
+and a pause of 5 ms after each.
+Only its first line changes, and only while the entry is of the file as
+it is. The look keeps, in the cache, when it began
+(`.pages-noted.json`), and after that looks only at entries written
+since, such as by an earlier Studio run in between.
+
+An earlier Studio reads an entry with a record as any other; one that
+writes the stamp of such an entry again keeps the record on a
+provenance line and drops it on a stamp line, and the next look puts it
+back. Rewriting a folder, it leaves `studio_pages` out, and the next
+update writes it again; a library in GUFI's format gets the keys at its
+next write, for those documents alone.
 
 The index log also has each phase's note when it ends, for a library's
 build as for the main folder's: "documents: 3 converted, 1 could not be

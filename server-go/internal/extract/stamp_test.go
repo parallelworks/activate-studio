@@ -390,7 +390,7 @@ func TestAnEmptyEntryReadsAsEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := CacheFile(filepath.Join(dir, "cache"), "pic.png")
-	if err := writeEntry(entry, "", src, st); err != nil {
+	if err := writeEntryText(entry, "", src, st); err != nil {
 		t.Fatal(err)
 	}
 	if ok, _ := fresh(entry, src, st); !ok {
@@ -399,7 +399,7 @@ func TestAnEmptyEntryReadsAsEmpty(t *testing.T) {
 	if entryHasText(entry) {
 		t.Fatalf("an empty entry reads as text")
 	}
-	if err := writeEntry(entry, "a caption", src, st); err != nil {
+	if err := writeEntryText(entry, "a caption", src, st); err != nil {
 		t.Fatal(err)
 	}
 	if !entryHasText(entry) {

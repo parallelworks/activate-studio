@@ -92,7 +92,7 @@ func TestRenderTimeout(t *testing.T) {
 	pdf := filepath.Join(dir, "a.pdf")
 	put(t, pdf, pdfDoc("", ""))
 	start := time.Now()
-	if got := x.pdfOCR(context.Background(), pdf, 2); got != "" {
+	if got := first(x.pdfOCR(context.Background(), pdf, 2)); got != "" {
 		t.Errorf("OCR text from a render that timed out: %q", got)
 	}
 	if d := time.Since(start); d > helperWaitDelay+60*time.Second {
@@ -139,7 +139,7 @@ func TestBuiltinRender(t *testing.T) {
 	x := newX(t, Options{OCR: true, Tools: &tools})
 	pdf := filepath.Join(t.TempDir(), "a.pdf")
 	put(t, pdf, pdfDoc("", "", ""))
-	got := x.pdfOCR(context.Background(), pdf, 3)
+	got := first(x.pdfOCR(context.Background(), pdf, 3))
 	want := OCRHeader + "\nink read from page-001.png\n\nink read from page-002.png\n\nink read from page-003.png"
 	if got != want {
 		t.Errorf("got %q", got)
@@ -247,7 +247,7 @@ func TestARenderOutOfTimeKeepsThePagesDrawn(t *testing.T) {
 			x := newX(t, Options{OCR: true, Tools: &tools, Log: func(s string) { logged = append(logged, s) }})
 			pdf := filepath.Join(dir, "a.pdf")
 			put(t, pdf, pdfDoc("", "", "", "", ""))
-			if got := x.pdfOCR(context.Background(), pdf, 5); got != OCRHeader+c.want {
+			if got := first(x.pdfOCR(context.Background(), pdf, 5)); got != OCRHeader+c.want {
 				t.Errorf("got %q", got)
 			}
 			gone(t, pids)
@@ -278,7 +278,7 @@ func TestAStoppedPassReadsNoPagesDrawn(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
-	if got := x.pdfOCR(ctx, pdf, 5); got != "" {
+	if got := first(x.pdfOCR(ctx, pdf, 5)); got != "" {
 		t.Errorf("got %q", got)
 	}
 	gone(t, pids)
@@ -315,7 +315,7 @@ func TestPdftotextOutOfTimeKeepsItsPages(t *testing.T) {
 	} {
 		os.Remove(pids)
 		x := newX(t, Options{PDFReader: reader, Tools: &Tools{Pdftotext: bin}})
-		if got := x.pdfText(context.Background(), pdf); got != want {
+		if got := first(x.pdfText(context.Background(), pdf)); got != want {
 			t.Errorf("%s: got %q, want %q", reader, got, want)
 		}
 		gone(t, pids)

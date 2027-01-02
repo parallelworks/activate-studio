@@ -69,6 +69,7 @@ var keptPlaces = map[string]string{
 	"libapi/build.go:builds.kicks":                 whyState,
 	"libapi/build.go:builds.locks":                 whyState,
 	"libapi/build.go:builds.phases":                whyState,
+	"libapi/build.go:builds.pagesLooks":            whyState,
 	"libapi/build.go:builds.running":               whyState,
 	"libapi/build.go:builds.unreadSaid":            whyState,
 	"libapi/localwrite.go:follower.pending":        whyState,

@@ -17,7 +17,7 @@ import { LibraryAccessSection, type MainFiles } from './LibraryAccess'
 import { LibraryWriteChoice } from './LibraryWrite'
 import { REMOTE_INDEX } from '../libraryWords'
 import { AddLibrary } from './AddLibrary'
-import { buildNotes } from './BuildNotes'
+import { buildNotes, PagesNotReadNote } from './BuildNotes'
 import { LibraryExport } from './LibraryExport'
 import { LibraryImport } from './LibraryImport'
 import { CLUSTER_STARTED, IMPORT_ABOUT, addOptions, addedMessage } from './LibraryAddDialogs'
@@ -631,6 +631,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
       if (!standalone) notes.push('On a Studio that signs people in, the deployment builds and deletes this index.')
       if (l.readOnlyWhy) notes.push(l.readOnlyWhy)
       if (l.unreadable) notes.push(searchedInPart(l.unreadable))
+      if (ix?.pagesNotRead?.documents) notes.push(<PagesNotReadNote key="pages-not-read" count={ix.pagesNotRead} />)
       const canDelete = !!standalone && !!indexed && !ix?.running
       rows.push({
         key: l.id, name: l.label, kind: l.readOnlyWhy ? 'Main folder, read only for you' : 'Main folder', access: libraryAccess(l),

@@ -69,8 +69,10 @@ type staleState struct {
 	// held: when a proof of a socket met a refusal that ended nothing; it
 	// is not proved again until something is heard on it.
 	held map[string]time.Time
-	// asking: a question of a socket's master under way (answer.go).
+	// asking: a question of a socket's master under way (answer.go);
+	// asked: the last one asked, by socket.
 	asking map[string]*asking
+	asked  map[string]*askNote
 	// slow: the slowest answer a socket's master gave lately (answer.go).
 	slow map[string]slowAnswer
 	// noLine: an answer over an old connection came without sessionLine,
@@ -79,7 +81,7 @@ type staleState struct {
 }
 
 func newStaleState() staleState {
-	return staleState{silent: map[string]time.Time{}, heard: map[string]*atomic.Int64{}, proved: map[string]time.Time{}, proving: map[string]chan struct{}{}, held: map[string]time.Time{}, asking: map[string]*asking{}, slow: map[string]slowAnswer{}}
+	return staleState{silent: map[string]time.Time{}, heard: map[string]*atomic.Int64{}, proved: map[string]time.Time{}, proving: map[string]chan struct{}{}, held: map[string]time.Time{}, asking: map[string]*asking{}, asked: map[string]*askNote{}, slow: map[string]slowAnswer{}}
 }
 
 // sessionLine is what ssh says at -v once the master has the far side's
@@ -418,7 +420,13 @@ func (p *Pool) endDead(site, key, sock string, e probeEnd, heard func() bool) ve
 	} else {
 		p.noteReached(site, key)
 	}
-	p.endMaster(site, sock)
+	// Marked before the master ends: a session riding on it may end with
+	// it and be settled (fail) before it is dropped here.
+	type gone struct {
+		id string
+		c  *channel
+	}
+	var going []gone
 	p.mu.Lock()
 	for id, pool := range p.channels {
 		for _, c := range pool {
@@ -427,10 +435,17 @@ func (p *Pool) endDead(site, key, sock string, e probeEnd, heard func() bool) ve
 			}
 			c.mu.Lock()
 			c.killed = true
+			c.renewed = true
 			c.mu.Unlock()
-			c.kill()
-			p.dropLocked(id, c)
+			going = append(going, gone{id, c})
 		}
+	}
+	p.mu.Unlock()
+	p.endMaster(site, sock)
+	p.mu.Lock()
+	for _, g := range going {
+		g.c.kill()
+		p.dropLocked(g.id, g.c)
 	}
 	p.mu.Unlock()
 	return verdictDead
@@ -485,4 +500,13 @@ func (p *Pool) endMaster(site, sock string) {
 			pr.Kill()
 		}
 	}
+}
+
+// muxLost is ssh saying the master it rode on went away under it.
+var muxLost = regexp.MustCompile(`mux_client_request_session: read from master failed|mux_client_read_packet: read header failed`)
+
+// connectionEnded is what a call whose shared connection ended under it
+// says, in place of ssh's own words.
+func connectionEnded(site string) error {
+	return apierr.New(502, "%s: the connection to it ended while this ran. Press again to go over a new one.", SiteName(site))
 }

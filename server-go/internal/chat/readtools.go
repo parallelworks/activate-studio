@@ -30,7 +30,7 @@ func init() {
 	// commands go on the outcome.
 	goExecutors["read_kb_file"] = func(m *Module, r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
 		return traced(r, func(c context.Context) (*Outcome, error) {
-			return m.readTool(r.WithContext(c), args, ctx, m.indexTextForTool, false)
+			return m.readTool(r.WithContext(c), args, ctx, m.kbFileText, false)
 		})
 	}
 	goExecutors["read_original"] = func(m *Module, r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
@@ -148,6 +148,47 @@ func (m *Module) openOriginal(c context.Context, lib libraries.Library, rel stri
 		return o, ou, nil
 	}
 	return o, nil, err
+}
+
+// pagesCache is the extraction cache of a library the Studio builds here,
+// or "" for one it only reads: no cache, no claim about pages.
+func (m *Module) pagesCache(lib libraries.Library) string {
+	switch {
+	case lib.Site != "":
+		return ""
+	case lib.CacheRoot != "":
+		return lib.CacheRoot
+	case lib.Primary:
+		return kb.RootsFrom(m.A.Cfg).ExtractCache()
+	}
+	return ""
+}
+
+// withPages adds to a file's text for read_kb_file the pages its library
+// did not read of it (a scanned document), from the record its
+// extraction cache keeps, so that the answer says what was not read.
+func (m *Module) withPages(lib libraries.Library, rel string, t toolText) toolText {
+	if !t.has {
+		return t
+	}
+	cache := m.pagesCache(lib)
+	if cache == "" {
+		return t
+	}
+	if rec, ok := kb.CachedPages(rel, cache); ok {
+		t.label += "\n[" + rec.Sentence() + " Say so when the answer may be on those pages.]"
+	}
+	return t
+}
+
+// kbFileText is read_kb_file's text of a file (indexTextForTool) with the
+// pages not read of it.
+func (m *Module) kbFileText(c context.Context, lib libraries.Library, rel string, ctx ToolCtx) (toolText, error) {
+	t, err := m.indexTextForTool(c, lib, rel, ctx)
+	if err != nil {
+		return t, err
+	}
+	return m.withPages(lib, rel, t), nil
 }
 
 // indexTextForTool is a file's text for read_kb_file: the index's, then the

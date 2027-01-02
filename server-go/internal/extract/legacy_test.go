@@ -133,7 +133,7 @@ func TestOldFormatsWherePeopleSignIn(t *testing.T) {
 		t.Error("LibreOffice was started")
 	}
 	st, _ := os.Stat(filepath.Join(lib, "a.ppt"))
-	if err := writeEntry(CacheFile(cache, "a.ppt"), "read before", filepath.Join(lib, "a.ppt"), st); err != nil {
+	if err := writeEntryText(CacheFile(cache, "a.ppt"), "read before", filepath.Join(lib, "a.ppt"), st); err != nil {
 		t.Fatal(err)
 	}
 	if r := x.Update(t.Context(), filepath.Join(lib, "a.ppt"), "a.ppt", cache); r.Action != Reused {

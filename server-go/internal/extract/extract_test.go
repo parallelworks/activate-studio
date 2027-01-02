@@ -1,6 +1,8 @@
 package extract
 
 import (
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
+
 	"archive/zip"
 	"bytes"
 	"context"
@@ -60,7 +62,11 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // pdfDoc is a PDF with one page per string, each shown in Helvetica.
-func pdfDoc(pages ...string) []byte {
+func pdfDoc(pages ...string) []byte { return pdfDocPictured(nil, pages...) }
+
+// pdfDocPictured is pdfDoc whose pages in pictured (by index from 0) also
+// paint a 32 by 32 grey image, as a scanned page does.
+func pdfDocPictured(pictured map[int]bool, pages ...string) []byte {
 	var b bytes.Buffer
 	var offs []int
 	obj := func(s string) {
@@ -76,13 +82,21 @@ func pdfDoc(pages ...string) []byte {
 	obj("<< /Type /Catalog /Pages 2 0 R >>")
 	obj(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", kids, n))
 	obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+	image := 4 + 2*n
 	for i, text := range pages {
-		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>", 5+2*i))
-		content := ""
+		xobj, content := "", ""
+		if pictured[i] {
+			xobj = fmt.Sprintf(" /XObject << /Im1 %d 0 R >>", image)
+			content = "q 200 0 0 200 100 300 cm /Im1 Do Q "
+		}
+		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >>%s >> /Contents %d 0 R >>", xobj, 5+2*i))
 		if text != "" {
-			content = fmt.Sprintf("BT /F1 12 Tf 72 700 Td (%s) Tj ET", text)
+			content += fmt.Sprintf("BT /F1 12 Tf 72 700 Td (%s) Tj ET", text)
 		}
 		obj(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(content), content))
+	}
+	if len(pictured) > 0 {
+		obj("<< /Type /XObject /Subtype /Image /Width 32 /Height 32 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 1024 >>\nstream\n" + strings.Repeat("\x80", 1024) + "\nendstream")
 	}
 	xref := b.Len()
 	fmt.Fprintf(&b, "xref\n0 %d\n0000000000 65535 f \n", len(offs)+1)
@@ -318,7 +332,7 @@ func TestAStampLineDoesNotThickenAThinPDF(t *testing.T) {
 	if !ok {
 		t.Fatal("no stamp")
 	}
-	text := withStamp(strings.Repeat("a", 100), stamp)
+	text := composeEntry("", strings.Repeat("a", 100), stamp, pagesread.Record{})
 	pages, thin := x.thinText(context.Background(), pdf, text)
 	if pages != 1 || !thin {
 		t.Fatalf("thinText: %d pages, thin=%v", pages, thin)
@@ -378,7 +392,7 @@ func TestCaptionFailureNotCached(t *testing.T) {
 	}
 	// An empty entry is not current while a vision model is configured.
 	st, _ := os.Stat(filepath.Join(kb, "p.png"))
-	if err := writeEntry(CacheFile(cache, "p.png"), "", filepath.Join(kb, "p.png"), st); err != nil {
+	if err := writeEntryText(CacheFile(cache, "p.png"), "", filepath.Join(kb, "p.png"), st); err != nil {
 		t.Fatal(err)
 	}
 	if r := x.Update(context.Background(), filepath.Join(kb, "p.png"), "p.png", cache); r.Action == Reused {
@@ -825,7 +839,7 @@ func TestWindowsLineEnds(t *testing.T) {
 	crlf := "<!-- extracted by downmark " + x.Version() + " -->\r\n\r\nHello\r\nWorld\r\n"
 	for rel, text := range map[string]string{"a.docx": crlf, "b.odt": "plain\r\ntext"} {
 		st, _ := os.Stat(filepath.Join(kb, rel))
-		if err := writeEntry(CacheFile(cache, rel), text, filepath.Join(kb, rel), st); err != nil {
+		if err := writeEntryText(CacheFile(cache, rel), text, filepath.Join(kb, rel), st); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -858,14 +872,14 @@ func TestReaderText(t *testing.T) {
 	p := filepath.Join(dir, "a.pdf")
 	put(t, p, pdfDoc("first page words", "second page words"))
 	x := newX(t, Options{})
-	got := x.pdfText(context.Background(), p)
+	got := first(x.pdfText(context.Background(), p))
 	if !strings.Contains(got, "first page words") || !strings.Contains(got, "second page words") {
 		t.Fatalf("auto: %q", got)
 	}
-	if got := newX(t, Options{PDFReader: "pdftotext"}).pdfText(context.Background(), p); got != "" {
+	if got := first(newX(t, Options{PDFReader: "pdftotext"}).pdfText(context.Background(), p)); got != "" {
 		t.Fatalf("pdftotext only: %q", got)
 	}
-	if got := newX(t, Options{PDFReader: "pypdf"}).pdfText(context.Background(), p); !strings.Contains(got, "second page words") {
+	if got := first(newX(t, Options{PDFReader: "pypdf"}).pdfText(context.Background(), p)); !strings.Contains(got, "second page words") {
 		t.Fatalf("pypdf: %q", got)
 	}
 }
@@ -895,7 +909,7 @@ func TestEntriesAreClosedToOthers(t *testing.T) {
 	put(t, src, []byte("secret"))
 	st, _ := os.Stat(src)
 	f := CacheFile(filepath.Join(dir, "cache"), "private/plan.pdf")
-	if err := writeEntry(f, "secret text", src, st); err != nil {
+	if err := writeEntryText(f, "secret text", src, st); err != nil {
 		t.Fatal(err)
 	}
 	for p, want := range map[string]os.FileMode{f: 0o600, filepath.Dir(f): 0o700} {

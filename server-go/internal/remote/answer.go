@@ -53,7 +53,55 @@ var (
 	slowTimes  = 3
 	slowKept   = 5 * time.Minute
 	answerMost = 90 * time.Second
+	// answerSure is how long a question may go unconfirmed, with nothing
+	// heard, for a call its caller gave up on at its own limit (a search
+	// at its time limit) to be said not answered (Unanswered). It only
+	// words what the caller says: nothing is cut by it.
+	answerSure = 5 * time.Second
 )
+
+// askNote is the last question asked of a socket's master: when, whether
+// it has ended, whether it was answered, and whether its ssh is one known
+// to say sessionLine.
+type askNote struct {
+	at      time.Time
+	done    bool
+	ok      bool
+	openssh bool
+}
+
+// Unanswered is whether site's computer did not answer a call begun at
+// since that its caller gave up on: nothing was heard on its shared
+// connection since, and a question of the master asked since then found
+// it not answering, or has had no confirmation for answerSure where the
+// master has not answered slower than that lately (a slow link's queue).
+// False wherever it cannot tell: no shared connection, no question asked
+// yet, an ssh not known to say sessionLine.
+func (p *Pool) Unanswered(site string, since time.Time) bool {
+	if !IsSSH(site) {
+		return false
+	}
+	sock := p.sockFor(site, "")
+	if sock == "" {
+		return false
+	}
+	p.staleMu.Lock()
+	defer p.staleMu.Unlock()
+	if p.heardSinceLocked(sock, since) || p.noLine.Load() {
+		return false
+	}
+	n, ok := p.asked[sock]
+	if !ok || n.at.Before(since) || !n.openssh {
+		return false
+	}
+	if n.done {
+		return !n.ok
+	}
+	if was, ok := p.slow[sock]; ok && time.Since(was.at) <= slowKept && was.took >= answerSure {
+		return false
+	}
+	return time.Since(n.at) >= answerSure
+}
 
 // slowAnswer is how long a master took to answer, and when.
 type slowAnswer struct {
@@ -118,16 +166,23 @@ func (p *Pool) answers(site, sock string, w askWaits) bool {
 	}
 	a := &asking{done: make(chan struct{})}
 	p.asking[sock] = a
+	note := &askNote{at: time.Now()}
+	p.asked[sock] = note
 	p.staleMu.Unlock()
-	a.ok = p.ask(site, sock, w)
+	a.ok = p.ask(site, sock, w, func() {
+		p.staleMu.Lock()
+		note.openssh = true
+		p.staleMu.Unlock()
+	})
 	p.staleMu.Lock()
 	delete(p.asking, sock)
+	note.done, note.ok = true, a.ok
 	p.staleMu.Unlock()
 	close(a.done)
 	return a.ok
 }
 
-func (p *Pool) ask(site, sock string, w askWaits) bool {
+func (p *Pool) ask(site, sock string, w askWaits, isOpenSSH func()) bool {
 	if !masterLive(sock) {
 		return true
 	}
@@ -144,6 +199,7 @@ func (p *Pool) ask(site, sock string, w askWaits) bool {
 	end := probe(argv, stop, func(l string) {
 		if strings.HasPrefix(l, "OpenSSH_") {
 			openssh.Store(true)
+			isOpenSSH()
 		}
 		if strings.Contains(l, sessionLine) {
 			once.Do(func() { close(confirmed) })

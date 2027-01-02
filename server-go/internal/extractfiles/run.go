@@ -18,6 +18,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extdb"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 )
 
@@ -298,7 +299,7 @@ func one(ctx context.Context, x *extract.Extractor, o Options, cache string, tmp
 		return r
 	}
 	f.Size, r.bytes = size, size
-	text, state, err := readText(ctx, x, kind, local, rel, cache, tmpCache)
+	text, state, pages, err := readText(ctx, x, kind, local, rel, cache, tmpCache)
 	if err != nil {
 		f.Err = err.Error()
 	}
@@ -312,37 +313,44 @@ func one(ctx context.Context, x *extract.Extractor, o Options, cache string, tmp
 		return r
 	}
 	f.Mimetype = mimeType(r.ext)
-	prov, _ := json.Marshal(map[string]any{
+	provKeys := map[string]any{
 		"schema_version": 1,
 		"extractor":      "index-extract",
 		"reader":         kind.String(),
 		"downmark":       x.Version(),
 		"chars":          len([]rune(text)),
 		"bm25":           map[string]any{"engine": "sqlite_fts5", "tokenize": "unicode61", "chunk_chars": extdb.ChunkChars},
-	})
-	f.Provenance = string(prov)
+	}
 	// file_metadata: what the Studio knows of the file as read, with no
 	// name or path, so the record stays true when the file is renamed.
-	meta, _ := json.Marshal(map[string]any{
+	metaKeys := map[string]any{
 		"bytes":     size,
 		"chars":     len([]rune(text)),
 		"chunks":    len(f.Chunks),
 		"reader":    kind.String(),
 		"extension": r.ext,
-	})
+	}
+	// A scanned document read in part says so; one read whole has
+	// the keys it always had.
+	extdb.PagesKeys(metaKeys, provKeys, pages)
+	prov, _ := json.Marshal(provKeys)
+	f.Provenance = string(prov)
+	meta, _ := json.Marshal(metaKeys)
 	f.Metadata = string(meta)
 	return r
 }
 
-// readText is a file's text as the Studio indexes it, and the state that
-// leaves the file in.
-func readText(ctx context.Context, x *extract.Extractor, kind extract.Kind, local, rel, cache string, tmpCache bool) (string, string, error) {
+// readText is a file's text as the Studio indexes it, the state that
+// leaves the file in, and the record its entry keeps of a PDF's pages not
+// read.
+func readText(ctx context.Context, x *extract.Extractor, kind extract.Kind, local, rel, cache string, tmpCache bool) (string, string, pagesread.Record, error) {
+	none := pagesread.Record{}
 	if kind == extract.KindText {
 		b, err := readHead(local)
 		if err != nil {
-			return "", extdb.StateMissing, err
+			return "", extdb.StateMissing, none, err
 		}
-		return textOrEmpty(pytext.ReadText(b, extract.MaxText))
+		return textOrEmpty(pytext.ReadText(b, extract.MaxText), none)
 	}
 	u := x.Update(ctx, local, rel, cache)
 	cf := extract.CacheFile(cache, rel)
@@ -351,28 +359,30 @@ func readText(ctx context.Context, x *extract.Extractor, kind extract.Kind, loca
 	}
 	switch u.Action {
 	case extract.Skipped:
-		return "", extdb.StateSkipped, nil
+		return "", extdb.StateSkipped, none, nil
 	case extract.Failed:
 		if u.Text != "" {
-			return textOrEmpty(extract.IndexText(u.Text))
+			return textOrEmpty(extract.IndexText(u.Text), none)
 		}
 		if u.Err == nil || extract.IsNoText(u.Err) {
-			return "", extdb.StateEmpty, nil
+			return "", extdb.StateEmpty, none, nil
 		}
-		return "", extdb.StateFailed, u.Err
+		return "", extdb.StateFailed, none, u.Err
 	}
 	b, err := os.ReadFile(cf)
 	if err != nil {
-		return "", extdb.StateFailed, err
+		return "", extdb.StateFailed, none, err
 	}
-	return textOrEmpty(extract.IndexText(pytext.ReadText(b, extract.MaxText)))
+	entry := pytext.ReadText(b, extract.MaxText)
+	pages, _ := pagesread.FromHead(entry)
+	return textOrEmpty(extract.IndexText(entry), pages)
 }
 
-func textOrEmpty(text string) (string, string, error) {
+func textOrEmpty(text string, pages pagesread.Record) (string, string, pagesread.Record, error) {
 	if pytext.Strip(text) == "" {
-		return "", extdb.StateEmpty, nil
+		return "", extdb.StateEmpty, pagesread.Record{}, nil
 	}
-	return text, extdb.StateText, nil
+	return text, extdb.StateText, pages, nil
 }
 
 // readHead is as much of a text file as the index keeps.
