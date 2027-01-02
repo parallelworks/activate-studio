@@ -1,4 +1,5 @@
 import { linkHeard, modelFound, modelHeard, noneRuns, replyBegan, type GeneratingModel, type ModelWait } from './modelWait'
+import { followNotes } from './notesBranch'
 import { refreshNotices, setReplying } from './notices'
 import { SIGNIN_EVENT } from './pwcode/signIn'
 import { canRestart, type PWCodePlatform } from './pwcode/platform'
@@ -675,7 +676,7 @@ export function createStudioAdapter(): ChatAdapter {
       // A reply still running in it comes with it, so the chat shows it
       // being written and follows it to its end.
       get: id => Promise.all([
-        (takeReadAhead(id) ?? readChat(id)).then(c => installAsked(id, markNotes(structuredClone(c) as { messages?: NoteMessage[] }))),
+        (takeReadAhead(id) ?? readChat(id)).then(c => installAsked(id, followNotes(markNotes(structuredClone(c) as { activeBranchId?: string | null; messages?: (NoteMessage & { parentId?: string | null })[] })))),
         replyRunning(id).catch(() => null),
       ]).then(([c, generating]) => (generating ? { ...c, generating } : c)) as ReturnType<ChatAdapter['conversations']['get']>,
       generating: replyRunning,
