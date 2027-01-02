@@ -305,7 +305,7 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 
 - **+**, then **Add files**, attaches files or images. On a Studio you sign in to they go to `uploads/chat` in My library, read by you alone. **Attachments**, in the chat list, lists them.
 - **+**, then **Tools**, turns kinds of tools on or off, such as workflows, transfers or an MCP server. A dot on **+** means something is off.
-- **@** points at a library file. The assistant gets its text with your question. A name with brackets, such as `@[notes [draft].txt]`, stays whole. Typed by hand, a bracket with no partner takes a backslash before it: `@[a\]b.txt]`.
+- **@** points at a library file. The assistant gets its text with your question. A name with brackets, such as `@[notes [draft].txt]`, stays whole. Typed by hand, a bracket with no partner takes a backslash before it: `@[a\]b.txt]`. In the list, names that begin with what you typed come first, and a new chat's title names the file.
 - **/** lists the commands, skills, agents and personas the chat can run.
 - The button at the right of the box names the model and its effort, such as **Coder, high**, and one menu sets both. **Effort** is how long the model reasons before it answers; **Default** leaves it to the model.
 
