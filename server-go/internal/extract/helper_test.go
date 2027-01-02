@@ -79,7 +79,8 @@ func TestHelperTimeoutKillsTheGroup(t *testing.T) {
 }
 
 // TestRenderTimeout: a pdftoppm that does not finish is stopped at the
-// render timeout with everything it started, and the document gets no OCR.
+// render timeout with everything it started; having drawn no page, it
+// leaves the document no OCR.
 func TestRenderTimeout(t *testing.T) {
 	dir := t.TempDir()
 	bin, pids := stubborn(t, dir)
@@ -194,5 +195,129 @@ func TestBuiltinRenderTimeout(t *testing.T) {
 		if got := centre(prefix); fmt.Sprint(got) != fmt.Sprint(tc.want) {
 			t.Errorf("timeout %s: page centres %v, want %v", tc.timeout, got, tc.want)
 		}
+	}
+}
+
+// pagesThenStuck is a pdftoppm that writes two pages and a third as the
+// file last holds, then does not finish.
+func pagesThenStuck(t *testing.T, dir string, last []byte) (bin, pids string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stand-ins")
+	}
+	pids = filepath.Join(dir, "pids")
+	third := filepath.Join(dir, "third")
+	if err := os.WriteFile(third, last, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin = filepath.Join(dir, "pdftoppm")
+	script := "#!/bin/sh\n[ \"$1\" = --warm ] && exit 0\nfor a in \"$@\"; do prefix=$a; done\n" +
+		"printf png > \"$prefix-1.png\"; printf png > \"$prefix-2.png\"; cat " + third + " > \"$prefix-3.png\"\n" +
+		"sleep 300 &\necho $$ $! > " + pids + "\nsleep 300\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(bin, "--warm").CombinedOutput(); err != nil {
+		t.Fatalf("the helper: %v %s", err, out)
+	}
+	return bin, pids
+}
+
+// TestARenderOutOfTimeKeepsThePagesDrawn: the pages pdftoppm drew before
+// its timeout are read; the one it was writing is read only where it is a
+// whole PNG.
+func TestARenderOutOfTimeKeepsThePagesDrawn(t *testing.T) {
+	defer func(d time.Duration) { ocrRenderTimeout = d }(ocrRenderTimeout)
+	ocrRenderTimeout = 500 * time.Millisecond
+	whole := append([]byte("\x89PNG\r\n\x1a\n...."), pngEnd...)
+	for _, c := range []struct {
+		name  string
+		third []byte
+		want  string
+	}{
+		{"cut off", []byte("\x89PNG\r\n\x1a\n...."), "\nink read from page-1.png\n\nink read from page-2.png"},
+		{"whole", whole, "\nink read from page-1.png\n\nink read from page-2.png\n\nink read from page-3.png"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin, pids := pagesThenStuck(t, dir, c.third)
+			tools, _ := fakeTools(t, 5)
+			tools.Pdftoppm = bin
+			var logged []string
+			x := newX(t, Options{OCR: true, Tools: &tools, Log: func(s string) { logged = append(logged, s) }})
+			pdf := filepath.Join(dir, "a.pdf")
+			put(t, pdf, pdfDoc("", "", "", "", ""))
+			if got := x.pdfOCR(context.Background(), pdf, 5); got != OCRHeader+c.want {
+				t.Errorf("got %q", got)
+			}
+			gone(t, pids)
+			if len(logged) != 1 || !strings.Contains(logged[0], "are read") {
+				t.Errorf("logged %q", logged)
+			}
+		})
+	}
+}
+
+// TestAStoppedPassReadsNoPagesDrawn: a pass stopped while pdftoppm draws
+// reads none of the pages drawn.
+func TestAStoppedPassReadsNoPagesDrawn(t *testing.T) {
+	dir := t.TempDir()
+	bin, pids := pagesThenStuck(t, dir, []byte("png"))
+	tools, log := fakeTools(t, 5)
+	tools.Pdftoppm = bin
+	x := newX(t, Options{OCR: true, Tools: &tools})
+	pdf := filepath.Join(dir, "a.pdf")
+	put(t, pdf, pdfDoc("", "", "", "", ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for {
+			if _, err := os.Stat(pids); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	if got := x.pdfOCR(ctx, pdf, 5); got != "" {
+		t.Errorf("got %q", got)
+	}
+	gone(t, pids)
+	if b, _ := os.ReadFile(log); strings.Contains(string(b), "page-") {
+		t.Errorf("tesseract ran: %s", b)
+	}
+}
+
+// TestPdftotextOutOfTimeKeepsItsPages: the pages pdftotext wrote whole
+// before its timeout are kept, not the page it was writing, and the PDF
+// reader, where allowed, reads on from there.
+func TestPdftotextOutOfTimeKeepsItsPages(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stand-ins")
+	}
+	defer func(d time.Duration) { pdftotextTimeout = d }(pdftotextTimeout)
+	pdftotextTimeout = 500 * time.Millisecond
+	dir := t.TempDir()
+	pids := filepath.Join(dir, "pids")
+	bin := filepath.Join(dir, "pdftotext")
+	script := "#!/bin/sh\n[ \"$1\" = --warm ] && exit 0\nprintf 'first page words\\fsecond page words\\fthird pa'\n" +
+		"sleep 300 &\necho $$ $! > " + pids + "\nsleep 300\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(bin, "--warm").CombinedOutput(); err != nil {
+		t.Fatalf("the helper: %v %s", err, out)
+	}
+	pdf := filepath.Join(dir, "a.pdf")
+	put(t, pdf, pdfDoc("first page words", "second page words", "third page words"))
+	for reader, want := range map[string]string{
+		"auto":      "first page words\fsecond page words\fthird page words",
+		"pdftotext": "first page words\fsecond page words\f",
+	} {
+		os.Remove(pids)
+		x := newX(t, Options{PDFReader: reader, Tools: &Tools{Pdftotext: bin}})
+		if got := x.pdfText(context.Background(), pdf); got != want {
+			t.Errorf("%s: got %q, want %q", reader, got, want)
+		}
+		gone(t, pids)
 	}
 }
