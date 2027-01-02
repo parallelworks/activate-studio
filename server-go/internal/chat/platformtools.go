@@ -94,7 +94,7 @@ func toolHash(name string) string {
 	}
 	t := platformByName[name]
 	if t == nil {
-		return ""
+		return kbToolHash(name)
 	}
 	parts := []string{t.Name, t.Operation, t.Method, t.Path, string(t.Parameters), strings.Join(t.FromViewer, ","), strings.Join(t.Defaults, ",")}
 	h := sha256.Sum256([]byte(strings.Join(parts, "\x00")))

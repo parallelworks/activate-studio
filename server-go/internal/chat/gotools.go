@@ -401,9 +401,17 @@ func (t goTools) Hold(r *http.Request, in map[string]any) (json.RawMessage, erro
 		Groups         []string          `json:"groups"`
 		Where          []whereOption     `json:"where"`
 		WhereWhy       string            `json:"whereWhy"`
+		Before         string            `json:"before"`
 	}
 	remarshal(in, &b)
 	rec := newHold(b.ConversationID, b.MessageID, b.ToolCallID, b.Tool, b.Canonical, viewer, b.Turn, b.Groups, t.m.held.now())
+	rec.Before = b.Before
+	if ask, ok := in["labels"].(*labelAsk); ok && ask != nil {
+		scope, _ := in["labelScope"].([]string)
+		rec.Labels = &labelHold{Scope: scope}
+		t.m.held.hold(rec)
+		return jsonobj.Marshal(ask.part(b.Tool, b.ToolCallID, rec.ExpiresAt, scope))
+	}
 	if len(b.Where) > 0 {
 		rec.Where = b.Where
 		t.m.held.hold(rec)

@@ -43,6 +43,12 @@ type HeldCall struct {
 	// Where is the places a held write offered the person (where.go);
 	// the answer runs the write with the one they chose.
 	Where []whereOption `json:"where,omitempty"`
+	// Labels is set for a call that brings files into the chat's labels
+	// (labelchange.go).
+	Labels *labelHold `json:"labels,omitempty"`
+	// Before is what the model is told besides the answer: the part of the
+	// call that was done before it was held, and what was left out of it.
+	Before string `json:"before,omitempty"`
 }
 
 func approvalTTL() time.Duration {
@@ -286,6 +292,10 @@ func (m *Module) takeAnswer(a answer, viewer *Viewer, now time.Time) (*HeldCall,
 		if a.Allowed && (a.Args == nil || pickedWhere(rec.Where, *a.Args) == nil) {
 			return nil, "", "Choose one of the places offered; nothing was written."
 		}
+	} else if rec.Labels != nil {
+		if a.Args != nil && *a.Args != rec.Args {
+			return nil, "", "The approval was for other arguments than the call that was asked for; nothing ran."
+		}
 	} else if a.Args != nil {
 		held := map[string]json.RawMessage{}
 		_ = json.Unmarshal([]byte(rec.Args), &held)
@@ -343,16 +353,29 @@ var doneVerb = map[string]string{
 	launchMonitorTool: "launched", startDaemonTool: "started piko on",
 }
 
-// answerHeld settles an answer: refuses it, records a denial, or runs the
-// held call (or the alternative chosen) with the viewer's key.
+// answerHeld is settleHeld, with what the model is told besides (Before).
 func (m *Module) answerHeld(r *http.Request, a answer, viewer *Viewer, key *string, enabled func(string) bool) *Answered {
+	before := ""
+	if pending := m.held.get(a.ConversationID, a.ToolCallID); pending != nil {
+		before = pending.Before
+	}
+	out := m.settleHeld(r, a, viewer, key, enabled)
+	if out.OK && before != "" {
+		out.Result += "\nOf the same call, before the user was asked:\n" + before
+	}
+	return out
+}
+
+// settleHeld settles an answer: refuses it, records a denial, or runs the
+// held call (or the alternative chosen) with the viewer's key.
+func (m *Module) settleHeld(r *http.Request, a answer, viewer *Viewer, key *string, enabled func(string) bool) *Answered {
 	ctx := r.Context()
 	if pending := m.held.get(a.ConversationID, a.ToolCallID); a.Allowed && pending != nil && viewer != nil && viewer.ID == pending.Viewer {
 		tool := pending.Tool
 		if a.Tool != "" && a.Tool != pending.Tool {
 			tool = a.Tool
 		}
-		if (key == nil || *key == "") && !localAsksFirst(tool) && len(pending.Where) == 0 {
+		if (key == nil || *key == "") && !localAsksFirst(tool) && len(pending.Where) == 0 && pending.Labels == nil {
 			return &Answered{Why: "Running this needs your own platform key, which you can add under Settings, Accounts; nothing ran."}
 		}
 		if !enabled(tool) {
@@ -380,6 +403,13 @@ func (m *Module) answerHeld(r *http.Request, a answer, viewer *Viewer, key *stri
 	}
 	if len(rec.Where) > 0 {
 		out, summary, failed := m.answerWhere(r, rec, *a.Args)
+		return &Answered{OK: true, Rec: hr, Tool: tool, Result: out, Summary: summary, Failed: failed}
+	}
+	if rec.Labels != nil {
+		out, summary, failed := m.answerLabels(r, rec)
+		if !failed {
+			out = "The user allowed it. " + out
+		}
 		return &Answered{OK: true, Rec: hr, Tool: tool, Result: out, Summary: summary, Failed: failed}
 	}
 	args, err := jsonobj.Parse([]byte(rec.Args))

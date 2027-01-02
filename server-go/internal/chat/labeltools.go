@@ -25,7 +25,73 @@ import (
 // be read, no file of it is taken to carry one.
 
 // labelsHold is what the model is told a chat's labels limit.
-const labelsHold = "search_kb, read_kb_file, read_original, list_kb_dir and query_corpus give only files with one of those labels, their own or a folder's, in every library. A file the person names in a message, links with @ or attaches is read too, and so is one these tools wrote in this chat."
+const labelsHold = "search_kb, read_kb_file, read_original, list_kb_dir and query_corpus give only files with one of those labels, their own or a folder's, in every library. A file the person names in a message, links with @ or attaches is read too, and so is one these tools wrote in this chat." + labelsHoldChanges
+
+// toRead is how the person can have a file left out read.
+const toRead = "The person can name the file in a message to have it read."
+
+// outsideLabels is why a file is not read in a chat limited to labels, one
+// that is not there included; how is what the person can do.
+func outsideLabels(ctx ToolCtx, how string) string {
+	return "this chat's Scope is limited to files " + search.WithLabels(ctx.LabelScope) + ", and this is not one of them. " + how
+}
+
+// chatLabels is which files of a library a chat limited to labels may
+// read. The labels are read once, when first asked for.
+type chatLabels struct {
+	m      *Module
+	c      context.Context
+	lib    libraries.Library
+	ctx    ToolCtx
+	how    string // what the person can do, for a refusal
+	named  *personSaid
+	reach  *search.LabelReach
+	unread error
+}
+
+func (m *Module) chatLabels(c context.Context, lib libraries.Library, ctx ToolCtx) *chatLabels {
+	return &chatLabels{m: m, c: c, lib: lib, ctx: ctx, how: toRead}
+}
+
+func (l *chatLabels) said() *personSaid {
+	if l.named == nil {
+		l.named = l.m.personSaid(l.ctx)
+	}
+	return l.named
+}
+
+func (l *chatLabels) labels() *search.LabelReach {
+	if l.reach == nil && l.unread == nil {
+		l.reach, l.unread = l.m.Corpus.Search.LabelReach(l.c, l.lib, l.ctx.LabelScope)
+	}
+	return l.reach
+}
+
+// covers is whether one of the chat's labels holds at rel, its own or a
+// folder's; where the labels cannot be read it is taken to.
+func (l *chatLabels) covers(rel string) bool {
+	r := l.labels()
+	return r == nil || r.Has(rel)
+}
+
+// refuses is why rel (cleanRel) may not be read, "" where it may.
+func (l *chatLabels) refuses(rel string) string {
+	if l.said().reads(l.lib, rel) {
+		return ""
+	}
+	r := l.labels()
+	switch {
+	case r == nil:
+		return "this chat's Scope is limited to files " + search.WithLabels(l.ctx.LabelScope) + ", and " + l.lib.Label + " cannot be held to that: " + l.unread.Error() + ". " + l.how
+	case !r.Has(rel):
+		why := outsideLabels(l.ctx, l.how)
+		if r.Part != "" {
+			why += " (" + upperFirst(r.Part) + ".)"
+		}
+		return why
+	}
+	return ""
+}
 
 // labelRefusals is why each of paths, files of lib, may not be read in a
 // chat limited to labels: nothing for one that may be.
@@ -33,30 +99,11 @@ func (m *Module) labelRefusals(c context.Context, lib libraries.Library, paths [
 	if len(ctx.LabelScope) == 0 {
 		return nil
 	}
+	l := m.chatLabels(c, lib, ctx)
 	out := map[string]string{}
-	var named *personSaid
-	var reach *search.LabelReach
-	var unread error
 	for _, rel := range paths {
-		clean := cleanRel(rel)
-		if named == nil {
-			named = m.personSaid(ctx)
-		}
-		if named.reads(lib, clean) {
-			continue
-		}
-		if reach == nil && unread == nil {
-			reach, unread = m.Corpus.Search.LabelReach(c, lib, ctx.LabelScope)
-		}
-		with := search.WithLabels(ctx.LabelScope)
-		switch {
-		case unread != nil:
-			out[rel] = "this chat's Scope is limited to files " + with + ", and " + lib.Label + " cannot be held to that: " + unread.Error() + ". The person can name the file in a message to have it read."
-		case !reach.Has(clean):
-			out[rel] = "this chat's Scope is limited to files " + with + ", and this is not one of them. The person can name the file in a message to have it read."
-			if reach.Part != "" {
-				out[rel] += " (" + upperFirst(reach.Part) + ".)"
-			}
+		if why := l.refuses(cleanRel(rel)); why != "" {
+			out[rel] = why
 		}
 	}
 	return out
@@ -206,6 +253,16 @@ func foldName(s string) string { return strings.ToLower(norm.NFC.String(s)) }
 // it, or wrote its name with its extension, or the end of its path from any
 // folder on.
 func (p *personSaid) names(lib libraries.Library, rel string) bool {
+	return p.namesAs(lib, rel, false)
+}
+
+// namesFolder is names for a folder, whose name alone counts too: it opens
+// none of its files, only lets the folder be worked on.
+func (p *personSaid) namesFolder(lib libraries.Library, rel string) bool {
+	return p.namesAs(lib, rel, true)
+}
+
+func (p *personSaid) namesAs(lib libraries.Library, rel string, folder bool) bool {
 	rel = foldName(rel)
 	if rel == "" {
 		return false
@@ -217,9 +274,9 @@ func (p *personSaid) names(lib libraries.Library, rel string) bool {
 	for at := rel; ; {
 		// A name alone with no extension, such as notes, is a word as
 		// often as a file.
-		if strings.Contains(at, "/") || strings.Contains(strings.TrimLeft(at, "."), ".") {
+		if folder || strings.Contains(at, "/") || strings.Contains(strings.TrimLeft(at, "."), ".") {
 			for _, t := range p.texts {
-				if nameIn(t, at, at == rel, root) {
+				if nameIn(t, at, at == rel, root) || folder && nameIn(t, at+"/", at == rel, root) {
 					return true
 				}
 			}

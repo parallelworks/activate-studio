@@ -41,6 +41,7 @@ type viewerFound struct {
 	answer  string   // the tool's reply when it was not found
 	summary string   // and the row's summary
 	several []string // the libraries that have it, when more than one does
+	outside bool     // the chat's labels leave it out, or it is not there
 }
 
 // libraryHas says whether lib has rel (a file or a folder). An error is a
@@ -138,6 +139,9 @@ func (m *Module) findForViewer(r *http.Request, rel, named string, ctx ToolCtx) 
 		if err != nil {
 			return viewerFound{}, err
 		}
+		if why := m.labelRefusals(c, lib, []string{rel}, ctx)[rel]; why != "" {
+			return notShown(rel, why), nil
+		}
 		has, err := m.viewerHas(rc, lib, rel, ctx)
 		switch {
 		case err != nil:
@@ -160,6 +164,9 @@ func (m *Module) findForViewer(r *http.Request, rel, named string, ctx ToolCtx) 
 	for i, l := range libs {
 		go func(i int, l libraries.Library) {
 			h, err := m.viewerHas(rc, l, rel, ctx)
+			if h && m.labelRefusals(c, l, []string{rel}, ctx)[rel] != "" {
+				h = false
+			}
 			answers <- reply{i, h, err}
 		}(i, l)
 	}
@@ -208,6 +215,10 @@ wait:
 		return viewerFound{several: names, summary: "in " + itoaInt(len(in)) + " libraries, nothing shown",
 			answer: rel + " is in more than one of this chat's libraries: " + strings.Join(names, ", ") + ". Nothing was shown. Call show_in_viewer again with library set to the one meant; if it is not clear which, ask the user."}, nil
 	}
+	if len(ctx.LabelScope) > 0 && !m.personNamed(ctx, rel) {
+		// One the labels leave out and one that is not there alike.
+		return notShown(rel, outsideLabels(ctx, toRead)), nil
+	}
 	answer := "Not found in the knowledge base: " + rel
 	if len(libs) > 1 {
 		labels := make([]string, len(libs))
@@ -220,6 +231,11 @@ wait:
 		answer += ". Could not be checked: " + strings.Join(down, "; ") + "."
 	}
 	return viewerFound{answer: answer, summary: "not found"}, nil
+}
+
+// notShown is the answer for a file the chat's labels leave out.
+func notShown(rel, why string) viewerFound {
+	return viewerFound{answer: rel + " was not shown: " + why, summary: "outside this chat's labels", outside: true}
 }
 
 // libraryQuery is what an address of a file in lib adds to name it: nothing

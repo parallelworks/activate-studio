@@ -48,6 +48,13 @@ type SpaceFS interface {
 	Get(r *http.Request, lib Library, rel string, max int64) ([]byte, error)
 }
 
+// SpaceWalker is a SpaceFS that finds the files under a folder in one
+// answer: whole is false where there may be others, past limit, behind a
+// link or a hidden name, or where not all could be read.
+type SpaceWalker interface {
+	FilesUnder(r *http.Request, lib Library, rel string, limit int) (files []string, whole bool, err error)
+}
+
 // SpaceFiles is set by the libraries track; nil, and a space is read only.
 var SpaceFiles SpaceFS
 

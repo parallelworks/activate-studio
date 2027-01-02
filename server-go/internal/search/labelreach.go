@@ -33,6 +33,21 @@ func (r *LabelReach) Has(rel string) bool {
 	return r.cover.has(rel)
 }
 
+// HasLike is Has for a path that fold, which makes names alike, makes the
+// same as one within the limit: a disk may take the two for one.
+func (r *LabelReach) HasLike(rel string, fold func(string) string) bool {
+	if r == nil {
+		return false
+	}
+	rel = fold(strings.Trim(rel, "/")) + "/"
+	for p := range r.cover {
+		if p == "" || strings.HasPrefix(rel, fold(p)+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // Leads is whether the folder dir is within the limit or holds something
 // that is, at any depth; true where that is not known.
 func (r *LabelReach) Leads(dir string) bool {
