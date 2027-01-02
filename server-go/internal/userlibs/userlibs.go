@@ -33,6 +33,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/maps"
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -68,6 +69,10 @@ type Module struct {
 	SignedIn func(owner string) bool
 	// FromSignIn: key is an access token of someone's ACTIVATE sign-in.
 	FromSignIn func(key string) bool
+	// Admin says whether the person in r changes what the Studio keeps for
+	// everyone (mainlib.AdminRequest), such as a computer's threads; nil:
+	// anyone may.
+	Admin func(r *http.Request) (bool, string)
 	// RedirectURI is where a sign-in comes back to (OIDC_REDIRECT_URI), at
 	// the Studio's own address.
 	RedirectURI string
@@ -580,6 +585,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		return m.writeTool(ctx, owner, d, site, key)
 	}
+	m.Admin = func(r *http.Request) (bool, string) { return mainlib.AdminRequest(a, r) }
 	if !a.Cfg.FrontAuth {
 		registerWhoami(mux, a)
 	}
@@ -736,6 +742,10 @@ func (m *Module) Routes(mux *http.ServeMux, log *slog.Logger) {
 		}
 		return m.public(w.owner(), d, 0), nil
 	}))
+	mux.HandleFunc("GET "+base+"/{id}/threads", h(false, func(r *http.Request, w who, _ *jsonv.Object) (any, error) {
+		return m.threadsJSON(r, w, r.PathValue("id"))
+	}))
+	mux.HandleFunc("PUT "+base+"/{id}/threads", h(true, m.setThreads))
 	mux.HandleFunc("PUT "+base+"/{id}/ssh-options", h(true, func(r *http.Request, w who, b *jsonv.Object) (any, error) {
 		d, err := m.setSSHOptions(r.Context(), w, r.PathValue("id"), field(b, "sshOptions"))
 		if err != nil {

@@ -387,6 +387,21 @@ export interface PwSystem {
 }
 export interface PwSystems { usable: boolean; why: string | null; systems: PwSystem[]; error: string | null }
 
+/** The threads a library's computer runs queries and builds with, and
+ *  where the count comes from: set here for the computer, set for all by
+ *  STUDIO_REMOTE_THREADS, its processors (up to `own`), "unsaid" for the 4
+ *  where it does not say, or "notRead" before it is first asked. */
+export interface ComputerThreads {
+  threads: number
+  from: 'computer' | 'variable' | 'processors' | 'unsaid' | 'notRead'
+  /** The processors the computer said it has, where it did. */
+  processors?: number
+  most: number
+  own: number
+  mayChange: boolean
+  why?: string
+}
+
 export interface UserLibrary {
   id: string; label: string; site: string; sourceDir: string; sourceRoot: string | null; indexRoot: string | null
   transport?: 'pw' | 'ssh'
@@ -922,6 +937,8 @@ export interface IndexAccess {
    *  folders' permissions (a choice saved is in use from the next start);
    *  unknown, why that is not known. restarts: the Studio restarts itself. */
   state?: 'off' | 'on' | 'notKnown'; inUse?: boolean; unknown?: string; restarts?: boolean
+  /** Where it cannot restart itself: how it is restarted by hand. */
+  restartBy?: 'workflow' | 'server' | ''
   on: boolean; why?: string; place?: string; tree: string; reached?: string; at?: string; by?: string; moved?: boolean; failed?: string; byHand?: boolean; rereading?: number; report?: IndexAccessReport
   /** Not known: the trees it may concern, each closed to other accounts;
    *  unread, the choice itself cannot be read. */
@@ -994,7 +1011,7 @@ export interface IndexAccessCheck {
    *  be changed by another account: it is not turned on then. */
   gufiWhy?: string
 }
-export interface IndexAccessRecheck { state: 'off' | 'on' | 'notKnown'; why?: string; restarts?: boolean }
+export interface IndexAccessRecheck { state: 'off' | 'on' | 'notKnown'; why?: string; restarts?: boolean; restartBy?: 'workflow' | 'server' | '' }
 
 export interface IndexStatus {
   /** The sync's walk of the folder, while it runs. */
@@ -1583,6 +1600,12 @@ export const api = {
   moveUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/move`, {}),
   /** The viewer knows the folder a library moved from can be deleted. */
   forgetOldFolder: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/old-folder`, {}),
+  /** The count in use on the library's computer; it asks no computer.
+   *  auto: the page reads it by itself, as the card is drawn. */
+  computerThreads: (id: string, auto = false) => getJson<ComputerThreads>(`/api/user-libraries/${encodeURIComponent(id)}/threads`, undefined, auto),
+  /** Keeps a count for the library's computer; null takes it back. */
+  setComputerThreads: (id: string, threads: number | null) =>
+    putJson<ComputerThreads>(`/api/user-libraries/${encodeURIComponent(id)}/threads`, { threads }),
   refreshUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/refresh`, {}),
   /** Check on the card of a library on another computer: its computer is
    *  asked again, as something the person did, and nothing changes. A 502

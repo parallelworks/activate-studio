@@ -33,6 +33,21 @@ func RunsWithoutAgent() bool { return os.Getenv("STUDIO_SUPERVISOR") == "detache
 // CanRestart is lifecycle.ts's canRestart.
 func CanRestart() bool { return os.Getenv("STUDIO_RESTARTABLE") == "1" }
 
+// RestartBy is how a Studio that cannot restart itself is restarted by
+// hand: "workflow" where a workflow run started it (it is stopped and
+// started again there), "server" for one started otherwise; "" where it
+// restarts itself. The apps and the workflow's run loop restart it
+// themselves (STUDIO_RESTARTABLE).
+func RestartBy() string {
+	switch {
+	case CanRestart():
+		return ""
+	case os.Getenv("PW_RUN_SLUG") != "":
+		return "workflow"
+	}
+	return "server"
+}
+
 // SetStopper replaces how a restart stops the process. main.go installs
 // the graceful stop; tests install their own to see the code.
 func (a *App) SetStopper(fn func(code int)) {

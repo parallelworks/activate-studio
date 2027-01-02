@@ -120,7 +120,7 @@ describe('the shared library’s card, Who can open it', () => {
     expect(which.querySelector('summary')!.textContent).toBe('Which')
     expect([...which.querySelectorAll('li')].map(l => l.textContent)).toEqual(['projects/budget: open to ada, group finance.', 'And 2 more folders.'])
     expect(lines[2]).toMatch(/login access to this cluster and their own ACTIVATE sign-in/)
-    expect(lines[3]).toMatch(/^The last build took 14 minutes\. Until it is built again and in use, everything is as before\. Restart the Studio to use it: stop it and start it again from its workflow/)
+    expect(lines[3]).toMatch(/^The last build took 14 minutes\. Until it is built again and in use, everything is as before\. Restart the Studio to use it: stop its server and start it again\./)
     expect(lines).toHaveLength(4)
     // The rest is folded under Details.
     const more = within(modal).getByText('Details').closest('details')!
@@ -441,6 +441,11 @@ describe('the card when it is not known for a reason it can name', () => {
     expect(opensNow({ ...NK, rebuild: true } as never).text).toMatch(/is being built again whole with the folders’ permissions, and is on from the start after that/)
     expect(opensNow({ ...NK, rebuild: true, on: true, moved: true } as never).text).toMatch(/^On from the next start/)
     expect(recheckText({ state: 'off', restarts: true })).toMatch(/The Studio restarts to use it/)
+    // Where it cannot restart itself, the steps the server names; the apps
+    // restart it themselves, so none says to quit the app.
+    expect(recheckText({ state: 'on', restarts: false, restartBy: 'workflow' })).toBe('A start would find it on now. Restart the Studio to use it: stop it and start it again from its workflow.')
+    expect(recheckText({ state: 'off', restarts: false, restartBy: 'server' })).toBe('A start would find it off now. Restart the Studio to use it: stop its server and start it again.')
+    expect(recheckText({ state: 'off', restarts: false })).not.toMatch(/quit/)
     stub(() => ({ ...OFF, awaited: '/mnt/ix/kb' }))
     card()
     expect(await screen.findByText(/is not there now, as when its disk is not mounted\. It is closed and removed at the first start that finds it\./)).toBeInTheDocument()

@@ -267,6 +267,9 @@ type Options struct {
 	// SSHLocal runs ssh on this computer for -G, -O check and -N -f; nil:
 	// ssh itself (setSshLocal).
 	SSHLocal func(args []string, timeout time.Duration) LocalResult
+	// Whoami is the platform account a key acts as (Account); nil: the
+	// platform's whoami at GatewayBase's origin.
+	Whoami func(ctx context.Context, key string) (name string, ok bool, err error)
 }
 
 // LocalResult is a local ssh's exit and output.
@@ -284,9 +287,12 @@ type Pool struct {
 	channels map[string][]*channel
 	direct   map[string]bool
 	cpus     map[string]*cpuEntry
-	reached  map[string]reachedEntry
-	warming  map[string]*warmEntry
-	stop     chan struct{}
+	// cpusUnsaid: the channels whose computer did not say its processors
+	// the last time it was asked (the page says so).
+	cpusUnsaid map[string]bool
+	reached    map[string]reachedEntry
+	warming    map[string]*warmEntry
+	stop       chan struct{}
 	// A person's readings wait their turn here, not on the host: turns is
 	// each person's line, and freed is closed (and made again) when one
 	// of their sessions may have come free.
@@ -330,6 +336,8 @@ type Pool struct {
 	socksState
 	// Shared connections taken for dead after a silence (stale.go).
 	staleState
+	// computersState: what is kept of each computer (computers.go).
+	computersState
 }
 
 // turn is a person's reading waiting for a session of theirs, with the
@@ -340,6 +348,7 @@ type turn struct{ closes int }
 type cpuEntry struct {
 	done chan struct{}
 	n    int
+	said bool
 }
 
 // New makes a Pool and starts its idle sweeper (every 60 s).
@@ -368,8 +377,9 @@ func New(o Options) *Pool {
 		n = 3
 	}
 	p := &Pool{o: o, poolMax: min(max(n, 1), 8), channels: map[string][]*channel{}, direct: map[string]bool{}, turns: map[string][]*turn{}, rests: map[string]rest{}, refused: map[string]refusals{}, unreached: map[string]unreached{}, signedIn: map[string]bool{}, tries: map[string]chan struct{}{}, answered: map[string]bool{}, riders: map[string]map[*try]bool{}, unshared: map[string]time.Time{}, allowed: map[string]time.Time{}, freed: make(chan struct{}), socksState: socksState{sockCache: map[string]sockEntry{}}, staleState: newStaleState(),
-		cpus: map[string]*cpuEntry{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
+		cpus: map[string]*cpuEntry{}, cpusUnsaid: map[string]bool{}, reached: map[string]reachedEntry{}, warming: map[string]*warmEntry{}, stop: make(chan struct{})}
 	p.loadDirect()
+	p.loadComputers()
 	go p.sweep()
 	return p
 }
@@ -419,7 +429,7 @@ func (p *Pool) Close() {
 		}
 	}
 	p.channels = map[string][]*channel{}
-	p.cpus = map[string]*cpuEntry{}
+	p.cpus, p.cpusUnsaid = map[string]*cpuEntry{}, map[string]bool{}
 	p.warming = map[string]*warmEntry{}
 	p.mu.Unlock()
 }
@@ -2727,9 +2737,15 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 // CPUs is remoteCpus: nproc, else getconf, else sysctl; 4 when none can be
 // read (asked again next time) and on a host that runs only gufi_query.
 func (p *Pool) CPUs(ctx context.Context, site, key string) int {
+	n, _ := p.cpusSaid(ctx, site, key)
+	return n
+}
+
+// cpusSaid is CPUs, and whether the computer said it: false for the 4.
+func (p *Pool) cpusSaid(ctx context.Context, site, key string) (int, bool) {
 	person := asPersonReading(ctx)
 	if !person && p.IsDirect(site, key) {
-		return 4
+		return 4, false
 	}
 	id := channelID(site, key)
 	bg := context.Background()
@@ -2750,25 +2766,50 @@ func (p *Pool) CPUs(ctx context.Context, site, key string) int {
 		if err == nil {
 			n = leadingInt(strings.Split(strings.TrimSpace(r.Stdout), "\n")[0])
 		}
-		if n <= 0 {
-			p.mu.Lock()
+		said := n > 0
+		p.mu.Lock()
+		if !said {
 			if p.cpus[id] == e {
 				delete(p.cpus, id)
 			}
-			p.mu.Unlock()
 			n = 4
 		}
-		e.n = n
+		p.cpusUnsaid[id] = !said
+		p.mu.Unlock()
+		e.n, e.said = n, said
 		close(e.done)
-		return n
+		return n, said
 	}
 	p.mu.Unlock()
 	select {
 	case <-e.done:
-		return e.n
+		return e.n, e.said
 	case <-ctx.Done():
-		return 4
+		return 4, false
 	}
+}
+
+// cpusKnown is what the computer last said of its processors, asking
+// nothing: said false with n 4 where it did not say (or runs only
+// gufi_query), and n 0 where it has not been asked yet.
+func (p *Pool) cpusKnown(site, key string) (n int, said bool) {
+	if p.IsDirect(site, key) {
+		return 4, false
+	}
+	id := channelID(site, key)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e := p.cpus[id]; e != nil {
+		select {
+		case <-e.done:
+			return e.n, e.said
+		default:
+		}
+	}
+	if p.cpusUnsaid[id] {
+		return 4, false
+	}
+	return 0, false
 }
 
 // leadingInt is parseInt: the digits a string starts with, 0 for none.
@@ -2780,15 +2821,6 @@ func leadingInt(s string) int {
 	}
 	n, _ := strconv.Atoi(s[:i])
 	return n
-}
-
-// Threads is remoteThreads: STUDIO_REMOTE_THREADS when set, else the
-// host's processors up to 16.
-func (p *Pool) Threads(ctx context.Context, site, key string) int {
-	if v, err := strconv.ParseFloat(p.o.Getenv("STUDIO_REMOTE_THREADS"), 64); err == nil && v == math.Trunc(v) && v >= 1 {
-		return int(min(v, 256))
-	}
-	return min(p.CPUs(ctx, site, key), 16)
 }
 
 // ---- ssh on this computer ----
@@ -2847,6 +2879,11 @@ func (p *Pool) Route(site string) (jump string, proxyCommand bool) {
 type Reached struct {
 	Label string
 	Key   string
+	// Computer is the computer reached, whoever logs in to it and with
+	// whatever other options: its host name and port, and the jump or
+	// proxy command in front of it, where set (two computers behind two
+	// jumps can both be node01:22).
+	Computer string
 }
 
 type reachedEntry struct {
@@ -2894,7 +2931,8 @@ func (p *Pool) ReachedHost(site string) *Reached {
 	}
 	var v *Reached
 	if user != "" && host != "" {
-		v = &Reached{Label: user + "@" + host, Key: user + "@" + host + ":" + port + "|" + none(lines["proxyjump"]) + "|" + none(lines["proxycommand"]) + "|" + OptionsTag(h.Options)}
+		route := host + ":" + port + "|" + none(lines["proxyjump"]) + "|" + none(lines["proxycommand"])
+		v = &Reached{Label: user + "@" + host, Key: user + "@" + route + "|" + OptionsTag(h.Options), Computer: route}
 	}
 	p.mu.Lock()
 	p.reached[site] = reachedEntry{at: time.Now(), v: v}

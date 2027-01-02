@@ -26,6 +26,7 @@ import { DeleteIndexDialog, IndexControls, IndexJobView, IndexLogButton, IndexSc
 import { LibraryLeaveOut } from './LeaveOut'
 import { useIndexStatus } from '../indexActivity'
 import { FOCUS_LIBRARY_EVENT, FOCUS_LIBRARY_KEY } from './OmittedLine'
+import { ComputerThreads } from './ComputerThreads'
 import { ReadThroughControl } from './ReadThroughControl'
 import { InlineLibraryName } from './RenameLibrary'
 import { bytesText } from '../transferApi'
@@ -544,6 +545,9 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
     current || canEdit
       ? { label: 'Originals via', value: <ReadThroughControl id={id} label={label} current={current} canEdit={canEdit} onChanged={async () => { await reload() }} /> }
       : null
+  // The threads a query or a build on a library's computer runs with, and
+  // why; Change for those who may set it for the computer.
+  const threadsRow = (l: UserLib): Detail => ({ label: 'Threads', value: <ComputerThreads id={l.id} label={l.label} /> })
   // Remove, behind More: it asks first, and says what goes and what stays.
   // `why` is why the viewer may not: one of the deployment's libraries, on a
   // Studio with sign-in, for someone who does not administer it.
@@ -920,6 +924,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
           { label: 'Index', host, path: l.indexRoot ?? l.indexDir ?? '' },
           ...sshDetails,
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
+          threadsRow(l),
         ],
         state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
           : l.state === 'updating' ? { tone: 'info', text: l.moving ? 'Moving' : 'Updating', pulse: true, facts, notes }
@@ -955,6 +960,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
           l.sourceRoot ? { label: 'Files', host: dest, path: l.sourceRoot } : { label: 'Holds', value: l.counting ? HOLDS_COUNTING : holds(!!caps?.fullText, meaningIn(caps)) },
           ...sshDetails,
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
+          threadsRow(l),
         ],
         state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
         fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
@@ -975,6 +981,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
           { label: 'Index', host: l.site, path: l.indexRoot ?? '' },
           l.sourceRoot ? { label: 'Files', host: l.site, path: l.sourceRoot } : { label: 'Holds', value: l.counting ? HOLDS_COUNTING : holds(!!caps?.fullText, meaningIn(caps)) },
           throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
+          threadsRow(l),
         ],
         state: goneState ? { ...goneState, facts, notes } : l.error ? { tone: 'warning', text: 'Check failed', facts, notes } : { tone: 'success', text: 'Ready', facts, notes },
         fullText: !!caps?.fullText, meaning: meaningIn(caps), counting: !!l.counting,
@@ -995,6 +1002,7 @@ export function LibrariesSection({ pollMs = 1000, heading = true, mainFiles, act
         l.indexRoot ? { label: 'Index', host: l.site, path: l.indexRoot } : { label: 'Index', value: <span className="muted">being built</span> },
         { label: 'Files', host: l.site, path: l.sourceRoot ?? l.sourceDir },
         throughRow(l.id, l.label, l.readThrough, user.ssh, loadUser),
+        threadsRow(l),
       ],
       state: l.state === 'building' ? { tone: 'info', text: 'Building', pulse: true, facts, notes }
         : l.state === 'updating' ? { tone: 'info', text: 'Updating', pulse: true, facts, notes }

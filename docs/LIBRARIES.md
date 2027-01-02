@@ -1797,6 +1797,21 @@ the processors the login may use, else `getconf _NPROCESSORS_ONLN`, else
 `studio.env`) sets one count for every remote system, for a login node
 whose policy allows fewer.
 
+A count set for one computer, on the card of a library there
+(**Threads**, `PUT /api/user-libraries/{id}/threads`, 1 to 256, empty
+takes it back), comes before the variable, and is used from the next
+query on. It is kept in `computers.json` in the data folder, by the
+computer, so every library on it takes it: over ssh, the host name and
+port `ssh -G` resolves, with the ProxyJump or ProxyCommand in front of
+it where set; a cluster, by its full name `pw://<owner>/<name>`. A bare
+cluster name is made full with the account its key acts as (the
+platform's whoami, kept in the same file by the key's hash): Save fails
+where that cannot be read, and a bare name whose account is not known
+has no count until it is learned in the background, which happens only
+where a count is kept for a cluster of that name. With no count kept,
+nothing is asked and the commands are as before. Where people sign in,
+only administrators set it. A damaged or unreadable file is no counts.
+
 To the rest of the Studio a user library's index root is an opaque
 reference (`remote:<owner>:<id>`); `server/src/gufi.ts` sends any query on
 one to the cluster, so search and statistics work unchanged. Definitions
@@ -2028,8 +2043,8 @@ On such a host:
   through another host");
 - building an index there is refused at the build check, with the same
   note, since a build needs a shell, Python, and write access;
-- the processor count is not read; queries run with 4 threads, or
-  `STUDIO_REMOTE_THREADS`.
+- the processor count is not read; queries run with the count set for
+  the computer, else `STUDIO_REMOTE_THREADS`, else 4 threads.
 
 ssh's own notices on stderr, such as OpenSSH's post-quantum key exchange
 warning or a host key being added, do not fail a step and are left out

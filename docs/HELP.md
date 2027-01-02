@@ -1319,6 +1319,12 @@ A library's card has **Left out**, where **Change…** gives it lists of its own
 
 The lock files that LibreOffice and Office keep beside a file open in them, such as `.~lock.report.odt#` and `~$report.docx`, are never listed, indexed or counted.
 
+### Threads on another computer
+
+**Threads** on the card of a library on another computer, in **Settings**, **Indexing**, **Libraries**, says how many threads a search or a build there runs with, and why: its processors up to 16, a count set for all computers, or one set for this computer.
+
+**Change** keeps a count from 1 to 256 for the computer, so every library on it takes it, from the next search on. An empty field takes it back. On a Studio you sign in to, only administrators change it.
+
 ### Building
 
 **Building** also has the threads, how documents are read, **What this computer can read** with the command that installs each missing reader, and the **Memory limit**. **View log** on a library's card shows its own lines of the index log, and **Copy for support…** gathers what support needs, with no keys.

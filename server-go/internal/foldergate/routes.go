@@ -306,6 +306,8 @@ var Routes = map[string]Entry{
 	"POST /api/user-libraries/{id}/check":                 {},
 	"POST /api/user-libraries/{id}/shares":                {},
 	"PUT /api/user-libraries/{id}/ssh-options":            {},
+	"GET /api/user-libraries/{id}/threads":                {},
+	"PUT /api/user-libraries/{id}/threads":                {},
 
 	// The list of libraries: names, kinds and counts, no folders or files.
 	"GET /api/libraries": {},
