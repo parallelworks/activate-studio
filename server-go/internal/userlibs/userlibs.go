@@ -117,7 +117,8 @@ type Module struct {
 }
 
 type follower struct {
-	id      int
+	id      int           // the job's number, once started is closed
+	started chan struct{} // closed when the job has its number
 	running bool
 }
 

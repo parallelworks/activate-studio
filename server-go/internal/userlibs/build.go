@@ -754,9 +754,11 @@ func (m *Module) follow(w who, owner, id string) int {
 	m.mu.Lock()
 	if f := m.followers[k]; f != nil && f.running {
 		m.mu.Unlock()
+		// Another request may be starting it this moment.
+		<-f.started
 		return f.id
 	}
-	f := &follower{running: true}
+	f := &follower{running: true, started: make(chan struct{})}
 	m.followers[k] = f
 	m.mu.Unlock()
 	// Started by a press (Build), the following tries as the press would.
@@ -765,11 +767,9 @@ func (m *Module) follow(w who, owner, id string) int {
 		return m.followLoop(ctx, w, owner, id, h)
 	})
 	idv, _ := job.Get("id")
-	n, _ := idv.(int)
-	m.mu.Lock()
-	f.id = n
-	m.mu.Unlock()
-	return n
+	f.id, _ = idv.(int)
+	close(f.started)
+	return f.id
 }
 
 func (m *Module) followLoop(ctx context.Context, w who, owner, id string, h *kb.JobHandle) (any, error) {
