@@ -79,8 +79,39 @@ async function chooseMachine(name: RegExp) {
   fireEvent.click(await screen.findByRole('menuitemcheckbox', { name }).catch(() => screen.findByRole('menuitemradio', { name })).catch(() => screen.findByRole('menuitem', { name })))
 }
 
-beforeEach(() => { forgetStarts(); localStorage.clear(); chat.isStreaming = false })
-afterEach(() => { vi.unstubAllGlobals() })
+// How many answers the page waits for. A test that looks at a set time, or
+// moves the clock on, sees an answer only where it is quicker than that.
+let out = 0
+// Which test runs: one that ran out of time waits no further behind the next.
+let run = 0
+const realTimeout = globalThis.setTimeout
+/** Counts the answers the page waits for from here on: called once the
+ *  Studio's stand-in is in place. */
+function watchAnswers() {
+  const answer = globalThis.fetch
+  const mine = run
+  globalThis.fetch = async (...a: Parameters<typeof fetch>) => { out++; try { return await answer(...a) } finally { if (mine === run) out-- } }
+}
+/** Until the page waits for no answer, and has taken the last one in. */
+async function answersIn() {
+  const mine = run
+  await act(async () => { do { await new Promise(r => realTimeout(r, 1)) } while (out > 0 && mine === run) })
+  if (mine !== run) throw new Error('the test is over')
+}
+/** Moves a fake clock on by `ms`, which stands while an answer is out, or
+ *  until `so`; says how far it went. */
+async function clock(ms: number, so: () => boolean = () => false): Promise<number> {
+  let gone = 0
+  await answersIn()
+  for (; gone < ms && !so(); gone += 100) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    await answersIn()
+  }
+  return gone
+}
+
+beforeEach(() => { forgetStarts(); localStorage.clear(); chat.isStreaming = false; out = 0 })
+afterEach(() => { run++; vi.unstubAllGlobals() })
 
 describe('where a new piko chat starts', () => {
   it('shows the machine and folder the Studio starts it in, and sends nothing for them but auto', async () => {
@@ -164,7 +195,9 @@ describe('where a new piko chat starts', () => {
 
   it('is not there where the Studio has no piko for the person', async () => {
     studio({ available: false, machines: [] })
+    watchAnswers()
     render(<Chat />)
+    await answersIn()
     await act(async () => { await new Promise(r => setTimeout(r, 200)) })
     expect(screen.queryByTestId('pwcode-start')).toBeNull()
   })
@@ -308,24 +341,27 @@ describe('the Studio\'s own machine before piko answers', () => {
         const d = await res.json() as { machines: { id: string }[] }
         return new Response(JSON.stringify({ ...d, machines: d.machines.map(m => (m.id === 'studio' && answered ? own : m)) }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }))
+      watchAnswers()
       render(<Chat />)
       expect(await machineChip()).toHaveTextContent('this computer')
-      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+      await clock(100)
       // No limits: none is guessed, and the server starts it by its own rule.
       expect(firstMessageStart(null)).toEqual({})
       const own1 = () => asked.filter(a => a.includes('machines=own')).length
       const before = own1()
-      await act(async () => { await vi.advanceTimersByTimeAsync(3_100) })
+      await clock(3_100)
       expect(own1()).toBe(before + 1)
       answered = true
-      await act(async () => { await vi.advanceTimersByTimeAsync(3_100) })
+      await clock(3_100)
       await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'auto' }))
       // Read no more for them once it names them; asked afresh every 10 s
       // all the same, whether piko still answers.
       const fresh = () => asked.filter(a => a.includes('machines=own') && a.includes('check=1')).length
       const after = own1() - fresh()
+      const first = fresh()
+      await clock(11_000, () => fresh() > first)
       const freshBefore = fresh()
-      await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+      await clock(20_500)
       expect(own1() - fresh()).toBe(after)
       expect(fresh()).toBe(freshBefore + 2)
     } finally { vi.useRealTimers() }
@@ -335,9 +371,10 @@ describe('the Studio\'s own machine before piko answers', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const asked = studio({ machines: [{ ...own, permissionModes: undefined, remoteMaxPermissionMode: undefined }, gpu] })
+      watchAnswers()
       render(<Chat />)
       expect(await machineChip()).toHaveTextContent('this computer')
-      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      await clock(60_000)
       // The first read, and six more; then only the fresh ask of whether
       // piko still answers, every 10 s.
       expect(asked.filter(a => a.includes('machines=own') && !a.includes('check=1'))).toHaveLength(7)
@@ -359,21 +396,22 @@ describe('the Studio\'s own machine before piko answers', () => {
         const d = await res.json() as { machines: { id: string }[] }
         return new Response(JSON.stringify({ ...d, machines: d.machines.map(m => (m.id === 'studio' ? (quiet ? { ...m, notAnswering: true, endpointAnswers: true } : own) : m)) }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }))
+      watchAnswers()
       render(<Chat />)
       expect(await screen.findByTestId('pwcode-start-quiet')).toHaveTextContent(/^piko on this computer is not answering\. Chats on your endpoint go on\.$/)
       const ownReads = () => asked.filter(a => a.includes('machines=own')).length
       const before = ownReads()
-      await act(async () => { await vi.advanceTimersByTimeAsync(30_500) })
+      await clock(30_500)
       // Three in thirty seconds, where a record with no limits alone is read
       // every three.
       expect(ownReads()).toBe(before + 3)
       quiet = false
-      await act(async () => { await vi.advanceTimersByTimeAsync(10_100) })
+      await clock(10_100)
       await waitFor(() => expect(screen.queryByTestId('pwcode-start-quiet')).toBeNull())
       await waitFor(() => expect(firstMessageStart(null)).toEqual({ pwcodeMode: 'auto' }))
       // Then only the fresh ask of whether piko still answers, every 10 s.
       const after = ownReads()
-      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      await clock(30_500)
       expect(ownReads()).toBe(after + 3)
       expect(asked.slice(-3).every(a => a.includes('machines=own') && a.includes('check=1'))).toBe(true)
     } finally { vi.useRealTimers() }
@@ -529,7 +567,7 @@ describe('the machines while the platform lists them', () => {
    *  read answers at once, as the Studio does without the platform. */
   function slowStudio() {
     const asked: string[] = []
-    let release: (r: Response) => void = () => {}
+    let release: ((r: Response) => void) | undefined
     const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } })
     const ownOnly = { available: true, machine: 'studio', machines: [own], sessions: [], folder: '/home/me/kb', remote: false, partial: true }
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -545,10 +583,13 @@ describe('the machines while the platform lists them', () => {
     }))
     return {
       asked,
-      answer: (v: Record<string, unknown>, status = 200) => act(async () => { release(json({ ...ownOnly, partial: undefined, remote: true, ...v }, status)); await new Promise(r => setTimeout(r, 0)) }),
+      answer: (v: Record<string, unknown>, status = 200) => waitFor(() => expect(release).toBeTruthy())
+        .then(() => act(async () => { release!(json({ ...ownOnly, partial: undefined, remote: true, ...v }, status)); await new Promise(r => setTimeout(r, 0)) })),
     }
   }
   const rowNames = async () => (await menuRows()).map(r => r.textContent ?? '')
+  /** The open menu, once one of its rows says all of this. */
+  const rowSays = (...words: string[]) => waitFor(async () => expect((await rowNames()).some(r => words.every(w => r.includes(w)))).toBe(true))
 
   it('offers the Studio\'s own machine at once, and says the clusters are loading', async () => {
     const s = slowStudio()
@@ -572,8 +613,7 @@ describe('the machines while the platform lists them', () => {
     expect(await machineChip()).toHaveTextContent('this computer')
     await s.answer({ remoteError: 'ACTIVATE did not list your clusters just now.' })
     fireEvent.click(await machineChip())
-    const rows = await rowNames()
-    expect(rows.some(r => r.includes('Could not list your clusters') && r.includes('ACTIVATE did not list your clusters just now.'))).toBe(true)
+    await rowSays('Could not list your clusters', 'ACTIVATE did not list your clusters just now.')
     const whole = () => s.asked.filter(a => a === 'GET /api/chat/pwcode/start').length
     expect(whole()).toBe(1)
     fireEvent.click(await screen.findByRole('menuitem', { name: /Retry/ }))
@@ -588,7 +628,7 @@ describe('the machines while the platform lists them', () => {
     expect(await machineChip()).toHaveTextContent('this computer')
     await s.answer({}, 502)
     fireEvent.click(await machineChip())
-    expect((await rowNames()).some(r => r.includes('Could not list your clusters') && r.includes('502'))).toBe(true)
+    await rowSays('Could not list your clusters', '502')
   })
 
   it('says No clusters only once the listing has come back with none', async () => {
@@ -974,6 +1014,7 @@ describe('a new chat while piko on this computer is not answering yet (both its 
 
   it('keeps a first message in the box: Send asks piko afresh first, and goes on once piko answers', async () => {
     const asked = stalledStudio()
+    watchAnswers()
     render(<ChatSends />)
     await screen.findByTestId('pwcode-start-stalled')
     const box = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask' })
@@ -981,8 +1022,11 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     const before = checks(asked)
     fireEvent.click(screen.getByRole('button', { name: /^Send/ }))
     await waitFor(() => expect(checks(asked)).toBe(before + 1))
+    // A Send while its ask is out is the same one: this is the next.
+    await answersIn()
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(checks(asked)).toBe(before + 2))
+    await answersIn()
     await act(async () => { await new Promise(r => setTimeout(r, 50)) })
     expect(sent).toEqual([])
     expect(box.value).toBe('first words')
@@ -1092,8 +1136,8 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     fireEvent.change(box, { target: { value: 'first wordsmore words' } })
     askGate = null
     await act(async () => { open(); await new Promise(r => setTimeout(r, 100)) })
+    await waitFor(() => expect(box.value).toBe('first words\nmore words'))
     expect(sent).toEqual([])
-    expect(box.value).toBe('first words\nmore words')
   })
 
   it('learns by itself, within 10 s, that piko stopped answering after the row was drawn', async () => {
@@ -1227,13 +1271,14 @@ describe('a new chat while piko on this computer is not answering yet (both its 
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       const asked = stalledStudio()
+      watchAnswers()
       render(<ChatSends />)
       await screen.findByTestId('pwcode-start-stalled')
       const before = checks(asked)
-      await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_AGAIN_MS * 2 + 100) })
+      await clock(QUIET_AGAIN_MS * 2 + 500)
       expect(checks(asked)).toBe(before + 2)
       stalled = false
-      await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_AGAIN_MS + 100) })
+      await clock(QUIET_AGAIN_MS + 100)
       await waitFor(() => expect(screen.queryByTestId('pwcode-start-stalled')).toBeNull())
       expect(await machineChip()).toHaveTextContent(/computer$/)
       expect(sent).toEqual([])
