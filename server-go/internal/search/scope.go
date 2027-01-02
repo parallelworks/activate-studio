@@ -105,6 +105,21 @@ func (e *Engine) noWords(libs []libraries.Library, q string, refine *gufi.Refine
 	}
 }
 
+// unansweredWhy is why l, a library on another computer stopped at the
+// search time limit, is left out where that computer did not answer at
+// all since since (remote.Pool.Unanswered): "" where it answered, is on
+// this computer, or it cannot be told.
+func (e *Engine) unansweredWhy(l libraries.Library, since time.Time) string {
+	if !l.Remote() || e.Pool == nil {
+		return ""
+	}
+	t, err := e.Target(l.IndexRoot)
+	if err != nil || t == nil || !e.Pool.Unanswered(t.Site, since) {
+		return ""
+	}
+	return libraries.UnansweredReason(l, time.Since(since))
+}
+
 // TimeLimitMs is how long each library's search runs before it is
 // stopped and left out, 0 for no limit: o.DeadlineMs when set, else
 // Settings, Indexing, Sync and search, "Search time limit", else
@@ -468,10 +483,14 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 	deadline := e.TimeLimitMs(o)
 	ctx = withBudget(ctx, deadline)
 	var slowMu sync.Mutex
-	late := func(ls []libraries.Library) {
+	late := func(ls []libraries.Library, since time.Time) {
 		for _, l := range ls {
 			if limited && slices.ContainsFunc(o.Omitted.Items(), func(w libraries.Omission) bool { return w.ID == l.ID && !w.Partial }) {
 				// Left out already, as its labels could not be read.
+				continue
+			}
+			if why := e.unansweredWhy(l, since); why != "" {
+				o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why})
 				continue
 			}
 			if o.Slow != nil {
@@ -489,6 +508,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 		wg.Add(1)
 		go func(gi int, members []libraries.Library) {
 			defer wg.Done()
+			began := time.Now()
 			words, vec := e.Reg.WordsSearched(members[0]), wantVec(members[0]) && len(vectors) > 0
 			done := make(chan []gufi.WalkRow, 1)
 			wctx, stop := context.WithCancel(ctx)
@@ -659,7 +679,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			case r := <-done:
 				results[gi] = r
 			case <-t.C:
-				late(members)
+				late(members, began)
 				stop()
 			case <-ctx.Done():
 			}

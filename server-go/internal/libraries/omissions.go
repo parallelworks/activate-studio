@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -303,6 +304,17 @@ func Possessive(name string) string {
 	return name + "'s"
 }
 
+// notAnsweredSaid is what a call says whose computer's shared connection
+// did not answer (remote.notAnswered), with the seconds it waited.
+var notAnsweredSaid = regexp.MustCompile(` did not answer in (\d+) seconds\. Check the address`)
+
+// UnansweredReason is why a library on another computer is left out
+// where that computer did not answer at all in waited: its name, with no
+// word of the search time limit, which a longer one would not help.
+func UnansweredReason(l Library, waited time.Duration) string {
+	return remote.ShortName(typedSite(l)) + " did not answer in " + strconv.Itoa(int(waited.Round(time.Second)/time.Second)) + " seconds: check that this computer can reach it, over a VPN for example"
+}
+
 // SignInRefused says said is ssh refusing the sign-in (signInRefused).
 func SignInRefused(said string) bool { return signInRefused.MatchString(said) }
 
@@ -334,6 +346,9 @@ func remoteFailure(l Library, said, m string) string {
 	site := typedSite(l)
 	host := remote.ShortName(site)
 	switch {
+	case notAnsweredSaid.MatchString(said):
+		n, _ := strconv.Atoi(notAnsweredSaid.FindStringSubmatch(said)[1])
+		return UnansweredReason(l, time.Duration(n)*time.Second)
 	case signInRefused.MatchString(said):
 		return host + " refused the sign-in over ssh: press Check on " + Possessive(l.Label) + " card in Settings, Indexing, Libraries, or run " + strings.Join(remote.ShellFor(site), " ") + " in a terminal to see why"
 	case deniedText.MatchString(said):

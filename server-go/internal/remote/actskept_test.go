@@ -20,7 +20,7 @@ import (
 var actsKept = map[string]string{
 	"libapi/build.go: start":            "a library's build, for the Rebuild pressed (nothing for one the Studio starts)",
 	"libapi/copy.go: copyUpdate":        "a copy's look, for the Update now pressed",
-	"remote/pool.go: run":               "a request run once instead of in its session, as the request would",
+	"remote/pool.go: sendOn":            "a request run once instead of in its session, as the request would",
 	"transfers/jobs.go: launch":         "a transfer, for the press that confirmed its plan",
 	"userlibs/build.go: startRemote":    "the helper and the model sent as a build starts, for the press that started it",
 	"userlibs/build.go: follow":         "the following of a library's index job, for the Build pressed",

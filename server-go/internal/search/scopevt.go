@@ -163,6 +163,7 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 		wg.Add(1)
 		go func(i int, l libraries.Library) {
 			defer wg.Done()
+			began := time.Now()
 			ftsLimit, namesLimit := 0, 0
 			if e.Reg.WordsSearched(l) && !viaVt["fts"][l.ID] {
 				ftsLimit = limit * mult
@@ -218,6 +219,11 @@ func (e *Engine) searchScopeVt(ctx context.Context, libs []libraries.Library, q 
 			case k := <-done:
 				per[i] = k
 			case <-t.C:
+				if why := e.unansweredWhy(l, began); why != "" {
+					o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why})
+					stop()
+					break
+				}
 				if o.Slow != nil {
 					slowMu.Lock()
 					*o.Slow = append(*o.Slow, l.Label)

@@ -232,6 +232,8 @@ Click a file in the **Library**, or a search result, to open it. Tabs above the 
 
 A file on another computer, opened over a dead connection, stops after about 30 seconds and says the computer did not answer, as a query does. A large file that is still arriving over a slow link is not stopped.
 
+A search that reaches the search time limit with no answer at all from another computer names that computer and says it did not answer. A longer limit would not help there. A computer that answers slowly keeps its whole limit.
+
 ### Zoom and find
 
 - **Zoom in** and **Zoom out** in the bar zoom a PDF, office file or image. So do Ctrl and scroll (⌘ on a Mac) or a pinch. Click the percentage to fit again.
