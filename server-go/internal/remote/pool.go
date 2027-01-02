@@ -1312,6 +1312,11 @@ type channel struct {
 	retiring bool
 	// freed, for a person's session, says a reading may now have it.
 	freed func()
+	// ended, for a person's login that ended on its own before it said it
+	// runs, is what the readings on it are told, set before ready is
+	// closed: a reading given the session that is queued only after it
+	// ended is told the same (sendOn), and opens no second login.
+	ended error
 	// shared is the socket of the shared connection the session rides
 	// on, "" for none (a person's login, logins that share nothing);
 	// heardNs, when it last sent anything, in Unix nanoseconds
@@ -1832,6 +1837,11 @@ func (p *Pool) answer(ch *channel, line string) bool {
 // end there.
 var endHeld atomic.Pointer[func(*Pool)]
 
+// pickHeld, where set, is called with the pool and the session a person's
+// reading was given, between the pick and the queue: tests hold the
+// reading there.
+var pickHeld atomic.Pointer[func(*Pool, *channel)]
+
 func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 	// Last, once what the end means is set (noteUnreached), without ch.mu.
 	defer ch.try.done()
@@ -1932,6 +1942,11 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		if again {
 			p.setRest(id, loginErr)
 		}
+	}
+	if strings.HasSuffix(id, personChannel) && !started && !killed && !loud && !gone && !unanswered && !renewed {
+		ch.mu.Lock()
+		ch.ended = loginErr
+		ch.mu.Unlock()
 	}
 	for _, pd := range waiting {
 		pd.timer.Stop()
@@ -2592,6 +2607,9 @@ func (p *Pool) sendOn(ctx context.Context, c *channel, err error, id, site, key 
 		}
 		ended()
 	}()
+	if f := pickHeld.Load(); f != nil && person {
+		(*f)(p, c)
+	}
 	locked := c.lockWrite(stop)
 	ended()
 	c.mu.Lock()
@@ -2608,8 +2626,29 @@ func (p *Pool) sendOn(ctx context.Context, c *channel, err error, id, site, key 
 	}
 	c.last = time.Now()
 	if c.dead || c.killed {
+		// A person's login that ended on its own before it said it runs:
+		// the reading is told what the readings queued on it in time are,
+		// once that is settled (fail sets dead first, and closes ready
+		// last). A session that had started, was killed, loud or retired
+		// is left for another, as before.
+		own := person && c.dead && !c.started && !c.killed && !c.loud && !c.retiring
 		c.mu.Unlock()
 		c.unlockWrite()
+		if own {
+			select {
+			case <-c.ready:
+			case <-ctx.Done():
+				return Result{}, ctx.Err()
+			case <-limit.C:
+				return Result{}, timedOut()
+			}
+			c.mu.Lock()
+			err := c.ended
+			c.mu.Unlock()
+			if err != nil {
+				return Result{}, err
+			}
+		}
 		left := timeout - time.Since(start)
 		if left <= 0 {
 			return Result{}, timedOut()
