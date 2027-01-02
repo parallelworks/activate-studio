@@ -784,6 +784,7 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 	ix.registerAccess(mux, wrap)
 	if ix.library == "" {
 		kb.LabelWithheld = ix.labelWithheld
+		kb.LabelsChanged = ix.labelsChanged
 	}
 
 	mux.HandleFunc("POST /api/index/location", wrap(func(w http.ResponseWriter, r *http.Request) error {

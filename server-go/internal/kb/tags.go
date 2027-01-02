@@ -3,6 +3,7 @@ package kb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"os"
@@ -565,6 +566,16 @@ func (t *Tags) Apply(ctx context.Context, rawPaths, addRaw, removeRaw []string) 
 	if len(paths) == 0 || (len(add) == 0 && len(remove) == 0) {
 		return nil, Error(400, "paths and add or remove required")
 	}
+	if LabelsChanged != nil {
+		// Before the labels are read, and after: a folder may be indexed
+		// again in between.
+		rels := make([]string, len(paths))
+		for i, p := range paths {
+			rels[i] = trimSlashes(p)
+		}
+		LabelsChanged(rels, true)
+		defer LabelsChanged(rels, false)
+	}
 	updated := O()
 	values := map[string][]string{}
 	cleanedAll := make([]string, 0, len(paths))
@@ -606,7 +617,7 @@ func (t *Tags) Apply(ctx context.Context, rawPaths, addRaw, removeRaw []string) 
 			removeXattr(at, TagXattr)
 			onFs = true
 		} else {
-			onFs = setXattr(at, TagXattr, strings.Join(next, ","))
+			onFs = putXattr(at, next)
 		}
 		if f != nil {
 			f.Close()
@@ -650,6 +661,68 @@ func normalizeAll(v []string) []string {
 // the file (docs/ACCESS-CONTROL.md), asked of the file and its folder
 // opened. Nil, or a nil answer, is none.
 var LabelWithheld func() func(dir, file *os.File, db string) bool
+
+// LabelsChanged is index's: a person changes the labels of rels, so none
+// noted of the files there before is carried over to them (CarryOver).
+// before is whether the labels are still to be read.
+var LabelsChanged func(rels []string, before bool)
+
+// PathsAsked, for tests, is called as PathsOf asks the index.
+var PathsAsked func()
+
+// RefuseXattrs, for tests, makes every disk one that takes no labels.
+var RefuseXattrs atomic.Bool
+
+func putXattr(at string, tags []string) bool {
+	return !RefuseXattrs.Load() && setXattr(at, TagXattr, strings.Join(tags, ","))
+}
+
+// CarryOver puts tags, the labels of the file rel was before a program saved
+// it as a new one (was: the old file's inode), on the file there now, which
+// must be id. indexed is whether the index has them too.
+func (t *Tags) CarryOver(rel string, tags []string, id Identity, was string) (indexed bool, err error) {
+	abs, err := Resolve(rel, t.Roots.KBRoot)
+	if err != nil {
+		return false, err
+	}
+	f, err := reach.Open(t.Roots.KBRoot, abs)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	at := f.Path()
+	if now, ok := Identify(at); !ok || now != id {
+		return false, errors.New("it changed again meanwhile")
+	}
+	if putXattr(at, tags) {
+		t.Overlay.replace(rel, nil, was)
+	} else if err := t.Overlay.replace(rel, tags, was); err != nil {
+		return false, err
+	}
+	failed, _ := t.upsertIndexTags([]string{rel}, map[string][]string{rel: tags})
+	return len(failed) == 0, nil
+}
+
+// PathsOf is where the index has each of inodes, and whether all of the
+// index was read for them.
+func (t *Tags) PathsOf(ctx context.Context, inodes []string) (at map[string][]string, all bool) {
+	if PathsAsked != nil {
+		PathsAsked()
+	}
+	at = map[string][]string{}
+	for some := range slices.Chunk(inodes, 500) {
+		rows, left, err := t.rowsRead(ctx, "SELECT rpath(sname, sroll)||'/'||name, CAST(inode AS TEXT) FROM vrpentries WHERE CAST(inode AS TEXT) IN ('"+strings.Join(some, "','")+"');")
+		if err != nil || left.said() != "" {
+			return at, false
+		}
+		for _, r := range rows {
+			if len(r) >= 2 {
+				at[r[1]] = append(at[r[1]], t.relOf(r[0]))
+			}
+		}
+	}
+	return at, true
+}
 
 // upsertIndexTags writes the label rows straight into the per-directory
 // index dbs, under the inode the index has for the path (a folder copied
