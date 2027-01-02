@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/platform"
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // What is kept of a computer, whichever library reaches it: the threads a
@@ -36,7 +37,9 @@ import (
 // Nothing here starts a process a query would not start: a name not known
 // without one is learned in the background, and only where a count is
 // kept that it could be (computerOf). A file that is damaged or cannot be
-// read is no settings, never a failed search.
+// read is no settings, never a failed search; the Notices page says so, and
+// it is not written over (unread.Kept): a damaged one is moved aside at the
+// next save, and one that cannot be read refuses it.
 
 // computersFile keeps the counts, and the accounts keys act as.
 const computersFile = "computers.json"
@@ -81,6 +84,8 @@ type computersDisk struct {
 type computersState struct {
 	compMu sync.Mutex
 	comp   computersDisk
+	// compFile is the file comp is of.
+	compFile unread.Kept
 	// learning: the keys (by KeyID) and sites whose computer's name is
 	// being learned in the background, or was tried at, when.
 	learning map[string]time.Time
@@ -128,7 +133,7 @@ func (p *Pool) computerThreads(_ context.Context, site, key string, ask bool) (T
 		return ThreadCount{}, false
 	}
 	p.compMu.Lock()
-	n := p.comp.Threads[name]
+	n := p.compLocked().Threads[name]
 	p.compMu.Unlock()
 	if n < 1 {
 		return ThreadCount{}, false
@@ -195,7 +200,7 @@ func (p *Pool) computerOf(site, key string) (string, func()) {
 	}
 	id := KeyID(key)
 	p.compMu.Lock()
-	account := p.comp.Accounts[id]
+	account := p.compLocked().Accounts[id]
 	p.compMu.Unlock()
 	if account != "" {
 		return "pw://" + account + "/" + site, nil
@@ -215,7 +220,7 @@ func (p *Pool) computerOf(site, key string) (string, func()) {
 func (p *Pool) keeps(ok func(string) bool) bool {
 	p.compMu.Lock()
 	defer p.compMu.Unlock()
-	for c := range p.comp.Threads {
+	for c := range p.compLocked().Threads {
 		if ok(c) {
 			return true
 		}
@@ -280,15 +285,12 @@ func (p *Pool) Account(ctx context.Context, key string) (string, error) {
 	id := KeyID(key)
 	p.compMu.Lock()
 	defer p.compMu.Unlock()
-	if p.comp.Accounts[id] != name {
-		next := p.compCopyLocked()
-		if next.Accounts == nil {
-			next.Accounts = map[string]string{}
+	if p.compLocked().Accounts[id] != name {
+		if p.changeComputersLocked(func(d *computersDisk) { d.Accounts[id] = name }) != nil {
+			// Not kept on disk is still known until the next start.
+			p.comp = p.compCopyLocked()
+			p.comp.Accounts[id] = name
 		}
-		next.Accounts[id] = name
-		// Not kept on disk is still known until the next start.
-		_ = p.saveComputersLocked(next)
-		p.comp = next
 	}
 	return name, nil
 }
@@ -329,15 +331,38 @@ func (p *Pool) SetThreads(ctx context.Context, site, key string, n int) error {
 	}
 	p.compMu.Lock()
 	defer p.compMu.Unlock()
+	return p.changeComputersLocked(func(d *computersDisk) {
+		if n == 0 {
+			delete(d.Threads, name)
+		} else {
+			d.Threads[name] = n
+		}
+	})
+}
+
+// compLocked is what is kept, read again first where the file was not
+// (put right since, it counts without a restart).
+func (p *Pool) compLocked() computersDisk {
+	if b, ok := p.compFile.Again(); ok {
+		p.takeComputersLocked(b)
+	}
+	return p.comp
+}
+
+// changeComputersLocked makes change to what is kept and saves it, or
+// changes nothing and says why: the file is there and cannot be read.
+func (p *Pool) changeComputersLocked(change func(*computersDisk)) error {
+	if p.o.IndexBase != "" {
+		b, err := p.compFile.Before()
+		if err != nil {
+			return err
+		}
+		if b != nil {
+			p.takeComputersLocked(b)
+		}
+	}
 	next := p.compCopyLocked()
-	if next.Threads == nil {
-		next.Threads = map[string]int{}
-	}
-	if n == 0 {
-		delete(next.Threads, name)
-	} else {
-		next.Threads[name] = n
-	}
+	change(&next)
 	if err := p.saveComputersLocked(next); err != nil {
 		return err
 	}
@@ -358,18 +383,26 @@ func (p *Pool) compCopyLocked() computersDisk {
 }
 
 // loadComputers reads what is kept: nothing where the file is not there,
-// cannot be read, or is damaged, and a count out of range is left out.
+// cannot be read, or is damaged.
 func (p *Pool) loadComputers() {
 	if p.o.IndexBase == "" {
 		return
 	}
-	b, err := os.ReadFile(filepath.Join(p.o.IndexBase, computersFile))
-	if err != nil {
-		return
-	}
+	p.compMu.Lock()
+	defer p.compMu.Unlock()
+	p.compFile = unread.Kept{IndexBase: p.o.IndexBase, File: filepath.Join(p.o.IndexBase, computersFile), Kind: func(b []byte) bool {
+		return json.Unmarshal(b, new(computersDisk)) == nil
+	}}
+	p.takeComputersLocked(p.compFile.Load())
+}
+
+// takeComputersLocked takes what the file holds into memory, in place of
+// what was there: a count out of range, and a name no account has, left
+// out. What was learned of accounts while the file was not read stays.
+func (p *Pool) takeComputersLocked(b []byte) {
 	var d computersDisk
-	if json.Unmarshal(b, &d) != nil {
-		return
+	if b != nil {
+		_ = json.Unmarshal(b, &d) // Kind has read it
 	}
 	for k, n := range d.Threads {
 		if n < 1 || n > ThreadsMost {
@@ -381,9 +414,13 @@ func (p *Pool) loadComputers() {
 			delete(d.Accounts, k)
 		}
 	}
-	p.compMu.Lock()
+	for k, a := range p.comp.Accounts {
+		if d.Accounts == nil {
+			d.Accounts = map[string]string{}
+		}
+		d.Accounts[k] = a
+	}
 	p.comp = d
-	p.compMu.Unlock()
 }
 
 // saveComputersLocked writes d whole, in place of the file at once.
