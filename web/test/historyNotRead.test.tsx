@@ -43,12 +43,12 @@ describe('History names a folder that could not be read', () => {
 
   it('apart from the changes, with the number of the rest', async () => {
     stub({ diff: { notReadMore: 2, unsure: 1, notRead: [{ path: 'field', files: 1204, asOf: may3 },
-      { path: 'lab', files: 9, asOf: may3, then: true }, { path: 'new', files: 1, then: true, new: true }] } })
+      { path: 'lab', files: 9, asOf: may3, then: true }, { path: 'old', files: 3, asOf: may3, then: true, gone: true }, { path: 'new', files: 1, then: true, new: true }] } })
     render(<HistoryView onOpen={() => {}} />)
     const label = await screen.findByText('Could not be read')
     expect(label.parentElement).toHaveTextContent(`field/1,204 files as of ${day}`)
-    const again = screen.getByText('Could be read again').parentElement!
-    expect(again).toHaveTextContent(`lab/9 files before, as of ${day}`)
+    const again = screen.getByText('Could not be read before').parentElement!
+    expect(again).toHaveTextContent(`lab/9 files as of ${day}old/3 files as of ${day}, none there now`)
     expect(again).toHaveTextContent('new/1 file, not counted as added')
     expect(screen.getByText('and 2 more folders that could not be read')).toBeInTheDocument()
     expect(screen.getByText(/^1 file is not counted as added or removed/)).toBeInTheDocument()

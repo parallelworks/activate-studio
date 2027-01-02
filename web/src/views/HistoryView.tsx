@@ -27,8 +27,9 @@ interface Level { available: boolean; dir?: string; dirs?: LevelDir[]; files?: L
   notRead?: { path: string; files: number; asOf?: number }
 }
 /** A folder that could not be read at one of two snapshots: the later one,
- * or the earlier (then), where its files are new to History (new). */
-interface NotReadLine { path: string; files: number; asOf?: number; then?: boolean; new?: boolean }
+ * or the earlier (then), where its files are new to History (new) or the
+ * later has none of them (gone). */
+interface NotReadLine { path: string; files: number; asOf?: number; then?: boolean; new?: boolean; gone?: boolean }
 interface Diff {
   available: boolean
   counts?: { added: number; removed: number; modified: number; renamed: number }
@@ -94,8 +95,8 @@ function NotReadLines({ diff, onDir }: { diff: Diff; onDir: (path: string) => vo
   const groups: [string, string, NotReadLine[], (n: NotReadLine) => string][] = [
     ['Could not be read', 'What changed in these folders is not known, so nothing of theirs is counted as removed.',
       all.filter(n => !n.then), n => `${plural(n.files, 'file')} ${asOf(n.asOf)}`],
-    ['Could be read again', 'The snapshot before could not read these folders, so their changes may be older than it.',
-      all.filter(n => n.then), n => n.new ? `${plural(n.files, 'file')}, not counted as added` : `${plural(n.files, 'file')} before, ${asOf(n.asOf)}`],
+    ['Could not be read before', 'The snapshot before could not read these folders, so their changes may be older than it.',
+      all.filter(n => n.then), n => n.new ? `${plural(n.files, 'file')}, not counted as added` : `${plural(n.files, 'file')} ${asOf(n.asOf)}${n.gone ? ', none there now' : ''}`],
   ]
   return (
     <>

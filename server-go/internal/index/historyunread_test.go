@@ -262,3 +262,191 @@ func TestAnIndexFolderNotReadInHistory(t *testing.T) {
 		t.Fatalf("%d %v", code, body)
 	}
 }
+
+// What a snapshot names is as the last pass left it, a sync or a build: a
+// folder open again and read by either is named no more, by the record the
+// Library page and the labels read too, and one closed since is.
+func TestTheRecordOfFoldersNotReadFollowsEveryPass(t *testing.T) {
+	passes := map[string]func(*histBed) func(){
+		"sync":   func(b *histBed) func() { return b.sync },
+		"build":  func(b *histBed) func() { return b.build },
+		"folder": func(b *histBed) func() { return func() { b.ix.IndexDir(context.Background(), "beta") } },
+	}
+	for _, order := range [][2]string{{"sync", "build"}, {"build", "sync"}, {"sync", "folder"}, {"build", "folder"}} {
+		t.Run(order[0]+" then "+order[1], func(t *testing.T) {
+			b := newHistBed(t)
+			write(t, filepath.Join(b.kb, "gamma", "g.md"), "g\n")
+			b.sync()
+			b.take()
+			open := b.close("beta")
+			b.close("gamma")
+			passes[order[0]](b)()
+			if s := b.take(); len(s.NotRead) != 2 {
+				t.Fatalf("closed: %+v", s.NotRead)
+			}
+			open()
+			passes[order[1]](b)()
+			if s := b.take(); len(s.NotRead) != 1 || s.NotRead[0].Path != "gamma" {
+				t.Fatalf("beta open again: %+v", s.NotRead)
+			}
+			if d := b.ix.ReadDenied(); d == nil || len(d.Folders) != 1 || d.Folders[0] != filepath.Join(b.kb, "gamma") {
+				t.Fatalf("the record: %+v", d)
+			}
+		})
+	}
+}
+
+// A folder closed since the last look, of which only the one above it was
+// indexed again, is recorded: the index has lost it.
+func TestAFolderClosedBeforeThePassOverItsParent(t *testing.T) {
+	b := newHistBed(t)
+	first := b.take()
+	b.close("beta/inner")
+	b.ix.IndexDir(context.Background(), "beta")
+	second := b.take()
+	if len(second.NotRead) != 1 || second.NotRead[0].Path != "beta/inner" {
+		t.Fatalf("%+v", second.NotRead)
+	}
+	b.diff(first, second, diffCounts{})
+}
+
+// A folder open again that the index has not yet stays named until it has:
+// its files are not gone meanwhile.
+func TestAFolderOpenAgainStaysNamedUntilItIsIndexed(t *testing.T) {
+	b := newHistBed(t)
+	first := b.take()
+	open := b.close("beta")
+	b.build()
+	open()
+	b.ix.scanKbDirs()
+	second := b.take()
+	b.diff(first, second, diffCounts{})
+	b.sync()
+	if s := b.take(); len(s.NotRead) != 0 || s.Files != first.Files {
+		t.Fatalf("%+v", s.NotRead)
+	}
+	if b.ix.ReadDenied() != nil {
+		t.Fatal("still recorded")
+	}
+}
+
+// With nothing refused, a build leaves no record.
+func TestABuildThatReadAllLeavesNoRecordOfFoldersNotRead(t *testing.T) {
+	b := newHistBed(t)
+	open := b.close("beta")
+	b.sync()
+	if b.ix.ReadDenied() == nil {
+		t.Fatal("no record of a closed folder")
+	}
+	open()
+	b.build()
+	if d := b.ix.ReadDenied(); d != nil {
+		t.Fatalf("%+v", d)
+	}
+	if s := b.take(); len(s.NotRead) != 0 {
+		t.Fatalf("%+v", s.NotRead)
+	}
+}
+
+// A damaged index is read once for its refusal, until it or the damaged
+// folder is another.
+func TestADamagedIndexIsRefusedWithoutReadingItAgain(t *testing.T) {
+	b := newHistBed(t)
+	db := filepath.Join(b.ix.P.GufiIndex, "beta", "db.db")
+	good, _ := os.ReadFile(db)
+	os.WriteFile(db, []byte(strings.Repeat("no database ", 100)), 0o644)
+	waits := func() string {
+		_, body, _ := b.do("GET", "/api/kb/history", nil)
+		s, _ := body["waits"].(string)
+		return s
+	}
+	first := waits()
+	if !strings.Contains(first, "damaged (beta)") {
+		t.Fatalf("%q", first)
+	}
+	was := b.ix.History.refused
+	if second := waits(); second != first || b.ix.History.refused != was {
+		t.Fatalf("%q, read again: %v", second, b.ix.History.refused != was)
+	}
+	os.WriteFile(db, good, 0o644)
+	if w := waits(); w != "" || len(b.ix.History.List()) != 1 {
+		t.Fatalf("whole again: %q", w)
+	}
+}
+
+// Two that ask at once whether a snapshot is due take one.
+func TestTwoAskingAtOnceTakeOneSnapshot(t *testing.T) {
+	b := newHistBed(t)
+	took := make(chan bool, 4)
+	for range cap(took) {
+		go func() {
+			m, err := b.ix.History.CaptureIfStale(context.Background())
+			took <- err == nil && m != nil
+		}()
+	}
+	n := 0
+	for range cap(took) {
+		if <-took {
+			n++
+		}
+	}
+	if n != 1 || len(b.ix.History.List()) != 1 {
+		t.Fatalf("%d taken, %d there", n, len(b.ix.History.List()))
+	}
+	// One asked for meanwhile counts as well.
+	b.ix.History.delete(b.ix.History.List()[0].ID)
+	m, err := b.ix.History.capture(context.Background(), func() bool {
+		if b.ix.History.taking.TryLock() {
+			t.Error("asked with no lock held")
+		}
+		return false
+	})
+	if m != nil || err != nil || len(b.ix.History.List()) != 0 {
+		t.Fatalf("%v %v", m, err)
+	}
+}
+
+// A folder not read before and deleted since has its files removed, and is
+// said to have none.
+func TestAFolderNotReadAndThenDeleted(t *testing.T) {
+	b := newHistBed(t)
+	first := b.take()
+	open := b.close("beta")
+	b.build()
+	second := b.take()
+	open()
+	os.RemoveAll(filepath.Join(b.kb, "beta"))
+	b.build()
+	d := b.diff(second, b.take(), diffCounts{Removed: 2})
+	if len(d.NotRead) != 1 || d.NotRead[0] != (notReadLine{Path: "beta", Files: 2, AsOf: first.TakenAt, Then: true, Gone: true}) {
+		t.Fatalf("%+v", d.NotRead)
+	}
+}
+
+// A file of History is written beside and put in place: one that cannot be
+// leaves what is there, and what a stop left beside is removed.
+func TestAFileOfHistoryIsPutInPlaceWhole(t *testing.T) {
+	b := newHistBed(t)
+	one := b.take()
+	dir := b.ix.History.dir
+	left := filepath.Join(dir, "5"+keptEnd+tmpEnd)
+	write(t, left, "a part")
+	if n := len(b.ix.History.List()); n != 1 {
+		t.Fatalf("%d snapshots", n)
+	}
+	file := b.ix.History.fileFor(one.ID)
+	was, _ := os.ReadFile(file)
+	os.Mkdir(file+tmpEnd, 0o755)
+	write(t, filepath.Join(file+tmpEnd, "x"), "in the way")
+	if err := writeGz(file, one); err == nil {
+		t.Fatal("no error")
+	}
+	if now, _ := os.ReadFile(file); string(now) != string(was) {
+		t.Fatal("the one there is another")
+	}
+	os.RemoveAll(file + tmpEnd)
+	b.take()
+	if exists(left) {
+		t.Fatal("a part is left")
+	}
+}

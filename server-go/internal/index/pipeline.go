@@ -486,6 +486,7 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 	if err := prepareIndex(built, locked); err != nil {
 		return "", err
 	}
+	c.denied = nil
 	var unmade []string
 	var umu sync.Mutex
 	done := make(chan struct{})
@@ -520,9 +521,19 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 				ix.deniedTo(paths)
 				return
 			}
-			ix.recordDenied(paths)
 		},
 		onErr: func(line string) {
+			// gufi_dir2index goes on past a folder it may not read, and
+			// ends well: this line is all it says.
+			if ix.deniedTo == nil && deniedLineRe.MatchString(line) {
+				umu.Lock()
+				for _, p := range DeniedPaths(line) {
+					if st, err := os.Lstat(p); err == nil && st.IsDir() && !staging.In(p) {
+						c.denied = append(c.denied, p)
+					}
+				}
+				umu.Unlock()
+			}
 			for _, d := range unmadeIndexDirs(line) {
 				if p := sourceOf(d, built, src); p != "" && !staging.In(p) {
 					umu.Lock()
@@ -548,7 +559,7 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 			}
 			try--
 			umu.Lock()
-			unmade = nil
+			unmade, c.denied = nil, nil
 			umu.Unlock()
 			_, r, err = c.runToolR(nil, gufi)
 			continue
@@ -559,7 +570,7 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 			err = ErrCancelled
 		case <-time.After(time.Duration(try) * 10 * time.Second):
 			umu.Lock()
-			unmade = nil
+			unmade, c.denied = nil, nil
 			umu.Unlock()
 			_, r, err = c.runToolR(nil, gufi)
 		}
@@ -592,11 +603,7 @@ func (c *jobCtx) names(src, dest string, maxLevel0 bool) (string, error) {
 			ph.finish("")
 			return built, nil
 		}
-		var was []string
-		if d := ix.ReadDenied(); d != nil {
-			was = d.Folders
-		}
-		ix.recordDenied(append(was, unmade...))
+		c.denied = append(c.denied, unmade...)
 	}
 	ph.finish("")
 	return built, nil
@@ -1573,6 +1580,7 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 	}); err != nil {
 		return err
 	}
+	c.placedDenied(cleaned, false)
 	c.searchable()
 	ix.afterChange(cleaned)
 	return nil
@@ -1637,6 +1645,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 	}); err != nil {
 		return err
 	}
+	c.placedDenied(rel, true)
 	c.searchable()
 	ix.afterChange(rel)
 	return placed
@@ -2169,6 +2178,11 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 		return err
 	}
 	if err := ix.verifyTree(c.ctx, built); err != nil {
+		if inside := ix.inLibrary(c.denied); slices.Contains(inside, "") {
+			// The library's own folder: the index stays as it was.
+			was, more := ix.deniedNow()
+			ix.setDenied(append(was, inside...), more)
+		}
 		return err
 	}
 	target := built
@@ -2176,6 +2190,7 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 		if err := swapIn(built, dest); err != nil {
 			return err
 		}
+		c.placedDenied("", false)
 		target = dest
 		c.searchable()
 		c.log("names are searchable")
@@ -2237,6 +2252,7 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 				// it in use need not look in every database.
 				ix.noteBuilt(dest)
 			}
+			c.placedDenied("", false)
 			c.searchable()
 		}
 		if placed != nil {

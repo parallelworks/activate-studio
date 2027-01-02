@@ -13,9 +13,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
-	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 )
 
@@ -64,6 +64,28 @@ func damaged(folder string) error {
 	return apierr.New(409, "A part of the library's index is damaged (%s), so no snapshot is taken until it is built again: press Update index in Settings, Indexing, Libraries.", folder)
 }
 
+// refusal is a damaged index no snapshot was taken of: its time, and the
+// folder with its database as it was. The index's time is not looked for
+// below its third level, so a folder there built again shows by its own.
+type refusal struct {
+	indexed int64
+	folder  string
+	size    int64
+	mtime   time.Time
+}
+
+func (h *History) refusalOf(indexed int64, folder string) *refusal {
+	r := &refusal{indexed: indexed, folder: folder}
+	if st, err := os.Stat(filepath.Join(h.ix.P.GufiIndex, filepath.FromSlash(folder), "db.db")); err == nil {
+		r.size, r.mtime = st.Size(), st.ModTime()
+	}
+	return r
+}
+
+func (r *refusal) same(o *refusal) bool {
+	return r.indexed == o.indexed && r.folder == o.folder && r.size == o.size && r.mtime.Equal(o.mtime)
+}
+
 // folderSet is folders by path; a path is in one that is it or above it.
 type folderSet map[string]bool
 
@@ -96,42 +118,22 @@ func foldersOf(paths []string) folderSet {
 	return out
 }
 
-// unread are the folders of the library that could not be read: as the last
-// build or sync recorded, as gufi_query said of the index (u), and those
-// before had that still cannot be opened.
-func (h *History) unread(u gufi.Unread, before *snapshot) folderSet {
-	h.ix.mu.Lock()
-	paths := slices.Clone(h.ix.kbDenied)
-	h.ix.mu.Unlock()
-	if d := h.ix.ReadDenied(); d != nil {
-		for _, p := range d.Folders {
-			if rel, err := filepath.Rel(h.ix.P.KBRoot, p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				if rel == "." {
-					rel = ""
-				}
-				paths = append(paths, filepath.ToSlash(rel))
-			}
+// stillClosed adds to unread the folders before had that still cannot be
+// opened, where the record has only some of them (deniedNow).
+func (h *History) stillClosed(unread folderSet, before *snapshot) {
+	for _, n := range before.NotRead {
+		if _, ok := unread.of(n.Path); ok {
+			continue
+		}
+		f, err := os.Open(filepath.Join(h.ix.P.KBRoot, filepath.FromSlash(n.Path)))
+		if err == nil {
+			_, err = f.Readdirnames(1)
+			f.Close()
+		}
+		if errors.Is(err, fs.ErrPermission) {
+			unread[n.Path] = true
 		}
 	}
-	paths = append(paths, gufi.Under(h.ix.P.GufiIndex, u.Denied)...)
-	if before != nil {
-		// A pass over one folder records only what it could not read there.
-		known := foldersOf(paths)
-		for _, n := range before.NotRead {
-			if _, ok := known.of(n.Path); ok {
-				continue
-			}
-			f, err := os.Open(filepath.Join(h.ix.P.KBRoot, filepath.FromSlash(n.Path)))
-			if err == nil {
-				_, err = f.Readdirnames(1)
-				f.Close()
-			}
-			if errors.Is(err, fs.ErrPermission) {
-				paths = append(paths, n.Path)
-			}
-		}
-	}
-	return foldersOf(paths)
 }
 
 // fillUnread gives snap, which has the index's files, its folders not read
@@ -277,6 +279,10 @@ func sortEntries(entries []Entry) {
 // dropKept removes the files of files last known that no snapshot names,
 // where every snapshot could be asked. Call with taking.
 func (h *History) dropKept() {
+	left, _ := filepath.Glob(filepath.Join(h.dir, "*.gz"+tmpEnd))
+	for _, f := range left {
+		os.Remove(f)
+	}
 	files, _ := filepath.Glob(filepath.Join(h.dir, "*"+keptEnd))
 	if len(files) == 0 {
 		return
@@ -313,6 +319,9 @@ func readGz(file string) ([]byte, error) {
 	return io.ReadAll(zr)
 }
 
+// writeGz writes v beside file and puts it in its place, so a full disk or a
+// stop leaves the one there, or none, and never a part of one. Call with
+// taking: what a stop left beside is removed by dropKept.
 func writeGz(file string, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -322,19 +331,31 @@ func writeGz(file string, v any) error {
 	zw := gzip.NewWriter(&gz)
 	zw.Write(b)
 	zw.Close()
-	return os.WriteFile(file, gz.Bytes(), posixaccess.OwnFile(0o644))
+	tmp := file + tmpEnd
+	err = os.WriteFile(tmp, gz.Bytes(), posixaccess.OwnFile(0o644))
+	if err == nil {
+		err = os.Rename(tmp, file)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
 }
+
+// tmpEnd ends the name of a file being written.
+const tmpEnd = ".tmp"
 
 // notReadLine is a folder a comparison cannot tell the changes of.
 type notReadLine struct {
 	Path  string `json:"path"`
 	Files int    `json:"files"`
 	AsOf  int64  `json:"asOf,omitempty"`
-	// Then: it could not be read at the earlier of the two and could at the
-	// later, which has Files files there. New: nothing was known of them, so
-	// they are not counted as added.
+	// Then: it could not be read at the earlier of the two, and the later
+	// one names it no more. New: nothing was known of its files, so they are
+	// not counted as added. Gone: the later one has no file there.
 	Then bool `json:"then,omitempty"`
 	New  bool `json:"new,omitempty"`
+	Gone bool `json:"gone,omitempty"`
 }
 
 // unsure is what a comparison of a with b does not count, since a folder
@@ -416,12 +437,20 @@ func (u *unsure) lines() (shown []notReadLine, more int) {
 			shown = append(shown, l)
 		}
 	}
+	there := map[string]bool{}
+	if len(u.inA) > 0 {
+		for _, e := range u.b.Entries {
+			if f, ok := u.inA.of(e.Path); ok {
+				there[f] = true
+			}
+		}
+	}
 	for _, n := range u.a.NotRead {
 		if _, ok := u.inB.of(n.Path); ok {
 			continue
 		}
 		if n.Files > 0 {
-			shown = append(shown, notReadLine{Path: n.Path, Files: n.Files, AsOf: n.AsOf, Then: true})
+			shown = append(shown, notReadLine{Path: n.Path, Files: n.Files, AsOf: n.AsOf, Then: true, Gone: !there[n.Path]})
 		} else if c := u.come[n.Path]; c > 0 {
 			shown = append(shown, notReadLine{Path: n.Path, Files: c, Then: true, New: true})
 		}

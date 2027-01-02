@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -69,9 +70,15 @@ type History struct {
 	// snapshots read whole, which a diff and a level walk reuse.
 	metas  map[string]metaEntry
 	parsed []*snapshot
-	// taking is held while a snapshot is taken, or the files of files last
-	// known (NotRead.Kept) that none names any more are removed.
+	// taking is held from reading the snapshot before to writing the new
+	// one, and while the files of files last known (NotRead.Kept) that none
+	// names any more are removed.
 	taking sync.Mutex
+	// due is held while CaptureIfStale asks whether a snapshot is due and
+	// takes it, so a second one sees the first's.
+	due sync.Mutex
+	// refused is the last refusal of a damaged index (damagedNow), under mu.
+	refused *refusal
 }
 
 type metaEntry struct {
@@ -79,8 +86,6 @@ type metaEntry struct {
 	mtime time.Time
 	meta  SnapshotMeta
 	kept  []string
-	// short: it names folders that could not be read.
-	short bool
 }
 
 func newHistory(ix *Indexer) *History {
@@ -175,7 +180,7 @@ func (h *History) readMeta(id string) (m metaEntry, err error) {
 
 // head is s without its entries.
 func (s *snapshot) head() metaEntry {
-	return metaEntry{meta: s.SnapshotMeta, kept: s.keptNames(), short: len(s.NotRead) > 0}
+	return metaEntry{meta: s.SnapshotMeta, kept: s.keptNames()}
 }
 
 // readParsed is read, reusing the last few snapshots read whole while
@@ -315,12 +320,16 @@ func isASCII(s string) bool {
 }
 
 // Capture takes a snapshot now.
-func (h *History) Capture(ctx context.Context) (*SnapshotMeta, error) {
+func (h *History) Capture(ctx context.Context) (*SnapshotMeta, error) { return h.capture(ctx, nil) }
+
+// capture is Capture, which takes none where still, asked once the index is
+// read and no other is being written, says it is due no more.
+func (h *History) capture(ctx context.Context, still func() bool) (*SnapshotMeta, error) {
 	if !h.available() || h.ix.App == nil || h.ix.App.Gufi == nil {
 		return nil, nil
 	}
-	h.taking.Lock()
-	defer h.taking.Unlock()
+	indexed := h.indexMtime()
+	denied, more := h.ix.deniedNow()
 	threads := min(max(CPUCount(), 1), 16)
 	res, err := h.ix.App.Gufi.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: []string{"-n", strconv.Itoa(threads), "-d", gufi.Delim,
 		"-E", "SELECT rpath(sname, sroll, name), size, mtime, inode FROM vrpentries;", h.ix.P.GufiIndex}})
@@ -352,31 +361,39 @@ func (h *History) Capture(ctx context.Context) (*SnapshotMeta, error) {
 	if entries == nil {
 		entries = []Entry{}
 	}
-	takenAt := time.Now().Unix()
-	snap := snapshot{SnapshotMeta: SnapshotMeta{ID: strconv.FormatInt(takenAt, 10), TakenAt: takenAt, Files: len(entries), Bytes: total}, Entries: entries}
 	u := gufi.UnreadOf(res.Stderr, res.StderrCut)
-	if d := gufi.Under(h.ix.P.GufiIndex, u.Damaged); len(d) > 0 {
+	d := gufi.Under(h.ix.P.GufiIndex, u.Damaged)
+	h.mu.Lock()
+	h.refused = nil
+	if len(d) > 0 {
+		h.refused = h.refusalOf(indexed, d[0])
+	}
+	h.mu.Unlock()
+	if len(d) > 0 {
 		return nil, damaged(d[0])
 	}
+	h.taking.Lock()
+	defer h.taking.Unlock()
+	if still != nil && !still() {
+		return nil, nil
+	}
+	takenAt := time.Now().Unix()
+	snap := snapshot{SnapshotMeta: SnapshotMeta{ID: strconv.FormatInt(takenAt, 10), TakenAt: takenAt, Files: len(entries), Bytes: total}, NotReadMore: more, Entries: entries}
 	if u.Cut {
-		snap.NotReadMore = 1
+		snap.NotReadMore++
 	}
-	unread := h.unread(u, nil)
-	var before *snapshot
-	if all := h.List(); len(all) > 0 {
-		last := all[len(all)-1].ID
-		h.mu.Lock()
-		short := h.metas[last].short
-		h.mu.Unlock()
-		// The one before is read only where a folder is not. One that does
-		// not read is as none.
-		if short || len(unread) > 0 && !unread[""] {
-			before, _ = h.readParsed(last)
-			unread = h.unread(u, before)
-		}
-	}
+	unread := foldersOf(append(denied, gufi.Under(h.ix.P.GufiIndex, u.Denied)...))
 	if unread[""] {
 		return nil, notTaken()
+	}
+	// The one before is read only where a folder is not. One that does not
+	// read is as none.
+	var before *snapshot
+	if all := h.List(); len(unread) > 0 && len(all) > 0 {
+		before, _ = h.readParsed(all[len(all)-1].ID)
+	}
+	if before != nil && more > 0 {
+		h.stillClosed(unread, before)
 	}
 	kept := h.fillUnread(&snap, unread, before)
 	if err := os.MkdirAll(h.dir, posixaccess.OwnDir(0o755)); err != nil {
@@ -478,26 +495,41 @@ func (h *History) CaptureIfStale(ctx context.Context) (*SnapshotMeta, error) {
 	if !h.available() {
 		return nil, nil
 	}
-	if h.unread(gufi.Unread{}, nil)[""] {
+	if denied, _ := h.ix.deniedNow(); slices.Contains(denied, "") {
 		return nil, notTaken()
 	}
-	all := h.List()
-	if len(all) > 0 {
-		last := all[len(all)-1]
-		if h.indexMtime() <= last.TakenAt {
-			h.recordCheck()
-			return nil, nil
-		}
-		every := 86400.0
-		if h.ix.App != nil && h.ix.App.Settings != nil {
-			every = float64(h.ix.App.Settings.Effective().HistoryIntervalSec)
-		}
-		if every > 0 && float64(time.Now().Unix()-last.TakenAt) < every {
-			h.recordCheck()
-			return nil, nil
-		}
+	h.due.Lock()
+	defer h.due.Unlock()
+	if !h.isDue() {
+		h.recordCheck()
+		return nil, nil
 	}
-	return h.Capture(ctx)
+	h.mu.Lock()
+	was := h.refused
+	h.mu.Unlock()
+	if was != nil && was.same(h.refusalOf(h.indexMtime(), was.folder)) {
+		// The same index would be read whole to be refused again.
+		return nil, damaged(was.folder)
+	}
+	return h.capture(ctx, h.isDue)
+}
+
+// isDue is whether the index has changed since the last snapshot, and the
+// time between two has passed.
+func (h *History) isDue() bool {
+	all := h.List()
+	if len(all) == 0 {
+		return true
+	}
+	last := all[len(all)-1]
+	if h.indexMtime() <= last.TakenAt {
+		return false
+	}
+	every := 86400.0
+	if h.ix.App != nil && h.ix.App.Settings != nil {
+		every = float64(h.ix.App.Settings.Effective().HistoryIntervalSec)
+	}
+	return every <= 0 || float64(time.Now().Unix()-last.TakenAt) >= every
 }
 
 func (h *History) snapshotOf(id string) (*snapshot, error) { return h.readParsed(id) }
@@ -797,10 +829,10 @@ func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWrite
 		}
 		n = max(1, min(500, n))
 		all := h.List()
+		h.taking.Lock()
 		for _, s := range all[:max(0, len(all)-n)] {
 			h.delete(s.ID)
 		}
-		h.taking.Lock()
 		h.dropKept()
 		h.taking.Unlock()
 		snaps := h.List()

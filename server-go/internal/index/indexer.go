@@ -175,6 +175,10 @@ type Indexer struct {
 	sweepTimerOn bool
 	kickTimer    *time.Timer
 	kbDenied     []string
+	// deniedKnown: kbDenied is from a pass of this start (deniedNow), and
+	// deniedMore how many folders there were that it has not.
+	deniedKnown bool
+	deniedMore  int
 	// folderEmpty: the last sync found nothing at all in the main folder
 	// while its index holds files, and kept the index as it was (HoldOf);
 	// folderOther, that the folder was another than the one indexed, so
@@ -536,6 +540,8 @@ type jobCtx struct {
 	ctx      context.Context
 	threads  int
 	settings Settings
+	// denied are the folders the last walk of names could not read.
+	denied []string
 	// visionKey: LibraryWorkOptions.VisionKey.
 	visionKey func() (key, why string, ok bool)
 	// phaseSeen: LibraryWorkOptions.Phase.
