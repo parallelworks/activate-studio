@@ -222,28 +222,48 @@ func noteEntry(ctx context.Context, file, src string) (rec pagesread.Record, mar
 	if downmarkOCR {
 		var asked []askedPage
 		pages, asked = askedPages(ctx, src)
-		read := map[int]bool{}
+		read, last := map[int]bool{}, 0
 		for _, m := range ocrPageMark.FindAllStringSubmatch(body, -1) {
 			n, _ := strconv.Atoi(m[1])
-			read[n] = true
+			read[n], last = true, max(last, n)
 		}
-		// downmark asks about pages several at once, so the pages that
-		// got a turn are the first to come, not the first in order: past
-		// ocrMaxPages asked, every page asked that paints a picture and
-		// has no mark was not read, wherever it stands. A page of only a
-		// photo that gave no text is named too; reading it once more
-		// costs less than a page that nobody misses.
+		// Past ocrMaxPages asked, every page asked that paints a picture
+		// and has no mark was not read. The limit left as many of them as
+		// there are such pages past ocrMaxPages, the last to come; downmark
+		// asks about several at once, so those are the last in order but
+		// for a swap of turns at the limit. So a page after the last page
+		// read, or among that many last pages with no mark, was left for
+		// the page limit; one before them had its turn and failed, or its
+		// time ran out, and is named as failed ("could not be read"). A
+		// page of only a photo that gave no text is named too; reading it
+		// once more costs less than a page that nobody misses.
 		if len(asked) > ocrMaxPages {
+			var pictured, none []int
 			for _, p := range asked {
-				if p.pictures && !read[p.number] {
-					unread[p.number] = pagesread.PageLimit
+				if p.pictures {
+					pictured = append(pictured, p.number)
+					if !read[p.number] {
+						none = append(none, p.number)
+					}
+				}
+			}
+			left := max(len(pictured)-ocrMaxPages, 0)
+			for i, p := range none {
+				unread[p] = pagesread.Failed
+				if p > last || i >= len(none)-left {
+					unread[p] = pagesread.PageLimit
 				}
 			}
 		}
 	} else {
+		// The first pages were read; of those after them, a page with
+		// nothing on it had nothing to read.
 		pages, _ = PDFPageCount(ctx, src)
+		some, _ := pagesWithSomething(ctx, src, pages)
 		for p := ocrMaxPages + 1; p <= pages; p++ {
-			unread[p] = pagesread.PageLimit
+			if some == nil || some[p] {
+				unread[p] = pagesread.PageLimit
+			}
 		}
 	}
 	rec = pagesread.Build(pages, unread)

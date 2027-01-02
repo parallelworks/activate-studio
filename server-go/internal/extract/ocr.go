@@ -127,11 +127,11 @@ func (x *Extractor) tesseract(ctx context.Context, path string, timeout time.Dur
 // the OCR did not read, zero where it read them all; ran says whether the
 // text was thin and the OCR ran to its end, so that what it gave stands.
 func (x *Extractor) ocrIfThin(ctx context.Context, path, text string) (out string, pages pagesread.Record, ran bool) {
-	n, thin := x.thinText(ctx, path, text)
+	n, some, thin := x.thinPages(ctx, path, text)
 	if !thin {
 		return text, pagesread.Record{}, false
 	}
-	ocr, unread := x.pdfOCR(ctx, path, n)
+	ocr, unread := x.pdfOCR(ctx, path, n, some)
 	if unread == nil {
 		// The OCR did not run, or the pass stopped: nothing was learnt.
 		return text, pagesread.Record{}, false
@@ -148,20 +148,42 @@ func (x *Extractor) ocrIfThin(ctx context.Context, path, text string) (out strin
 }
 
 // thinText reports whether ocrIfThin reads a PDF with OCR, and its page
-// count when it does. The provenance and stamp lines are metadata, not
-// text: an entry is no thicker for carrying them.
+// count when it does.
 func (x *Extractor) thinText(ctx context.Context, path, text string) (pages int, thin bool) {
+	pages, _, thin = x.thinPages(ctx, path, text)
+	return pages, thin
+}
+
+// thinPages is thinText with which pages have something on them (nil for
+// all): only those count, as a page with nothing on it has nothing to
+// read, so a few typed lines and many blank pages are not taken for a
+// scan. The provenance and stamp lines are metadata, not text: an entry
+// is no thicker for carrying them.
+func (x *Extractor) thinPages(ctx context.Context, path, text string) (pages int, some []bool, thin bool) {
 	if strings.Contains(text, downmarkOCRMarker) || strings.Contains(text, OCRHeader) {
-		return 0, false
+		return 0, nil, false
 	}
 	// The entry's provenance and stamp lines are not the document's text; a
 	// stamp is long enough to make a thin page look full.
 	n := pytext.Len(pytext.Strip(IndexText(text)))
 	if n >= ocrTextCeiling {
-		return 0, false
+		return 0, nil, false
 	}
 	pages = x.pageCount(ctx, path)
-	return pages, n < ocrCharsPerPage*pages
+	if n >= ocrCharsPerPage*pages {
+		return pages, nil, false
+	}
+	some, ok := pagesWithSomething(ctx, path, pages)
+	if !ok {
+		return pages, nil, true
+	}
+	count := 0
+	for _, s := range some[1:] {
+		if s {
+			count++
+		}
+	}
+	return pages, some, n < ocrCharsPerPage*count
 }
 
 // pageCount is a PDF's page count: pdfinfo's where poppler is installed,
@@ -192,14 +214,31 @@ func pdfinfoPages(ctx context.Context, bin, path string) (int, bool) {
 
 // pdfOCR renders the first pages of a PDF and reads them with tesseract
 // (enrich.py's _pdf_ocr). The pages are read side by side within the
-// pass's OCR slots and joined in page order. unread are the pages of the
-// document's pages it did not read, and why; nil where it did not run, or
-// the pass stopped.
-func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) (string, map[int]pagesread.Why) {
+// pass's OCR slots and joined in page order. Where some says which pages
+// have something on them (nil for all), the others are neither read nor
+// in the record, nor count against the page limit: the pages read are the
+// first ocrMaxPages with something, drawn in one render to the last of
+// them. unread are the pages of the document's pages it did not read, and
+// why; nil where it did not run, or the pass stopped.
+func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int, some []bool) (string, map[int]pagesread.Why) {
 	if !x.ocr {
 		return "", nil
 	}
-	limit := min(pages, ocrMaxPages)
+	unread := map[int]pagesread.Why{}
+	chosen := map[int]bool{}
+	limit := 0
+	for p := 1; p <= pages; p++ {
+		switch {
+		case some != nil && !some[p]:
+		case len(chosen) < ocrMaxPages:
+			chosen[p], limit = true, p
+		default:
+			unread[p] = pagesread.PageLimit
+		}
+	}
+	if limit == 0 {
+		return "", unread // nothing to read
+	}
 	tmp, err := tempFolder("studio-ocr-")
 	if err != nil {
 		return "", nil
@@ -211,6 +250,7 @@ func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) (string,
 	}
 	pngs, _ := filepath.Glob(filepath.Join(tmp, "page*.png"))
 	sort.Strings(pngs)
+	pngs = slices.DeleteFunc(pngs, func(png string) bool { return !chosen[pageOfPNG(png)] })
 	// Pages not drawn: out of time where the render ran out of it, else
 	// pages the renderer could not draw.
 	notDrawn := pagesread.Failed
@@ -219,17 +259,13 @@ func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) (string,
 		// one it was writing only where it is whole.
 		pngs = drawnPages(pngs)
 		notDrawn = pagesread.TimeLimit
-		x.log("the pages of %s took more than %s to draw: %d of %d are read", path, ocrRenderTimeout, len(pngs), limit)
-	}
-	unread := map[int]pagesread.Why{}
-	for p := limit + 1; p <= pages; p++ {
-		unread[p] = pagesread.PageLimit
+		x.log("the pages of %s took more than %s to draw: %d of %d are read", path, ocrRenderTimeout, len(pngs), len(chosen))
 	}
 	drawn := map[int]bool{}
 	for _, png := range pngs {
 		drawn[pageOfPNG(png)] = true
 	}
-	for p := 1; p <= limit; p++ {
+	for p := range chosen {
 		if !drawn[p] {
 			unread[p] = notDrawn
 		}

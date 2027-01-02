@@ -939,7 +939,18 @@ pages were read after the build has the record's other form,
 `<!-- studio pages 180, read to the end -->`: it is whole, and the look
 that gives older entries their record leaves it as it is. A page that paints no picture,
 such as a blank page of a typed book, has nothing for OCR to read, counts
-against neither limit and is never in the record.
+against neither limit and is never in the record. For the fallback
+reader's OCR, which reads whole pages, a page has something on it where
+it has text (invisible text too), an image, a path or shading it paints
+(in its content or the forms it uses), an annotation, or content that
+could not be read to its end (`extract.hasSomething`, with the PDF
+library's `PaintCount`); only those count for "thin" and are read, so a
+few typed lines and many blank pages are not taken for a scan. A scanned
+page whose picture cannot be decoded takes its turn and is named as
+failed, in a build and in the reading of the rest. Over 1,051 PDFs
+(10,620 pages: office documents, papers, the scans) no page the renderer
+draws anything on was taken for blank; the test costs a read of the text
+layer, 3 to 5 ms on a scan of 180 pages.
 
 The remaining pages are read after the build when a person asks
 (`extract.ReadRest`): eight at a time, from the first the record names,
@@ -1055,11 +1066,14 @@ minute or twenty times what it took, whichever is longer). One look over
 a cache of 100,000 PDF entries and 300,000 others takes about a second.
 An entry written before the record, of a document read with OCR, gets it
 there: where downmark asks OCR about more than 30 pages, every one of
-them that paints a picture and has no OCR mark, wherever it stands
-(downmark asks about pages several at once, so the 30 read are the first
-to come, not the first in order; a page of only a photo that gave no
-text is named too, and reading it once more does no harm), or after the
-fallback reader's OCR the pages past the 30th. It reads the PDF's text
+them that paints a picture and has no OCR mark. As many as there are
+such pages past the 30th were left for the page limit, the last to come:
+a page after the last page read, or among that many last pages with no
+mark (downmark asks about pages several at once, so two may swap turns
+at the limit). One before them had its turn, and failed or ran out of
+time: it is named as failed. A page of only a photo that gave no text is
+named too, and reading it once more does no harm. After the fallback
+reader's OCR, the pages past the 30th with something on them. It reads the PDF's text
 layer alone, about 5 ms a file, with a pause of 5 ms after each.
 Only its first line changes, and only while the entry is of the file as
 it is. The look keeps, in the cache, when it began

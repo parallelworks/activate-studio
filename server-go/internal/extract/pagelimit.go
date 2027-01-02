@@ -49,7 +49,11 @@ func (l *pageLimiter) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]g
 	// costs nothing, counts against no limit, and is never in the record.
 	// The engine reads nothing of it (it skips pictures smaller than
 	// minPicture) and starts no process.
-	if !paintsPicture(req.Page) {
+	// One whose picture could not be read (damaged, or of a kind the
+	// reader cannot decode) has something on it all the same: it takes
+	// its turn, and is named as failed.
+	broken := req.Page.ImageCount > len(req.Page.Images)
+	if !paintsPicture(req.Page) && !broken {
 		return l.engine.ExtractPage(ctx, req)
 	}
 	page := req.PageNumber
@@ -57,6 +61,10 @@ func (l *pageLimiter) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]g
 	if n := l.maxPages; n > 0 && l.pages.Add(1) > int64(n) {
 		l.note(page, pagesread.PageLimit)
 		return l.refuse(fmt.Errorf("%w: page budget of %d reached, later pages were not read", dmocr.ErrBudget, n))
+	}
+	if !paintsPicture(req.Page) {
+		l.note(page, pagesread.Failed)
+		return nil, nil
 	}
 	var deadline time.Time
 	if d := l.total; d > 0 {

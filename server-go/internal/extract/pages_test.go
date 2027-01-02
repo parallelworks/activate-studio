@@ -358,20 +358,25 @@ func TestBlankPagesAreNotInTheRecord(t *testing.T) {
 	}
 }
 
-// TestTheLookNamesEveryAskedPageNotRead: downmark asks about pages several
-// at once, so the 30 that are read are the first to come, not the first in
-// order. Of an entry written before the record, of a document with 40
-// scanned pages of which page 7 was refused and page 35 read, and page 12
-// read but with no text, the look names every scanned page with no mark:
-// 7, 12 and 31 to 40 but 35. Of a document with 30 scanned pages, all of
-// which were read, it names none, though one has no mark.
+// TestTheLookNamesEveryAskedPageNotRead: of an entry written before the
+// record, the look names every scanned page with no mark. The limit left
+// as many as there are scanned pages past 30, the last to come: downmark
+// asks about pages several at once, so those are the last in order but
+// for a swap of turns. A page before them had its turn and failed. Page
+// 12 has no mark in each. Of 40 scanned pages of which page 7 was refused
+// and page 35 read: 7 failed, and 12 and 31 to 40 but 35 left. Of 45 with
+// page 12 damaged: 12 failed and 31 to 45 left, as a build now writes it.
+// Of 45 where page 31 got the turn of page 30: 12 failed, and 30 and 32
+// to 45 left. Of 30, all read, none, though one has no mark.
 func TestTheLookNamesEveryAskedPageNotRead(t *testing.T) {
 	for _, c := range []struct {
 		pages int
 		read  func(p int) bool
 		want  string
 	}{
-		{40, func(p int) bool { return p <= 30 && p != 7 || p == 35 }, "7,12,31-34,36-40 (page limit)"},
+		{40, func(p int) bool { return p <= 30 && p != 7 || p == 35 }, "7 (failed), 12,31-34,36-40 (page limit)"},
+		{45, func(p int) bool { return p <= 30 && p != 12 }, "12 (failed), 31-45 (page limit)"},
+		{45, func(p int) bool { return p <= 29 || p == 31 }, "12 (failed), 30,32-45 (page limit)"},
 		{30, func(int) bool { return true }, ""},
 	} {
 		kbRoot, cache := t.TempDir(), t.TempDir()

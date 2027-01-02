@@ -118,7 +118,11 @@ type Page struct {
 	// read it; a page that paints none has had its text converted to
 	// vector outlines, which needs a renderer instead, or is simply
 	// blank. Nothing else in the result tells those apart.
-	ImageCount  int
+	ImageCount int
+	// PaintCount is how many times the page paints a path or a shading,
+	// in its content and the forms it uses: with no glyphs and no images,
+	// a page that paints nothing has nothing on it but its annotations.
+	PaintCount  int
 	MediaBox    Rect
 	CropBox     Rect
 	Rotation    int
@@ -360,6 +364,7 @@ func (e *pageExtractor) extract(state *pageState, pageNode object.Value, pageNum
 	}
 	page.Glyphs = state.glyphs.take()
 	page.ImageCount = w.imageCount
+	page.PaintCount = w.paints
 
 	// Image data is read only once it is known to be wanted: by the
 	// caller, or by the OCR implementation for a page the policy selects.
@@ -801,6 +806,8 @@ type walker struct {
 	collectImages bool
 	images        []pageImage
 	imageCount    int
+	// paints counts path and shading paintings (Page.PaintCount).
+	paints int
 }
 
 // docScratch holds buffers that page walks reuse across the pages of a
@@ -1197,6 +1204,8 @@ func (w *walker) walkStream(strm, resources object.Value, gs gstate) error {
 			if err != nil {
 				return err
 			}
+		case "S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "sh":
+			w.paints++
 		case "EI":
 			// The lexer delivers an inline image as EI with its dictionary
 			// and data; see readInlineImage.
