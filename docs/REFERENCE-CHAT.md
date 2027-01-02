@@ -44,6 +44,7 @@ With labels chosen in **Scope**, each tool that looks in the libraries keeps to 
 - `query_corpus` counts those files alone, and its answer says that.
 - A library whose labels cannot be read, or not in time, is not read, listed or counted, and the answer says why.
 - The labels limit what the assistant looks for by itself. A file the person named in the chat is read all the same: written by its name with the extension, or by the end of its path from any folder on, whatever the case; linked with **@** or by a file link; or attached. What counts is what the person wrote, not what the assistant wrote; what they add to an answer of the Studio's assistant while it runs counts for that answer. Naming a folder does not open the files in it, and a listing or a count leaves a named file out all the same.
+- A file the chat's own tools wrote is read too, in that chat, under the name it has now: one written by `write_kb_file`, and one the chat could read already that it changed, copied, moved or renamed. The chat keeps the list (`wrote`, `server-go/internal/conversations/wrote.go`) as each write succeeds, so a failed write opens nothing and a running turn has it at once. A file the labels leave out is not opened by an edit, an addition, a copy, a move, a new name or a document made from it, until the person names it.
 
 ### Attachments
 

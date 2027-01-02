@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
@@ -19,11 +20,12 @@ import (
 // list_kb_dir lists those and the folders that lead to them, and
 // read_kb_file and read_original read no other. They limit what the
 // assistant looks for by itself: a file the person named in the chat,
-// linked with @ or attached is read all the same (personNamed). Where a
-// library's labels cannot be read, no file of it is taken to carry one.
+// linked with @ or attached is read all the same (personSaid), and so is
+// one the chat's own tools wrote (wrote). Where a library's labels cannot
+// be read, no file of it is taken to carry one.
 
 // labelsHold is what the model is told a chat's labels limit.
-const labelsHold = "search_kb, read_kb_file, read_original, list_kb_dir and query_corpus give only files with one of those labels, their own or a folder's, in every library. A file the person names in a message, links with @ or attaches is read too."
+const labelsHold = "search_kb, read_kb_file, read_original, list_kb_dir and query_corpus give only files with one of those labels, their own or a folder's, in every library. A file the person names in a message, links with @ or attaches is read too, and so is one these tools wrote in this chat."
 
 // labelRefusals is why each of paths, files of lib, may not be read in a
 // chat limited to labels: nothing for one that may be.
@@ -36,11 +38,11 @@ func (m *Module) labelRefusals(c context.Context, lib libraries.Library, paths [
 	var reach *search.LabelReach
 	var unread error
 	for _, rel := range paths {
-		clean := strings.Join(pathParts(rel), "/")
+		clean := cleanRel(rel)
 		if named == nil {
 			named = m.personSaid(ctx)
 		}
-		if named.names(lib, clean) {
+		if named.reads(lib, clean) {
 			continue
 		}
 		if reach == nil && unread == nil {
@@ -60,16 +62,88 @@ func (m *Module) labelRefusals(c context.Context, lib libraries.Library, paths [
 	return out
 }
 
-// personSaid is what the person wrote, linked and attached in a chat.
+// cleanRel is a path of a library as the index has it.
+func cleanRel(rel string) string { return strings.Join(pathParts(rel), "/") }
+
+// reachable is which of rels, files of p, this chat may read by what the
+// person named, what its tools wrote and, where it has labels, those, by cleanRel. It
+// is asked before a call changes them, for what it makes of them.
+func (m *Module) reachable(ctx ToolCtx, p place, rels ...string) map[string]bool {
+	out := map[string]bool{}
+	if deref(ctx.ConversationID) == "" || m.Corpus == nil {
+		return out
+	}
+	lib, err := m.namedLibrary(p.id(), ctx)
+	if err != nil {
+		// Its labels cannot be read then; what was named or written counts.
+		lib = libraries.Library{ID: p.id(), Label: p.label()}
+	}
+	if len(ctx.LabelScope) > 0 {
+		refused := m.labelRefusals(reqCtx(p.r), lib, rels, ctx)
+		for _, rel := range rels {
+			out[cleanRel(rel)] = refused[rel] == ""
+		}
+		return out
+	}
+	// Labels chosen later are to hold for what it makes of any other.
+	said := m.personSaid(ctx)
+	for _, rel := range rels {
+		out[cleanRel(rel)] = said.reads(lib, cleanRel(rel))
+	}
+	return out
+}
+
+// wrote keeps rel, which a call just wrote in p, as a file of the chat's
+// own where own says so: its content is the call's, or of a file the chat
+// may read. Any other is forgotten, as another's content is there now.
+func (m *Module) wrote(ctx ToolCtx, p place, rel string, own bool) {
+	id := deref(ctx.ConversationID)
+	if id == "" {
+		return
+	}
+	rels := []string{cleanRel(rel)}
+	if own {
+		m.Conv.KeepWrote(id, p.id(), rels, nil)
+	} else {
+		m.Conv.KeepWrote(id, p.id(), nil, rels)
+	}
+}
+
+// movedOwn keeps what a move, a rename or a copy made of the files the
+// chat may read (may, from reachable before it): each is its own where it
+// is now. One of a file the chat may not read opens nothing.
+func (m *Module) movedOwn(ctx ToolCtx, p place, moved []kb.Moved, may map[string]bool, copied bool) {
+	id := deref(ctx.ConversationID)
+	if id == "" {
+		return
+	}
+	for _, mv := range moved {
+		from, to := cleanRel(mv.From), cleanRel(mv.To)
+		m.Conv.MoveWrote(id, p.id(), from, to, copied)
+		if may[from] {
+			m.Conv.KeepWrote(id, p.id(), []string{to}, nil)
+		}
+	}
+}
+
+// personSaid is what the person wrote, linked and attached in a chat, and
+// the files its tools wrote.
 type personSaid struct {
 	texts []string // lower case
 	links map[[2]string]bool
+	wrote map[[2]string]bool
+}
+
+// reads is whether the file rel of lib is read whatever its labels: the
+// person named it, or the chat's tools wrote it.
+func (p *personSaid) reads(lib libraries.Library, rel string) bool {
+	return p.wrote[[2]string{lib.ID, rel}] || p.names(lib, rel)
 }
 
 // personSaid gathers it from the chat as the Studio keeps it, with the
 // message this turn answers (ToolCtx.said), which a chat not kept has alone.
 func (m *Module) personSaid(ctx ToolCtx) *personSaid {
-	p := &personSaid{links: map[[2]string]bool{}}
+	p := &personSaid{links: map[[2]string]bool{}, wrote: map[[2]string]bool{}}
 	home, _ := defaultLibrary(ctx)
 	names := m.libraryNames(ctx)
 	said := func(text string) {
@@ -106,6 +180,9 @@ func (m *Module) personSaid(ctx ToolCtx) *personSaid {
 	}
 	if id := deref(ctx.ConversationID); id != "" {
 		if c := m.Conv.Get(id); c != nil {
+			for _, f := range c.Wrote {
+				p.wrote[[2]string{f.Library, f.Path}] = true
+			}
 			for _, msg := range c.Messages {
 				if msg.Role == "user" {
 					said(deref(msg.Content))

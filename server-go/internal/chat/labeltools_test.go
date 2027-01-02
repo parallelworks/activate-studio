@@ -318,3 +318,156 @@ func TestQueryCorpusCountsTheLabeledFiles(t *testing.T) {
 		t.Errorf("no label: %q", o.Result)
 	}
 }
+
+// A file the chat's own tools wrote is read in a chat with labels, under
+// the name it has now; a write that failed, a change of a file the labels
+// leave out, and a copy, a move or a document made of one open nothing.
+func TestAFileTheChatWroteIsRead(t *testing.T) {
+	m := labeledTree(t)
+	kbRoot := m.A.Cfg.KBRoot
+	for _, f := range []string{"out/a.md", "out/b.md", "out/c.md", "out/d.md", "out/e.md", "named/src.md", "signed/src.md"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(kbRoot, f)), 0o755)
+		os.WriteFile(filepath.Join(kbRoot, f), []byte("# kept text of "+f+"\n"), 0o644)
+	}
+	labels := []string{"review"}
+	conv := ""
+	begin := func(said string) {
+		conv = m.Conv.Create(nil, "").ID
+		m.Conv.RecordUserTurn(conv, "u1", said, nil, "")
+	}
+	run := func(fails bool, tool, args string) string {
+		t.Helper()
+		o, _ := m.executeInGo(httptest.NewRequest("POST", "/", nil), tool, args, ToolCtx{ConversationID: sp(conv), LabelScope: labels})
+		if o.Failed != fails {
+			t.Fatalf("%s %s: %+v", tool, args, o)
+		}
+		return o.Result
+	}
+	reads := func(want bool, rels ...string) {
+		t.Helper()
+		for _, rel := range rels {
+			o, _ := m.executeInGo(httptest.NewRequest("POST", "/", nil), "read_kb_file", `{"path":"`+rel+`"}`, ToolCtx{ConversationID: sp(conv), LabelScope: []string{"review"}})
+			if refused := strings.Contains(o.Result, "was not read: this chat's Scope"); refused == want {
+				t.Errorf("%s: read %v, want %v: %.200q", rel, !refused, want, o.Result)
+			}
+		}
+	}
+
+	begin("Write a summary and check it.")
+	run(false, "write_kb_file", `{"path":"new/sum.md","content":"# Sum\n\nFirst.","also":"docx"}`)
+	reads(true, "new/sum.md", "new/sum.docx")
+	run(false, "edit_kb_file", `{"path":"new/sum.md","edits":[{"find":"First.","replace":"Second."}]}`)
+	run(false, "edit_kb_file", `{"path":"new/sum.md","edits":[{"find":"Second.","replace":"Third."}]}`)
+	run(false, "write_kb_file", `{"path":"new/log.txt","content":"one\n","append":true}`)
+	run(false, "write_kb_file", `{"path":"new/log.txt","content":"two\n","append":true}`)
+	reads(true, "new/sum.md", "new/log.txt")
+	// Under its new name alone.
+	run(false, "rename_kb_file", `{"path":"new/sum.md","name":"total.md"}`)
+	run(false, "copy_kb_files", `{"paths":["new/total.md"],"dest":"copies"}`)
+	run(false, "move_kb_files", `{"paths":["new"],"dest":"moved"}`)
+	reads(true, "moved/new/total.md", "moved/new/log.txt", "copies/total.md")
+	reads(false, "new/sum.md", "new/total.md", "new/log.txt")
+	// Another chat's.
+	was := conv
+	begin("Go on.")
+	reads(false, "moved/new/total.md")
+	conv = was
+
+	// What failed wrote nothing.
+	begin("Go on.")
+	run(true, "write_kb_file", `{"path":"out/a.md","content":"mine"}`)
+	run(true, "edit_kb_file", `{"path":"out/a.md","edits":[{"find":"not in it","replace":"x"}]}`)
+	// A file left out, changed in part, copied, renamed, moved, made into
+	// a document: none of them opens it.
+	run(false, "edit_kb_file", `{"path":"out/a.md","append":"more"}`)
+	run(false, "write_kb_file", `{"path":"out/a.md","content":"more","append":true}`)
+	run(false, "copy_kb_files", `{"paths":["out/a.md"],"dest":"opened"}`)
+	run(false, "rename_kb_file", `{"path":"out/b.md","name":"b2.md"}`)
+	run(false, "move_kb_files", `{"paths":["out/c.md"],"dest":"opened"}`)
+	run(false, "write_kb_file", `{"path":"opened/d.docx","source":"out/d.md"}`)
+	reads(false, "out/a.md", "opened/a.md", "out/b2.md", "opened/c.md", "opened/d.docx")
+	// Written over whole, its text is the chat's own; taken by another
+	// file, it is not.
+	run(false, "write_kb_file", `{"path":"out/e.md","content":"mine","overwrite":true}`)
+	reads(true, "out/e.md")
+	run(false, "write_kb_file", `{"path":"out/e.docx","content":"mine"}`)
+	reads(true, "out/e.docx")
+	run(false, "write_kb_file", `{"path":"out/e.docx","source":"out/d.md","overwrite":true}`)
+	reads(false, "out/e.docx")
+	// Made of a file the labels keep, or one the person named.
+	run(false, "write_kb_file", `{"path":"made/signed.docx","source":"signed/src.md"}`)
+	reads(true, "made/signed.docx")
+	begin("Copy named/src.md for me.")
+	run(false, "copy_kb_files", `{"paths":["named/src.md"],"dest":"made"}`)
+	run(false, "rename_kb_file", `{"path":"made/src.md","name":"fresh.md"}`)
+	reads(true, "made/fresh.md")
+
+	// Written before the chat had labels: its own file is read once it
+	// has; a copy made then of one they leave out is not.
+	begin("Go on.")
+	labels = nil
+	run(false, "write_kb_file", `{"path":"early/mine.md","content":"mine"}`)
+	run(false, "copy_kb_files", `{"paths":["out/a.md"],"dest":"early"}`)
+	reads(true, "early/mine.md")
+	reads(false, "early/a.md")
+}
+
+// In a person's own library too, and in the chat as it is kept.
+func TestAFileWrittenInMyLibraryIsTheChats(t *testing.T) {
+	b := newWhereBed(t)
+	r := b.req(false)
+	conv := b.m.Conv.Create(nil, "ada").ID
+	for _, c := range [][2]string{
+		{"write_kb_file", `{"path":"My library/notes/new.md","content":"mine"}`},
+		{"copy_kb_files", `{"paths":["My library/notes/new.md","My library/notes/idea.md"],"dest":"My library/copies"}`},
+		{"rename_kb_file", `{"path":"My library/notes/new.md","name":"newer.md"}`},
+		{"move_kb_files", `{"paths":["My library/notes/newer.md","My library/notes/todo.md"],"dest":"My library/moved"}`},
+		{"edit_kb_file", `{"path":"My library/notes/idea.md","append":"more"}`},
+	} {
+		if o := b.call(r, conv, c[0], c[1]); o.Failed {
+			t.Fatalf("%v: %+v", c, o)
+		}
+	}
+	var got []string
+	for _, f := range b.m.Conv.Get(conv).Wrote {
+		got = append(got, f.Library+":"+f.Path)
+	}
+	slices.Sort(got)
+	if want := []string{"space-ada:copies/new.md", "space-ada:moved/newer.md"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// In the turn that writes it, the first of a chat, the Studio's loop reads
+// the file back.
+func TestTheLoopReadsBackWhatItWrote(t *testing.T) {
+	env, _ := eightFolders(t, "")
+	m, srv, gw, _ := newTestModule(t, env)
+	var seen [][]string
+	m.Tools = scopeTools{fakeTools: m.Tools.(fakeTools), m: m, mu: &sync.Mutex{}, seen: &seen}
+	gw.load([]reply{call("read_original", `{"path":"sum.md"}`), call("write_kb_file", `{"path":"sum.md","content":"What the survey says."}`), call("read_original", `{"path":"sum.md"}`), text("Checked.")})
+	post(t, srv.URL, map[string]any{"conversationId": "c-new", "userMessageId": "u1", "labelScope": []any{"review"}, "approvals": "auto",
+		"messages": []any{map[string]any{"role": "user", "content": "Write a summary and check it."}}})
+	asked := modelAsked(t, gw)
+	refused, read := strings.Index(asked, "was not read: this chat's Scope"), strings.LastIndex(asked, `"role":"tool"`)
+	if len(seen) != 3 || refused < 0 || !strings.Contains(asked[read:], "What the survey says.") {
+		t.Errorf("run %d times, refused at %d: %s", len(seen), refused, asked)
+	}
+}
+
+// A piko chat's calls reach its own files too, as its tools make them.
+func TestAPikoChatReadsBackWhatItWrote(t *testing.T) {
+	m := labeledTree(t)
+	conv := m.Conv.CreateWith(nil, "", nil, &conversations.PWCodeLink{Session: "s1", LabelScope: []string{"review"}}).ID
+	for _, c := range []struct{ tool, args, want string }{
+		{"read_kb_file", `{"path":"other/no.txt"}`, "was not read: this chat's Scope"},
+		{"write_kb_file", `{"path":"new/sum.md","content":"What the survey says."}`, "Wrote new/sum.md"},
+		{"read_kb_file", `{"path":"new/sum.md"}`, "What the survey says."},
+	} {
+		r := httptest.NewRequest("POST", "/", nil)
+		ctx, _ := m.chatToolCtx(r, conv)
+		if o, _ := m.executeInGo(r, c.tool, c.args, ctx); !strings.Contains(o.Result, c.want) {
+			t.Errorf("%s %s: %q, want %q", c.tool, c.args, o.Result, c.want)
+		}
+	}
+}

@@ -159,6 +159,7 @@ func (m *Module) moveInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 	var moved []kb.Moved
 	var skipped []kb.Skipped
 	renaming := name != "" && dest == parent
+	may := m.reachable(tctx, p, paths...)
 	if renaming {
 		to, err := fs.Rename(r, p.lib, paths[0], name)
 		if err != nil {
@@ -188,6 +189,7 @@ func (m *Module) moveInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 			}
 		}
 	}
+	m.movedOwn(tctx, p, moved, may, false)
 	changed := []string{}
 	var files []conversations.File
 	lines := []string{}
@@ -250,6 +252,7 @@ func (m *Module) copyInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 				}
 			}
 		}
+		m.movedOwn(tctx, p, copied, m.reachable(tctx, p, paths...), true)
 		for _, cp := range copied {
 			made = append(made, cp.To)
 			files = append(files, p.file(cp.To))
@@ -289,6 +292,7 @@ func (m *Module) copyInSpace(r *http.Request, tctx ToolCtx, p place, paths []str
 			lines = append(lines, "Skipped "+p.shown(rel)+": "+err.Error())
 			continue
 		}
+		m.movedOwn(tctx, p, []kb.Moved{{From: rel, To: to}}, m.reachable(tctx, p, rel), true)
 		made = append(made, to)
 		files = append(files, p.file(to))
 		m.note(tctx, p.id(), to)

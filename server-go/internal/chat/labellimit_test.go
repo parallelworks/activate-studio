@@ -206,7 +206,7 @@ func TestTheTextSearchWithoutGufiKeepsToTheLabels(t *testing.T) {
 // The model is told which tools a chat's labels hold.
 func TestTheModelIsToldWhichToolsTheLabelsHold(t *testing.T) {
 	s := scopeSaid(nil, []string{"review"})
-	if !strings.Contains(s, "labeled: review. search_kb, read_kb_file, read_original, list_kb_dir and query_corpus give only files with one of those labels") || !strings.Contains(s, "A file the person names in a message, links with @ or attaches is read too.") {
+	if !strings.Contains(s, "labeled: review. search_kb, read_kb_file, read_original, list_kb_dir and query_corpus give only files with one of those labels") || !strings.Contains(s, "A file the person names in a message, links with @ or attaches is read too, and so is one these tools wrote in this chat.") {
 		t.Errorf("%q", s)
 	}
 }

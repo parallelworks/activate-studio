@@ -539,6 +539,9 @@ type Conversation struct {
 	// SessionName is its pw code session's name as this chat knows it, so
 	// the two keep one name.
 	SessionName *SessionName `json:"sessionName,omitempty"`
+	// Wrote is the files the chat's own tools wrote, where they are now
+	// (KeepWrote, MoveWrote): its labels do not keep it from reading them.
+	Wrote []WroteFile `json:"wrote,omitempty"`
 	// Extra is the stored conversation's other fields and key order.
 	Extra Extra `json:"-"`
 }
@@ -746,7 +749,7 @@ type PWCodeOwed struct {
 
 type conversationFields Conversation
 
-var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "lastTurnAt", "activeBranchId", "messages", "pwcode", "harness", "engine", "sessionName")
+var conversationKeys = keys("id", "title", "owner", "createdAt", "updatedAt", "lastTurnAt", "activeBranchId", "messages", "pwcode", "harness", "engine", "sessionName", "wrote")
 
 // MarshalJSON writes the fields in their declared order over the stored object.
 func (c Conversation) MarshalJSON() ([]byte, error) {
@@ -810,6 +813,7 @@ func (c *Conversation) Clone() *Conversation {
 		n := *c.SessionName
 		d.SessionName = &n
 	}
+	d.Wrote = append([]WroteFile(nil), c.Wrote...)
 	d.Messages = make([]Message, len(c.Messages))
 	for i, m := range c.Messages {
 		d.Messages[i] = m

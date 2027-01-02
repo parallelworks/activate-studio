@@ -309,7 +309,7 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 - In a chat the Studio answers: which libraries it searches, such as **Searches all libraries**. Click it to choose libraries and labels. In a piko chat that is **Scope** in the **…** menu, and a narrower choice shows at the top.
 - When a piko conversation nears what its model can hold, the line says how full it is. Click it for the counts.
 
-The Studio's tools keep to the libraries ticked and to files with a label ticked; a file you name or link with **@** is read without one.
+The Studio's tools keep to the libraries ticked and to files with a label ticked; one you name, link with **@** or had written is read without it.
 
 In a piko chat, a change of Scope counts from piko's next search or read, in a running answer too; piko is told of it once, then or with your next message. **+**, **Tools** changes count from your next message.
 

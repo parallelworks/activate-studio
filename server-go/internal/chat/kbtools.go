@@ -160,7 +160,7 @@ func (m *Module) toolWriteKBFile(r *http.Request, args map[string]any, tctx Tool
 	m.note(tctx, p.id(), rel)
 	limit := tctx.rowLimit(rel)
 	if adding && exists {
-		return m.appendKBFile(r, p, rel, ext, content, limit)
+		return m.appendKBFile(r, tctx, p, rel, ext, content, limit)
 	}
 	// The other formats asked for beside a Markdown file: checked before
 	// anything is written, so the call writes all of them or none.
@@ -222,6 +222,8 @@ func (m *Module) toolWriteKBFile(r *http.Request, args map[string]any, tctx Tool
 		}
 		return nil, err
 	}
+	// Made from a file the chat may not read, it is not one it may.
+	m.wrote(tctx, p, rel, source == "" || m.reachable(tctx, p, source)[cleanRel(source)])
 	if source != "" {
 		m.made.set(p.key(rel), p.key(source), data)
 	} else {
@@ -241,6 +243,7 @@ func (m *Module) toolWriteKBFile(r *http.Request, args map[string]any, tctx Tool
 			}
 			return nil, err
 		}
+		m.wrote(tctx, p, x.rel, true)
 		m.made.set(p.key(x.rel), p.key(rel), out.Data)
 		alsoMade = append(alsoMade, x.rel+" ("+out.Note+")")
 		links = append(links, p.link(x.rel))
@@ -841,7 +844,7 @@ func splitFirst(p string) string {
 
 // appendKBFile adds a part to a file already in the library: text at its
 // end, rows to a workbook's sheets.
-func (m *Module) appendKBFile(r *http.Request, p place, rel, ext, content string, limit int) (*Outcome, error) {
+func (m *Module) appendKBFile(r *http.Request, tctx ToolCtx, p place, rel, ext, content string, limit int) (*Outcome, error) {
 	old, err := p.read(rel, 64<<20)
 	if err != nil {
 		return &Outcome{Result: "Could not read " + p.shown(rel) + " to add to it: " + err.Error(), Summary: "error"}, nil
@@ -865,12 +868,14 @@ func (m *Module) appendKBFile(r *http.Request, p place, rel, ext, content string
 	if len(data) > 32*1024*1024 {
 		return &Outcome{Result: rel + " would be over 32 MB; write the rest as another file.", Summary: "too large"}, nil
 	}
+	may := m.reachable(tctx, p, rel)[cleanRel(rel)]
 	if err := p.write(rel, data); err != nil {
 		if p.space {
 			return &Outcome{Result: "Could not add to " + p.shown(rel) + ": " + err.Error(), Summary: "error", Failed: true}, nil
 		}
 		return nil, err
 	}
+	m.wrote(tctx, p, rel, may)
 	m.made.drop(p.key(rel))
 	ms := p.reindex(r.Context(), rel)
 	return &Outcome{
