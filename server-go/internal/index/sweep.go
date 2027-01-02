@@ -137,30 +137,8 @@ func (ix *Indexer) scanKbDirsUntil(ctx context.Context, progress func(done int))
 	if ctx.Err() != nil {
 		return s
 	}
-	ix.mu.Lock()
-	ix.kbDenied = s.Denied
-	ix.mu.Unlock()
-	var abs []string
-	for _, rel := range s.Denied {
-		if rel == "" {
-			abs = append(abs, ix.P.KBRoot)
-		} else {
-			abs = append(abs, filepath.Join(ix.P.KBRoot, rel))
-		}
-	}
-	ix.recordDenied(abs)
+	ix.scannedDenied(s)
 	return s
-}
-
-func (ix *Indexer) underDenied(rel string) bool {
-	ix.mu.Lock()
-	defer ix.mu.Unlock()
-	for _, d := range ix.kbDenied {
-		if d == "" || rel == d || strings.HasPrefix(rel, d+"/") {
-			return true
-		}
-	}
-	return false
 }
 
 // sweepState is sweep-state.json: each folder's latest change as the sync
@@ -235,9 +213,10 @@ func (ix *Indexer) loadSweepState() sweepState {
 }
 
 // sweepSnapshot is each folder's latest change, keyed as the sync records
-// them, and the scan it came from.
+// them, and the scan it came from. What the scan could not list is not
+// recorded: the build it is for records what it left out once in place.
 func (ix *Indexer) sweepSnapshot() (sweepState, Scan) {
-	scan := ix.scanKbDirs()
+	scan := ScanLatestUntil(context.Background(), ix.P.KBRoot, ix.SkipDirs(), nil)
 	s := sweepState{m: map[string]float64{}}
 	for _, rel := range scan.Order {
 		k := rel
@@ -631,7 +610,7 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 		if rel == "" || rel == "." {
 			continue
 		}
-		if _, ok := scan.Latest[rel]; !ok && !ix.underDenied(rel) && !underAny(rel, scan.Kept) {
+		if _, ok := scan.Latest[rel]; !ok && !underAny(rel, scan.Denied) && !underAny(rel, scan.Kept) {
 			removed = append(removed, rel)
 		}
 	}
@@ -823,7 +802,7 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 			// is kept as it was recorded, so that one gone meanwhile is
 			// removed once the folder is listed again.
 			for _, rel := range state.keys {
-				if _, ok := scan.Latest[rel]; !ok && (ix.underDenied(rel) || underAny(rel, scan.Kept)) {
+				if _, ok := scan.Latest[rel]; !ok && (underAny(rel, scan.Denied) || underAny(rel, scan.Kept)) {
 					next.set(rel, state.m[rel])
 				}
 			}

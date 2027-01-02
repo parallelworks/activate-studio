@@ -499,6 +499,22 @@ A file's own labels show green in the viewer, and labels it inherits from a fold
 - The two maps each show one library, picked beside the map or in its full screen. The semantic map of a library on a remote computer is fetched, with a sample of up to 3,000 files, and **Refresh** fetches it again.
 - History's **Who changed what** gives the account, what they did and the path.
 
+### A folder that could not be read in History
+
+A snapshot is the list of files in the index (`INDEX_BASE/history/<time>.json.gz`). A folder the Studio's account may not open, in the library or in its index, is named in the snapshot as not read, and its files are kept as last known (`server-go/internal/index/historyunread.go`):
+
+- Where the index still has its files, as after a background sync, they are the index's. Where it has not, as after **Update index**, they are those of the snapshot before, written once to `<time>.kept.gz` beside it. Later snapshots name that file and do not copy it, however long the folder stays so, and it goes with the last snapshot that names it.
+- The date is that of the last snapshot taken while the folder could be read. Where none was, History says **as last known**. A folder of which nothing was ever known is listed in the folder above it with no files, and a comparison has no line for it.
+- The total of a snapshot holds these files, and says beside it how many were last read earlier.
+- A comparison counts nothing of such a folder as removed or changed. It names the 20 with the most files, then how many more there are. A file moved out of one counts as moved. Once the folder can be read again, or is gone, its changes are counted in the next snapshot and may be older than the one before it. The folder is then listed under **Could not be read before**, and where it has no files any more the line says so.
+- A snapshot names up to 5,000 such folders, those with the most files first, and has the number of the rest. Files that may be in one of those are said not to be known, and are never counted as added or removed.
+- The folders are those of `INDEX_BASE/denied.json`, which the Library page reads too. A sync records what its scan could not list. A build, or a pass over one folder, records what `gufi_dir2index` was refused, once the new index is in place, and leaves the record of the rest of the library. A folder that is open again stays recorded until the index has it. The file names 200 and counts the rest.
+- Snapshots taken before this was recorded name no such folder, so two of them compare as before.
+
+No snapshot is taken while the library's own folder cannot be read, or while a folder of its index is damaged, and History says why. **Update index** builds a damaged index again. Opening the page does not read a damaged index whole each time: the refusal is kept until the index, or the damaged folder in it, changes; **Capture now** always asks again. While the library follows its folders' permissions, History is off for everyone, administrators too, so it names no folder to a person who may not open it.
+
+On a made-up library of a million files and a folder of a million more that could not be read, a snapshot is 27.7 MB and takes 1.5 s, 0.3 s of it for that folder; its files are another 27.7 MB, written once. Copied into each snapshot they would double both.
+
 ## Adding material
 
 Drag files or folders onto the tree in the **Library**, or use **+ Add**, which also takes a web address to save a page or PDF. A web page added by address is reduced to its text, with its address recorded; a PDF is saved as it is. **Add** has a **New folder** field: type a path, nested if you like, to create a folder and add into it. A dropped folder keeps its structure, and a missing destination folder is created. A folder of a library that is read only takes no drop, of files from the computer or of rows dragged in the tree: while a drag is over it, its row says why in Paste's words ("<library> is read only"), and a drop there that does nothing says it in a notice over the page, so no row moves.

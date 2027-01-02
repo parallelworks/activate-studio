@@ -544,6 +544,8 @@ type DeniedRecord struct {
 	Folders []string `json:"folders"`
 	Files   int      `json:"files"`
 	At      string   `json:"at"`
+	// More is how many more folders there were than it names.
+	More int `json:"more,omitempty"`
 }
 
 func (ix *Indexer) deniedFile() string { return filepath.Join(ix.P.IndexBase, "denied.json") }
@@ -565,8 +567,8 @@ func ReadDeniedFile(file string) *DeniedRecord {
 }
 
 // RecordDeniedFile is recordDenied: nothing denied clears it.
-func RecordDeniedFile(file string, folders []string, files int) {
-	if len(folders) == 0 && files == 0 {
+func RecordDeniedFile(file string, folders []string, files, more int) {
+	if len(folders) == 0 && files == 0 && more == 0 {
 		os.Remove(file)
 		return
 	}
@@ -578,15 +580,91 @@ func RecordDeniedFile(file string, folders []string, files int) {
 			uniq = append(uniq, f)
 		}
 	}
-	if len(uniq) > 200 {
+	if over := len(uniq) - 200; over > 0 {
 		uniq = uniq[:200]
+		more += over
 	}
 	os.MkdirAll(filepath.Dir(file), 0o755)
-	b, _ := json.Marshal(DeniedRecord{Folders: uniq, Files: files, At: isoNow()})
+	b, _ := json.Marshal(DeniedRecord{Folders: uniq, Files: files, At: isoNow(), More: more})
 	os.WriteFile(file, b, posixaccess.OwnFile(0o644))
 }
 
-func (ix *Indexer) recordDenied(folders []string) { RecordDeniedFile(ix.deniedFile(), folders, 0) }
+// setDenied records the folders of the library that could not be read, by
+// their paths in it, and how many more there were.
+func (ix *Indexer) setDenied(rels []string, more int) {
+	ix.mu.Lock()
+	ix.kbDenied, ix.deniedMore, ix.deniedKnown = rels, more, true
+	ix.mu.Unlock()
+	abs := make([]string, len(rels))
+	for i, rel := range rels {
+		abs[i] = filepath.Join(ix.P.KBRoot, rel)
+	}
+	RecordDeniedFile(ix.deniedFile(), abs, 0, more)
+}
+
+// deniedNow is the folders the passes so far could not read, by their paths
+// in the library, and how many more there were. Before the first pass of a
+// start it is what denied.json says.
+func (ix *Indexer) deniedNow() (rels []string, more int) {
+	ix.mu.Lock()
+	rels, more, known := slices.Clone(ix.kbDenied), ix.deniedMore, ix.deniedKnown
+	ix.mu.Unlock()
+	if known {
+		return rels, more
+	}
+	d := ix.ReadDenied()
+	if d == nil {
+		return nil, 0
+	}
+	return ix.inLibrary(d.Folders), d.More
+}
+
+// inLibrary is the paths in the library of the folders abs, without those
+// outside it.
+func (ix *Indexer) inLibrary(abs []string) []string {
+	var out []string
+	for _, p := range abs {
+		rel, err := filepath.Rel(ix.P.KBRoot, p)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if rel == "." {
+			rel = ""
+		}
+		out = append(out, filepath.ToSlash(rel))
+	}
+	return out
+}
+
+// scannedDenied records the folders a sync's scan could not list. One that it
+// can list again and the index has not stays until it is indexed
+// (placedDenied), so that no one takes its files for gone meanwhile.
+func (ix *Indexer) scannedDenied(s Scan) {
+	now := slices.Clone(s.Denied)
+	was, _ := ix.deniedNow()
+	for _, d := range was {
+		if _, listed := s.Latest[d]; listed && !underAny(d, s.Denied) && !exists(filepath.Join(ix.P.GufiIndex, d, "db.db")) {
+			now = append(now, d)
+		}
+	}
+	ix.setDenied(now, 0)
+}
+
+// placedDenied records what the walk of the folder rel (names) could not
+// read, once its index is in place: that is all there is to say of rel and
+// what is below it, or of rel's own files where the walk was of it alone.
+// What is known of the rest of the library stays.
+func (c *jobCtx) placedDenied(rel string, alone bool) {
+	if c.ix.deniedTo != nil || c.apart {
+		return
+	}
+	was, more := c.ix.deniedNow()
+	if rel == "" && !alone {
+		more = 0
+	}
+	now := slices.DeleteFunc(was, func(d string) bool { return d == rel || !alone && underAny(d, []string{rel}) })
+	c.ix.setDenied(append(now, c.ix.inLibrary(c.denied)...), more)
+}
 
 var (
 	deniedLineRe = gufi.DeniedLine
