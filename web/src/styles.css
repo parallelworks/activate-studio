@@ -1478,6 +1478,7 @@ a.identity-btn { text-decoration: none; }
 .chat-embed-wrap:fullscreen { background: var(--pw-panel); padding: 12px; }
 /* A drafted workflow that fails the platform schema still draws, but says
    plainly that it will not run, with the schema's own complaints. */
+.dag-not-checked { margin: 8px 20px 0; font-size: var(--t-meta); }
 .dag-schema-warn { margin: 8px 12px 0; }
 .dag-schema-warn ul { margin: 4px 0 0; padding-left: 18px; }
 .dag-schema-warn li { margin: 2px 0; overflow-wrap: anywhere; }

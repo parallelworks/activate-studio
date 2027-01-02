@@ -108,7 +108,7 @@ func TestWorkflowItemIsTheDagPayload(t *testing.T) {
 }
 
 func TestKbDagDrawsALibraryYAML(t *testing.T) {
-	fakeNet(t) // no schema reachable: the verdict is "not validated" and no errors ride along
+	fakeNet(t) // no schema reachable: no errors ride along, and the payload says it was not checked
 	f := newFixture(t, nil)
 	kb := f.p.KBRoot()
 	os.MkdirAll(filepath.Join(kb, "flows"), 0o755)
@@ -120,7 +120,8 @@ func TestKbDagDrawsALibraryYAML(t *testing.T) {
 	if a.status != 200 {
 		t.Fatal(a.status, string(a.body))
 	}
-	eq(t, "keys", jsonv.Obj(a.json).Keys(), `["name","nodes","edges","yaml","form","yamlText","schemaErrors"]`)
+	eq(t, "keys", jsonv.Obj(a.json).Keys(), `["name","nodes","edges","yaml","form","yamlText","schemaErrors","schemaUnchecked"]`)
+	eq(t, "schemaUnchecked", jsonv.Path(a.json, "schemaUnchecked"), `"unreachable"`)
 	eq(t, "name", jsonv.Path(a.json, "name"), `"sweep.yaml"`)
 	eq(t, "schemaErrors", jsonv.Path(a.json, "schemaErrors"), `[]`)
 
@@ -178,6 +179,18 @@ func TestKbDagCarriesTheSchemaErrors(t *testing.T) {
 	if a.status != 200 || len(jsonv.Arr(jsonv.Path(a.json, "schemaErrors"))) == 0 {
 		t.Fatal(a.status, string(a.body))
 	}
+	if jsonv.Obj(a.json).Has("schemaUnchecked") {
+		t.Fatal("a checked file says it was not:", string(a.body))
+	}
+}
+
+// A file is not taken to have passed where there was no schema to hold it to.
+func TestKbDagSaysWhyAFileWasNotChecked(t *testing.T) {
+	fakeNet(t)
+	f := newFixture(t, map[string]string{"PW_GATEWAY_URL": "none"})
+	os.WriteFile(filepath.Join(f.p.KBRoot(), "flow.yaml"), []byte(dagYAML), 0o644)
+	a := f.do("GET", "/api/kb/dag?path=flow.yaml", nil)
+	eq(t, "schemaUnchecked", jsonv.Path(a.json, "schemaUnchecked"), `"noPlatform"`)
 }
 
 func TestDagPayloadCycleIsAnError(t *testing.T) {

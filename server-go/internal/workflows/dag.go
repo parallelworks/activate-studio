@@ -292,5 +292,13 @@ func (r *Routes) dagOf(ctx context.Context, rel string, doc any) (any, error) {
 		errs = strs(verdict.Errors)
 	}
 	out.Set("schemaErrors", errs)
+	// No verdict is not a pass: why there is none goes with the drawing.
+	if verdict.OK == nil {
+		why := "unreachable"
+		if verdict.Source == "" {
+			why = "noPlatform"
+		}
+		out.Set("schemaUnchecked", why)
+	}
 	return out, nil
 }
