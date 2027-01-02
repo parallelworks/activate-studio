@@ -17,6 +17,9 @@
 #   NOTARY_ISSUER_ID  its issuer ID
 set -euo pipefail
 
+# shellcheck source=codesign_retry.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/codesign_retry.sh"
+
 fail() { echo "notarize: $*" >&2; exit 1; }
 
 [ $# -eq 2 ] || fail "usage: notarize.sh APP DMG"
@@ -53,8 +56,8 @@ codesign --verify --deep --strict "$APP" || fail "the app's signature does not v
 IDENTITY="${SIGN_IDENTITY:-$signer}"
 
 echo "Signing the disk image ($signer)..."
-out="$(codesign --force --sign "$IDENTITY" ${SIGN_KEYCHAIN:+--keychain "$SIGN_KEYCHAIN"} --timestamp "$DMG" 2>&1)" ||
-  { printf '%s\n' "$out" >&2; fail "codesign could not sign the disk image"; }
+codesign_retry --force --sign "$IDENTITY" ${SIGN_KEYCHAIN:+--keychain "$SIGN_KEYCHAIN"} --timestamp "$DMG" ||
+  fail "codesign could not sign the disk image"
 codesign --verify --strict "$DMG" || fail "the disk image's signature does not verify"
 
 echo "Submitting $(basename "$DMG") to the notary service and waiting for it..."

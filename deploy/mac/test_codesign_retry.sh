@@ -52,6 +52,9 @@ check "signed at once" 0 1
 printf 'The timestamp service is not available.\nThe timestamp service is not available.\nok\n' >"$T/plan"
 check "the timestamp service back on the third try" 0 3
 
+printf 'A timestamp was expected but was not found.\nok\n' >"$T/plan"
+check "an answer without a timestamp is tried again" 0 2
+
 printf 'The timestamp service is not available.\n' >"$T/plan"
 check "the timestamp service down: three more tries, then it fails" 1 4
 grep -q "The timestamp service is not available" "$T/err" || { echo "  FAIL  codesign's words are not shown" >&2; failures=$((failures + 1)); }
