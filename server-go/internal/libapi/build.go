@@ -76,6 +76,9 @@ type builds struct {
 	// followers joins the writes to each library here into runs of its
 	// sync (followWrite).
 	followers follower
+	// pagesLooks are the looks over each library's extraction cache, by
+	// id (lookPages).
+	pagesLooks sync.Map
 }
 
 func newBuilds(s *Service) *builds {
@@ -889,6 +892,9 @@ func (b *builds) enrich(w *index.LibraryWork, d *libraries.Def, indexTree, previ
 	if err := w.Text(kbRoot, indexTree, cache, previous, noRecurse); err != nil {
 		return err
 	}
+	// Its scanned documents read in part, for its card, once the
+	// pass is over.
+	defer b.lookPages(d.ID)
 	// What a pass over the whole folder left unread, for its card.
 	if r := w.Read(); r.Counted && rel == "" && !noRecurse {
 		files := make([]libraries.UnreadFile, len(r.Unread))

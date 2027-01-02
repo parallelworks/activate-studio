@@ -123,3 +123,18 @@ describe('the note above indexed text says where the text is from', () => {
     expect(await screen.findByText('This is the text representation stored in the search index, not the original file.')).toBeInTheDocument()
   })
 })
+
+describe('a scanned document read in part', () => {
+  it('says above its text which pages were not read', async () => {
+    serve(undefined, 'scanned words', { textFrom: 'read', pagesNotRead: { pages: 180, unread: 150, said: 'Pages 31 to 180 of 180 were not read: the Studio reads at most 30 scanned pages of a file when it builds a library.' } })
+    await indexedTab()
+    expect(await screen.findByText('Pages 31 to 180 of 180 were not read: the Studio reads at most 30 scanned pages of a file when it builds a library.')).toBeInTheDocument()
+  })
+
+  it('says nothing of pages for a document read whole', async () => {
+    serve(undefined, 'all the words', { textFrom: 'read' })
+    await indexedTab()
+    expect(await screen.findByText('all the words')).toBeInTheDocument()
+    expect(screen.queryByText(/were not read/)).toBeNull()
+  })
+})

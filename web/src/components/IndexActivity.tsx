@@ -95,8 +95,8 @@ export function IndexJobView({ job, onStop, stopping, log = true }: { job: Index
       {job.searchableAt && job.kind === 'build' && (
         <p className="ix-note">Search by name works now; text and meaning are added as they are read.</p>
       )}
-      {(job.warningCount ?? 0) > 0 && (
-        <p className="ix-note">{n(job.warningCount!)} file{job.warningCount === 1 ? '' : 's'} could not be read so far; the log names them.</p>
+      {unreadOf(job) > 0 && (
+        <p className="ix-note">{n(unreadOf(job))} file{unreadOf(job) === 1 ? '' : 's'} could not be read so far; the log names them.</p>
       )}
       {onStop && (
         <div className="ix-actions">
@@ -107,6 +107,10 @@ export function IndexJobView({ job, onStop, stopping, log = true }: { job: Index
     </div>
   )
 }
+
+/** The files a job could not read, as its passes counted them: not its
+ *  warning lines, several of which may be about one file. */
+export const unreadOf = (job: IndexJob) => job.unreadCount ?? 0
 
 /** How a finished job ended, in a sentence. */
 export function jobOutcome(job: IndexJob): string {
@@ -288,7 +292,7 @@ export function IndexRuns({ runs }: { runs: IndexJob[] }) {
           <Table.Item wrap>{j.label ?? j.kind}</Table.Item>
           <Table.Item>{fmtDuration(j.ms)}</Table.Item>
           <Table.Item wrap className="muted">{phaseTimes(j) || '—'}</Table.Item>
-          <Table.Item wrap>{j.state === 'done' ? (j.warningCount ? `done, ${n(j.warningCount)} files unread` : 'done') : j.state === 'cancelled' ? 'stopped' : `failed: ${j.error ?? ''}`}</Table.Item>
+          <Table.Item wrap>{j.state === 'done' ? (unreadOf(j) ? `done, ${n(unreadOf(j))} file${unreadOf(j) === 1 ? '' : 's'} unread` : 'done') : j.state === 'cancelled' ? 'stopped' : `failed: ${j.error ?? ''}`}</Table.Item>
         </tr>
       ))}
     </Table>

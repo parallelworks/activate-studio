@@ -44,7 +44,7 @@ func TestOpenCacheFoldersAreClosed(t *testing.T) {
 	if p := perm(t, filepath.Dir(old)); p != 0o700 {
 		t.Fatalf("an old entry's folder stayed %v", p)
 	}
-	if err := writeEntry(newer, "text", src, st); err != nil {
+	if err := writeEntryText(newer, "text", src, st); err != nil {
 		t.Fatal(err)
 	}
 	if p := perm(t, filepath.Dir(newer)); p != 0o700 {

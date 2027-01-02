@@ -20,11 +20,13 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/sqliteuri"
 	_ "modernc.org/sqlite"
 )
@@ -478,4 +480,50 @@ func (a *Artifact) Close() error {
 		err = cerr
 	}
 	return err
+}
+
+// PagesKeys adds to a file's file_metadata and indexing_provenance what
+// its record says of a PDF whose pages were not all read (a long scanned
+// document): its page count in file_metadata ("pages"), and in
+// indexing_provenance ("text_pages") the pages not read, with why, as the
+// record's comment gives them ("31-180 (page limit)"), and how many. A
+// file read whole gets neither: its JSON is as it always was.
+func PagesKeys(meta, prov map[string]any, rec pagesread.Record) {
+	if !rec.Partial() {
+		return
+	}
+	if meta != nil {
+		meta["pages"] = rec.Pages
+	}
+	if prov != nil {
+		prov["text_pages"] = map[string]any{"not_read": rec.NotReadSaid(), "unread": rec.Unread()}
+	}
+}
+
+// SaysPages says whether the artifact's record of the file k says what rec
+// does of the pages not read: a scanned document read in part that
+// an earlier Studio wrote, with no record, is put again with it. A file
+// read whole asks nothing.
+func (a *Artifact) SaysPages(k Key, rec pagesread.Record) bool {
+	if !rec.Partial() {
+		return true
+	}
+	q := "SELECT coalesce(indexing_provenance, '') FROM ext_assets WHERE asset_id = ? LIMIT 1"
+	var p string
+	var err error
+	if a.tx != nil {
+		err = a.tx.QueryRow(q, k.FileUUID()).Scan(&p)
+	} else {
+		err = a.db.QueryRow(q, k.FileUUID()).Scan(&p)
+	}
+	if err != nil {
+		return false
+	}
+	var v struct {
+		TextPages *struct {
+			NotRead string `json:"not_read"`
+		} `json:"text_pages"`
+	}
+	json.Unmarshal([]byte(p), &v)
+	return v.TextPages != nil && v.TextPages.NotRead == rec.NotReadSaid()
 }

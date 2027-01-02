@@ -15,6 +15,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/mail"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/odf"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/ppt"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/pytext"
 	"github.com/parallelworks/activate-studio/server-go/internal/extract/xls"
@@ -52,6 +53,9 @@ type FileResult struct {
 	// written), for an index writer to use in this pass.
 	Text string
 	Err  error
+	// Pages is the record of a PDF written in this pass whose pages were
+	// not all read: zero for one read whole, and for an entry kept.
+	Pages pagesread.Record
 	// Reason is why a file that was not read was not, in plain words
 	// (ReasonFor), when Action is Failed and there is no Text.
 	Reason string
@@ -148,6 +152,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		}
 	}
 	var text string
+	var pages pagesread.Record
 	switch r.Kind {
 	case KindExternal:
 		e := x.external[Suffix(name)]
@@ -157,7 +162,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		}
 	case KindDownmark:
 		var why error
-		if text, why = x.fallback(ctx, src); why != nil {
+		if text, pages, why = x.fallback(ctx, src); why != nil {
 			r.Err = why
 		}
 	case KindNative:
@@ -179,7 +184,8 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		}
 		return r
 	}
-	if err := writeEntry(cache, text, orig, st); err != nil {
+	prov, body := readerEntry(text)
+	if err := writeEntry(cache, prov, body, orig, st, pages); err != nil {
 		if errors.Is(err, errSourceChanged) {
 			x.changedDuringRead(&r, cache)
 			return r
@@ -188,7 +194,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 		r.Action, r.Text, r.Err, r.keep = Failed, text, err, true
 		return r
 	}
-	r.Action = Written
+	r.Action, r.Pages = Written, pages
 	return r
 }
 
@@ -276,7 +282,7 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache, orig string,
 		r.Action = Reused
 		return
 	}
-	entry, warnings, err := x.Downmark(ctx, src)
+	entry, pages, warnings, err := x.Downmark(ctx, src)
 	r.Warnings = len(warnings)
 	if err != nil {
 		x.log("preextract: %s: %.200s", r.Rel, err)
@@ -294,7 +300,9 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache, orig string,
 		}
 		x.log("preextract: %s: %s%s: %s", r.Rel, w.Code, loc, w.Error())
 	}
-	if err := writeEntry(cache, entry, orig, st); err != nil {
+	// The first line of what Downmark gives is its provenance line.
+	prov, body := entryParts(entry)
+	if err := writeEntry(cache, prov, body, orig, st, pages); err != nil {
 		if errors.Is(err, errSourceChanged) {
 			x.changedDuringRead(r, cache)
 			return
@@ -303,7 +311,7 @@ func (x *Extractor) updateDownmark(ctx context.Context, src, cache, orig string,
 		r.Err, r.keep = err, true
 		return
 	}
-	r.Action, r.Converted, r.Err = Written, true, nil
+	r.Action, r.Converted, r.Err, r.Pages = Written, true, nil, pages
 }
 
 // changedDuringRead records a source that changed while it was read: the
@@ -349,9 +357,17 @@ func (x *Extractor) recheck(ctx context.Context, src, cache, orig string, st os.
 		return
 	}
 	text := pytext.ReadText(b, MaxText)
-	thick := pytext.Head(x.ocrIfThin(ctx, src, text), MaxText)
-	if thick != text {
-		if err := writeEntry(cache, thick, orig, st); err != nil && !errors.Is(err, errSourceChanged) {
+	had, _ := pagesread.FromHead(text)
+	thick, pages, ran := x.ocrIfThin(ctx, src, text)
+	if !ran {
+		return
+	}
+	thick = pytext.Head(thick, MaxText)
+	if thick != text || pages.Partial() != had.Partial() {
+		// What the OCR read follows the entry's text, whose first line is
+		// the Studio's.
+		prov, body := entryParts(thick)
+		if err := writeEntry(cache, prov, body, orig, st, pages); err != nil && !errors.Is(err, errSourceChanged) {
 			x.log("cache write failed %s: %v", cache, err)
 		}
 	}
@@ -359,31 +375,34 @@ func (x *Extractor) recheck(ctx context.Context, src, cache, orig string, st os.
 
 // fallback is enrich.py's reader for a PDF or Office document downmark
 // did not convert.
-func (x *Extractor) fallback(ctx context.Context, src string) (string, error) {
+func (x *Extractor) fallback(ctx context.Context, src string) (string, pagesread.Record, error) {
+	none := pagesread.Record{}
 	switch Suffix(src) {
 	case ".pdf":
-		return x.pdfText(ctx, src), nil
+		text, pages := x.pdfText(ctx, src)
+		return text, pages, nil
 	case ".doc":
-		return x.Legacy(ctx, src)
+		text, err := x.Legacy(ctx, src)
+		return text, none, err
 	}
 	f, err := os.Open(src)
 	if err != nil {
-		return "", nil
+		return "", none, nil
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return "", nil
+		return "", none, nil
 	}
 	switch Suffix(src) {
 	case ".docx":
-		return ooxmlDocx(f, st.Size()), nil
+		return ooxmlDocx(f, st.Size()), none, nil
 	case ".pptx":
-		return ooxmlPptx(f, st.Size()), nil
+		return ooxmlPptx(f, st.Size()), none, nil
 	case ".xlsx":
-		return ooxmlXlsx(f, st.Size()), nil
+		return ooxmlXlsx(f, st.Size()), none, nil
 	}
-	return "", nil
+	return "", none, nil
 }
 
 // native reads an OpenDocument, .xls, .ppt or mail file with the reader
@@ -436,7 +455,8 @@ func (x *Extractor) updateImage(ctx context.Context, src, cache string, st os.Fi
 		r.Action, r.Text, r.Err = Failed, text, errCaption
 		return r
 	}
-	if err := writeEntry(cache, text, src, st); err != nil {
+	prov, body := readerEntry(text)
+	if err := writeEntry(cache, prov, body, src, st, pagesread.Record{}); err != nil {
 		if errors.Is(err, errSourceChanged) {
 			x.changedDuringRead(&r, cache)
 			return r

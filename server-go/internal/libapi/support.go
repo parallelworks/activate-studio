@@ -219,6 +219,15 @@ func (s *Service) supportText(d *libraries.Def) string {
 			fmt.Fprintf(&t, "  and %d more, named in the log\n", b.Unread-int64(len(b.UnreadFiles)))
 		}
 	}
+	if c := b.PagesNotRead; c != nil && c.Documents > 0 {
+		fmt.Fprintf(&t, "Scanned documents read in part: %d, %s not read\n", c.Documents, plural(int64(c.Pages), "page"))
+		for _, f := range c.Files {
+			fmt.Fprintf(&t, "  %s: %s\n", f.Path, f.Said)
+		}
+		if len(c.Files) < c.Documents {
+			fmt.Fprintf(&t, "  and %d more\n", c.Documents-len(c.Files))
+		}
+	}
 	if b.NotIndexed > 0 {
 		fmt.Fprintf(&t, "Read, but not in the index: %d (the log says why)\n", b.NotIndexed)
 	}

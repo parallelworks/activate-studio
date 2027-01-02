@@ -144,7 +144,7 @@ func TestAFailedReadKeepsAnEntryThatStillMatches(t *testing.T) {
 	img := filepath.Join(kb, "p.png")
 	put(t, img, append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{1}, MinImageBytes+1)...))
 	st, _ := os.Stat(img)
-	if err := writeEntry(CacheFile(cache, "p.png"), "", img, st); err != nil {
+	if err := writeEntryText(CacheFile(cache, "p.png"), "", img, st); err != nil {
 		t.Fatal(err)
 	}
 	x := newX(t, Options{Vision: Vision{Model: "m", Key: "k", BaseURL: "http://127.0.0.1:1"}})

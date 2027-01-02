@@ -241,7 +241,7 @@ A file on another computer, opened over a dead connection, stops after about 30 
 
 ### Indexed text
 
-**Indexed text** shows the text read from the file for search, including text read from images and scanned pages. A file with none says why, such as **Not indexed yet** while the library is read, and what adds it.
+**Indexed text** shows the text read from the file for search, including text read from images and scanned pages. A file with none says why, such as **Not indexed yet** while the library is read, and what adds it. A scanned document read in part says which pages were not read.
 
 If search does not find text shown here, the library's card in **Settings**, **Indexing**, **Libraries** says why.
 
@@ -1313,6 +1313,8 @@ A build runs in four phases: **names**, **documents** (PDFs and Office files rea
 An update redoes only what changed. A build cut off, as by closing or updating the app, goes on by itself at the next start and keeps what it had finished. After three cut-offs in a row with no progress, the library waits under **Index incomplete** for **Update index**. After **Stop**, the next sync finishes the index.
 
 Documents that could not be read, such as ones with a password, are counted on the card; click the line for each and why. Where a rebuild says **Ready; some files were not read**, **Rebuild** reads only those.
+
+A build reads up to 30 scanned pages of a file. The card counts scanned documents read in part and their pages not read; click the line for each. Their **Indexed text** and the assistant say which pages were not read.
 
 ### What is left out
 
