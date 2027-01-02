@@ -8,6 +8,7 @@ import { type MentionLibrary, mentionToken } from '../src/components/MentionPale
 import { stepFiles } from '../src/citedPaths'
 import { ChatMarkdownLink } from '../src/chatLinks'
 import { fileReference } from '../src/pwcode/chatHere'
+import { buildOpenHash } from '../src/nav'
 
 // The server reads the same table (server-go/internal/chat/mentionscan_test.go),
 // so the page and the server take a message's links the same way.
@@ -15,7 +16,7 @@ interface Table {
   libraries: MentionLibrary[]
   read: { why: string; text: string; tokens: { raw: string; path: string; lib?: string }[] }[]
   write: { name: string; written: string }[]
-  links: { why: string; text: string; path: string; lib?: string }[]
+  links: { why: string; text: string; path: string; lib?: string; q?: string }[]
 }
 const table = JSON.parse(readFileSync('../server-go/internal/chat/testdata/mentions.json', 'utf8')) as Table
 
@@ -53,6 +54,8 @@ describe('A citation link in a message', () => {
     it(c.why, async () => {
       const found = [...stepFiles([{ id: 'a', role: 'assistant', content: c.text }]).values()].flat()
       expect(found).toEqual([{ path: c.path, lib: c.lib ?? 'kb' }])
+      // A link with a query is the one the page writes for it.
+      if (c.q) expect(`[x](${buildOpenHash({ kind: 'file', target: c.path, q: c.q, lib: c.lib })})`).toBe(c.text)
       // Markdown ends the link where the reader does, where its parentheses balance.
       if (c.path.split('(').length !== c.path.split(')').length) return
       render(<Markdown components={{ a: ChatMarkdownLink }}>{c.text}</Markdown>)

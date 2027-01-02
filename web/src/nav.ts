@@ -34,15 +34,21 @@ export function nameable(path: string): boolean {
 
 /** A path as a link's hash holds it: percent-encoded but for "/", and the
  *  parentheses too, which encodeURIComponent leaves, so a link in a message
- *  ends where its path does (Markdown's and the Studio's readers). */
+ *  ends where its path does (Markdown's and the Studio's readers). A query
+ *  after it is written the same way. */
 export function hashPath(path: string): string {
-  return encodeURIComponent(path).replace(/%2F/gi, '/').replace(/[()]/g, c => (c === '(' ? '%28' : '%29'))
+  return hashPart(path).replace(/%2F/gi, '/')
+}
+
+/** A part of a link's hash, percent-encoded with its parentheses. */
+function hashPart(s: string): string {
+  return encodeURIComponent(s).replace(/[()]/g, c => (c === '(' ? '%28' : '%29'))
 }
 
 export function buildOpenHash(display: Display): string {
   const base = `#open=${display.kind}:${hashPath(display.target)}`
   if (display.kind !== 'file') return base
-  const q = display.q ? `&q=${encodeURIComponent(display.q)}` : ''
+  const q = display.q ? `&q=${hashPart(display.q)}` : ''
   const lib = display.lib && display.lib !== 'kb' ? `&lib=${display.lib}` : ''
   return base + q + lib
 }

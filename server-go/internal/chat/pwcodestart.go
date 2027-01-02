@@ -198,6 +198,16 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 	name := firstNonEmpty(jsonv.String(jsonv.Path(mach, "name")), p.machine)
 	has, give, toolsURL, toolsWhy := m.machineTools(ctx, r, mach, p.tools)
 	attach := give == "attach"
+	// The first message's words of the Studio: its instructions where the
+	// session has the tools, and the files of @[...] links written with
+	// backslashes.
+	relay := func(has bool) string {
+		if has {
+			return m.relayWords(r)
+		}
+		return ""
+	}
+	linked := m.linkedWords(r, "", p.prompt)
 	// Given with the create request, it has them from its first turn.
 	has = has || give == "create"
 	req := jsonv.NewObject("workspace", p.folder, "permissionMode", p.mode)
@@ -207,11 +217,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 		}
 	}
 	if p.prompt != "" && !attach {
-		text := p.prompt
-		if has {
-			text += m.studioWords(m.relayWords(r))
-		}
-		req.Set("prompt", text)
+		req.Set("prompt", m.withStudioWords(p.prompt, relay(has), linked))
 	}
 	if give == "create" {
 		req.Set("mcpServers", []any{jsonv.NewObject("name", studioMCPName, "url", toolsURL, "platformAuth", true)})
@@ -233,7 +239,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 		if field == "mcpServers" {
 			has, toolsWhy = false, "ACTIVATE did not take them as the session started"
 			if p.prompt != "" && !attach {
-				req.Set("prompt", p.prompt)
+				req.Set("prompt", m.withStudioWords(p.prompt, linked))
 			}
 		}
 		s, err = m.createWithLast(auth.ContextWithUser(ctx, user(r)), r, client, req, p.last)
@@ -275,10 +281,7 @@ func (m *Module) startRelayed(ctx context.Context, r *http.Request, client *pwco
 		has = err == nil
 	}
 	if p.prompt != "" && attach {
-		text := p.prompt
-		if has {
-			text += m.studioWords(m.relayWords(r))
-		}
+		text := m.withStudioWords(p.prompt, relay(has), linked)
 		if _, err := pwcode.SendMessage(ctx, client, id, text); err != nil {
 			_, _ = pwcode.ArchiveSession(ctx, client, id)
 			return nil, pwErr(502, "The session started on "+name+", but it did not take the message: "+apiMessage(err))

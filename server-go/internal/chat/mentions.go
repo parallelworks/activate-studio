@@ -165,13 +165,13 @@ func (m *Module) mentionNote(r *http.Request, text string, ctx ToolCtx) string {
 	return "\n\n--- FILES THE USER LINKED ---\nThe user's latest message names these library files with @[path] (or @[library:path]), chosen from the library. Their text as the index holds it follows, so start from them and do not search for them again. A file cut short here can be read further with read_kb_file (path, library and offset), or read_original for the file itself. Cite them as you cite any file, with #open=file: links.\n\n" + strings.Join(blocks, "\n\n")
 }
 
-// linkedNote is what a harness (piko) is told after the person's words
-// where an @[...] of them is written with backslashes: the files the links
-// name, by their paths as the library has them, so the backslashes are not
-// taken for part of a name. "" where none is. A harness reads the person's
-// words as they are, and a token without backslashes holds its path as it
-// is.
-func (m *Module) linkedNote(r *http.Request, conv, text string) string {
+// linkedFiles is what a session is told of the person's words where an
+// @[...] of them is written with backslashes: the files the links name, by
+// their paths as the library has them, so the backslashes are not taken
+// for part of a name. "" where none is. A session reads the person's words
+// as they are, and a token without backslashes holds its path as it is.
+// The names are the call's own (the person's libraries).
+func (m *Module) linkedFiles(r *http.Request, conv, text string) string {
 	escaped := false
 	for _, sp := range mentionSpans(text) {
 		escaped = escaped || text[sp.start+2:sp.end-1] != sp.body
@@ -196,7 +196,35 @@ func (m *Module) linkedNote(r *http.Request, conv, text string) string {
 	if len(each) == 0 {
 		return ""
 	}
-	return "\n\n(The files the @[...] links above name, as the library has them: " + strings.Join(each, "; ") + ".)"
+	return "(The files the @[...] links above name, as the library has them: " + strings.Join(each, "; ") + ".)"
+}
+
+// linkedNote is linkedFiles after an outside harness's message, which
+// carries no words of the Studio's own.
+func (m *Module) linkedNote(r *http.Request, conv, text string) string {
+	if s := m.linkedFiles(r, conv, text); s != "" {
+		return "\n\n" + s
+	}
+	return ""
+}
+
+// linkedWords is linkedFiles for the Studio's words to piko (studioWords),
+// with the other words of the message: there the page leaves them out, as
+// it does the rest. A line piko reads as a command is sent as it is.
+func (m *Module) linkedWords(r *http.Request, conv, text string) string {
+	if slashLine.MatchString(strings.TrimSpace(text)) {
+		return ""
+	}
+	return m.linkedFiles(r, conv, text)
+}
+
+// withStudioWords is text with the Studio's words at its end, those of
+// words that are not empty, one paragraph each; text itself where none is.
+func (m *Module) withStudioWords(text string, words ...string) string {
+	if w := strings.Join(nonEmpty(words...), "\n\n"); w != "" {
+		return text + m.studioWords(w)
+	}
+	return text
 }
 
 // mentionsTogether is c for reading ms, those of one folder with one query.

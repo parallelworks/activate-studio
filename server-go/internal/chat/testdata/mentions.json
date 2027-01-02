@@ -368,6 +368,13 @@
    "why": "a query between",
    "text": "[x](#open=file:notes/p%20(1).md&q=pump) and (more)",
    "path": "notes/p (1).md"
+  },
+  {
+   "why": "a query with parentheses, as the page writes it",
+   "text": "[x](#open=file:pump.md&q=pump%282%29&lib=archive)",
+   "path": "pump.md",
+   "lib": "archive",
+   "q": "pump(2)"
   }
  ]
 }

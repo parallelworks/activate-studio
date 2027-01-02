@@ -742,26 +742,25 @@ func (m *Module) codeProxy(w http.ResponseWriter, r *http.Request) error {
 			break
 		}
 		if o := jsonv.Obj(body); o != nil {
-			text := sentText
+			var words []string
 			if c.PWCode.Untold && strings.TrimSpace(sentText) != "" {
 				told = true
-				text += m.studioWords(m.relayWords(r))
+				words = append(words, m.relayWords(r))
 			} else if sent != nil {
 				// What the session is told of the Scope is decided by id
 				// (scopetold.go); a line pw code reads as a command is
 				// sent as it is.
 				if plain := strings.TrimSpace(sentText); plain != "" && !slashLine.MatchString(plain) {
-					if note := scopeLine(wasTold, nowHeld); note != "" {
-						text += m.studioWords(note)
-					}
+					words = append(words, scopeLine(wasTold, nowHeld))
 					if !sameTold(wasTold, nowHeld) {
 						toldNow = nowHeld
 					}
 				}
 			} else if scope := m.untoldScope(r, c, t, sentText); scope != "" {
-				text += m.studioWords(scope)
+				words = append(words, scope)
 				toldNow = m.scopeHeld(r, c.PWCode.Library, c.PWCode.LabelScope, scope)
 			}
+			text := m.withStudioWords(sentText, append(words, m.linkedWords(r, c.ID, sentText))...)
 			owed = owedContext(c, sentText)
 			if text = owed + text; text != sentText {
 				o.Set("text", text)
