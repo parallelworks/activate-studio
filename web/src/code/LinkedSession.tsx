@@ -6,6 +6,7 @@ import type { PageSession } from './api'
 import { MachineLabel } from '../components/MachineLabel'
 import { assistantLabel } from './openInStudio'
 import { SessionMark } from './parts'
+import { hashPath } from '../nav'
 
 /** Work a chat delegated to pw code: the session, the library folder it
  *  works in and what it wrote there (GET /api/delegated). */
@@ -20,7 +21,7 @@ const DELEGATED_STATE: Record<Delegated['state'], string> = {
 }
 
 /** A library file's link in the Studio. */
-const fileHref = (rel: string) => `#open=file:${encodeURIComponent(rel).replace(/%2F/gi, '/')}`
+const fileHref = (rel: string) => `#open=file:${hashPath(rel)}`
 
 /**
  * A session the Code page cannot show in its pane (its machine is one this

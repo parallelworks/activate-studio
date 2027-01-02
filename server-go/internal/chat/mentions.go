@@ -25,8 +25,11 @@ import (
 // does not have to find them first.
 
 var (
-	mentionAtRe   = regexp.MustCompile(`@\[([^\]\n]{1,500})\]`)
-	mentionLinkRe = regexp.MustCompile(`\]\(#open=file:([^)\s&]+)(?:&q=[^)\s&]*)?(?:&lib=([a-z0-9][a-z0-9_-]{0,39}))?\)`)
+	// mentionLinkRe is a pasted citation link. Its path may hold
+	// parentheses that balance, as a Markdown link's may, "(v2).txt"
+	// (group 1); where the link does not end so, it is read as before, to
+	// the first ")" (group 2). The page reads it the same way (citedPaths).
+	mentionLinkRe = regexp.MustCompile(`\]\(#open=file:(?:((?:[^()\s&]|\([^()\s&]*\))+)|([^)\s&]+))(?:&q=[^)\s&]*)?(?:&lib=([a-z0-9][a-z0-9_-]{0,39}))?\)`)
 	mentionLibRe  = regexp.MustCompile(`^([a-z0-9][a-z0-9_-]{0,39}):(.+)$`)
 )
 
@@ -52,22 +55,26 @@ func mentionsUpTo(text string, names map[string][]string, most int) []mention {
 		path, lib string
 	}
 	var all []found
-	for _, ix := range mentionAtRe.FindAllStringSubmatchIndex(text, -1) {
-		body := strings.TrimSpace(text[ix[2]:ix[3]])
+	for _, sp := range mentionSpans(text) {
+		body := strings.TrimSpace(sp.body)
 		lib := ""
 		if id, rest, ok := namedIn(body, names); ok {
 			lib, body = id, rest
 		} else if m := mentionLibRe.FindStringSubmatch(body); m != nil {
 			lib, body = m[1], m[2]
 		}
-		all = append(all, found{ix[0], body, lib})
+		all = append(all, found{sp.start, body, lib})
 	}
 	for _, ix := range mentionLinkRe.FindAllStringSubmatchIndex(text, -1) {
 		lib := ""
-		if ix[4] >= 0 {
-			lib = text[ix[4]:ix[5]]
+		if ix[6] >= 0 {
+			lib = text[ix[6]:ix[7]]
 		}
-		all = append(all, found{ix[0], decodeURI(text[ix[2]:ix[3]]), lib})
+		p := ix[2:4]
+		if p[0] < 0 {
+			p = ix[4:6]
+		}
+		all = append(all, found{ix[0], decodeURI(text[p[0]:p[1]]), lib})
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].at < all[j].at })
 	var out []mention
@@ -156,6 +163,40 @@ func (m *Module) mentionNote(r *http.Request, text string, ctx ToolCtx) string {
 	}
 	wg.Wait()
 	return "\n\n--- FILES THE USER LINKED ---\nThe user's latest message names these library files with @[path] (or @[library:path]), chosen from the library. Their text as the index holds it follows, so start from them and do not search for them again. A file cut short here can be read further with read_kb_file (path, library and offset), or read_original for the file itself. Cite them as you cite any file, with #open=file: links.\n\n" + strings.Join(blocks, "\n\n")
+}
+
+// linkedNote is what a harness (piko) is told after the person's words
+// where an @[...] of them is written with backslashes: the files the links
+// name, by their paths as the library has them, so the backslashes are not
+// taken for part of a name. "" where none is. A harness reads the person's
+// words as they are, and a token without backslashes holds its path as it
+// is.
+func (m *Module) linkedNote(r *http.Request, conv, text string) string {
+	escaped := false
+	for _, sp := range mentionSpans(text) {
+		escaped = escaped || text[sp.start+2:sp.end-1] != sp.body
+	}
+	if !escaped {
+		return ""
+	}
+	tc, _ := m.chatToolCtx(r, conv)
+	names := m.libraryNames(tc)
+	var each []string
+	for _, mn := range mentionsUpTo(text, names, -1) {
+		s := strconv.Quote(mn.path)
+		if mn.lib != "" {
+			in := mn.lib
+			if n := names[mn.lib]; len(n) > 0 {
+				in = n[0]
+			}
+			s += " in " + in
+		}
+		each = append(each, s)
+	}
+	if len(each) == 0 {
+		return ""
+	}
+	return "\n\n(The files the @[...] links above name, as the library has them: " + strings.Join(each, "; ") + ".)"
 }
 
 // mentionsTogether is c for reading ms, those of one folder with one query.

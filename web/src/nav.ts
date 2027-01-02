@@ -32,8 +32,15 @@ export function nameable(path: string): boolean {
   return !/[\u0000-\u001f\u007f-\u009f\ufffd]/.test(path)
 }
 
+/** A path as a link's hash holds it: percent-encoded but for "/", and the
+ *  parentheses too, which encodeURIComponent leaves, so a link in a message
+ *  ends where its path does (Markdown's and the Studio's readers). */
+export function hashPath(path: string): string {
+  return encodeURIComponent(path).replace(/%2F/gi, '/').replace(/[()]/g, c => (c === '(' ? '%28' : '%29'))
+}
+
 export function buildOpenHash(display: Display): string {
-  const base = `#open=${display.kind}:${encodeURIComponent(display.target).replace(/%2F/gi, '/')}`
+  const base = `#open=${display.kind}:${hashPath(display.target)}`
   if (display.kind !== 'file') return base
   const q = display.q ? `&q=${encodeURIComponent(display.q)}` : ''
   const lib = display.lib && display.lib !== 'kb' ? `&lib=${display.lib}` : ''

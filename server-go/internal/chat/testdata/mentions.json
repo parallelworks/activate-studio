@@ -1,0 +1,373 @@
+{
+ "_about": "How a message names a file: @[...] tokens (read), how the page writes a name (write), and pasted citation links (links). Read by server-go/internal/chat/mentionscan_test.go and web/test/mentionScan.test.ts. libraries are the ones the reading knows by name.",
+ "libraries": [
+  {
+   "id": "kb",
+   "label": "Shared library",
+   "primary": true
+  },
+  {
+   "id": "archive",
+   "label": "Archive"
+  }
+ ],
+ "read": [
+  {
+   "why": "a token with no brackets reads as before",
+   "text": "see @[reports/site survey.md] now",
+   "tokens": [
+    {
+     "raw": "@[reports/site survey.md]",
+     "path": "reports/site survey.md"
+    }
+   ]
+  },
+  {
+   "why": "brackets that balance are part of the name",
+   "text": "@[o'neil's [draft] (v2).txt]",
+   "tokens": [
+    {
+     "raw": "@[o'neil's [draft] (v2).txt]",
+     "path": "o'neil's [draft] (v2).txt"
+    }
+   ]
+  },
+  {
+   "why": "at any depth",
+   "text": "@[a [b [c]] d.txt]",
+   "tokens": [
+    {
+     "raw": "@[a [b [c]] d.txt]",
+     "path": "a [b [c]] d.txt"
+    }
+   ]
+  },
+  {
+   "why": "a closing bracket that does not balance, written with a backslash",
+   "text": "@[a\\]b.txt]",
+   "tokens": [
+    {
+     "raw": "@[a\\]b.txt]",
+     "path": "a]b.txt"
+    }
+   ]
+  },
+  {
+   "why": "an opening bracket that does not balance, written with a backslash",
+   "text": "@[x\\[1.txt]",
+   "tokens": [
+    {
+     "raw": "@[x\\[1.txt]",
+     "path": "x[1.txt"
+    }
+   ]
+  },
+  {
+   "why": "a backslash at the end is written doubled",
+   "text": "@[dir\\\\]",
+   "tokens": [
+    {
+     "raw": "@[dir\\\\]",
+     "path": "dir\\"
+    }
+   ]
+  },
+  {
+   "why": "a backslash before anything else is itself",
+   "text": "@[win\\path.txt]",
+   "tokens": [
+    {
+     "raw": "@[win\\path.txt]",
+     "path": "win\\path.txt"
+    }
+   ]
+  },
+  {
+   "why": "a backslash before a bracket that balances is written doubled",
+   "text": "@[a\\\\[b].txt]",
+   "tokens": [
+    {
+     "raw": "@[a\\\\[b].txt]",
+     "path": "a\\[b].txt"
+    }
+   ]
+  },
+  {
+   "why": "an @[ in a name is written with the bracket escaped",
+   "text": "@[mail@\\[x\\].txt]",
+   "tokens": [
+    {
+     "raw": "@[mail@\\[x\\].txt]",
+     "path": "mail@[x].txt"
+    }
+   ]
+  },
+  {
+   "why": "a library's name, then a path with brackets",
+   "text": "@[Archive:a [b].txt]",
+   "tokens": [
+    {
+     "raw": "@[Archive:a [b].txt]",
+     "path": "a [b].txt",
+     "lib": "archive"
+    }
+   ]
+  },
+  {
+   "why": "two tokens on one line",
+   "text": "@[a [1].txt] and @[b.txt]",
+   "tokens": [
+    {
+     "raw": "@[a [1].txt]",
+     "path": "a [1].txt"
+    },
+    {
+     "raw": "@[b.txt]",
+     "path": "b.txt"
+    }
+   ]
+  },
+  {
+   "why": "a token followed by the sentence's own bracket",
+   "text": "[see @[a.txt]]",
+   "tokens": [
+    {
+     "raw": "@[a.txt]",
+     "path": "a.txt"
+    }
+   ]
+  },
+  {
+   "why": "a token with brackets followed by the sentence's own bracket",
+   "text": "[see @[a [b].txt]]",
+   "tokens": [
+    {
+     "raw": "@[a [b].txt]",
+     "path": "a [b].txt"
+    }
+   ]
+  },
+  {
+   "why": "a token followed by the sentence's own parenthesis",
+   "text": "(see @[a [b].txt])",
+   "tokens": [
+    {
+     "raw": "@[a [b].txt]",
+     "path": "a [b].txt"
+    }
+   ]
+  },
+  {
+   "why": "letters outside ASCII",
+   "text": "@[Überblick [Entwurf] 日本語.txt]",
+   "tokens": [
+    {
+     "raw": "@[Überblick [Entwurf] 日本語.txt]",
+     "path": "Überblick [Entwurf] 日本語.txt"
+    }
+   ]
+  },
+  {
+   "why": "an earlier token with a lone [ does not take in the next",
+   "text": "@[x[1.txt] and @[y.txt]",
+   "tokens": [
+    {
+     "raw": "@[x[1.txt]",
+     "path": "x[1.txt"
+    },
+    {
+     "raw": "@[y.txt]",
+     "path": "y.txt"
+    }
+   ]
+  },
+  {
+   "why": "a newline ends the balanced reading; then to the first ]",
+   "text": "@[a [b].txt\nmore] ok",
+   "tokens": [
+    {
+     "raw": "@[a [b]",
+     "path": "a [b"
+    }
+   ]
+  },
+  {
+   "why": "a newline before any ] is no token, as before",
+   "text": "@[a [b\nc].txt]",
+   "tokens": []
+  },
+  {
+   "why": "500 characters as written are a token",
+   "text": "@[[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]]",
+   "tokens": [
+    {
+     "raw": "@[[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]]",
+     "path": "[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]"
+    }
+   ]
+  },
+  {
+   "why": "501 are read to the first ], as before",
+   "text": "@[[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]]",
+   "tokens": [
+    {
+     "raw": "@[[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]",
+     "path": "[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+   ]
+  },
+  {
+   "why": "an empty token is none",
+   "text": "@[] and @[a.md]",
+   "tokens": [
+    {
+     "raw": "@[a.md]",
+     "path": "a.md"
+    }
+   ]
+  },
+  {
+   "why": "old: a library by its id",
+   "text": "compare @[reports/a.md] with @[archive:specs/pump.pdf]",
+   "tokens": [
+    {
+     "raw": "@[reports/a.md]",
+     "path": "reports/a.md"
+    },
+    {
+     "raw": "@[archive:specs/pump.pdf]",
+     "path": "specs/pump.pdf",
+     "lib": "archive"
+    }
+   ]
+  },
+  {
+   "why": "old: a space before the colon is a path",
+   "text": "@[Notes: draft.md]",
+   "tokens": [
+    {
+     "raw": "@[Notes: draft.md]",
+     "path": "Notes: draft.md"
+    }
+   ]
+  },
+  {
+   "why": "old: a bracket of the sentence after a token",
+   "text": "compare @[a.md] with [note]",
+   "tokens": [
+    {
+     "raw": "@[a.md]",
+     "path": "a.md"
+    }
+   ]
+  },
+  {
+   "why": "old: a name with ] written as it was reads as before",
+   "text": "@[a]b.txt] here",
+   "tokens": [
+    {
+     "raw": "@[a]",
+     "path": "a"
+    }
+   ]
+  },
+  {
+   "why": "old: a backslash before the last ] with nothing after reads as before",
+   "text": "@[dir\\] here",
+   "tokens": [
+    {
+     "raw": "@[dir\\]",
+     "path": "dir\\"
+    }
+   ]
+  },
+  {
+   "why": "old: an @[ inside a token reads as before",
+   "text": "@[@[a] b",
+   "tokens": [
+    {
+     "raw": "@[@[a]",
+     "path": "@[a"
+    }
+   ]
+  }
+ ],
+ "write": [
+  {
+   "name": "o'neil's [draft] (v2).txt",
+   "written": "o'neil's [draft] (v2).txt"
+  },
+  {
+   "name": "a]b.txt",
+   "written": "a\\]b.txt"
+  },
+  {
+   "name": "x[1.txt",
+   "written": "x\\[1.txt"
+  },
+  {
+   "name": "]a[",
+   "written": "\\]a\\["
+  },
+  {
+   "name": "a [b [c]] d.txt",
+   "written": "a [b [c]] d.txt"
+  },
+  {
+   "name": "a [b]] c.txt",
+   "written": "a [b]\\] c.txt"
+  },
+  {
+   "name": "dir\\",
+   "written": "dir\\\\"
+  },
+  {
+   "name": "win\\path.txt",
+   "written": "win\\path.txt"
+  },
+  {
+   "name": "a\\[b].txt",
+   "written": "a\\\\[b].txt"
+  },
+  {
+   "name": "a\\\\b",
+   "written": "a\\\\\\b"
+  },
+  {
+   "name": "mail@[x].txt",
+   "written": "mail@\\[x\\].txt"
+  },
+  {
+   "name": "Überblick [Entwurf] 日本語.txt",
+   "written": "Überblick [Entwurf] 日本語.txt"
+  }
+ ],
+ "links": [
+  {
+   "why": "parentheses that balance are part of the path",
+   "text": "[draft](#open=file:o'neil's%20%5Bdraft%5D%20(v2).txt)",
+   "path": "o'neil's [draft] (v2).txt"
+  },
+  {
+   "why": "as the page writes them now",
+   "text": "[draft](#open=file:a%20%28v2%29.txt&lib=archive)",
+   "path": "a (v2).txt",
+   "lib": "archive"
+  },
+  {
+   "why": "a parenthesis left open reads as before",
+   "text": "[x](#open=file:a(b.txt) later",
+   "path": "a(b.txt"
+  },
+  {
+   "why": "the sentence's own parenthesis after it",
+   "text": "(see [x](#open=file:a.md))",
+   "path": "a.md"
+  },
+  {
+   "why": "a query between",
+   "text": "[x](#open=file:notes/p%20(1).md&q=pump) and (more)",
+   "path": "notes/p (1).md"
+  }
+ ]
+}
