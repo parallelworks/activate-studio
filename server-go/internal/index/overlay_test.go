@@ -139,7 +139,7 @@ func overlayCase(t *testing.T, mode map[string]string) {
 	os.Chtimes(dbFile, old, old)
 	ix.afterChange("")
 	left("after a change")
-	if n := reapplyOverlay(context.Background(), ""); n != 0 {
+	if n := reapplyOverlay(context.Background(), "", false); n != 0 {
 		t.Fatalf("%d written", n)
 	}
 	left("at a start")
@@ -147,7 +147,7 @@ func overlayCase(t *testing.T, mode map[string]string) {
 	if _, err := db.Exec("UPDATE xattrs_pwd SET value = 'stale'"); err != nil {
 		t.Fatal(err)
 	}
-	if n := reapplyOverlay(context.Background(), ""); n != 1 || labels() != "keep" {
+	if n := reapplyOverlay(context.Background(), "", false); n != 1 || labels() != "keep" {
 		t.Fatalf("%d written, the label is %q", n, labels())
 	}
 

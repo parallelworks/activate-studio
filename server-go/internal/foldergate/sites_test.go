@@ -254,6 +254,7 @@ var noRequestSites = map[string]string{
 	"folder kb/overlay.go:Overlay.Adopt":                       "the labels' store, keyed by path; called by Tags, whose routes ask Require or are refused by the first line (piece 3)",
 	"folder kb/overlay.go:Overlay.atPaths":                     "the labels' store, keyed by path; called by Tags, whose routes ask Require or are refused by the first line (piece 3)",
 	"folder kb/overlay.go:Overlay.Get":                         "the labels' store, keyed by path; called by Tags, whose routes ask Require or are refused by the first line (piece 3)",
+	"folder kb/overlay.go:Overlay.GetAbs":                      "the labels' store, keyed by path: only the path's own name is made from the folder; its callers ask Require or are refused by the first line (piece 3)",
 	"folder kb/overlay.go:Overlay.migrate":                     "the labels' store moved at start; reads nothing for a request",
 	"folder kb/overlay.go:Overlay.pruneLocked":                 "the labels' store kept to the files there, by the sweep",
 	"folder kb/overlay.go:Overlay.reapply":                     "the labels' store written back after an index build",
