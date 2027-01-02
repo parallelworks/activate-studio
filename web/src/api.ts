@@ -1600,7 +1600,9 @@ export const api = {
   moveUserLibrary: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/move`, {}),
   /** The viewer knows the folder a library moved from can be deleted. */
   forgetOldFolder: (id: string) => postJson<UserLibrary>(`/api/user-libraries/${encodeURIComponent(id)}/old-folder`, {}),
-  computerThreads: (id: string) => getJson<ComputerThreads>(`/api/user-libraries/${encodeURIComponent(id)}/threads`),
+  /** The count in use on the library's computer; it asks no computer.
+   *  auto: the page reads it by itself, as the card is drawn. */
+  computerThreads: (id: string, auto = false) => getJson<ComputerThreads>(`/api/user-libraries/${encodeURIComponent(id)}/threads`, undefined, auto),
   /** Keeps a count for the library's computer; null takes it back. */
   setComputerThreads: (id: string, threads: number | null) =>
     putJson<ComputerThreads>(`/api/user-libraries/${encodeURIComponent(id)}/threads`, { threads }),

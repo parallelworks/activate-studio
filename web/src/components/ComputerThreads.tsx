@@ -41,7 +41,7 @@ export function ComputerThreads({ id, label }: { id: string; label: string }) {
 
   useEffect(() => {
     let live = true
-    api.computerThreads(id).then(v => { if (live) setT(v) }, e => { if (live) setFailed(errText(e)) })
+    api.computerThreads(id, true).then(v => { if (live) setT(v) }, e => { if (live) setFailed(errText(e)) })
     return () => { live = false }
   }, [id])
 
