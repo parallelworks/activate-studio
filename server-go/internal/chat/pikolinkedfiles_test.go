@@ -1,6 +1,8 @@
 package chat
 
 import (
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -12,8 +14,8 @@ import (
 // TestPikoIsToldTheFilesOfLinksWrittenWithBackslashes: where an @[...] of
 // the person's words in a piko chat is written with backslashes, piko gets
 // the files by their paths in the Studio's words after the message: with
-// the first message, a message into a running turn and a later one, by
-// each way a message reaches it. The page has the words as typed, once,
+// the first message, a message into a running turn, a steer and a later
+// one, by each way a message reaches it. The page has the words as typed, once,
 // in the chat, the feed and the session's detail read again. A message
 // with no such token reaches piko byte for byte.
 func TestPikoIsToldTheFilesOfLinksWrittenWithBackslashes(t *testing.T) {
@@ -53,6 +55,41 @@ func TestPikoIsToldTheFilesOfLinksWrittenWithBackslashes(t *testing.T) {
 		t.Fatalf("during the turn: %d %s", code, out)
 	}
 	toldOf(during, `"r[1.txt" in Papers`)
+	// A steer at once (Enter while it runs): piko gets the paths too; the
+	// feed's echo of it and the chat have the words as typed.
+	steer := `Then @[a\]b.txt] as well.`
+	var steered string
+	f.mu.Lock()
+	f.routes = map[string]http.HandlerFunc{"POST /v1/sessions/s1/direction": func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		steered = jsonv.String(jsonv.Path(decodeOf(t, string(raw)), "text"))
+		f.mu.Lock()
+		f.add(map[string]any{"type": "user_note", "noteId": "note-7", "messageId": "msg-7", "turnId": "tn9", "content": steered})
+		f.mu.Unlock()
+		serveAs("application/json", `{"delivered":true,"id":"note-7"}`)(w, r)
+	}}
+	f.mu.Unlock()
+	if code, out := b.viewPost("/direction", mustJSON(map[string]any{"text": steer, "sendId": "snd-3"}), ""); code != 200 {
+		t.Fatalf("the steer: %d %s", code, out)
+	}
+	if got, note, _ := strings.Cut(steered, relayInstructionsHead); got != steer || !strings.Contains(note, `"a]b.txt".`) || m.cutMessage(steered) != steer {
+		t.Errorf("the steer reached piko as %q", steered)
+	}
+	if ps := m.Conv.PikoSteers(c.ID); len(ps) != 1 || ps[0].Text != steer {
+		t.Errorf("the chat's steer: %+v", ps)
+	}
+	var notes []string
+	for _, fr := range b.feedOf("0") {
+		if strings.Contains(fr, `"user_note"`) {
+			notes = append(notes, jsonv.String(jsonv.Path(decodeOf(t, fr), "content")))
+		}
+	}
+	if len(notes) != 1 || notes[0] != steer {
+		t.Errorf("the feed's echo of the steer: %q", notes)
+	}
+	f.mu.Lock()
+	f.routes = nil
+	f.mu.Unlock()
 	f.mu.Lock()
 	f.detail = map[string]any{"status": "idle"}
 	f.mu.Unlock()

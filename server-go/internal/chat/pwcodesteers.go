@@ -109,7 +109,8 @@ func (m *Module) noteSteer(r *http.Request, c *conversations.Conversation, body,
 		return
 	}
 	note := jsonv.String(jsonv.Path(answer, "id"))
-	text := jsonv.String(jsonv.Path(body, "text"))
+	// The person's words, without what the Studio added for piko.
+	text := m.cutMessage(jsonv.String(jsonv.Path(body, "text")))
 	if note == "" || strings.TrimSpace(text) == "" {
 		return
 	}
