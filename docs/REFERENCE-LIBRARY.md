@@ -336,7 +336,7 @@ Measured with the one-walk search by name, words and meaning on a made-up librar
 
 A `query_corpus` count by file type on a made-up library of a million files, as the median time and processor time in ms: without a label 754 (5,909); one labeled file 8 (9); a labeled folder of 20,000 files 44 (279); 20,000 files labeled one by one 145 (357); nearly all of the library 922 (7,258).
 
-Query's count by extension with a label filter on a made-up library of 70,000 files, the same two figures: without a label 72 (521); one labeled file 86 (623); a labeled folder of 20,000 files 84 (605); files labeled one by one: 200 of them 85 (617), 5,000 of them 114 (706), 20,000 of them 217 (919).
+Query's count by extension with a label filter on a made-up library of 70,000 files, the same two figures: without a label 74 (532); one labeled file 78 (566); a labeled folder of 20,000 files 81 (590); files labeled one by one: 200 of them 85 (611), 5,000 of them 112 (664), 20,000 of them 210 (818).
 
 ### How results are ranked
 
