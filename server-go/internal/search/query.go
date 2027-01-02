@@ -19,6 +19,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufitrace"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
@@ -117,8 +118,8 @@ func (e *Engine) planner(ctx context.Context, l libraries.Library, labels bool) 
 // The shared library read as the person has the folder labels of their own
 // reading of its index (PersonLabels; its files' own are in the index), in
 // one list (OneList), since its literals are hidden: a folder they may not
-// open lends nothing to the condition, and where their labels cannot be
-// read, no condition on them is made.
+// open lends nothing to the condition. Labels that cannot be read, or not
+// all, are said in p.Labels (queryGap).
 func (e *Engine) plannerLabels(ctx context.Context, p *gufi.Planner, l libraries.Library) error {
 	person := e.personRoot(l.IndexRoot)
 	p.OneList = person
@@ -131,19 +132,41 @@ func (e *Engine) plannerLabels(ctx context.Context, p *gufi.Planner, l libraries
 	case person:
 		m, err := e.PersonLabels(ctx, l.IndexRoot)
 		if err != nil {
-			return err
+			return e.labelsUnread(ctx, p, l, err)
 		}
 		p.Labels.Dirs = m.Dirs()
 	case !l.Remote() && a == b:
 		// Its files' labels are in the index, but those of a filesystem
 		// that takes none, which the Studio keeps.
-		p.Labels.Dirs, p.Labels.Files = e.Tags.DirEntries(ctx), e.Tags.OverlayFiles(ctx)
+		var err error
+		if p.Labels.Dirs, p.Labels.Files, p.Labels.Part, err = e.Tags.QueryLabels(ctx); err != nil {
+			return e.labelsUnread(ctx, p, l, err)
+		}
 	case ok:
 		p.Labels.Dirs, p.Labels.Files = ents, ents
 	default:
+		// None are kept for it, or the file they are in cannot be read.
+		if err := e.Tags.Library.Unread(kb.StateKey(l.ID, l.IndexRoot)); err != nil {
+			return e.labelsUnread(ctx, p, l, err)
+		}
 		p.Labels.Dirs = []gufi.LabelEntry{}
 	}
 	return nil
+}
+
+// labelsUnread puts err, why l's labels could not be read, in p, or is
+// ctx's own error where the asking was stopped.
+func (e *Engine) labelsUnread(ctx context.Context, p *gufi.Planner, l libraries.Library, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	p.Labels.Unread = e.labelWhy(ctx, l, err)
+	return nil
+}
+
+// notQueried refuses a query of one library for gap, why it is left out.
+func notQueried(gap *libraries.Omission) error {
+	return apierr.New(409, "%s cannot be queried: %s", gap.Label, gap.Reason)
 }
 
 func labelFilter(body []byte) bool {
@@ -223,16 +246,21 @@ func (e *Engine) QuerySQL(ctx context.Context, body []byte, viewer libraries.Vie
 		return nil, err
 	}
 	out := &QuerySQL{Stages: []gufi.Stage{}, Commands: []QueryCommand{}}
-	for i, l := range libs {
+	var unread *libraries.Omission
+	for _, l := range libs {
 		p, plan, err := e.planFor(ctx, l, body)
 		if err != nil {
 			return nil, err
+		}
+		if gap := labelGap(l, p); gap != nil && !gap.Partial {
+			unread = gap // it would not be asked
+			continue
 		}
 		c, err := e.planCommand(p, l, plan)
 		if err != nil {
 			return nil, err
 		}
-		if i == 0 {
+		if len(out.Commands) == 0 {
 			out.Stages = plan.List()
 			if out.Stages == nil {
 				out.Stages = []gufi.Stage{}
@@ -242,6 +270,9 @@ func (e *Engine) QuerySQL(ctx context.Context, body []byte, viewer libraries.Vie
 	}
 	if len(libs) == 0 {
 		return nil, apierr.New(404, "no library to query")
+	}
+	if len(out.Commands) == 0 {
+		return nil, notQueried(unread)
 	}
 	return out, nil
 }
@@ -426,7 +457,34 @@ func planNames(plan gufi.Plan, re *regexp.Regexp) bool {
 	return false
 }
 
-func (e *Engine) queryGap(ctx context.Context, l libraries.Library, plan gufi.Plan) *libraries.Omission {
+// labelGap is why l is left out of a query with a label condition, or
+// answered in part: its labels could not be read, or not all.
+func labelGap(l libraries.Library, p *gufi.Planner) *libraries.Omission {
+	why := p.Labels.Unread
+	if why == "" {
+		why = p.Labels.Part
+	}
+	if why == "" {
+		return nil
+	}
+	return &libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: p.Labels.Unread == ""}
+}
+
+func (e *Engine) queryGap(ctx context.Context, l libraries.Library, p *gufi.Planner, plan gufi.Plan) *libraries.Omission {
+	gap, labels := e.planGap(ctx, l, plan), labelGap(l, p)
+	switch {
+	case gap == nil || labels != nil && gap.Partial && !labels.Partial:
+		return labels
+	case labels != nil && gap.Partial:
+		both := *gap
+		both.Reason += "; " + labels.Reason
+		return &both
+	}
+	return gap
+}
+
+// planGap is queryGap but for the labels.
+func (e *Engine) planGap(ctx context.Context, l libraries.Library, plan gufi.Plan) *libraries.Omission {
 	if wait := e.textWaits(ctx, l, plan); wait != nil {
 		return wait
 	}
@@ -630,9 +688,9 @@ func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.V
 		if err != nil {
 			return nil, err
 		}
-		if gap := e.queryGap(ctx, l, plan); gap != nil {
+		if gap := e.queryGap(ctx, l, p, plan); gap != nil {
 			if !gap.Partial {
-				return nil, apierr.New(409, "%s cannot be queried: %s", gap.Label, gap.Reason)
+				return nil, notQueried(gap)
 			}
 			om.Add(*gap)
 		}
@@ -643,7 +701,7 @@ func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.V
 			var left *libraries.Omission
 			if r, left, err = e.labeledQuery(ctx, l, p, body, held); left != nil {
 				if !left.Partial {
-					return nil, apierr.New(409, "%s cannot be queried: %s", left.Label, left.Reason)
+					return nil, notQueried(left)
 				}
 				om.Add(*left)
 			}
@@ -687,7 +745,7 @@ func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.V
 		all = append(all, planned{l, p, plan})
 	}
 	for _, x := range all {
-		gap := e.queryGap(ctx, x.l, x.plan)
+		gap := e.queryGap(ctx, x.l, x.p, x.plan)
 		if gap != nil {
 			om.Add(*gap)
 		}

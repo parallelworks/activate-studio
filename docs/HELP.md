@@ -199,6 +199,7 @@ Each library has 20 seconds to answer by default. **Settings**, **Indexing**, **
 - Sizes take units (`10 MB`). Dates take a day (`2026-01-01`) or a time ago (`7 days`).
 - **Scope** limits the query to one folder.
 - **SQL** takes read-only SQL of your own. **Show SQL** shows the SQL a built query runs.
+- With a label condition, a library whose labels cannot be read is not asked. The page names it and says why.
 - **Save query** keeps it under **Saved queries…**.
 - Tick rows with a path to label them or **Transfer…** them.
 - Across libraries, a file in a library inside another's folder is one row, under the inner library. Totals by type or owner count it in both, and a line above the rows says which libraries.
