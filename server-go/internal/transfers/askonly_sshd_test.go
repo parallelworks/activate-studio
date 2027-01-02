@@ -87,12 +87,27 @@ func startAnSSHD(t *testing.T, dir, name string, conf ...string) *anSSHD {
 		d.Process.Kill()
 		d.Wait()
 	})
+	ready := 0
 	for i := 0; i < 100; i++ {
 		if c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
+			ready = c.LocalAddr().(*net.TCPAddr).Port
 			c.Close()
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	// The dial above is a connection too, and sshd writes it down in its
+	// own time. Its line is waited for here, so it is in any count a test
+	// takes next: a sshd the test stops right away would write it only
+	// once let go, among the test's own connections.
+	knock := fmt.Sprintf("Connection from 127.0.0.1 port %d on ", ready)
+	for end := time.Now().Add(10 * time.Second); ready != 0; time.Sleep(20 * time.Millisecond) {
+		if b, _ := os.ReadFile(logf); strings.Contains(string(b), knock) {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("sshd did not write down the first connection to it")
+		}
 	}
 	return &anSSHD{t: t, d: d, port: port, log: logf, keys: keys}
 }
