@@ -2,15 +2,17 @@
 // that were not read: how many pages the PDF has, which were left unread
 // and why (the page limit, the time limit, a page that failed, or the
 // text limit, past which a page would add nothing). Only an
-// entry of a document that was not read whole has one; an entry of a
-// document read whole is as it always was.
+// entry of a document that was not read whole has one, or, where its pages
+// were read to the end after the build, one of another form ("<!-- studio
+// pages 180, read to the end -->"); an entry of a document read whole is
+// as it always was.
 //
 // The record is a comment on the entry's first line, the line the Studio
 // writes itself (downmark's provenance line, or the stamp line), where no
 // text of the file can stand:
 //
-//	<!-- extracted by downmark 0.10.0 --> <!-- studio pages 180, not read: 31-180 (page limit) --> <!-- studio source ... -->
-//	<!-- studio source ... --> <!-- studio pages 180, not read: 31-180 (page limit) -->
+//	<!-- extracted by downmark 0.10.0 --> <!-- studio pages 180, not read: p31-180 --> <!-- studio source ... -->
+//	<!-- studio source ... --> <!-- studio pages 180, not read: f7 p31-180 -->
 //
 // Before the stamp after a provenance line, and after it on a stamp line:
 // where the earlier readers of the line (v1.240 and before) keep it when
@@ -55,10 +57,22 @@ type Span struct {
 	Why         Why
 }
 
+// Tally is N pages not read for Why, whose numbers the record does not
+// give (where they do not fit on the first line).
+type Tally struct {
+	Why Why
+	N   int
+}
+
 // Record is a document's pages and those not read.
 type Record struct {
 	Pages   int
 	NotRead []Span
+	// Counted are pages not read that the record counts without naming.
+	Counted []Tally
+	// ReadToEnd: every page was read, after the build had left some
+	// (the other form, see toEnd). Such a record is not Partial.
+	ReadToEnd bool
 }
 
 // ScannedLimit is how many scanned pages of a file the Studio reads when
@@ -81,14 +95,34 @@ const (
 // at: the line, its newline included, must be within it.
 const HeadLimit = 256
 
-// Partial says whether the record names pages not read.
-func (r Record) Partial() bool { return r.Pages > 0 && len(r.NotRead) > 0 }
+// Partial says whether the record has pages not read.
+func (r Record) Partial() bool { return r.Pages > 0 && r.Unread() > 0 }
 
 // Unread is how many pages were not read.
 func (r Record) Unread() int {
-	n := 0
+	n := r.counted()
 	for _, s := range r.NotRead {
 		n += s.Last - s.First + 1
+	}
+	return n
+}
+
+// counted is how many pages the record counts without naming.
+func (r Record) counted() int {
+	n := 0
+	for _, t := range r.Counted {
+		n += t.N
+	}
+	return n
+}
+
+// unreadFor is how many pages were not read for w.
+func (r Record) unreadFor(w Why) int {
+	n := r.countedOf(w)
+	for _, s := range r.NotRead {
+		if s.Why == w {
+			n += s.Last - s.First + 1
+		}
 	}
 	return n
 }
@@ -116,70 +150,182 @@ func Build(pages int, whys map[int]Why) Record {
 	return r
 }
 
-// Comment is the record as the first line carries it, within room bytes:
-// where the spans do not fit, those of one reason are taken together from
-// the first to the last, and where that does not fit either, "" (and the
-// entry keeps no record).
+// The comment gives each reason by a letter, then its pages, or their
+// count where their numbers do not fit:
+//
+//	<!-- studio pages 180, not read: f45 p46-180 -->
+//	<!-- studio pages 180, not read: f+12 p46-180 -->
+//
+// f for a page that failed, p the page limit, t the time limit, x the
+// text limit.
+var letters = map[Why]byte{Failed: 'f', PageLimit: 'p', TimeLimit: 't', TextLimit: 'x'}
+
+// how a reason is written: its pages, from its first page to its last,
+// or counted.
+type how int
+
+const (
+	exact how = iota
+	firstToLast
+	count
+)
+
+// Comment is the record as the first line carries it, within room bytes.
+// Where the pages do not fit, the pages that failed are counted; then the
+// page, time and text limits' pages are each taken from the first to the
+// last; then the text limit's are counted too; then every reason is
+// counted. The pages that failed are never taken from the first to the
+// last, which would count pages that were read. Only where even the
+// counts do not fit, "" (and the entry keeps no record).
 func (r Record) Comment(room int) string {
 	if !r.Partial() {
+		if c := r.toEnd(); c != "" && len(c) <= room {
+			return c
+		}
 		return ""
 	}
-	if c := r.comment(); len(c) <= room {
-		return c
-	}
-	// Each reason from its first page to its last.
-	var coarse []Span
-	seen := map[Why]int{}
-	for _, s := range r.NotRead {
-		if i, ok := seen[s.Why]; ok {
-			coarse[i].Last = s.Last
-			continue
+	for _, step := range []map[Why]how{
+		{},
+		{Failed: count},
+		{Failed: count, PageLimit: firstToLast, TimeLimit: firstToLast, TextLimit: firstToLast},
+		{Failed: count, PageLimit: firstToLast, TimeLimit: firstToLast, TextLimit: count},
+		{Failed: count, PageLimit: count, TimeLimit: count, TextLimit: count},
+	} {
+		if c := r.comment(step); len(c) <= room {
+			return c
 		}
-		seen[s.Why] = len(coarse)
-		coarse = append(coarse, s)
-	}
-	if c := (Record{Pages: r.Pages, NotRead: coarse}).comment(); len(c) <= room {
-		return c
 	}
 	return ""
 }
 
-// NotReadSaid is the pages not read with why, as the comment gives them:
-// "7 (failed), 31-180 (page limit)".
-func (r Record) NotReadSaid() string {
-	var b strings.Builder
-	r.writeNotRead(&b)
-	return b.String()
-}
-
-func (r Record) comment() string {
+// comment is the comment with each reason written as step says, its
+// pages where it says nothing.
+func (r Record) comment(step map[Why]how) string {
 	var b strings.Builder
 	b.WriteString(Prefix)
 	b.WriteString(strconv.Itoa(r.Pages))
-	b.WriteString(", not read: ")
-	r.writeNotRead(&b)
+	b.WriteString(notReadSaid)
+	for i, w := range r.reasons() {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteByte(letters[w])
+		spans := r.spansOf(w)
+		h := step[w]
+		if r.countedOf(w) > 0 {
+			h = count // its numbers are not known
+		}
+		if h == firstToLast && r.takesIn(w, spans[0].First, spans[len(spans)-1].Last) {
+			// From the first to the last would take in pages of another
+			// reason, and count them twice.
+			h = count
+		}
+		switch h {
+		case count:
+			b.WriteString("+" + strconv.Itoa(r.unreadFor(w)))
+		case firstToLast:
+			b.WriteString(pageRange(spans[0].First, spans[len(spans)-1].Last))
+		default:
+			for j, sp := range spans {
+				if j > 0 {
+					b.WriteByte(',')
+				}
+				b.WriteString(pageRange(sp.First, sp.Last))
+			}
+		}
+	}
 	b.WriteString(end)
 	return b.String()
 }
 
-func (r Record) writeNotRead(b *strings.Builder) {
-	// Spans of one reason together, in the order each reason first comes.
-	var order []Why
-	by := map[Why][]string{}
-	for _, s := range r.NotRead {
-		if _, ok := by[s.Why]; !ok {
-			order = append(order, s.Why)
+const notReadSaid = ", not read: "
+
+// reasons are the record's reasons, in the order of their letters: f, p,
+// t, x.
+func (r Record) reasons() []Why {
+	var out []Why
+	for _, w := range []Why{Failed, PageLimit, TimeLimit, TextLimit} {
+		if r.unreadFor(w) > 0 {
+			out = append(out, w)
 		}
-		by[s.Why] = append(by[s.Why], pageRange(s.First, s.Last))
 	}
-	for i, w := range order {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		b.WriteString(strings.Join(by[w], ","))
-		b.WriteString(" (" + string(w) + ")")
-	}
+	return out
 }
+
+// takesIn says whether pages of a reason other than w stand between first
+// and last.
+func (r Record) takesIn(w Why, first, last int) bool {
+	for _, s := range r.NotRead {
+		if s.Why != w && s.Last >= first && s.First <= last {
+			return true
+		}
+	}
+	return false
+}
+
+func (r Record) spansOf(w Why) []Span {
+	var out []Span
+	for _, s := range r.NotRead {
+		if s.Why == w {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (r Record) countedOf(w Why) int {
+	n := 0
+	for _, t := range r.Counted {
+		if t.Why == w {
+			n += t.N
+		}
+	}
+	return n
+}
+
+// NotReadSaid is the pages not read with why, in words:
+// "7 (failed), 31-180 (page limit)", "12 pages (failed), 46-180 (page
+// limit)".
+func (r Record) NotReadSaid() string {
+	var parts []string
+	for _, w := range r.reasons() {
+		var ranges []string
+		for _, sp := range r.spansOf(w) {
+			ranges = append(ranges, pageRange(sp.First, sp.Last))
+		}
+		if n := r.countedOf(w); n > 0 {
+			ranges = append(ranges, plural(n, "page"))
+		}
+		parts = append(parts, strings.Join(ranges, ",")+" ("+string(w)+")")
+	}
+	return strings.Join(parts, ", ")
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return strconv.Itoa(n) + " " + word + "s"
+}
+
+// A document whose pages were read to its end after the build had left
+// some has a record of another form, with its page count alone:
+//
+//	<!-- studio pages 180, read to the end -->
+//
+// It says that the document is whole though its text is not what a build
+// reads of it: the look then leaves the entry as it is, where an entry with
+// no record could be one written before the record, and be given one
+// from what its text holds. A document read whole in a build has no
+// record of either form.
+func (r Record) toEnd() string {
+	if !r.ReadToEnd || r.Pages < 1 {
+		return ""
+	}
+	return Prefix + strconv.Itoa(r.Pages) + toEndSaid + end
+}
+
+const toEndSaid = ", read to the end"
 
 func pageRange(first, last int) string {
 	if first == last {
@@ -188,15 +334,20 @@ func pageRange(first, last int) string {
 	return strconv.Itoa(first) + "-" + strconv.Itoa(last)
 }
 
+const num = `[1-9][0-9]{0,6}`
+
 var (
-	commentRE = regexp.MustCompile(`<!-- studio pages ([1-9][0-9]{0,6}), not read: ((?:[0-9,-]+ \((?:page limit|time limit|failed|text limit)\)(?:, )?)+) -->`)
-	groupRE   = regexp.MustCompile(`([0-9,-]+) \((page limit|time limit|failed|text limit)\)`)
+	tokenRE   = regexp.MustCompile(`([fptx])(?:\+(` + num + `)|(` + num + `(?:-` + num + `)?(?:,` + num + `(?:-` + num + `)?)*))`)
+	commentRE = regexp.MustCompile(`<!-- studio pages (` + num + `), not read: (?:` + tokenRE.String() + `)(?: ` + tokenRE.String() + `)* -->`)
+	toEndRE   = regexp.MustCompile(`<!-- studio pages (` + num + `), read to the end -->`)
+	whyOf     = map[string]Why{"f": Failed, "p": PageLimit, "t": TimeLimit, "x": TextLimit}
 )
 
 // FromHead is the record on an entry's first line, of head (the entry's
 // start). Only a first line the Studio wrote is read: one that opens with
 // downmark's provenance line or the stamp, where no text of the file
-// stands. ok is false where there is none.
+// stands. ok is false where there is none, and where the record says the
+// document was read to its end (r.ReadToEnd).
 func FromHead(head string) (r Record, ok bool) {
 	line := head
 	if nl := strings.IndexByte(line, '\n'); nl >= 0 {
@@ -205,21 +356,35 @@ func FromHead(head string) (r Record, ok bool) {
 	if !strings.HasPrefix(line, provenancePrefix) && !strings.HasPrefix(line, stampPrefix) {
 		return Record{}, false
 	}
-	m := commentRE.FindStringSubmatch(line)
-	if m == nil {
-		return Record{}, false
+	loc := commentRE.FindStringSubmatchIndex(line)
+	if loc == nil {
+		if e := toEndRE.FindStringSubmatch(line); e != nil {
+			r.Pages, _ = strconv.Atoi(e[1])
+			r.ReadToEnd = true
+		}
+		return r, false
 	}
-	r.Pages, _ = strconv.Atoi(m[1])
-	for _, g := range groupRE.FindAllStringSubmatch(m[2], -1) {
-		for _, part := range strings.Split(g[1], ",") {
+	r.Pages, _ = strconv.Atoi(line[loc[2]:loc[3]])
+	tokens := line[loc[3]+len(notReadSaid) : loc[1]-len(end)]
+	for _, g := range tokenRE.FindAllStringSubmatch(tokens, -1) {
+		w := whyOf[g[1]]
+		if g[2] != "" {
+			n, _ := strconv.Atoi(g[2])
+			if n > r.Pages {
+				return Record{}, false
+			}
+			r.Counted = append(r.Counted, Tally{Why: w, N: n})
+			continue
+		}
+		for _, part := range strings.Split(g[3], ",") {
 			first, last, ok := parseRange(part)
 			if !ok || last > r.Pages {
 				return Record{}, false
 			}
-			r.NotRead = append(r.NotRead, Span{First: first, Last: last, Why: Why(g[2])})
+			r.NotRead = append(r.NotRead, Span{First: first, Last: last, Why: w})
 		}
 	}
-	sort.Slice(r.NotRead, func(i, j int) bool { return r.NotRead[i].First < r.NotRead[j].First })
+	sort.SliceStable(r.NotRead, func(i, j int) bool { return r.NotRead[i].First < r.NotRead[j].First })
 	return r, r.Partial()
 }
 
@@ -243,9 +408,13 @@ func parseRange(s string) (first, last int, ok bool) {
 	return first, last, true
 }
 
-// Strip is a first line without the record: what the line was before it.
+// Strip is a first line without the record, of either form: what the
+// line was before it.
 func Strip(line string) string {
 	loc := commentRE.FindStringIndex(line)
+	if loc == nil {
+		loc = toEndRE.FindStringIndex(line)
+	}
 	if loc == nil {
 		return line
 	}
@@ -259,7 +428,8 @@ func Strip(line string) string {
 }
 
 // PagesSaid is the record's pages not read in words: "pages 31 to 180",
-// "page 45", "pages 31 to 44 and 46 to 180".
+// "page 45", "pages 31 to 44 and 46 to 180", "pages 46 to 180 and 12
+// other pages", "12 pages" (those it counts without naming).
 func (r Record) PagesSaid() string {
 	var parts []string
 	for _, s := range merged(r.NotRead) {
@@ -269,19 +439,26 @@ func (r Record) PagesSaid() string {
 			parts = append(parts, fmt.Sprintf("%d to %d", s.First, s.Last))
 		}
 	}
+	counted := r.counted()
+	if len(parts) == 0 {
+		if counted == 0 {
+			return ""
+		}
+		return plural(counted, "page")
+	}
 	word := "pages "
 	if r.Unread() == 1 {
 		word = "page "
 	}
-	switch len(parts) {
-	case 0:
-		return ""
-	case 1:
-		return word + parts[0]
-	}
 	if len(parts) > 4 {
 		rest := len(parts) - 3
 		parts = append(parts[:3], fmt.Sprintf("%d more ranges", rest))
+	}
+	if counted > 0 {
+		parts = append(parts, plural(counted, "other page"))
+	}
+	if len(parts) == 1 {
+		return word + parts[0]
 	}
 	return word + strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
@@ -315,8 +492,8 @@ func (r Record) Sentence() string {
 	s := strings.ToUpper(said[:1]) + said[1:] + " of " + strconv.Itoa(r.Pages) + verb + ": "
 	var why []string
 	has := map[Why]bool{}
-	for _, sp := range r.NotRead {
-		has[sp.Why] = true
+	for _, w := range r.reasons() {
+		has[w] = true
 	}
 	if has[PageLimit] {
 		why = append(why, fmt.Sprintf("the Studio reads at most %d scanned pages of a file when it builds a library", ScannedLimit))
@@ -328,13 +505,7 @@ func (r Record) Sentence() string {
 		why = append(why, "the Studio keeps at most 500,000 characters of a file's text")
 	}
 	if has[Failed] {
-		n := 0
-		for _, sp := range r.NotRead {
-			if sp.Why == Failed {
-				n += sp.Last - sp.First + 1
-			}
-		}
-		if n == 1 {
+		if n := r.unreadFor(Failed); n == 1 {
 			why = append(why, "one page could not be read")
 		} else {
 			why = append(why, fmt.Sprintf("%d pages could not be read", n))

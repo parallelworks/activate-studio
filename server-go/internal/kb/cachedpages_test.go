@@ -20,8 +20,8 @@ func TestTheViewerSaysThePagesNotRead(t *testing.T) {
 		os.MkdirAll(filepath.Dir(p), 0o755)
 		os.WriteFile(p, []byte(entry), 0o644)
 	}
-	put("long.pdf", stamp+" <!-- studio pages 40, not read: 31-40 (page limit) -->\nwords\n")
-	put("whole.pdf", stamp+"\nwords\n<!-- studio pages 40, not read: 31-40 (page limit) -->\n")
+	put("long.pdf", stamp+" <!-- studio pages 40, not read: p31-40 -->\nwords\n")
+	put("whole.pdf", stamp+"\nwords\n<!-- studio pages 40, not read: p31-40 -->\n")
 	o, err := ReadFileContent("long.pdf", root, cache)
 	if err != nil {
 		t.Fatal(err)

@@ -435,6 +435,12 @@ func EntryPages(file string) (pagesread.Record, bool) {
 // digits, two times of 19, the hash and the end.
 const stampLen = len("<!-- studio source ") + 20 + 1 + 19 + 1 + 19 + 1 + 64 + len(" -->")
 
+// provStampLen is the longest the stamp of an entry downmark wrote is: its
+// source's size is at most MaxInputBytes, which downmark is handed, and a
+// source that grows past it is read again by the fallback reader, whose
+// entry has no provenance line.
+var provStampLen = stampLen - 20 + len(strconv.Itoa(MaxInputBytes))
+
 // entryParts splits an entry the Studio wrote into downmark's provenance
 // line, without the stamp and the record ("" for another reader's entry),
 // and what follows its first line. An entry from before the stamp whose
@@ -471,7 +477,7 @@ func composeEntry(prov, body, stamp string, pages pagesread.Record) string {
 	}
 	switch {
 	case prov != "":
-		room := pagesread.HeadLimit - 1 - len(prov) - 1 - (1 + stampLen)
+		room := pagesread.HeadLimit - 1 - len(prov) - 1 - (1 + provStampLen)
 		if c := pages.Comment(room); c != "" {
 			prov += " " + c
 		}

@@ -914,19 +914,30 @@ gives each file. A document with more has the pages it read in its text,
 and its cache entry says what was not read, on its first line, the line
 only the Studio writes (after downmark's provenance line, or after the
 stamp):
-`<!-- studio pages 180, not read: 31-180 (page limit) -->`, with the
-reasons `page limit`, `time limit` (the file's time ran out first),
-`failed` (a page that gave an error, or did not finish in its own time)
-and `text limit` (past the 500,000 characters the Studio keeps of a
-file's text, where a page would add nothing). The line
-stays within the 256 bytes an earlier Studio reads of it; where the
-pages do not fit, each reason runs from its first page to its last,
-and where that does not fit either, the entry has no record. A
+`<!-- studio pages 180, not read: f45 p46-180 -->`, a letter for each
+reason: `p` the page limit, `t` the time limit (the file's time ran out
+first), `f` a page that failed (it gave an error, or did not finish in
+its own time) and `x` the text limit (past the 500,000 characters the
+Studio keeps of a file's text, where a page would add nothing). The card,
+the file's line and `read_kb_file` say them in words. The line stays
+within the 256 bytes an earlier Studio reads of it, the stamp whole.
+Where the pages do not fit, the failed ones are counted, `f+12 p46-180`:
+their number stays exact and the sentence says it, and a person's press
+to read them again finds them as the look does. Then the page, time and
+text limits' pages are each taken from the first to the last (the last
+resort, which counts pages read between them), where that takes in no
+page of another reason; then the text limit's are counted; then all. A
+failed page is never taken from the first to the last. A record fits
+for every document of up to 1,999,999 pages, and after the stamp of up
+to 9,999,999. A
 document read whole has no such line: its entry, words and passages are
 byte for byte what the version before wrote, so the update reads,
 embeds and indexes nothing again. The text itself is never read for the
 record, so a file whose own text holds such a line is read whole
-(`server-go/internal/extract/pagesread`). A page that paints no picture,
+(`server-go/internal/extract/pagesread`). A document whose remaining
+pages were read after the build has the record's other form,
+`<!-- studio pages 180, read to the end -->`: it is whole, and the look
+that gives older entries their record leaves it as it is. A page that paints no picture,
 such as a blank page of a typed book, has nothing for OCR to read and is
 never in the record.
 
@@ -956,10 +967,13 @@ build, once the library's passes end, and after the last look at least a
 minute or twenty times what it took, whichever is longer). One look over
 a cache of 100,000 PDF entries and 300,000 others takes about a second.
 An entry written before the record, of a document read with OCR, gets it
-there: the pages downmark asks OCR about past the first 30 that paint a
-picture and have no OCR mark, or after the fallback reader's OCR the
-pages past the 30th, from the PDF's text layer alone, about 5 ms a file
-and a pause of 5 ms after each.
+there: where downmark asks OCR about more than 30 pages, every one of
+them that paints a picture and has no OCR mark, wherever it stands
+(downmark asks about pages several at once, so the 30 read are the first
+to come, not the first in order; a page of only a photo that gave no
+text is named too, and reading it once more does no harm), or after the
+fallback reader's OCR the pages past the 30th. It reads the PDF's text
+layer alone, about 5 ms a file, with a pause of 5 ms after each.
 Only its first line changes, and only while the entry is of the file as
 it is. The look keeps, in the cache, when it began
 (`.pages-noted.json`), and after that looks only at entries written

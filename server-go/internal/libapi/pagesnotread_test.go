@@ -21,7 +21,7 @@ func TestTheCardAndTheSupportTextCountTheDocumentsReadInPart(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	// Its text as the Studio read it before, newer than the file.
 	cache := filepath.Join(f.s.Reg.BuiltLibraryDir("scans"), "extract")
-	put(t, extract.CacheFile(cache, "survey.pdf"), extract.ProvenancePrefix+"0.10.0 --> <!-- studio pages 40, not read: 31-40 (page limit) -->\n\nthe harbour survey, page one\n")
+	put(t, extract.CacheFile(cache, "survey.pdf"), extract.ProvenancePrefix+"0.10.0 --> <!-- studio pages 40, not read: p31-40 -->\n\nthe harbour survey, page one\n")
 
 	if code, b := f.call("POST", "/api/libraries/build", map[string]any{"sourceRoot": src, "label": "Scans", "id": "scans"}); code != 200 {
 		t.Fatalf("build: %d %v", code, b)
