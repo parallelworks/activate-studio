@@ -812,13 +812,14 @@ func (m *Module) toolQueryCorpus(r *http.Request, args map[string]any, ctx ToolC
 		for _, row := range res.Rows {
 			lines = append(lines, strings.Join(row, " | "))
 		}
-		// In a chat limited to labels, that, and the libraries it left out.
+		// In a chat limited to labels, that, and the libraries left out or
+		// answered in part.
 		held := ""
 		if len(ctx.LabelScope) > 0 {
 			held = "\nOnly files " + search.WithLabels(ctx.LabelScope) + " are counted: this chat's Scope is limited to them."
-			if left := libraries.OmissionsText(res.Omitted); left != "" {
-				held += "\n" + left
-			}
+		}
+		if left := libraries.OmissionsText(res.Omitted); left != "" {
+			held += "\n" + left
 		}
 		return &Outcome{Result: jsval.Slice(strings.Join(lines, "\n"), toolOutputCap) + held,
 			Summary: strconv.Itoa(len(res.Rows)) + " rows in " + strconv.FormatInt(res.ElapsedMS, 10) + " ms",
