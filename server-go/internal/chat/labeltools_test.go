@@ -377,8 +377,19 @@ func TestAFileTheChatWroteIsRead(t *testing.T) {
 	begin("Go on.")
 	run(true, "write_kb_file", `{"path":"out/a.md","content":"mine"}`)
 	run(true, "edit_kb_file", `{"path":"out/a.md","edits":[{"find":"not in it","replace":"x"}]}`)
-	// A file left out, changed in part, copied, renamed, moved, made into
-	// a document: none of them opens it.
+	// A file left out is not changed, copied, renamed, moved or made into a
+	// document, nor written over (labelchange_test.go).
+	run(true, "edit_kb_file", `{"path":"out/a.md","append":"more"}`)
+	run(true, "write_kb_file", `{"path":"out/a.md","content":"more","append":true}`)
+	run(true, "write_kb_file", `{"path":"out/e.md","content":"mine","overwrite":true}`)
+	run(true, "copy_kb_files", `{"paths":["out/a.md"],"dest":"opened"}`)
+	run(true, "rename_kb_file", `{"path":"out/b.md","name":"b2.md"}`)
+	run(true, "move_kb_files", `{"paths":["out/c.md"],"dest":"opened"}`)
+	run(true, "write_kb_file", `{"path":"opened/d.docx","source":"out/d.md"}`)
+	reads(false, "out/a.md", "out/b.md", "out/c.md", "out/e.md")
+	// Done while the chat had no labels, none of it opens the file; one
+	// written over whole is the chat's own, and taken by another file is not.
+	labels = nil
 	run(false, "edit_kb_file", `{"path":"out/a.md","append":"more"}`)
 	run(false, "write_kb_file", `{"path":"out/a.md","content":"more","append":true}`)
 	run(false, "copy_kb_files", `{"paths":["out/a.md"],"dest":"opened"}`)
@@ -386,14 +397,13 @@ func TestAFileTheChatWroteIsRead(t *testing.T) {
 	run(false, "move_kb_files", `{"paths":["out/c.md"],"dest":"opened"}`)
 	run(false, "write_kb_file", `{"path":"opened/d.docx","source":"out/d.md"}`)
 	reads(false, "out/a.md", "opened/a.md", "out/b2.md", "opened/c.md", "opened/d.docx")
-	// Written over whole, its text is the chat's own; taken by another
-	// file, it is not.
 	run(false, "write_kb_file", `{"path":"out/e.md","content":"mine","overwrite":true}`)
 	reads(true, "out/e.md")
 	run(false, "write_kb_file", `{"path":"out/e.docx","content":"mine"}`)
 	reads(true, "out/e.docx")
 	run(false, "write_kb_file", `{"path":"out/e.docx","source":"out/d.md","overwrite":true}`)
 	reads(false, "out/e.docx")
+	labels = []string{"review"}
 	// Made of a file the labels keep, or one the person named.
 	run(false, "write_kb_file", `{"path":"made/signed.docx","source":"signed/src.md"}`)
 	reads(true, "made/signed.docx")

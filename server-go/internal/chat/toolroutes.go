@@ -172,7 +172,7 @@ func (m *Module) executeInGo(r *http.Request, name, argsJSON string, ctx ToolCtx
 	var err error
 	switch {
 	case builtin:
-		out, err = m.withinScope(fn, r, name, args, ctx)
+		out, err = m.withinScope(m.heldToLabels(name, fn), r, name, args, ctx)
 	case remote:
 		var text string
 		text, err = m.mcp.Call(r.Context(), name, rawArgs(argsJSON))

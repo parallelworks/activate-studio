@@ -205,7 +205,17 @@ func traced(r *http.Request, fn func(ctx context.Context) (*Outcome, error)) (*O
 	return out, err
 }
 
+// toolSearchKB is search_kb. In a chat limited to labels, hits say so once;
+// with none the answer says it already (noMatches).
 func (m *Module) toolSearchKB(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
+	o, err := m.searchKB(r, args, ctx)
+	if err == nil && o != nil && o.Hits != nil && len(ctx.LabelScope) > 0 {
+		o.Result += "\nAny others are left out: this chat's Scope is limited to files " + search.WithLabels(ctx.LabelScope) + "."
+	}
+	return o, err
+}
+
+func (m *Module) searchKB(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
 	if m.Corpus == nil {
 		return nil, errNotHere
 	}
@@ -571,6 +581,36 @@ func folderGone(rel, root string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
+// folderEntries is what is in the folder rel of lib, hidden names left out.
+func (m *Module) folderEntries(c context.Context, lib libraries.Library, rel string) ([]kb.Entry, error) {
+	if lib.Site == "" {
+		entries, err := kb.ListDir(rel, lib.SourceRoot, false)
+		if err != nil {
+			return nil, err
+		}
+		if len(entries) == 0 && folderGone(rel, lib.SourceRoot) {
+			return nil, &toolError{strings.Trim(rel, "/") + " is not in " + lib.Label + "."}
+		}
+		return entries, nil
+	}
+	// Hidden names left out, as a listing here leaves them out (the tree
+	// route's filter).
+	all, err := m.Corpus.Search.RemoteTree(c, lib.IndexRoot, rel)
+	if err != nil {
+		if why, ok := reachSaid(lib, err.Error()); ok {
+			return nil, &toolError{lib.Label + " was not listed: " + why + "."}
+		}
+		return nil, err
+	}
+	var entries []kb.Entry
+	for _, e := range all {
+		if !kb.HiddenName(e.Name) {
+			entries = append(entries, e)
+		}
+	}
+	return entries, nil
+}
+
 func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx) (*Outcome, error) {
 	if m.Corpus == nil {
 		return nil, errNotHere
@@ -582,31 +622,9 @@ func (m *Module) toolListKBDir(r *http.Request, args map[string]any, ctx ToolCtx
 	if lib.Site == "" && lib.SourceRoot == "" {
 		return nil, &toolError{lib.Label + " has no files on this host; it can be searched but not listed"}
 	}
-	var entries []kb.Entry
-	if lib.Site != "" {
-		// Hidden names left out, as a listing here leaves them out (the
-		// tree route's filter).
-		all, err := m.Corpus.Search.RemoteTree(r.Context(), lib.IndexRoot, jsString(args["path"]))
-		if err != nil {
-			if why, ok := reachSaid(lib, err.Error()); ok {
-				return nil, &toolError{lib.Label + " was not listed: " + why + "."}
-			}
-			return nil, err
-		}
-		for _, e := range all {
-			if !kb.HiddenName(e.Name) {
-				entries = append(entries, e)
-			}
-		}
-	} else {
-		var err error
-		rel := jsString(args["path"])
-		if entries, err = kb.ListDir(rel, lib.SourceRoot, false); err != nil {
-			return nil, err
-		}
-		if len(entries) == 0 && folderGone(rel, lib.SourceRoot) {
-			return nil, &toolError{strings.Trim(rel, "/") + " is not in " + lib.Label + "."}
-		}
+	entries, err := m.folderEntries(r.Context(), lib, jsString(args["path"]))
+	if err != nil {
+		return nil, err
 	}
 	// In a chat limited to labels, the files that carry one and the folders
 	// that lead to them, and how many others there are.

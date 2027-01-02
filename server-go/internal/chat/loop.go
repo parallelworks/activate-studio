@@ -647,6 +647,11 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 				tool      string
 				args      json.RawMessage
 				canonical string
+				// before is what the model is told with the answer, and
+				// labels what would bring files into the chat's labels
+				// (labelchange.go).
+				before string
+				labels *labelAsk
 			}
 			var held *heldCall
 			var heldWhere *whereDecision
@@ -665,7 +670,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 				// person to say where (where.go).
 				if name == "write_kb_file" && held == nil && st.convID != "" && st.kbChanges.OK && st.readerAllows(name, names) {
 					if d := m.writeAsks(gr, toolCtx(), tc.Function.Arguments); d != nil {
-						held, heldWhere = &heldCall{i, name, json.RawMessage(tc.Function.Arguments), tc.Function.Arguments}, d
+						held, heldWhere = &heldCall{i: i, tool: name, args: json.RawMessage(tc.Function.Arguments), canonical: tc.Function.Arguments}, d
 						continue
 					}
 				}
@@ -691,15 +696,24 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 					notRun[i] = &Outcome{Result: why, Summary: "not run", Failed: true}
 					continue
 				}
-				prep, err := m.Tools.Prepare(gr, name, tc.Function.Arguments, deref(st.changeKey))
+				callText, before := tc.Function.Arguments, ""
+				if name == "delete_kb_files" {
+					text, some, left := m.deleteLimited(gr, callText, toolCtx())
+					if !some {
+						notRun[i] = &Outcome{Result: strings.Join(left, "\n"), Summary: "outside this chat's labels", Failed: true}
+						continue
+					}
+					callText, before = text, strings.Join(left, "\n")
+				}
+				prep, err := m.Tools.Prepare(gr, name, callText, deref(st.changeKey))
 				if err != nil {
 					return err
 				}
 				if prep.Problem != "" {
-					notRun[i] = &Outcome{Result: prep.Problem, Summary: "not run", Failed: true}
+					notRun[i] = &Outcome{Result: strings.TrimSpace(prep.Problem + "\n" + before), Summary: "not run", Failed: true}
 					continue
 				}
-				held = &heldCall{i, name, prep.Args, prep.Canonical}
+				held = &heldCall{i: i, tool: name, args: prep.Args, canonical: prep.Canonical, before: before}
 			}
 			outcomes := make([]*Outcome, len(calls))
 			toolStart := time.Now()
@@ -762,6 +776,18 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			}
 			wg.Wait()
 			st.timing("tools", time.Since(toolStart).Milliseconds(), "")
+			// A call that left out what would bring files into the chat's
+			// labels waits for the person to allow that part; the rest of
+			// it is done.
+			for i := range calls {
+				if o := outcomes[i]; held == nil && o != nil && o.ask != nil && st.viewer != nil && st.convID != "" && st.kbChanges.OK {
+					b, err := json.Marshal(o.ask.args)
+					if err != nil {
+						return err
+					}
+					held = &heldCall{i: i, tool: calls[i].Function.Name, args: b, canonical: string(b), before: o.ask.without(o.Result), labels: o.ask}
+				}
+			}
 			for i, tc := range calls {
 				if held != nil && held.i == i {
 					parts[i].Status = "waiting"
@@ -830,6 +856,12 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 				in := map[string]any{
 					"conversationId": st.convID, "messageId": messageID, "toolCallId": id, "tool": held.tool, "canonical": held.canonical,
 					"args": held.args, "turn": turnMsgs, "groups": st.groupList(),
+				}
+				if held.before != "" {
+					in["before"] = held.before
+				}
+				if held.labels != nil {
+					in["labels"], in["labelScope"] = held.labels, st.labelScope
 				}
 				if heldWhere != nil {
 					in["where"], in["whereWhy"] = heldWhere.options, heldWhere.why

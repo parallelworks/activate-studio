@@ -129,7 +129,7 @@ func (m *Module) toolShowInViewer(r *http.Request, args map[string]any, ctx Tool
 			return nil, err
 		}
 		if !f.ok {
-			return &Outcome{Result: f.answer, Summary: f.summary}, nil
+			return &Outcome{Result: f.answer, Summary: f.summary, Failed: f.outside}, nil
 		}
 		found = f
 	} else if kind == "file" {

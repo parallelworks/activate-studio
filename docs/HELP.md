@@ -315,6 +315,8 @@ Chats are kept in the Studio, and go into a library only when you save one; see 
 
 The Studio's tools keep to the libraries ticked and to files with a label ticked; one you name, link with **@** or had written is read without it.
 
+A chat's labels hold for the tools that change files too. The Studio's assistant asks you before a file without the label gets it; piko says what it left out and why.
+
 In a piko chat, a change of Scope counts from piko's next search or read, in a running answer too; piko is told of it once, then or with your next message. **+**, **Tools** changes count from your next message.
 
 Another tab or browser keeps its own Scope until it sends. A message typed in piko in a terminal has the chat's last Scope. Scope does not hold piko's own shell and file tools, nor a chat through ACTIVATE's relay. piko and the assistant call a library by the name you see.

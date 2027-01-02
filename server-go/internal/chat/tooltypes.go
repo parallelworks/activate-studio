@@ -86,6 +86,9 @@ type Outcome struct {
 	// cite is the files a pw code session may cite of the result, where they
 	// are not Files.
 	cite []conversations.File
+	// ask is the part of the call the person may allow in a chat limited
+	// to labels (labelchange.go); it was not done.
+	ask *labelAsk
 }
 
 // ToolCtx is executeTool's ctx.
@@ -106,6 +109,9 @@ type ToolCtx struct {
 	// said is what the person wrote in the turn the call is of, where the
 	// reply runs here (personSaid).
 	said []string
+	// labelsAllowed: the person allowed this call on its card, so the
+	// chat's labels do not hold it (labelchange.go).
+	labelsAllowed bool
 	// closed is why the call may not reach the shared library
 	// (foldergate), nil where it may; the tool runner sets it.
 	closed *foldergate.Refusal
