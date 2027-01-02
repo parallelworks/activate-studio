@@ -142,3 +142,10 @@ func localAccess(l Library) Access {
 	}
 	return a
 }
+
+// Personal is whether l is one person's, in nobody else's list: a library
+// they added from a system of theirs, or their own bucket library. The main
+// library read as the person is everyone's.
+func (l Library) Personal() bool {
+	return l.Owner != "" || !l.Primary && strings.HasPrefix(l.IndexRoot, RemotePrefix)
+}

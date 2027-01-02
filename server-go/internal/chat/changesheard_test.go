@@ -66,9 +66,13 @@ func TestALabelInALibraryElsewhereIsCountedUnderItsID(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := httptest.NewRequest("GET", "/", nil)
+	bob := auth.WithUser(r, &auth.User{ID: "bob", Username: "bob"})
 	o := b.run("apply_labels", `{"paths":"data/run.md","add":"draft","library":"u-proj"}`)
 	if all, _ := mainlib.Writes(r); o.Failed || all["u-proj"] != 1 {
 		t.Errorf("%+v %v", o, all)
+	}
+	if all, _ := mainlib.Writes(bob); all["u-proj"] != 0 {
+		t.Errorf("a person's library is named to another: %v", all)
 	}
 }
 
@@ -88,7 +92,7 @@ func TestAChangeInMyLibraryIsCountedForItsPerson(t *testing.T) {
 	}{
 		{kbpkg.Library{ID: "u-space-ada", Space: true}, true},
 		{kbpkg.Library{ID: "u-work", Mine: true, Site: "cluster"}, true},
-		{kbpkg.Library{ID: "own-bucket", Bucket: true, Owned: true}, true},
+		{kbpkg.Library{ID: "own-bucket", Bucket: true, Personal: true}, true},
 		{kbpkg.Library{ID: "team-bucket", Bucket: true}, false},
 		{kbpkg.Library{ID: "field", Local: true}, false},
 	} {

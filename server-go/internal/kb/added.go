@@ -64,5 +64,5 @@ func (m *Module) changedMoves(r *http.Request, action string, moved []Moved) {
 // Wrote tells open pages that r's person changed files, or labels the
 // Studio keeps, in lib; the main library's changes tell them by themselves.
 func Wrote(r *http.Request, lib Library) {
-	mainlib.Wrote(mainlib.Account(r), lib.ID, lib.AsViewer() || lib.Owned)
+	mainlib.Wrote(mainlib.Account(r), lib.ID, lib.AsViewer() || lib.Personal)
 }
