@@ -72,8 +72,9 @@ func TestReadKBFileSaysThePagesNotRead(t *testing.T) {
 // pressStub is a reader of remaining pages that reads every library here.
 type pressStub struct{}
 
-func (pressStub) Has(string) bool                    { return true }
-func (pressStub) Off(string) string                  { return "" }
-func (pressStub) Ask(string, string, bool) error     { return nil }
-func (pressStub) Stop(string, string) bool           { return true }
-func (pressStub) State(string, string) kb.PagesState { return kb.PagesState{} }
+func (pressStub) Has(string) bool                       { return true }
+func (pressStub) Off(string) string                     { return "" }
+func (pressStub) Ask(string, string, kb.PagesAsk) error { return nil }
+func (pressStub) Stop(string, string) bool              { return true }
+func (pressStub) State(string, string) kb.PagesState    { return kb.PagesState{} }
+func (pressStub) NotedIn(string, string) int            { return 0 }

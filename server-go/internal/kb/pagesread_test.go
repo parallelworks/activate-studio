@@ -2,6 +2,7 @@ package kb
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 )
 
 // pagesStub stands in for the reader of remaining pages, noting what it
@@ -21,7 +23,8 @@ type pagesStub struct {
 
 func (p *pagesStub) Has(library string) bool   { return library != "elsewhere" }
 func (p *pagesStub) Off(library string) string { return p.off }
-func (p *pagesStub) Ask(library, rel string, failed bool) error {
+func (p *pagesStub) Ask(library, rel string, o PagesAsk) error {
+	failed := o.Failed
 	if !failed {
 		rel += " (without the failed pages)"
 	}
@@ -29,6 +32,13 @@ func (p *pagesStub) Ask(library, rel string, failed bool) error {
 	return nil
 }
 func (p *pagesStub) Stop(library, rel string) bool { p.stopped = append(p.stopped, rel); return true }
+func (p *pagesStub) NotedIn(chat, by string) int {
+	if chat == "c1" && (by == "u1" || by == "local") {
+		return 2
+	}
+	return 0
+}
+
 func (p *pagesStub) State(library, rel string) PagesState {
 	p.looked = append(p.looked, rel)
 	return PagesState{Ahead: 2, SecondsPerPage: 1.5}
@@ -139,5 +149,38 @@ func TestTheRouteOfTheRemainingPages(t *testing.T) {
 	// The library's folder itself is not a file of it.
 	if code, _ := call("GET", "/api/pages/read?path=.", ""); code != 400 {
 		t.Errorf("GET the folder itself: %d", code)
+	}
+
+}
+
+// A chat's number of notes, for the person who asked, as the chat names
+// them ("local" with sign-in off); another's chat, none, or nobody signed
+// in, the same answer, with nothing else.
+func TestTheNotesOfAChat(t *testing.T) {
+	old := PagesReader
+	t.Cleanup(func() { PagesReader = old })
+	PagesReader = &pagesStub{}
+	noted := func(m *Module, chat string, u *auth.User) string {
+		r := httptest.NewRequest("GET", "/api/pages/read?chat="+chat, nil)
+		if u != nil {
+			r = auth.WithUser(r, u)
+		}
+		w := httptest.NewRecorder()
+		apierr.Handler(m.A.Log, m.pagesRead).ServeHTTP(w, r)
+		return fmt.Sprint(w.Code, " ", strings.TrimSpace(w.Body.String()))
+	}
+	single, _ := previewModule(t, false)
+	signIn, _ := previewModule(t, true)
+	if got := noted(single, "c1", nil); got != `200 {"noted":2}` {
+		t.Errorf("sign-in off: %s", got)
+	}
+	if got := noted(signIn, "c1", &auth.User{ID: "u1"}); got != `200 {"noted":2}` {
+		t.Errorf("the person's chat: %s", got)
+	}
+	none := noted(signIn, "nope", &auth.User{ID: "u1"})
+	for _, got := range []string{noted(signIn, "c1", &auth.User{ID: "u2"}), noted(signIn, "c1", nil), noted(single, "nope", nil), none} {
+		if got != `200 {"noted":0}` || got != none {
+			t.Errorf("not this person's: %s", got)
+		}
 	}
 }

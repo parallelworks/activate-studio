@@ -346,6 +346,9 @@ func (t goTools) Prepare(r *http.Request, name, args, changeKey string) (*Prepar
 	if isTransferAsksFirst(name) {
 		return m.prepareTransfer(r, name, args), nil
 	}
+	if isPagesAsksFirst(name) {
+		return m.preparePages(r, args), nil
+	}
 	pt := platformByName[name]
 	needsAccount := pt != nil && len(pt.Defaults) > 0
 	var account *Account

@@ -31,6 +31,7 @@ var Tools = map[string]Entry{
 	"rename_kb_file":       {Reach: Changes, Target: Scope, Piece: 4, What: "rename_kb_file"},
 	"copy_kb_files":        {Reach: Changes, Target: Scope, Piece: 4, What: "copy_kb_files"},
 	"delete_kb_files":      {Reach: Changes, Target: Scope, Piece: 4, What: "delete_kb_files"},
+	"read_remaining_pages": {Reach: Changes, Target: Scope, Piece: 4, What: "read_remaining_pages"},
 	"save_chat_to_library": {Reach: Changes, Target: Scope, Piece: 4, What: "save_chat_to_library"},
 	// Transfers and agents working in the library's folders (piece 9).
 	"browse_location":        {Reach: Reads, Target: Location, Piece: 9, What: "browse_location"},

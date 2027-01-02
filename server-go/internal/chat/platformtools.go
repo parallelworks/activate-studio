@@ -259,6 +259,7 @@ func callSignature(name string, args *jsonobj.Object) string {
 type effect struct {
 	title                     func(a *jsonobj.Object) string
 	reason                    string
+	reasonOf                  func(a *jsonobj.Object) string
 	insteadLabel, insteadNote string
 }
 
@@ -282,6 +283,7 @@ var effects = map[string]effect{
 	launchMonitorTool: {title: func(*jsonobj.Object) string { return "Launch a Status Monitor?" }, reason: "Runs this deployment's Status Monitor workflow as you. It can use compute."},
 	startDaemonTool: {title: func(a *jsonobj.Object) string { return "Start piko on " + argText(a, "site") + "?" },
 		reason: "Starts piko there as you, where it is not running. It stays running until it is stopped."},
+	readPagesTool:         {title: func(a *jsonobj.Object) string { return "Read the remaining pages of " + argText(a, "file") + "?" }, reasonOf: pagesReason},
 	"cancel_workflow_run": {title: func(a *jsonobj.Object) string { return "Cancel run " + argText(a, "slug") + "?" }, reason: "Cancels the workflow run."},
 	"delete_kb_files": {title: func(a *jsonobj.Object) string {
 		if p := kbPaths(a); len(p) == 1 {
@@ -314,8 +316,13 @@ func approvalPart(name string, args *jsonobj.Object, toolCallID, expiresAt strin
 	if isKBAsksFirst(name) {
 		command = strings.Join(kbPaths(args), "\n")
 	}
+	if isPagesAsksFirst(name) {
+		command = argText(args, "file")
+	}
 	o := reqbody.O("kind", "approval", "id", toolCallID, "approvalKind", "confirm", "toolName", name, "subject", "call", "header", header, "command", command)
-	if has {
+	if has && e.reasonOf != nil {
+		o.SetValue("reason", e.reasonOf(args))
+	} else if has {
 		o.SetValue("reason", e.reason)
 	}
 	o.SetValue("canAllowDirectory", false)

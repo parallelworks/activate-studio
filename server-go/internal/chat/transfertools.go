@@ -62,7 +62,7 @@ func isTransferAsksFirst(name string) bool { return transferAsksFirst[name] }
 // Starting pw code on a site is among them, since on this host it needs
 // neither; on a cluster it fails without the person's own key.
 func localAsksFirst(name string) bool {
-	return isKBAsksFirst(name) || isTransferAsksFirst(name) || name == startDaemonTool
+	return isKBAsksFirst(name) || isTransferAsksFirst(name) || name == startDaemonTool || isPagesAsksFirst(name)
 }
 
 const (

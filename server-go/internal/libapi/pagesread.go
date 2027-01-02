@@ -42,6 +42,7 @@ func (s *Service) newPagesReader() *pagesReader {
 		// A Mac's look runs pmset: every 30 s there.
 		BatteryEvery: power.Every(),
 		Log:          func(f string, args ...any) { a.Log.Info(fmt.Sprintf(f, args...)) },
+		OnEnd:        pagesEnded,
 	})
 	return p
 }
@@ -152,9 +153,14 @@ func (p *pagesReader) Off(library string) string {
 	return ""
 }
 
-// Ask is a person's press (the file's button): before a library's files.
-func (p *pagesReader) Ask(library, rel string, failed bool) error {
-	err := p.r.Add(pagesrest.Ask{Library: library, Path: rel, Why: pagesrest.OneFile, Failed: failed})
+// Ask is a person's press (the file's button, or a card in a chat):
+// before a library's files, and a file attached in that chat first.
+func (p *pagesReader) Ask(library, rel string, o kb.PagesAsk) error {
+	why := pagesrest.OneFile
+	if o.AttachedHere {
+		why = pagesrest.Attached
+	}
+	err := p.r.Add(pagesrest.Ask{Library: library, Path: rel, By: o.By, Chat: o.Chat, Why: why, Failed: o.Failed})
 	if errors.Is(err, pagesrest.ErrTooMany) {
 		return kb.Error(429, "%s", err.Error())
 	}
@@ -162,6 +168,19 @@ func (p *pagesReader) Ask(library, rel string, failed bool) error {
 }
 
 func (p *pagesReader) Stop(library, rel string) bool { return p.r.Stop(library, rel) }
+
+func (p *pagesReader) NotedIn(chat, by string) int { return p.r.NotedIn(chat, by) }
+
+// pagesEnded hands the chat's track how an ask from a chat ended, for its
+// note there.
+func pagesEnded(e pagesrest.Ending, done func()) bool {
+	f := kb.PagesNoted.Load()
+	if f == nil {
+		return false
+	}
+	(*f)(kb.PagesNote{Chat: e.Chat, By: e.By, Library: e.Library, Path: e.Path, Why: e.Why, Failed: e.Failed, Read: e.Read, At: e.At}, done)
+	return true
+}
 
 // State is the file's state, with how many files come before it and no
 // name of another.

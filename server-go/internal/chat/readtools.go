@@ -13,7 +13,6 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
-	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libapi"
@@ -179,11 +178,8 @@ func (m *Module) withPages(c context.Context, lib libraries.Library, rel string,
 		return t
 	}
 	if rec, ok := kb.CachedPages(rel, cache); ok {
-		said := rec.Sentence()
-		if r, _ := c.Value(personKey{}).(*http.Request); rec.Readable() > 0 && kb.PressHere(r, lib.ID, lib.Primary) {
-			said += " " + pagesread.HowToReadRest
-		}
-		t.label += "\n[" + said + " Say so when the answer may be on those pages.]"
+		r, _ := c.Value(personKey{}).(*http.Request)
+		t.label += "\n[" + pagesSaid(r, lib.ID, lib.Primary, rel, rec) + " Say so when the answer may be on those pages.]"
 	}
 	return t
 }
