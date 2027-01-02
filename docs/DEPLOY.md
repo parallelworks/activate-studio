@@ -253,7 +253,7 @@ What `/v1` serves, and who may call it, is in [`REFERENCE-CHAT.md`](REFERENCE-CH
 | `RAG_PROXY_ENABLED` | `0` turns the endpoint off, and `/v1` answers 403 |
 | `RAG_ENDPOINT_NAME` | the name the endpoint is registered under; unset, the product name in lower case with `-rag` added, such as `studio-rag` |
 
-A caller can send `X-RAG-Top-K` (1 to 20), `X-RAG-Tags` (labels, separated by commas) and `X-RAG-Off: 1` (no retrieval).
+A caller can send `X-RAG-Top-K` (1 to 20), `X-RAG-Tags` (labels, separated by commas) and `X-RAG-Off: 1` (no retrieval). With `X-RAG-Tags` the blocks come only from files that carry one of the labels, their own or a folder's. Where the labels cannot be read, that is a retrieval error.
 
 ### Deployment postures
 

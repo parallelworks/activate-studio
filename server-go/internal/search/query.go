@@ -135,7 +135,9 @@ func (e *Engine) plannerLabels(ctx context.Context, p *gufi.Planner, l libraries
 		}
 		p.Labels.Dirs = m.Dirs()
 	case !l.Remote() && a == b:
-		p.Labels.Dirs = e.Tags.DirEntries(ctx)
+		// Its files' labels are in the index, but those of a filesystem
+		// that takes none, which the Studio keeps.
+		p.Labels.Dirs, p.Labels.Files = e.Tags.DirEntries(ctx), e.Tags.OverlayFiles(ctx)
 	case ok:
 		p.Labels.Dirs, p.Labels.Files = ents, ents
 	default:
@@ -292,6 +294,11 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 	if err != nil {
 		return "", "", err
 	}
+	args, done, err := e.longArgs(args)
+	if err != nil {
+		return "", "", err
+	}
+	defer done()
 	return e.runHere(ctx, args, scope)
 }
 
@@ -347,6 +354,15 @@ func (e *Engine) RunPlan(ctx context.Context, p *gufi.Planner, l libraries.Libra
 	if ok {
 		kept.ElapsedMS = time.Since(t0).Milliseconds()
 		return kept, nil
+	}
+	if l.Remote() {
+		t, err := e.Target(l.IndexRoot)
+		if err != nil {
+			return QueryResult{}, err
+		}
+		if err := tooLongThere(t.Site, plan); err != nil {
+			return QueryResult{}, err
+		}
 	}
 	so, se, err := e.run(ctx, l, plan.Args(), plan.Subtree)
 	if len(plan.Stages.C) > 0 && ((err != nil && unknownOptionRe.MatchString(err.Error())) || unknownOptionRe.MatchString(se)) {
@@ -715,6 +731,8 @@ func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.V
 	switch {
 	case len(held) > 0:
 		mergeReason = "each library's labeled files are its own"
+	case slices.ContainsFunc(plans, func(x planned) bool { return x.plan.Tables }):
+		mergeReason = "a label is on too many files for one statement"
 	case !eligible:
 		mergeReason = "the query has a double quote outside a string, which gufi_vt cannot take"
 	case !locatable:

@@ -55,6 +55,7 @@ func splitTags(v string) []string {
 type tagMaps struct {
 	dirs, files     map[string][]string
 	dirOrd, fileOrd []string
+	over            []gufi.LabelEntry // the overlay's files, by path
 	at              time.Time
 	// err is why the labels could not be read, and part why some of them
 	// could not, for a reader that must know (readMaps).
@@ -244,7 +245,11 @@ func (t *Tags) read(ctx context.Context) *tagMaps {
 	if !t.Overlay.Empty() {
 		for _, e := range t.Overlay.AtPath() {
 			m.set(e.Dir, e.Path, e.Tags)
+			if !e.Dir {
+				m.over = append(m.over, gufi.LabelEntry{Rel: e.Path, Tags: e.Tags})
+			}
 		}
+		slices.SortFunc(m.over, func(a, b gufi.LabelEntry) int { return strings.Compare(a.Rel, b.Rel) })
 	}
 	if m.err == nil && t.Overlay.Unread() != nil {
 		m.err = errOverlay

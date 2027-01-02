@@ -6,6 +6,7 @@ import (
 	"math"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,6 +54,9 @@ type Plan struct {
 	// Kept is set on a canned plan, whose answer depends on the index's
 	// folders alone (and recent's on its cutoff).
 	Kept *Kept `json:"-"`
+	// Tables is set where -I makes tables of labeled paths, which may be
+	// long (longLabels).
+	Tables bool `json:"-"`
 }
 
 // Kept is how a canned plan's answer may be kept: by Key while no folder
@@ -153,6 +157,9 @@ type Planner struct {
 	External string
 	// matches are the text conditions of the plan being made, for ExtText.
 	matches []string
+	// tables are -I's statements for the label conditions of the plan being
+	// made whose paths are in a table (longLabels).
+	tables []string
 	// Direct: the index has summary.isrolledup (GUFI 0.8.0), so plans read
 	// a folder's files from walk_files, not vrpentries (see walkEntries).
 	Direct bool
@@ -570,6 +577,21 @@ func (p *Planner) filterSQL(f BuilderFilter, labels LabelMaps, fields map[string
 		own := fmt.Sprintf("EXISTS (SELECT 1 FROM xattrs_pwd xt WHERE xt.inode = vrpentries.inode AND CAST(xt.name AS TEXT) = 'user.studio.tags' AND (','||lower(CAST(xt.value AS TEXT))||',') LIKE '%s')", pat)
 		root := p.RootPath()
 		parts := []string{own}
+		long, size := []string{}, 0
+		for _, e := range append(slices.Clip(labels.Dirs), labels.Files...) {
+			if e.Rel != "" && match(e.Tags) {
+				long = append(long, e.Rel)
+				size += len(root) + len(e.Rel) + 6
+			}
+		}
+		if size > labelInline {
+			for _, e := range labels.Files {
+				if e.Rel == "" && match(e.Tags) {
+					return "(1=1)", nil
+				}
+			}
+			return "(" + own + " OR " + p.longLabels(long) + ")", nil
+		}
 		var under []string
 		for _, d := range labels.Dirs {
 			if d.Rel != "" && match(d.Tags) {
@@ -592,9 +614,6 @@ func (p *Planner) filterSQL(f BuilderFilter, labels LabelMaps, fields map[string
 				}
 				kept = append(kept, e.Rel)
 			}
-		}
-		if len(kept) > 5000 {
-			kept = kept[:5000]
 		}
 		if len(kept) > 0 {
 			in := make([]string, len(kept))
@@ -705,8 +724,12 @@ func (p *Planner) whereSQL(filters []BuilderFilter, match string, labels LabelMa
 // external databases into a table of its own, emptied after each folder;
 // with ExtMixed, the folder's words too, where it has them.
 func (p *Planner) Builder(b BuilderPayload) (Plan, error) {
-	p.matches = nil
+	p.matches, p.tables = nil, nil
 	plan, err := p.builder(b)
+	if err == nil && len(p.tables) > 0 {
+		plan.Stages.I += " " + strings.Join(p.tables, " ")
+		plan.Tables = true
+	}
 	if err != nil || len(p.matches) == 0 {
 		return plan, err
 	}

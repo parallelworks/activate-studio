@@ -610,7 +610,12 @@ func (e *Engine) exportRun(ctx context.Context, p *gufi.Planner, plan gufi.Plan,
 		if err != nil {
 			return gufi.Result{}, err
 		}
+		args, done, err := e.longArgs(args)
+		if err != nil {
+			return gufi.Result{}, err
+		}
 		res, err := e.runTraced(ctx, append(args, scope), ExportTimeout)
+		done()
 		if len(plan.Stages.C) > 0 && (unknownOptionRe.MatchString(res.Stderr) || (err != nil && unknownOptionRe.MatchString(err.Error()))) {
 			removeAll(ExportFiles(file, plan.Raw && format == gufi.ExportText))
 			plan.Stages.C = nil

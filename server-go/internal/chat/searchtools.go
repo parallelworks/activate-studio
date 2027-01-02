@@ -912,49 +912,15 @@ func blendHits(fts, names, vec []gufi.SearchHit, limit int) []gufi.SearchHit {
 
 // buildContext is ragProxy.ts's buildContext over the main library.
 func (m *Module) buildContext(ctx context.Context, query string, topK int, tags []string) (*ragContext, error) {
-	eng := m.Corpus.Search
 	q := jsval.Slice(query, 300)
 	terms := distill(q)
 	termQuery := strings.Join(terms, " ")
 	if termQuery == "" {
 		termQuery = jsval.Slice(q, 100)
 	}
-	root := m.A.Cfg.GufiIndex
-	var vec []gufi.SearchHit
-	vecDone := make(chan struct{})
-	go func() {
-		defer close(vecDone)
-		if m.Corpus.Reg.Settings().Meaning(libraries.PrimaryID) != "off" {
-			if v, err := eng.SearchVector(ctx, q, min(topK, 8), root); err == nil {
-				vec = v
-			}
-		}
-	}()
-	fts, names, err := eng.SearchWordsAndNames(ctx, termQuery, topK, min(topK, 5), root)
-	<-vecDone
-	if err != nil {
+	hits, err := m.contextHits(ctx, q, termQuery, terms, topK, tags)
+	if err != nil || len(hits) == 0 {
 		return nil, err
-	}
-	// An over-specified AND query finds nothing; the strongest terms again.
-	if len(fts) == 0 && len(terms) > 3 {
-		strong := append([]string(nil), terms...)
-		sort.SliceStable(strong, func(i, j int) bool { return len(strong[i]) > len(strong[j]) })
-		if f, _, err := eng.SearchWordsAndNames(ctx, strings.Join(strong[:3], " "), topK, 0, root); err == nil {
-			fts = f
-		}
-	}
-	blended := blendHits(fts, names, vec, topK)
-	scoped := make([]search.ScopedHit, len(blended))
-	for i, h := range blended {
-		scoped[i] = search.ScopedHit{SearchHit: h, Library: search.HitLibrary{ID: libraries.PrimaryID}}
-	}
-	var filter []string
-	if len(tags) > 0 {
-		filter = tags
-	}
-	hits := eng.Annotate(ctx, scoped, filter)
-	if len(hits) == 0 {
-		return nil, nil
 	}
 	var blocks []string
 	total := 0
@@ -987,6 +953,71 @@ func (m *Module) buildContext(ctx context.Context, query string, topK int, tags 
 		return nil, nil
 	}
 	return &ragContext{Text: strings.Join(blocks, "\n\n"), Terms: terms, Blocks: len(blocks), Chars: total}, nil
+}
+
+// contextHits is the files of the main library the grounded model reads for
+// a question, q, and its terms: those found by name, words and meaning
+// together. With tags, the search is held to the files that carry one
+// (ScopeOpts.Labels), and an error where their labels cannot be read.
+func (m *Module) contextHits(ctx context.Context, q, termQuery string, terms []string, topK int, tags []string) ([]search.ScopedHit, error) {
+	eng := m.Corpus.Search
+	meaning := m.Corpus.Reg.Settings().Meaning(libraries.PrimaryID) != "off"
+	strongest := func() string {
+		strong := append([]string(nil), terms...)
+		sort.SliceStable(strong, func(i, j int) bool { return len(strong[i]) > len(strong[j]) })
+		return strings.Join(strong[:3], " ")
+	}
+	if len(tags) > 0 {
+		libs, _, err := m.Corpus.Reg.Scope(ctx, []string{libraries.PrimaryID}, libraries.ViewerOf(""), m.primaryLabel())
+		if err != nil {
+			return nil, err
+		}
+		find := func(words string) ([]search.ScopedHit, error) {
+			om := &libraries.Omissions{}
+			at := time.Now()
+			hits := eng.SearchScope(ctx, libs, words, topK, search.ScopeOpts{Semantic: meaning, NameLimit: min(topK, 5), Omitted: om, Labels: tags})
+			hits = eng.AnnotateOmitting(ctx, hits, tags, om, at)
+			for _, o := range om.Items() {
+				if !o.Partial {
+					return nil, errors.New(o.Label + " was not searched: " + o.Reason)
+				}
+			}
+			return hits[:min(len(hits), topK)], nil
+		}
+		hits, err := find(termQuery)
+		if err == nil && len(hits) == 0 && len(terms) > 3 {
+			hits, err = find(strongest())
+		}
+		return hits, err
+	}
+	root := m.A.Cfg.GufiIndex
+	var vec []gufi.SearchHit
+	vecDone := make(chan struct{})
+	go func() {
+		defer close(vecDone)
+		if meaning {
+			if v, err := eng.SearchVector(ctx, q, min(topK, 8), root); err == nil {
+				vec = v
+			}
+		}
+	}()
+	fts, names, err := eng.SearchWordsAndNames(ctx, termQuery, topK, min(topK, 5), root)
+	<-vecDone
+	if err != nil {
+		return nil, err
+	}
+	// An over-specified AND query finds nothing; the strongest terms again.
+	if len(fts) == 0 && len(terms) > 3 {
+		if f, _, err := eng.SearchWordsAndNames(ctx, strongest(), topK, 0, root); err == nil {
+			fts = f
+		}
+	}
+	blended := blendHits(fts, names, vec, topK)
+	scoped := make([]search.ScopedHit, len(blended))
+	for i, h := range blended {
+		scoped[i] = search.ScopedHit{SearchHit: h, Library: search.HitLibrary{ID: libraries.PrimaryID}}
+	}
+	return eng.Annotate(ctx, scoped, nil), nil
 }
 
 // maxPassages and maxPassageFiles bound search_kb's passages: at most 5
