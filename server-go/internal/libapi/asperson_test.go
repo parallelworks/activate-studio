@@ -28,7 +28,7 @@ func TestAsPersonSentences(t *testing.T) {
 	s := &Service{a: app.New(cfg, slog.New(slog.DiscardHandler), nil, nil)}
 	lib := kb.Library{AsPerson: true, Site: "pw://someone/home", Label: "Shared library"}
 	for _, err := range []error{
-		apierr.New(504, "home: the command did not finish in 120 s"),
+		apierr.New(504, "home did not answer in 120 seconds"),
 		fmt.Errorf("reading: %w", context.DeadlineExceeded),
 	} {
 		got := s.asPersonErrFor(lib, err, false)

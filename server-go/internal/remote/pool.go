@@ -962,6 +962,18 @@ func (t *tailBuf) Write(d []byte) (int, error) {
 
 func secs(d time.Duration) int { return int(math.Round(d.Seconds())) }
 
+// unfinished is a command on site that did not finish in timeout, in the
+// words of the Studio's other waits (notAnswered): the computer did not
+// answer in so many seconds.
+func unfinished(site string, timeout time.Duration) error {
+	n := secs(timeout)
+	unit := "seconds"
+	if n == 1 {
+		unit = "second"
+	}
+	return apierr.New(504, "%s did not answer in %d %s", SiteName(site), n, unit)
+}
+
 // RunOnce is remoteRunOnce: argv as one ssh (or pw ssh) call with no
 // session loop. input, when not nil, is the command's standard input. An
 // error is ssh itself failing (exit 255 over plain ssh); a command that ran
@@ -1010,7 +1022,7 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 	wcancel()
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return Result{}, apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))
+			return Result{}, unfinished(site, timeout)
 		}
 		return Result{}, err
 	}
@@ -1102,7 +1114,7 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 		h.Kill()
 		<-done
 		silent(sent)
-		return Result{}, apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))
+		return Result{}, unfinished(site, timeout)
 	case <-ctx.Done():
 		h.Kill()
 		<-done
@@ -2533,7 +2545,7 @@ func (p *Pool) run(ctx context.Context, site, key string, argv, hidden []string,
 	limit := time.NewTimer(timeout)
 	defer limit.Stop()
 	timedOut := func() error {
-		return apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))
+		return unfinished(site, timeout)
 	}
 	if !person {
 		// A proof of the shared connection counts in the request's time
@@ -2667,7 +2679,7 @@ func (p *Pool) sendOn(ctx context.Context, c *channel, err error, id, site, key 
 		}
 		c.killed = true
 		c.mu.Unlock()
-		deliver(pd, pendingResult{err: apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))})
+		deliver(pd, pendingResult{err: unfinished(site, timeout)})
 		c.kill()
 	}
 	// Set before the timer that reads it.
@@ -2682,7 +2694,7 @@ func (p *Pool) sendOn(ctx context.Context, c *channel, err error, id, site, key 
 		// ending the session alone leaves it running where pw ssh carries
 		// the session. Its answer still comes and is dropped; a loop that
 		// does not give it within stopGrace is dropped with its session.
-		deliver(pd, pendingResult{err: apierr.New(504, "%s: the command did not finish in %d s", SiteName(site), secs(timeout))})
+		deliver(pd, pendingResult{err: unfinished(site, timeout)})
 		if !c.writeWithin(stopLine(pd), grace) {
 			drop()
 			return

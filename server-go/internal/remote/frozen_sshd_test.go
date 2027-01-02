@@ -109,7 +109,7 @@ func TestAFrozenComputerEndsACallInTime(t *testing.T) {
 	took := within(t, 8*time.Second, "a call's own time", func() {
 		_, err = s.p.RunOnce(ctx, s.site, "", []string{"echo", "y"}, 2*time.Second, nil)
 	})
-	if err == nil || !strings.Contains(err.Error(), "did not finish in 2 s") {
+	if err == nil || !strings.Contains(err.Error(), "did not answer in 2 seconds") {
 		t.Fatalf("own time: %v", err)
 	}
 	if took > 4*time.Second {

@@ -199,7 +199,7 @@ func (s *Service) asPersonSentence(lib kb.Library, err error, admin bool) error 
 			return apierr.New(502, "GUFI could not be run as you on %s, where %s is. Ask an administrator of this Studio to check it.", place, lib.Label)
 		}
 		return s.notReadAsYou(lib, ae.Message, admin)
-	case ae.Status == 504 && has("did not finish in"):
+	case ae.Status == 504 && has("did not answer in"):
 		return apierr.New(504, "%s, where %s is, did not answer in time. Try again in a moment.", place, lib.Label)
 	case has("permission denied"):
 		return apierr.New(403, "Your account on %s may not open this.", place)

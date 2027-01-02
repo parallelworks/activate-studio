@@ -396,7 +396,10 @@ func at(v []float64, i int) float64 {
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
-var didNotFinish = regexp.MustCompile(`did not finish`)
+// didNotFinish is a command that ran past its time: remote's words for it
+// ("did not answer in 60 seconds", ending there), or the older ones. A
+// computer the connection found not answering says more after them.
+var didNotFinish = regexp.MustCompile(`(?m)did not finish|did not answer in \d+ seconds?\.?$`)
 
 // countFor and extFor are how long the connection test waits for each walk
 // of the whole index. A walk that runs longer leaves a sample of the top
@@ -885,7 +888,7 @@ func sshAdvice(message, dest string, port int) string {
 		return fmt.Sprintf("The host name in %s does not resolve. Check the spelling, or the Host entry in ~/.ssh/config.", dest)
 	case regexp.MustCompile(`(?i)Connection refused`).MatchString(said):
 		return fmt.Sprintf("Nothing accepted the connection on port %d. Check the port, and that the ssh server runs on %s.", p, dest)
-	case regexp.MustCompile(`(?i)timed out|No route to host|Network is unreachable|did not finish`).MatchString(said):
+	case regexp.MustCompile(`(?i)timed out|No route to host|Network is unreachable`).MatchString(said) || didNotFinish.MatchString(said):
 		return fmt.Sprintf("%s did not answer. Check the address, and that this machine can reach it (a VPN, for example).", dest)
 	case regexp.MustCompile(`(?i)bash: .*not found|bash: No such file`).MatchString(said):
 		return fmt.Sprintf("bash is not installed on %s, so the Studio can run only gufi_query there: connect an existing index read only.", dest)
@@ -970,7 +973,7 @@ func pwAdvice(message, cluster string) string {
 		return "The pw CLI was refused: its sign-in is missing or has expired. Run pw auth on the machine the Studio runs on, then test again."
 	case regexp.MustCompile(`(?i)not found|no such|does not exist|not running|not active|unknown (?:resource|cluster)|could not find`).MatchString(said):
 		return fmt.Sprintf("%s is not one of your running clusters. Start it on ACTIVATE, or choose another.", cluster)
-	case regexp.MustCompile(`(?i)timed out|did not finish|No route to host|Network is unreachable`).MatchString(said):
+	case regexp.MustCompile(`(?i)timed out|No route to host|Network is unreachable`).MatchString(said) || didNotFinish.MatchString(said):
 		return fmt.Sprintf("%s did not answer. Check that it is running.", cluster)
 	case regexp.MustCompile(`(?i)bash: .*not found|bash: No such file`).MatchString(said):
 		return fmt.Sprintf("bash is not installed on %s, so the Studio can run only gufi_query there: connect an existing index read only.", cluster)

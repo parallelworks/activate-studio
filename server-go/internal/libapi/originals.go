@@ -159,7 +159,24 @@ func failReason(err error) string {
 		msg = ae.Message
 	}
 	msg, _, _ = strings.Cut(msg, "\n")
+	if m := sessionEnded.FindStringSubmatch(msg); m != nil {
+		return "the connection to " + endedHost(m[1]) + " ended while the file was read"
+	}
 	return truncRunes(msg, 300)
+}
+
+// sessionEnded is an ssh session that ended under a read (remote/pool.go),
+// with the computer it was to.
+var sessionEnded = regexp.MustCompile(`^(.+?): the ssh session ended \(-?\d+\)$`)
+
+// endedHost is the computer of such a session as a person reads it, without
+// the account it signs in as.
+func endedHost(site string) string {
+	site = strings.TrimPrefix(site, "the ")
+	if i := strings.LastIndex(site, "@"); i >= 0 {
+		site = site[i+1:]
+	}
+	return site
 }
 
 // isMissing says whether a failure means the place was reached and does
