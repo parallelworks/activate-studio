@@ -740,6 +740,7 @@ textarea.field { line-height: 1.5; }
 }
 /* Libraries a search or a query left out, or searched in part (OmittedLine). */
 .omitted-line { margin: 0; padding: 8px 16px; font-size: var(--t-meta); color: var(--theme-warning-text); background: var(--theme-warning-muted); border-bottom: 1px solid var(--pw-border); overflow-wrap: anywhere; }
+.omitted-line.quiet { color: var(--pw-muted); background: none; }
 .omitted-line .omitted-lib { all: unset; cursor: pointer; color: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 .omitted-line .omitted-lib:focus-visible { outline: 2px solid var(--theme-warning); outline-offset: 2px; border-radius: 2px; }
 .search-note { margin: 0; padding: 8px 16px; font-size: var(--t-meta); border-bottom: 1px solid var(--pw-border); overflow-wrap: anywhere; }

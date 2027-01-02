@@ -3,6 +3,7 @@ package kb
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"os"
 	"path/filepath"
@@ -133,22 +134,60 @@ func (t *Tags) rows(ctx context.Context, sqlText string) ([][]string, error) {
 	return out, err
 }
 
-// rowsRead is rows, and whether gufi_query read all of the index.
-func (t *Tags) rowsRead(ctx context.Context, sqlText string) (out [][]string, whole bool, err error) {
+// rowsRead is rows, and what of the index gufi_query did not read.
+func (t *Tags) rowsRead(ctx context.Context, sqlText string) (out [][]string, left unreadRows, err error) {
 	res, err := t.Runner.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Timeout: 60 * time.Second,
 		Args: []string{"-n", "8", "-d", tagDelim, "-E", sqlText, t.Roots.GufiIndex}})
 	if err != nil {
-		return nil, false, err
+		return nil, left, err
 	}
 	if res.ExitCode != 0 && len(res.Stdout) == 0 {
-		return nil, false, &os.PathError{Op: "gufi_query", Path: t.Roots.GufiIndex, Err: os.ErrInvalid}
+		return nil, left, &os.PathError{Op: "gufi_query", Path: t.Roots.GufiIndex, Err: os.ErrInvalid}
 	}
 	for _, l := range strings.Split(string(res.Stdout), "\n") {
 		if l != "" {
 			out = append(out, strings.Split(l, tagDelim))
 		}
 	}
-	return out, res.ExitCode == 0, nil
+	u, root := gufi.UnreadOf(res.Stderr, res.StderrCut), jsResolve(t.Roots.GufiIndex, "")
+	denied := gufi.Under(root, u.Denied)
+	if slices.Contains(denied, "") {
+		return nil, left, &os.PathError{Op: "gufi_query", Path: t.Roots.GufiIndex, Err: os.ErrPermission}
+	}
+	return out, unreadRows{failed: res.ExitCode != 0, cut: u.Cut, folders: append(denied, gufi.Under(root, u.Damaged)...)}, nil
+}
+
+// unreadRows is what of the index a gufi_query that gave rows did not
+// read: folders, by their paths in it, and whatever it was where it failed.
+type unreadRows struct {
+	failed, cut bool
+	folders     []string
+}
+
+// LabelsInPart ends what is said of labels not all read.
+const LabelsInPart = "so a labeled file there may be missing"
+
+// said is why the labels of these rows are not all there, "" where they are.
+func (u unreadRows) said() string {
+	n := len(u.folders)
+	what := "a folder of its index"
+	switch {
+	case n == 0 && !u.failed:
+		return ""
+	case n == 0:
+		return "the labels of a part of its index could not be read, " + LabelsInPart
+	case u.cut && n == 1:
+		what = "at least one folder of its index"
+	case u.cut:
+		what = fmt.Sprintf("at least %d folders of its index", n)
+	case n > 1:
+		what = fmt.Sprintf("%d folders of its index", n)
+	}
+	such := u.folders[0]
+	if such == "" {
+		such = "its top folder"
+	}
+	return "the labels of " + what + " could not be read, such as " + such + ", " + LabelsInPart
 }
 
 func (t *Tags) relOf(p string) string {
@@ -214,10 +253,10 @@ func (t *Tags) tagRows(ctx context.Context) (dirs, files [][]string) {
 	return dirs, files
 }
 
-// tagRowsRead is tagRows, whether the whole index was read, and why it was
+// tagRowsRead is tagRows, what of the index was not read, and why it was
 // not read at all.
-func (t *Tags) tagRowsRead(ctx context.Context) (dirs, files [][]string, whole bool, err error) {
-	rows, whole, err := t.rowsRead(ctx, sqlTags)
+func (t *Tags) tagRowsRead(ctx context.Context) (dirs, files [][]string, left unreadRows, err error) {
+	rows, left, err := t.rowsRead(ctx, sqlTags)
 	for _, r := range rows {
 		if len(r) < 3 {
 			continue
@@ -229,7 +268,7 @@ func (t *Tags) tagRowsRead(ctx context.Context) (dirs, files [][]string, whole b
 			files = append(files, r[1:])
 		}
 	}
-	return dirs, files, whole, err
+	return dirs, files, left, err
 }
 
 func (t *Tags) read(ctx context.Context) *tagMaps {
@@ -260,11 +299,11 @@ func (t *Tags) read(ctx context.Context) *tagMaps {
 
 // walkMaps reads the label maps' rows by one walk of the whole index.
 func (t *Tags) walkMaps(ctx context.Context, m *tagMaps) {
-	dirs, files, whole, err := t.tagRowsRead(ctx)
+	dirs, files, left, err := t.tagRowsRead(ctx)
 	if err != nil {
 		m.err = errLabels("its index could not be read for them")
-	} else if !whole {
-		m.part = "the labels of a part of its index could not be read, so a labeled file there may be missing"
+	} else {
+		m.part = left.said()
 	}
 	for _, r := range dirs {
 		m.set(true, t.relOf(r[0]), splitTags(r[1]))

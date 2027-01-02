@@ -566,6 +566,9 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	t0 := time.Now()
 	run, err := e.exportRun(ctx, p, plan, o.Format, filepath.Join(staging, o.Name), scope)
 	written := ExportFiles(filepath.Join(staging, o.Name), pieces)
+	if err == nil {
+		err = e.exportUnread(l, res, run)
+	}
 	if err == nil && len(written) == 0 {
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
 	}
@@ -593,13 +596,49 @@ func (e *Engine) Export(ctx context.Context, body []byte, viewer libraries.Viewe
 	if o.Format == gufi.ExportSQLite {
 		res.Table = gufi.ExportTable
 	}
-	// gufi_query exits 0 after a folder it could not read, with only its
-	// error line to say the export lacks that folder's rows; some lines on
-	// stderr are warnings about SQL it ran as written.
-	if run.ExitCode != 0 || run.Signal != "" || strings.TrimSpace(run.Stderr) != "" {
-		res.Warning = "gufi_query " + orExit(run)
-	}
+	res.Warning = exportWarning(run)
 	return res, nil
+}
+
+// exportUnread puts in res what gufi_query did not read for the export it
+// ran: it exits 0 after a folder it could not open, with only its error
+// line to say that the export lacks that folder's rows. An index none of
+// which was read is an error. What the person's account may not open is not
+// told.
+func (e *Engine) exportUnread(l libraries.Library, res *ExportResult, run gufi.Result) error {
+	gap := e.unreadIn(l, gufi.UnreadOf(run.Stderr, run.StderrCut), gufi.MissingPaths(run.Stderr))
+	if gap == nil {
+		return nil
+	}
+	if !gap.Partial {
+		return notQueried(gap)
+	}
+	om := &libraries.Omissions{}
+	om.Set(res.Omitted)
+	if !labelsInPart(om, l) {
+		om.Add(*gap)
+	}
+	res.Omitted = om.Items()
+	return nil
+}
+
+// exportWarning is gufi_query's last line on stderr that is not of a folder
+// exportUnread says, or how it ended where it failed; some are warnings
+// about SQL it ran as written.
+func exportWarning(run gufi.Result) string {
+	said := run.Stderr
+	if run.StderrCut {
+		// The first line kept is the end of one.
+		_, said, _ = strings.Cut(said, "\n")
+	}
+	other := gufi.OtherLines(said)
+	if run.ExitCode == 0 && run.Signal == "" && other == "" {
+		return ""
+	}
+	if other != "" {
+		run.Stderr = other
+	}
+	return "gufi_query " + orExit(run)
 }
 
 // exportRun runs plan's export, again without its --internal-copy stages on

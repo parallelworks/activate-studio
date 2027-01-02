@@ -172,6 +172,8 @@ A folder added as a library of its own inside another library's folder gives eac
 
 When a library is left out or searched only in part, a line names it and says why, such as **Left out: Shared library (not indexed yet).** Its name opens its card in Settings. The Search box of **One sidebar** says it under its results; click the line for the Search page.
 
+A gray line is no fault: those folders are closed to the account.
+
 When you leave the Search page and open it again, the line starts with the time of that search.
 
 Where no file in a library was found with the word searched, its files found by meaning are still listed, and a line says they are the nearest to it. Not for Chinese, Japanese, Korean, Thai and other scripts written without spaces, whose words the index does not split.

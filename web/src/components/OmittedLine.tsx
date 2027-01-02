@@ -10,6 +10,9 @@ export interface Omission {
   partial: boolean
   /** Stopped at the search time limit (Settings, Indexing, Sync and search). */
   timeLimit?: boolean
+  /** Only folders of its index that its account may not open, which on a
+   *  large shared disk is as it should be: said without a warning's color. */
+  quiet?: boolean
 }
 
 /** A time of today, or with its date. */
@@ -43,6 +46,7 @@ export function openLibraryRow(id: string): void {
  * library's row in Settings, Indexing, Libraries. A library stopped at the
  * search time limit adds a button to that setting. Nothing when nothing was
  * left out. An earlier search's line, met again, says when that was (`at`).
+ * Where all it says is `quiet`, it has no warning's color.
  */
 export function OmittedLine({ omitted, what = 'search', at }: { omitted?: Omission[] | null; what?: 'search' | 'query'; at?: Date | null }) {
   if (!omitted?.length) return null
@@ -56,7 +60,7 @@ export function OmittedLine({ omitted, what = 'search', at }: { omitted?: Omissi
     </Fragment>
   ))
   return (
-    <p className="omitted-line" role="status">
+    <p className={omitted.every(o => o.quiet) ? 'omitted-line quiet' : 'omitted-line'} role="status">
       {at && <>Last search, {whenText(at)}: </>}
       {out.length > 0 && <span>Left out: {list(out)}.</span>}
       {out.length > 0 && part.length > 0 && ' '}
