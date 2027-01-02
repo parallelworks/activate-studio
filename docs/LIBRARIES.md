@@ -1028,6 +1028,23 @@ can name a folder of this computer, goes to the log. A Stop that comes
 while the reader finds the file is kept: a batch begins only for a file
 still asked.
 
+In a chat the assistant asks with `read_remaining_pages`, always held
+for a card with the file, its pages and the time, only where the file's
+button would be offered (`kb.PagesFileOf`); elsewhere, or for a file
+already asked, it answers at once. The library is the one the chat has
+selected, as for `read_kb_file`, the chat's labels hold first (at the
+call and at the yes), and a library other than the main one is named by
+its label on the card, the answers and the note. The yes is judged
+again, then asks as a press with the chat and the person, first where
+the file is attached there. piko has no such tool. When such an ask
+ends, a note in that chat says how and what to do next, once, also over
+a restart (`Ending.Noted`); a chat deleted since gets none.
+`GET /api/pages/read?chat=<id>` answers `{"noted": k}`, the notes written
+there for this person's asks since the Studio started, counted once each
+is stored; another's chat, or none, answers 0. The open chat reads
+itself again when k changes (`PagesNoteWatcher`), never while a reply is
+written.
+
 Where it is said:
 
 - the library's card, `build.pagesNotRead` (`documents`, `pages`, and
@@ -1037,8 +1054,10 @@ Where it is said:
   opening to each;
 - the file's **Indexed text**, `pagesNotRead` in `GET /api/kb/file`
   (`pages`, `unread` and `said`, a sentence saying which pages and why);
-- `read_kb_file`, and a file linked in a chat, a line after the one that
-  says where the text is from, for the assistant to say so;
+- `read_kb_file`, a file linked in a chat, and a file attached from the
+  main library, a line after the one that says where the text is from,
+  for the assistant to say so; while its pages are read, how far, in
+  place of how to read them;
 - the index, a table `studio_pages` (`tinode`, `fname`, `pages`,
   `unread`, `record`) in the folder's `db.db` beside `words`, one row a
   document read in part and no table where there is none; in GUFI's

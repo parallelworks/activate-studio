@@ -258,6 +258,7 @@ func New(a *app.App) *Module {
 	m.xferViewer = func(r *http.Request) (transfers.Viewer, error) { return transfers.ViewerOf(a, r) }
 	m.approved, m.noted = map[string]bool{}, map[string]bool{}
 	m.notes = newNoteQueue()
+	m.hearPagesEnded()
 	m.harnesses = m.outsideHarnesses()
 	return m
 }

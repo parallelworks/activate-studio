@@ -126,6 +126,9 @@ type Prepared struct {
 	Args      json.RawMessage `json:"args"`
 	Canonical string          `json:"canonical"`
 	Problem   string          `json:"problem"`
+	// Answer is the call's answer where no card is held and nothing
+	// failed (a file already being read).
+	Answer string `json:"answer,omitempty"`
 }
 
 // HeldRec is the part of a held call the resumed reply needs.

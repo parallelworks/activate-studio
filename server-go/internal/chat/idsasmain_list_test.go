@@ -19,6 +19,10 @@ var toolsAsMainLeftOut = map[string]string{
 	"agent_approve":  "answers a started agent's approval, which needs a platform; takes no library",
 	"task_status":    "reads a delegated task's state, which needs a platform; takes no library",
 	"studio_docs":    "reads docs/HELP.md, which every change people see edits; takes no library",
+
+	// New with the reading of the remaining pages: the Studio before the
+	// setting has no such tool.
+	"read_remaining_pages": "held for a card and run only at the person's answer, judged again there (TestTheCardIsJudgedAgainAtTheAnswer)",
 }
 
 // TestToolIDsAsMainCoversEveryTool: TestToolLibraryIDsAnswerAsBefore calls

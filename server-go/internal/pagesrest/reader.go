@@ -72,6 +72,8 @@ type Ask struct {
 	Why     Priority `json:"priority"`
 	// Failed also reads the pages that failed before: a person's press.
 	Failed bool `json:"failed,omitempty"`
+	// Read is how many pages were read for this ask.
+	Read int `json:"read,omitempty"`
 	// Tried are the pages this press read that failed: not read twice.
 	// Retried are those of them that had failed before it.
 	Tried   []int     `json:"tried,omitempty"`
@@ -93,6 +95,11 @@ type Options struct {
 	BatteryEvery time.Duration
 	// Log is told what the reader does.
 	Log func(format string, args ...any)
+	// OnEnd tells the chat a file was asked from how its ask ended, and
+	// calls done once the note is there or needs none; false where nobody
+	// takes it yet. Until done, it is told again after each ask ends and
+	// when the reader starts, so a restart loses none.
+	OnEnd func(e Ending, done func()) bool
 	// IndexEvery is the least time between two indexings of one folder
 	// (a minute where 0); Wait how long the reader waits before it looks
 	// again at a pause (30 s where 0).
@@ -123,6 +130,11 @@ type Reader struct {
 	tries int
 	ended []Ending
 	file  unread.Kept
+	// telling are the endings OnEnd has and has not done with; noted
+	// counts the notes OnEnd was done with, by chat and person, since the
+	// Studio started.
+	telling map[string]bool
+	noted   map[string]int
 }
 
 // Ending is how an ask ended, kept for the viewer to say.
@@ -136,6 +148,16 @@ type Ending struct {
 	// tried them.
 	Failed int `json:"failed,omitempty"`
 	Again  int `json:"again,omitempty"`
+	// Chat and By are the chat and the person of an ask from a chat; Read
+	// is how many pages it read; Noted: its note is in the chat.
+	Chat  string `json:"chat,omitempty"`
+	By    string `json:"by,omitempty"`
+	Read  int    `json:"read,omitempty"`
+	Noted bool   `json:"noted,omitempty"`
+}
+
+func (e Ending) key() string {
+	return e.Library + "\x00" + e.Path + "\x00" + e.At.Format(time.RFC3339Nano)
 }
 
 // The ways an ask ends.
@@ -147,6 +169,8 @@ const (
 	EndedFailed      = "could not be read"
 	EndedGone        = "its library or file is no longer here"
 	EndedNoProgress  = "nothing more of it could be read"
+	// EndedStopped is kept only for an ask from a chat, for its note.
+	EndedStopped = "stopped"
 )
 
 // keptEndings is how many endings are kept.
@@ -213,7 +237,7 @@ func New(o Options) *Reader {
 	if o.BatteryEvery <= 0 {
 		o.BatteryEvery = 5 * time.Second
 	}
-	r := &Reader{o: o, wake: make(chan struct{}, 1), indexed: map[string]time.Time{}, due: map[string]dueIndex{}}
+	r := &Reader{o: o, wake: make(chan struct{}, 1), indexed: map[string]time.Time{}, due: map[string]dueIndex{}, telling: map[string]bool{}, noted: map[string]int{}}
 	// A file that cannot be read, or is damaged, is not written over: it
 	// is read again before each write, and one damaged is moved aside
 	// with a notice (internal/unread) before the first.
@@ -248,7 +272,7 @@ func (r *Reader) Add(a Ask) error {
 			b.Failed, b.Tried, b.Retried = true, nil, nil
 		}
 		if b.Chat == "" {
-			b.Chat = a.Chat
+			b.Chat, b.By = a.Chat, a.By
 		}
 		r.saveLocked()
 		r.poke()
@@ -281,9 +305,14 @@ func (r *Reader) Stop(library, path string) bool {
 	if i < 0 {
 		return false
 	}
+	a := r.asks[i]
 	r.asks = slices.Delete(r.asks, i, i+1)
 	if r.now != nil && r.now.key() == k && r.cancel != nil {
 		r.cancel()
+	}
+	if a.Chat != "" {
+		r.endedLocked(a, EndedStopped, 0, 0)
+		r.poke()
 	}
 	r.saveLocked()
 	return true
@@ -450,6 +479,7 @@ func (r *Reader) againLocked() {
 // Run reads what is asked until ctx ends.
 func (r *Reader) Run(ctx context.Context) {
 	for ctx.Err() == nil {
+		r.tell()
 		r.indexDue(ctx)
 		a, ok := r.next()
 		if !ok {
@@ -533,11 +563,10 @@ func (r *Reader) batch(ctx context.Context, a Ask, place Place) {
 	res, err := place.Rest(bctx, extract.RestOptions{Failed: a.Failed, Tried: a.Tried, Batch: r.o.Batch})
 	r.mu.Lock()
 	r.cancel = nil
-	if len(res.FailedNow) > 0 || len(res.Retried) > 0 {
-		if i := slices.IndexFunc(r.asks, func(b Ask) bool { return b.key() == a.key() }); i >= 0 {
-			r.asks[i].Tried = append(r.asks[i].Tried, res.FailedNow...)
-			r.asks[i].Retried = append(r.asks[i].Retried, res.Retried...)
-		}
+	if i := slices.IndexFunc(r.asks, func(b Ask) bool { return b.key() == a.key() }); i >= 0 {
+		r.asks[i].Read += res.Read
+		r.asks[i].Tried = append(r.asks[i].Tried, res.FailedNow...)
+		r.asks[i].Retried = append(r.asks[i].Retried, res.Retried...)
 	}
 	r.pace.add(res.Read, res.OCRTime)
 	r.read += res.Read
@@ -678,24 +707,78 @@ func saidOf(err error, place Place) string {
 func (r *Reader) end(a Ask, why string, failed, again int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if i := slices.IndexFunc(r.asks, func(b Ask) bool { return b.key() == a.key() }); i >= 0 {
+		a = r.asks[i]
+	}
 	r.asks = slices.DeleteFunc(r.asks, func(b Ask) bool { return b.key() == a.key() })
 	if r.now != nil && r.now.key() == a.key() {
 		r.now, r.left, r.read, r.tries = nil, 0, 0, 0
 	}
-	r.ended = slices.DeleteFunc(r.ended, func(e Ending) bool { return e.Library == a.Library && e.Path == a.Path })
-	r.ended = append(r.ended, Ending{Library: a.Library, Path: a.Path, Why: why, At: time.Now(), Failed: failed, Again: again})
+	r.endedLocked(a, why, failed, again)
+	r.saveLocked()
+}
+
+// endedLocked keeps how a ended, the last of its file.
+func (r *Reader) endedLocked(a Ask, why string, failed, again int) {
+	r.ended = slices.DeleteFunc(r.ended, func(e Ending) bool { return e.Library == a.Library && e.Path == a.Path && (e.Noted || e.Chat == "") })
+	r.ended = append(r.ended, Ending{Library: a.Library, Path: a.Path, Why: why, At: time.Now(), Failed: failed, Again: again, Chat: a.Chat, By: a.By, Read: a.Read})
 	if n := len(r.ended); n > keptEndings {
 		r.ended = slices.Clone(r.ended[n-keptEndings:])
 	}
-	r.saveLocked()
+}
+
+// tell gives OnEnd the endings of asks from a chat whose note is not
+// there yet, once at a time; each is marked noted when OnEnd is done.
+func (r *Reader) tell() {
+	if r.o.OnEnd == nil {
+		return
+	}
+	r.mu.Lock()
+	var due []Ending
+	for _, e := range r.ended {
+		if e.Chat != "" && !e.Noted && !r.telling[e.key()] {
+			r.telling[e.key()] = true
+			due = append(due, e)
+		}
+	}
+	r.mu.Unlock()
+	for _, e := range due {
+		k := e.key()
+		done := func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			delete(r.telling, k)
+			if i := slices.IndexFunc(r.ended, func(x Ending) bool { return x.key() == k }); i >= 0 && !r.ended[i].Noted {
+				r.ended[i].Noted = true
+				r.noted[r.ended[i].Chat+"\x00"+r.ended[i].By]++
+				r.saveLocked()
+			}
+		}
+		if !r.o.OnEnd(e, sync.OnceFunc(done)) {
+			r.mu.Lock()
+			delete(r.telling, k)
+			r.mu.Unlock()
+		}
+	}
+}
+
+// NotedIn is how many notes of endings asked by by were written in chat
+// since the Studio started: a number that only rises, after the note is
+// there.
+func (r *Reader) NotedIn(chat, by string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.noted[chat+"\x00"+by]
 }
 
 // EndedOf is how a file's last ask ended, where it is kept.
 func (r *Reader) EndedOf(library, path string) (Ending, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, e := range r.ended {
-		if e.Library == library && e.Path == path {
+	// The last: an ask from a chat keeps its ending until its note is
+	// there, beside a later one of the same file.
+	for i := len(r.ended) - 1; i >= 0; i-- {
+		if e := r.ended[i]; e.Library == library && e.Path == path {
 			return e, true
 		}
 	}

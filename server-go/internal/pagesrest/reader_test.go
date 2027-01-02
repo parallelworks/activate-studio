@@ -479,3 +479,85 @@ func TestAStopWhileTheFileIsFoundIsKept(t *testing.T) {
 		t.Errorf("%d batches read for a file nobody asks for", n)
 	}
 }
+
+// TestTheEndOfAChatsAskIsToldOnce: an ask from a chat that ends is told
+// with its chat, its person and the pages it read; until the note is
+// there it is told again, also after a restart, and never after, and the
+// chat's number of notes rises; a Stop of one is told as stopped, with
+// what it read.
+func TestTheEndOfAChatsAskIsToldOnce(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "pages-read.json")
+	var mu sync.Mutex
+	var told []Ending
+	var dones []func()
+	takes := false
+	hear := func(e Ending, done func()) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if !takes {
+			return false
+		}
+		told, dones = append(told, e), append(dones, done)
+		return true
+	}
+	toldOf := func() []Ending { mu.Lock(); defer mu.Unlock(); return slices.Clone(told) }
+	b := newBed(t, state)
+	b.r.o.OnEnd = hear
+	b.left["x.pdf"] = 12
+	b.r.Add(Ask{Library: "a", Path: "x.pdf", Why: OneFile, Chat: "c1", By: "u1"})
+	stop := b.run()
+	until(t, "the end", func() bool { return len(b.r.Status().Asks) == 0 })
+	// Nobody takes it yet: it is told once somebody does.
+	mu.Lock()
+	takes = true
+	mu.Unlock()
+	b.r.poke()
+	until(t, "told", func() bool { return len(toldOf()) == 1 })
+	stop()
+	if e := toldOf()[0]; e.Chat != "c1" || e.By != "u1" || e.Read != 12 || e.Why != EndedWhole || e.Noted {
+		t.Fatalf("told %+v", e)
+	}
+
+	// A restart before the note is there: told again.
+	c := newBed(t, state)
+	c.r.o.OnEnd = hear
+	c.r.tell()
+	if n := len(toldOf()); n != 2 {
+		t.Fatalf("told %d times after a restart", n)
+	}
+	mu.Lock()
+	dones[1]()
+	dones[1]()
+	mu.Unlock()
+	// The chat's number of notes rises once, for its person only.
+	if c.r.NotedIn("c1", "u1") != 1 || c.r.NotedIn("c1", "u2") != 0 || c.r.NotedIn("c2", "u1") != 0 {
+		t.Errorf("noted %d %d %d", c.r.NotedIn("c1", "u1"), c.r.NotedIn("c1", "u2"), c.r.NotedIn("c2", "u1"))
+	}
+	// Once it is there, never again.
+	d := newBed(t, state)
+	d.r.o.OnEnd = hear
+	d.r.tell()
+	if n := len(toldOf()); n != 2 {
+		t.Fatalf("told %d times after the note", n)
+	}
+
+	// A Stop of a chat's ask, after a batch.
+	d.left["y.pdf"] = 20
+	d.hold = make(chan struct{})
+	d.r.Add(Ask{Library: "a", Path: "y.pdf", Why: OneFile, Chat: "c2", By: "u1"})
+	stop = d.run()
+	d.hold <- struct{}{}
+	until(t, "the second batch", func() bool { return len(d.ran()) == 2 })
+	d.r.Stop("a", "y.pdf")
+	until(t, "the stop told", func() bool { return len(toldOf()) == 3 })
+	stop()
+	if e := toldOf()[2]; e.Chat != "c2" || e.Why != EndedStopped || e.Read != 8 {
+		t.Errorf("a stop told %+v", e)
+	}
+	// A file's button asks from no chat: nothing is told of its Stop.
+	d.r.Add(Ask{Library: "a", Path: "z.pdf", Why: OneFile})
+	d.r.Stop("a", "z.pdf")
+	if d.r.tell(); len(toldOf()) != 3 {
+		t.Errorf("told %d times", len(toldOf()))
+	}
+}

@@ -81,6 +81,8 @@ type readsHere struct{}
 
 func (readsHere) Has(string) bool                    { return true }
 func (readsHere) Off(string) string                  { return "" }
-func (readsHere) Ask(string, string, bool) error     { return nil }
 func (readsHere) Stop(string, string) bool           { return true }
 func (readsHere) State(string, string) kb.PagesState { return kb.PagesState{} }
+func (readsHere) NotedIn(string, string) int         { return 0 }
+
+func (readsHere) Ask(string, string, kb.PagesAsk) error { return nil }

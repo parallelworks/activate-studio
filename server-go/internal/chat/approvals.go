@@ -350,7 +350,7 @@ func (m *Module) takeAnswer(a answer, viewer *Viewer, now time.Time) (*HeldCall,
 
 var doneVerb = map[string]string{
 	"start_cluster": "started", "resume_cluster": "resumed", "stop_cluster": "stopped", "destroy_cluster": "destroyed", "cancel_workflow_run": "cancelled",
-	launchMonitorTool: "launched", startDaemonTool: "started piko on",
+	launchMonitorTool: "launched", startDaemonTool: "started piko on", readPagesTool: "asked for the remaining pages",
 }
 
 // answerHeld is settleHeld, with what the model is told besides (Before).
@@ -420,6 +420,8 @@ func (m *Module) settleHeld(r *http.Request, a answer, viewer *Viewer, key *stri
 	var failed bool
 	if isKBAsksFirst(tool) {
 		out, failed = m.runKBTool(r, tool, args)
+	} else if isPagesAsksFirst(tool) {
+		out, failed = m.runPages(r, rec, args)
 	} else if isActionAsksFirst(tool) {
 		out, failed = m.runAction(r, tool, args, deref(key))
 	} else {
@@ -510,6 +512,11 @@ func (m *Module) attachmentContext(r *http.Request, ids []string) string {
 		head := "[Attached file: " + filepath.Base(rel) + "; stored in the knowledge base at " + rel + "]"
 		content, _ := fc.Get("content")
 		text, _ := content.(string)
+		// A long scanned document read in part says so, as read_kb_file
+		// does (pagesSaid).
+		if rec, partial := kb.CachedPages(rel, kb.RootsFrom(m.A.Cfg).ExtractCache()); partial {
+			head += "\n[" + pagesSaid(r, kb.PrimaryID, true, rel, rec) + " Say so when the answer may be on those pages.]"
+		}
 		if jsTrim(text) != "" {
 			if jsval.Len(text) > attachContextCap {
 				text = jsval.Slice(text, attachContextCap) + "\n…(truncated; read_original can fetch more)"

@@ -402,7 +402,7 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			feedback = jsString(rs.Feedback)
 			ans["feedback"] = jsval.Slice(feedback, 2000)
 		}
-		answered, err := m.Tools.Answer(r, ans, st.changeKey)
+		answered, err := m.Tools.Answer(withChatCtx(r, toolCtx()), ans, st.changeKey)
 		if err != nil {
 			return err
 		}
@@ -708,12 +708,16 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 					}
 					callText, before = text, strings.Join(left, "\n")
 				}
-				prep, err := m.Tools.Prepare(gr, name, callText, deref(st.changeKey))
+				prep, err := m.Tools.Prepare(withChatCtx(gr, toolCtx()), name, callText, deref(st.changeKey))
 				if err != nil {
 					return err
 				}
 				if prep.Problem != "" {
 					notRun[i] = &Outcome{Result: strings.TrimSpace(prep.Problem + "\n" + before), Summary: "not run", Failed: true}
+					continue
+				}
+				if prep.Answer != "" {
+					notRun[i] = &Outcome{Result: prep.Answer, Summary: "nothing more asked"}
 					continue
 				}
 				held = &heldCall{i: i, tool: name, args: prep.Args, canonical: prep.Canonical, before: before}

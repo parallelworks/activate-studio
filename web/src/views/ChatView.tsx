@@ -63,6 +63,7 @@ import { SideViewHost } from '../components/RunPane'
 import { ModelShare } from '../components/ModelShare'
 import { ToolApproval } from '../components/ToolApproval'
 import { TransferNoteWatcher } from '../components/TransferNoteWatcher'
+import { PagesNoteWatcher } from '../components/PagesNoteWatcher'
 import { GUFI_TOOL_RENDERERS, gufiToolPresentation } from '../components/GufiCommands'
 import { EmptyChatBrand } from '../components/EmptyChatBrand'
 import { EngineMarks, EngineNoteReader, PWCodeApprovals, PWCodeGoneNotice, PWCodeModelNotice, PWCodeNotice, PWCodeWatcher, useSession } from '../components/PWCodeEngine'
@@ -924,6 +925,7 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
           <ModelsReloader />
           <KeptReloader />
           <TransferNoteWatcher />
+          <PagesNoteWatcher />
           <EngineNoteReader />
           {!pw.shown && <PWCodeWatcher />}
           <LeaveOtherChat conversationId={activeId} sessionShown={pw.shown} />

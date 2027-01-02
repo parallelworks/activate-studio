@@ -4,8 +4,11 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"sync/atomic"
 	"syscall"
+	"time"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 )
 
@@ -46,10 +49,33 @@ type PagesEnded struct {
 var PagesReader interface {
 	Has(library string) bool
 	Off(library string) string
-	Ask(library, rel string, failed bool) error
+	Ask(library, rel string, o PagesAsk) error
 	Stop(library, rel string) bool
 	State(library, rel string) PagesState
+	// NotedIn is how many notes of asks by by were written in chat since
+	// the Studio started.
+	NotedIn(chat, by string) int
 }
+
+// PagesAsk is how a file is asked: a press reads the failed pages too;
+// one asked from a chat names it and the person, and goes first where it
+// is attached there.
+type PagesAsk struct {
+	Failed       bool
+	Chat, By     string
+	AttachedHere bool
+}
+
+// PagesNote is how a file asked from a chat ended, for a note there.
+type PagesNote struct {
+	Chat, By, Library, Path, Why string
+	Failed, Read                 int
+	At                           time.Time
+}
+
+// PagesNoted writes a PagesNote in its chat and calls done once it is
+// there or needs none (set by the chat track).
+var PagesNoted atomic.Pointer[func(n PagesNote, done func())]
 
 // MayIndex says whether the person in r may have lib indexed (built, read
 // again), and why not: the right a press to read the remaining pages asks
@@ -75,8 +101,26 @@ func PressHere(r *http.Request, id string, primary bool) bool {
 // the reader of remaining pages, a person's press to read them, and Stop.
 // The file must be one the person may open in the library, as the file
 // view opens it; a press and Stop also need the right to have the library
-// indexed.
+// indexed. GET with chat= is how many notes of this person's asks were
+// written in that chat, and no more: the open chat reads itself again when
+// the number changes. Another's chat, or none, is a chat with none.
 func (m *Module) pagesRead(w http.ResponseWriter, r *http.Request) error {
+	if chat, _ := q(r, "chat"); chat != "" && r.Method == http.MethodGet {
+		// The person as the chat names who asked (its viewer): "local"
+		// with sign-in off.
+		by, n := "local", 0
+		if m.A.Cfg.AuthEnabled() {
+			by = ""
+			if u := auth.UserOf(r); u != nil {
+				by = u.ID
+			}
+		}
+		if by != "" && PagesReader != nil {
+			n = PagesReader.NotedIn(chat, by)
+		}
+		writeJSON(w, 200, O("noted", n))
+		return nil
+	}
 	var b body
 	if r.Method == http.MethodPost {
 		var err error
@@ -95,68 +139,93 @@ func (m *Module) pagesRead(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if lib.Elsewhere() || lib.SourceRoot == "" || PagesReader == nil || !PagesReader.Has(lib.ID) {
-		return Error(409, "The remaining pages of %s's files are read only where the Studio builds that library.", lib.Label)
-	}
-	abs, err := Resolve(rel, lib.SourceRoot)
+	f, err := PagesFileOf(r, lib, rel, m.cacheRoot(lib))
 	if err != nil {
 		return err
 	}
-	// The file by the path Resolve found: "a//b.pdf" and "x/../b.pdf" are
-	// "b.pdf", one ask, one child's argument, one entry.
-	if rel = InRoot(abs, lib.SourceRoot, rel); rel == "." {
-		return Error(400, "not a file of the library")
-	}
-	f, err := reach.Open(lib.SourceRoot, abs)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return Error(404, "no such file")
-	}
-	if err != nil {
-		return err
-	}
-	f.Close()
-	may, why := true, ""
-	if MayIndex != nil {
-		may, why = MayIndex(r, lib)
-	}
-	off := PagesReader.Off(lib.ID)
 	answer := func() {
-		writeJSON(w, 200, O("state", PagesReader.State(lib.ID, rel), "may", may, "mayWhy", nullIfEmpty(why), "off", nullIfEmpty(off), "readable", m.readable(lib, rel)))
+		writeJSON(w, 200, O("state", PagesReader.State(lib.ID, f.Rel), "may", f.May, "mayWhy", nullIfEmpty(f.MayWhy), "off", nullIfEmpty(f.Off), "readable", f.Readable))
 	}
 	switch r.Method {
 	case http.MethodGet:
 		answer()
 		return nil
 	case http.MethodPost:
-		if !may {
-			return Error(403, "%s", why)
+		if err := f.Refused(); err != nil {
+			return err
 		}
-		if off != "" {
-			return Error(409, "%s", off)
-		}
-		if m.readable(lib, rel) == 0 {
-			return Error(409, "No page of %s is left that the Studio can read.", rel)
-		}
-		if err := PagesReader.Ask(lib.ID, rel, b.truthy("failed")); err != nil {
+		if err := PagesReader.Ask(lib.ID, f.Rel, PagesAsk{Failed: b.truthy("failed")}); err != nil {
 			return err
 		}
 	case http.MethodDelete:
-		if !may {
-			return Error(403, "%s", why)
+		if !f.May {
+			return Error(403, "%s", f.MayWhy)
 		}
-		PagesReader.Stop(lib.ID, rel)
+		PagesReader.Stop(lib.ID, f.Rel)
 	}
 	answer()
 	return nil
 }
 
-// readable is how many pages of rel a press would read (Record.Readable).
-func (m *Module) readable(lib Library, rel string) int {
-	rec, partial := CachedPages(rel, m.cacheRoot(lib))
-	if !partial {
-		return 0
+// PagesFile is a library's file as a press would read it for a person.
+type PagesFile struct {
+	// Rel is the path Resolve found, in the library: "a//b.pdf" and
+	// "x/../b.pdf" are "b.pdf", one ask, one child's argument, one entry.
+	Rel string
+	// Readable is how many pages a press would read (Record.Readable).
+	Readable int
+	// May: the person has the right to have the library indexed, or
+	// MayWhy says why not; Off says why the pages are not read now.
+	May         bool
+	MayWhy, Off string
+}
+
+// PagesFileOf is rel of lib, with its extraction cache, for the person in
+// r: 409 where the Studio does not read lib's pages here, 404 where the
+// file is not there. The file must be one the person may open, as the
+// file view opens it.
+func PagesFileOf(r *http.Request, lib Library, rel, cache string) (PagesFile, error) {
+	if lib.Elsewhere() || lib.SourceRoot == "" || PagesReader == nil || !PagesReader.Has(lib.ID) {
+		return PagesFile{}, Error(409, "The remaining pages of %s's files are read only where the Studio builds that library.", lib.Label)
 	}
-	return rec.Readable()
+	abs, err := Resolve(rel, lib.SourceRoot)
+	if err != nil {
+		return PagesFile{}, err
+	}
+	f := PagesFile{Rel: InRoot(abs, lib.SourceRoot, rel), May: true}
+	if f.Rel == "." {
+		return PagesFile{}, Error(400, "not a file of the library")
+	}
+	o, err := reach.Open(lib.SourceRoot, abs)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return PagesFile{}, Error(404, "no such file")
+	}
+	if err != nil {
+		return PagesFile{}, err
+	}
+	o.Close()
+	if MayIndex != nil {
+		f.May, f.MayWhy = MayIndex(r, lib)
+	}
+	f.Off = PagesReader.Off(lib.ID)
+	if rec, partial := CachedPages(f.Rel, cache); partial {
+		f.Readable = rec.Readable()
+	}
+	return f, nil
+}
+
+// Refused is why a press of f is refused: 403 without the right, 409 with
+// the pages not read now or none left to read.
+func (f PagesFile) Refused() error {
+	switch {
+	case !f.May:
+		return Error(403, "%s", f.MayWhy)
+	case f.Off != "":
+		return Error(409, "%s", f.Off)
+	case f.Readable == 0:
+		return Error(409, "No page of %s is left that the Studio can read.", f.Rel)
+	}
+	return nil
 }
 
 func nullIfEmpty(s string) any {
