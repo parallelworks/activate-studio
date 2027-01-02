@@ -538,13 +538,14 @@ func (ix *Indexer) settleSaves(ctx context.Context, scan Scan, whole bool, log f
 		}
 	}
 	closed := append([]string{}, scan.Denied...)
-	if d := ix.ReadDenied(); d != nil {
-		closed = append(closed, d.Folders...)
-	}
-	slices.Sort(closed)
-	closed = slices.Compact(closed)
 	if len(now) > 0 {
-		all = !slices.ContainsFunc(closed, func(rel string) bool { return !underAny(rel, n.Closed) && ix.hadFiles(rel) })
+		all = !slices.ContainsFunc(closed, func(rel string) bool {
+			if n.Closed == nil {
+				return ix.hadFiles(rel)
+			}
+			// Also one a build since left out of the index.
+			return !underAny(rel, n.Closed)
+		})
 		for _, rel := range slices.Sorted(maps.Keys(now)) {
 			if ctx.Err() != nil {
 				break

@@ -352,6 +352,29 @@ func TestOnlyAFolderClosedSinceTheLastSyncHoldsALabelBack(t *testing.T) {
 	b.want("alpha/b.txt", "draft")
 }
 
+// A whole build leaves a closed folder out of the index. One closed since the
+// last sync may have the old file all the same.
+func TestAFolderClosedBeforeABuildHoldsALabelBack(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a folder this account cannot list")
+	}
+	b := newSavesBed(t, true)
+	b.label("alpha/a.txt", "plan")
+	b.rename("alpha/a.txt", "beta/a.txt")
+	os.Chmod(b.at("beta"), 0)
+	t.Cleanup(func() { os.Chmod(b.at("beta"), 0o755) })
+	write(t, b.at("alpha/a.txt"), "another\n")
+	if j := b.finished(mustBuild(t, b.ix).ID); j.State != "done" {
+		t.Fatalf("build %s", *j.Error)
+	}
+	if b.ix.hadFiles("beta") {
+		t.Fatal("the build kept the closed folder's files, so this tests nothing")
+	}
+	b.sync()
+	b.want("alpha/a.txt", "")
+	b.said("alpha/a.txt", "label plan", "closed since")
+}
+
 // A person's change of labels waits for no decision, whenever it comes
 // between a save and the sync, and is what the file has after. Where the old
 // label was not added to theirs, the log says so.
