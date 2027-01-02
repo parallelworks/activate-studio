@@ -838,24 +838,25 @@ type indexRow struct {
 // rebuilt index by inode, below prefix ("" is the whole index, which also
 // prunes the overlay). It returns how many paths were written: those whose
 // labels the index lacked or had otherwise.
-func (t *Tags) ReapplyOverlay(ctx context.Context, prefix string) int {
+func (t *Tags) ReapplyOverlay(ctx context.Context, prefix string, leftOut bool) int {
 	if t.Overlay.Empty() || !t.gufiOK() {
 		return 0
 	}
 	var rows []indexRow
-	dirs, _ := t.rows(ctx, "SELECT rpath(sname, sroll), CAST(inode AS TEXT) FROM vrsummary;")
+	dirs, dirsLeft, dirsErr := t.rowsRead(ctx, "SELECT rpath(sname, sroll), CAST(inode AS TEXT) FROM vrsummary;")
 	for _, r := range dirs {
 		if len(r) >= 2 {
 			rows = append(rows, indexRow{t.relOf(r[0]), r[1], true})
 		}
 	}
-	files, _ := t.rows(ctx, "SELECT rpath(sname, sroll)||'/'||name, CAST(inode AS TEXT) FROM vrpentries;")
+	files, filesLeft, filesErr := t.rowsRead(ctx, "SELECT rpath(sname, sroll)||'/'||name, CAST(inode AS TEXT) FROM vrpentries;")
 	for _, r := range files {
 		if len(r) >= 2 {
 			rows = append(rows, indexRow{t.relOf(r[0]), r[1], false})
 		}
 	}
-	updated := t.Overlay.reapply(rows, trimSlashes(prefix))
+	whole := !leftOut && dirsErr == nil && filesErr == nil && dirsLeft.said() == "" && filesLeft.said() == ""
+	updated := t.Overlay.reapply(rows, trimSlashes(prefix), whole)
 	rels := make([]string, 0, len(updated))
 	for r := range updated {
 		rels = append(rels, r)
