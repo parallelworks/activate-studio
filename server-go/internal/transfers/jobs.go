@@ -436,7 +436,7 @@ func (s *Service) execute(ctx context.Context, r *rec, h *run) {
 		s.recordStage(r, p.dst)
 		if err := dst.RemoveStaging(c, r.Stage); err != nil {
 			s.set(r, func() {
-				r.event(s.now(), "The staging folder %s could not be removed: %s. The Studio removes it when it next reaches %s over a connection open already.", r.Stage, messageOf(err), p.dst.Label)
+				r.event(s.now(), "The staging folder %s could not be removed: %s. The Studio removes it when it next reaches %s over a connection open already.", r.Stage, asClause(messageOf(err)), p.dst.Label)
 			})
 			s.armLeft()
 			return
@@ -632,4 +632,15 @@ func (s *Service) Movers(ctx context.Context, v Viewer, srcID, dstID string) ([]
 		out = append(out, MoverChoice{Name: m.Name(), OK: ok, Why: why})
 	}
 	return out, nil
+}
+
+// asClause is msg said inside a sentence: without its own full stop, and
+// without a name said twice where a message that names its computer was
+// named again ("host: host did not answer in 30 seconds").
+func asClause(msg string) string {
+	msg = strings.TrimRight(strings.TrimSpace(msg), ".")
+	if i := strings.Index(msg, ": "); i > 0 && strings.HasPrefix(msg[i+2:], msg[:i]+" ") {
+		msg = msg[i+2:]
+	}
+	return msg
 }
