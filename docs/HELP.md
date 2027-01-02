@@ -1328,6 +1328,10 @@ Documents that could not be read, such as ones with a password, are counted on t
 
 A build reads up to 30 scanned pages of a file. The card counts scanned documents read in part and their pages not read; click the line for each. Their **Indexed text** and the assistant say which pages were not read.
 
+**Read the remaining pages**, under its **Indexed text**, reads the rest: one file at a time, a few pages at once, at a low priority, waiting on battery or while the library builds. **Stop** keeps what was read. Added pages are found by their words, and by meaning only with **Meaning on whole files**.
+
+A page that could not be read is tried once more at the next press. Where people sign in, only those who may have the library indexed can press it.
+
 ### What is left out
 
 **Settings**, **Indexing**, **Building**, **What is left out** has two lists. A folder with a listed name, such as `.git` or `node_modules`, is not indexed at all. A file of a listed type, such as `.iso`, keeps its name in the index, but its text is not read.

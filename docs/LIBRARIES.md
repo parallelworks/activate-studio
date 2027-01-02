@@ -974,6 +974,60 @@ waits at most 10 seconds for it, then writes as before the lock and says
 so in the log, so that a reading stopped or a file system that hangs
 never holds up a build.
 
+A person asks from the file's **Indexed text** (**Read the remaining
+pages**; `POST /api/pages/read`, with `path`, `library` and `failed`;
+`DELETE` is Stop, `GET` the state). The route has the library's own gate
+and a row in `foldergate/routes.go`; the file must be one the person may
+open, as the file view opens it, and a press or Stop needs the right to
+have the library indexed (the main library: one who may change its
+files; a library built here: anyone, as only a Studio with sign-in off
+builds one). The state names no other file: only how many come before it
+(`ahead`), the pages read and left, why the reading waits, this
+computer's pace, and how the last ask ended. `readable` is how many
+pages a press would read, and `off` why none can be read now, with where
+to change it (the library's index depth reads no scanned pages, or this
+computer has no tesseract); a press is then refused with those words.
+The file is named by the path its library's folder resolves it to, so
+two ways of writing one path are one ask. Where a person may press, the
+card's lines of scanned documents and the assistant's line on a file end
+with how: "To read them, open the file's Indexed text and press Read the
+remaining pages." Elsewhere (a library on another computer, a bucket,
+one who may not press) and in the Indexed text, under which the press
+stands, they do not.
+
+One reader reads for the whole Studio (`pagesrest.Reader`, started with
+the index's background work where the Studio builds libraries), one file
+at a time: a file attached in a chat first, then a person's file, then a
+library's, in the order asked. Each batch runs in the extraction child
+(`extract --rest-of`), with the index's memory share and its watchdog,
+at the lowest priority. The reader waits while this computer runs on
+battery (Linux from `/sys/class/power_supply`, a Mac from `pmset`,
+Windows from its power status; looked at every 30 s on a Mac, where each
+look runs pmset, and every 5 s elsewhere) and while the library builds,
+and says so in the state. After batches that wrote, the file's folder is
+indexed alone, at most once a minute a folder, so its words are found;
+the added pages are found by meaning only where the library's meaning is
+set to whole files. A press reads each page once: a page that fails in
+one of its batches, for the first time or again, is not read by the
+next (`RestResult.FailedNow`). The folder indexed after batches is not a change
+for an open Library page (`mainlib.Wrote`): no file or label changed, as
+with a sync, and the file view reads the file again when an ask ends.
+What is asked, the pages a press tried and the last 50 endings are kept
+in `pages-read.json` in the index folder,
+written beside and renamed; one that cannot be read is kept aside with a
+notice (`internal/unread`) and never written over. Nothing is asked by
+itself: an update only goes on with what people asked before it, from
+the record, so nothing is read twice beyond the batch a stop, an update
+or sleep cut off. Stop keeps what was read. An ask ends read to the end,
+at the text limit, with pages that could not be read (said as failed
+again only for pages that had failed before the press), where the file changed, where
+nothing more could be read (`ErrRestNoProgress`), or after three batches
+in a row ended with no answer, said as could not be read with the reason
+in the Studio's own words where it knows one; the error itself, which
+can name a folder of this computer, goes to the log. A Stop that comes
+while the reader finds the file is kept: a batch begins only for a file
+still asked.
+
 Where it is said:
 
 - the library's card, `build.pagesNotRead` (`documents`, `pages`, and

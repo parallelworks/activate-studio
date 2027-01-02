@@ -242,6 +242,7 @@ func Register(mux *http.ServeMux, a *app.App) {
 			return s.builds.extOn("kb") || s.builds.extRecordOf("kb").Format == "ext"
 		}
 		index.Of(a).Hooks.JobAllowed = s.jobAllowed
+		index.Of(a).Hooks.PressHere = func(r *http.Request) bool { return kb.PressHere(r, libraries.PrimaryID, true) }
 		changed := a.Providers.CredentialChanged
 		a.Providers.CredentialChanged = func(owner string) {
 			s.builds.pwb.forget(owner)
@@ -255,6 +256,11 @@ func Register(mux *http.ServeMux, a *app.App) {
 		a.OnIndexWork("libraries: buckets", s.builds.startBuckets)
 		a.OnIndexWork("libraries: GUFI's format, for those an earlier Studio converted", s.builds.extConvertEarlier)
 		a.OnIndexWork("libraries: scanned documents read in part", s.builds.lookPagesAtStart)
+		// The remaining pages of scanned documents, read when a person asks
+		// (pagesread.go): one reader for the Studio, whoever signs in.
+		pr := s.newPagesReader()
+		kb.PagesReader, kb.MayIndex = pr, s.mayIndex
+		a.OnIndexWork("libraries: the remaining pages of scanned documents", pr.r.Run)
 		a.OnStopWait("libraries: stop builds", s.builds.cut, s.builds.waitCut)
 	}
 	logLibraryStates(a, s)
@@ -459,6 +465,13 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	auth := s.authEnabled(r)
 	for _, l := range libs {
 		v := s.withPlace(r.Context(), s.withOverlap(s.Reg.SettingsView(s.forRequest(r, l))))
+		// The card's lines of scanned documents say how to read the rest,
+		// to one who may press.
+		if v.Build != nil && v.Build.PagesNotRead != nil && kb.PressHere(r, v.ID, l.Primary) {
+			b := *v.Build
+			b.PagesNotRead = b.PagesNotRead.WithHow()
+			v.Build = &b
+		}
 		// Where people sign in, the deployment's libraries are removed by
 		// its administrators.
 		if auth && !l.Primary && !l.Pinned {

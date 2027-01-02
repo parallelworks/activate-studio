@@ -17,3 +17,10 @@ func lowBeforeStart(cmd *exec.Cmd) {
 }
 
 func lowAfterStart(*exec.Cmd) {}
+
+// LowerPriority gives this process below normal priority: the extraction
+// child that reads the remaining pages of a document. The processes it
+// starts inherit it.
+func LowerPriority() {
+	windows.SetPriorityClass(windows.CurrentProcess(), windows.BELOW_NORMAL_PRIORITY_CLASS)
+}

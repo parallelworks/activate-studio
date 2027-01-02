@@ -119,6 +119,10 @@ type Hooks struct {
 	// JobAllowed is whether a request may see the job over dir: a job of a
 	// person's own library is theirs alone. Nil allows every job.
 	JobAllowed func(r *http.Request, dir string) bool
+	// PressHere says whether the person in r may press Read the remaining
+	// pages for the main library's files (kb.PressHere): the card's
+	// lines then say how.
+	PressHere func(r *http.Request) bool
 }
 
 // Indexer is the main folder's index jobs and sync.

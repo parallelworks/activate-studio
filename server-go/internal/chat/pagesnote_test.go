@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -40,9 +41,25 @@ func TestReadKBFileSaysThePagesNotRead(t *testing.T) {
 		}
 		return o.Result
 	}
+	// No reader of the remaining pages here: the record's sentence alone.
+	oldReader, oldMay := kb.PagesReader, kb.MayIndex
+	t.Cleanup(func() { kb.PagesReader, kb.MayIndex = oldReader, oldMay })
+	kb.PagesReader = nil
 	got := read("long.pdf")
 	if !strings.Contains(got, "SCANNED-TEXT") || !strings.Contains(got, "[Pages 31 to 180 of 180 were not read: the Studio reads at most 30 scanned pages of a file when it builds a library. Say so when the answer may be on those pages.]") {
 		t.Errorf("long.pdf:\n%s", got)
+	}
+	// Where the Studio reads the rest here and the person may press, the
+	// line says how; not otherwise (above: no reader).
+	kb.PagesReader = pressStub{}
+	may := true
+	kb.MayIndex = func(*http.Request, kb.Library) (bool, string) { return may, "not you" }
+	if got := read("long.pdf"); !strings.Contains(got, "when it builds a library. To read them, open the file's Indexed text and press Read the remaining pages. Say so") {
+		t.Errorf("long.pdf, with the press:\n%s", got)
+	}
+	may = false
+	if got := read("long.pdf"); strings.Contains(got, "To read them") {
+		t.Errorf("long.pdf, to one who may not press:\n%s", got)
 	}
 	if got := read("short.pdf"); !strings.Contains(got, "SHORT-TEXT") || strings.Contains(got, "were not read") {
 		t.Errorf("short.pdf, read whole, with a line of its own like the record:\n%s", got)
@@ -51,3 +68,12 @@ func TestReadKBFileSaysThePagesNotRead(t *testing.T) {
 		t.Errorf("a library only read has a cache to say pages from: %q", c)
 	}
 }
+
+// pressStub is a reader of remaining pages that reads every library here.
+type pressStub struct{}
+
+func (pressStub) Has(string) bool                    { return true }
+func (pressStub) Off(string) string                  { return "" }
+func (pressStub) Ask(string, string, bool) error     { return nil }
+func (pressStub) Stop(string, string) bool           { return true }
+func (pressStub) State(string, string) kb.PagesState { return kb.PagesState{} }

@@ -3,6 +3,7 @@ package index
 import (
 	"database/sql"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 )
 
 // pagesRows is a folder's pages table, one line a row; "none" where the
@@ -122,5 +124,35 @@ func TestTheIndexKeepsThePagesNotRead(t *testing.T) {
 	entry("long.pdf", prov+" <!-- studio pages 40, not read: f+3 p31-40 -->\nthe quokka on page one\n")
 	if got := pagesRows(t, db(write(whole))); got != want {
 		t.Fatalf("after an index with no table: %q", got)
+	}
+}
+
+// The main library's card says how to read the rest of a scanned document
+// only to one who may press (Hooks.PressHere), and the count the look
+// found stays as it was.
+func TestTheMainCardSaysHowOnlyToOneWhoMayPress(t *testing.T) {
+	f := newFixture(t)
+	f.ix.pagesNotRead.Store(&pagesread.Count{Documents: 1, Pages: 10, Files: []pagesread.FileSaid{{Path: "survey.pdf", Said: "Pages 31 to 40 of 40 were not read.", Readable: true}}})
+	said := func() string {
+		t.Helper()
+		_, status, _ := f.do("GET", "/api/index/status", nil)
+		n, _ := status["pagesNotRead"].(map[string]any)
+		files, _ := n["files"].([]any)
+		if len(files) != 1 {
+			t.Fatalf("card %v", status["pagesNotRead"])
+		}
+		return files[0].(map[string]any)["said"].(string)
+	}
+	if s := said(); s != "Pages 31 to 40 of 40 were not read." {
+		t.Errorf("with no press: %q", s)
+	}
+	press := true
+	f.ix.Hooks.PressHere = func(*http.Request) bool { return press }
+	if s := said(); s != "Pages 31 to 40 of 40 were not read. "+pagesread.HowToReadRest {
+		t.Errorf("to one who may press: %q", s)
+	}
+	press = false
+	if s := said(); s != "Pages 31 to 40 of 40 were not read." {
+		t.Errorf("to one who may not: %q", s)
 	}
 }

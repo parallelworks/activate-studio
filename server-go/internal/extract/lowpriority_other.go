@@ -6,3 +6,6 @@ import "os/exec"
 
 func lowBeforeStart(*exec.Cmd) {}
 func lowAfterStart(*exec.Cmd)  {}
+
+// LowerPriority does nothing here.
+func LowerPriority() {}

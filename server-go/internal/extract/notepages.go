@@ -93,7 +93,7 @@ func (n PagesNoted) Count() *pagesread.Count {
 	}
 	c := &pagesread.Count{Documents: n.Partial, Pages: n.Unread}
 	for _, f := range n.Files {
-		c.Files = append(c.Files, pagesread.FileSaid{Path: f.Path, Said: f.Said})
+		c.Files = append(c.Files, pagesread.FileSaid{Path: f.Path, Said: f.Said, Readable: f.Pages.Readable() > 0})
 	}
 	return c
 }

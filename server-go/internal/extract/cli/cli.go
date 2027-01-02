@@ -56,6 +56,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	stage := fs.String("stage", "auto", "copy each document here before reading it: auto (where the knowledge base is on a network share), on, or off")
 	inFlight := fs.String("in-flight", "", "keep this file naming the files being read, one a line")
 	leaveOut := fs.String("leave-out", "", "a list of files not to read for the memory limit, as AddLeftOut writes it")
+	restOf := fs.String("rest-of", "", "read the next pages of this KB-relative scanned document its entry names as not read, and print what was done as JSON (extract.ReadRest)")
+	restFailed := fs.Bool("rest-failed", false, "with --rest-of, read again the pages that failed: a person's press")
+	restTried := fs.String("rest-tried", "", "with --rest-failed, the pages this press read already that failed, comma-separated")
+	restBatch := fs.Int("rest-batch", 0, "with --rest-of, how many pages (default 8)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -105,6 +109,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *restOf != "" {
+		return restMain(ctx, x, *kb, *cache, *restOf, *restFailed, *restTried, *restBatch, stdout, stderr)
+	}
 	var outMu sync.Mutex
 	var last time.Time
 	opts := extract.PassOptions{KBRoot: *kb, CacheRoot: *cache, Subdir: *subdir, NoRecurse: *noRecurse, Skip: skip, SkipTypes: types, InFlight: *inFlight}

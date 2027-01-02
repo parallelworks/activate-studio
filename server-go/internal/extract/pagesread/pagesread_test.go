@@ -192,3 +192,24 @@ func TestReadToTheEndIsAWholeRecord(t *testing.T) {
 		t.Error("a record read whole in a build has a comment")
 	}
 }
+
+// TestWhatAPressWouldRead: the pages of the page and time limits and the
+// failed ones, not the text limit's; the card's words say how only for
+// those files, and the count it was given stays as it was.
+func TestWhatAPressWouldRead(t *testing.T) {
+	r := pagesread.Build(50, map[int]pagesread.Why{7: pagesread.Failed, 31: pagesread.PageLimit, 32: pagesread.PageLimit, 40: pagesread.TimeLimit, 49: pagesread.TextLimit, 50: pagesread.TextLimit})
+	if n := r.Readable(); n != 4 {
+		t.Errorf("readable %d", n)
+	}
+	if n := pagesread.Build(50, map[int]pagesread.Why{49: pagesread.TextLimit}).Readable(); n != 0 {
+		t.Errorf("text limit only: %d", n)
+	}
+	c := &pagesread.Count{Documents: 2, Pages: 20, Files: []pagesread.FileSaid{{Path: "a.pdf", Said: "A.", Readable: true}, {Path: "b.pdf", Said: "B."}}}
+	w := c.WithHow()
+	if w.Files[0].Said != "A. "+pagesread.HowToReadRest || w.Files[1].Said != "B." || c.Files[0].Said != "A." {
+		t.Errorf("%+v, given %+v", w.Files, c.Files)
+	}
+	if (*pagesread.Count)(nil).WithHow() != nil {
+		t.Error("nil")
+	}
+}
