@@ -98,6 +98,7 @@ func newTestModule(t *testing.T, env map[string]string) (*Module, *httptest.Serv
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	lastTestServer = srv
+	t.Cleanup(func() { repliesEnd(m) })
 	return m, srv, gw, &listings
 }
 
