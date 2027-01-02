@@ -52,6 +52,28 @@ func generatingOf(t *testing.T, base, conv string) map[string]any {
 	return v
 }
 
+// repliesEnd waits for the replies a test leaves running (one runs on when
+// its page goes), since each is stored in the test's folder, which goes next.
+func repliesEnd(m *Module) {
+	late := time.After(5 * time.Second)
+	for {
+		m.live.mu.Lock()
+		var left *liveTurn
+		for _, left = range m.live.turns {
+			break
+		}
+		m.live.mu.Unlock()
+		if left == nil {
+			return
+		}
+		select {
+		case <-left.done:
+		case <-late:
+			return
+		}
+	}
+}
+
 // until polls f for up to five seconds.
 func until(t *testing.T, what string, f func() bool) {
 	t.Helper()
