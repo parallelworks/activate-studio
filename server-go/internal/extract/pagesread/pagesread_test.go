@@ -13,6 +13,40 @@ func TestThePrefixesAreThoseTheStudioWrites(t *testing.T) {
 	if pagesread.ProvenancePrefixOf != extract.ProvenancePrefix || pagesread.StampPrefixOf != kb.StampPrefix {
 		t.Errorf("%q %q", pagesread.ProvenancePrefixOf, pagesread.StampPrefixOf)
 	}
+	if pagesread.TextChars != extract.MaxText {
+		t.Errorf("text limit %d, extract keeps %d", pagesread.TextChars, extract.MaxText)
+	}
+}
+
+// TestTheTextLimitIsAReason: pages past the text the Studio keeps of a
+// file are recorded as such, read back from the first line and from the
+// comment an index keeps, and said.
+func TestTheTextLimitIsAReason(t *testing.T) {
+	whys := map[int]pagesread.Why{7: pagesread.Failed}
+	for p := 231; p <= 260; p++ {
+		whys[p] = pagesread.TextLimit
+	}
+	r := pagesread.Build(260, whys)
+	c := r.Comment(200)
+	if c != "<!-- studio pages 260, not read: 7 (failed), 231-260 (text limit) -->" {
+		t.Fatalf("%q", c)
+	}
+	for _, head := range []string{
+		extract.ProvenancePrefix + "0.10.0 --> " + c + " " + kb.StampPrefix + "1 2 3 x -->\ntext",
+		kb.StampPrefix + "1 2 3 x --> " + c + "\ntext",
+	} {
+		got, ok := pagesread.FromHead(head)
+		if !ok || got.Unread() != 31 || got.NotRead[1] != (pagesread.Span{First: 231, Last: 260, Why: pagesread.TextLimit}) {
+			t.Errorf("%q: %+v %v", head, got, ok)
+		}
+	}
+	if got, ok := pagesread.FromComment(c); !ok || got.Unread() != 31 {
+		t.Errorf("comment: %+v %v", got, ok)
+	}
+	want := "Pages 7 and 231 to 260 of 260 were not read: the Studio keeps at most 500,000 characters of a file's text; one page could not be read."
+	if got := r.Sentence(); got != want {
+		t.Errorf("%q\nwant %q", got, want)
+	}
 }
 
 // A record goes on the first line and comes back as it was; where its

@@ -1,6 +1,7 @@
 // Package pagesread is the record a cache entry keeps of a PDF's pages
 // that were not read: how many pages the PDF has, which were left unread
-// and why (the page limit, the time limit, or a page that failed). Only an
+// and why (the page limit, the time limit, a page that failed, or the
+// text limit, past which a page would add nothing). Only an
 // entry of a document that was not read whole has one; an entry of a
 // document read whole is as it always was.
 //
@@ -39,7 +40,14 @@ const (
 	TimeLimit Why = "time limit"
 	// Failed: the page was asked for and could not be read.
 	Failed Why = "failed"
+	// TextLimit: past the text the Studio keeps of a file (TextChars), so
+	// that reading the page would add nothing.
+	TextLimit Why = "text limit"
 )
+
+// TextChars is the most text the Studio keeps of a file, in characters
+// (extract's MaxText; a test keeps them the same).
+const TextChars = 500_000
 
 // Span is pages First to Last, not read for Why.
 type Span struct {
@@ -181,8 +189,8 @@ func pageRange(first, last int) string {
 }
 
 var (
-	commentRE = regexp.MustCompile(`<!-- studio pages ([1-9][0-9]{0,6}), not read: ((?:[0-9,-]+ \((?:page limit|time limit|failed)\)(?:, )?)+) -->`)
-	groupRE   = regexp.MustCompile(`([0-9,-]+) \((page limit|time limit|failed)\)`)
+	commentRE = regexp.MustCompile(`<!-- studio pages ([1-9][0-9]{0,6}), not read: ((?:[0-9,-]+ \((?:page limit|time limit|failed|text limit)\)(?:, )?)+) -->`)
+	groupRE   = regexp.MustCompile(`([0-9,-]+) \((page limit|time limit|failed|text limit)\)`)
 )
 
 // FromHead is the record on an entry's first line, of head (the entry's
@@ -315,6 +323,9 @@ func (r Record) Sentence() string {
 	}
 	if has[TimeLimit] {
 		why = append(why, "reading the scanned pages took longer than the time the Studio gives a file")
+	}
+	if has[TextLimit] {
+		why = append(why, "the Studio keeps at most 500,000 characters of a file's text")
 	}
 	if has[Failed] {
 		n := 0

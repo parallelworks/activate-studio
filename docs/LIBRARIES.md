@@ -915,8 +915,10 @@ and its cache entry says what was not read, on its first line, the line
 only the Studio writes (after downmark's provenance line, or after the
 stamp):
 `<!-- studio pages 180, not read: 31-180 (page limit) -->`, with the
-reasons `page limit`, `time limit` (the file's time ran out first) and
-`failed` (a page that gave an error, or did not finish in its own time). The line
+reasons `page limit`, `time limit` (the file's time ran out first),
+`failed` (a page that gave an error, or did not finish in its own time)
+and `text limit` (past the 500,000 characters the Studio keeps of a
+file's text, where a page would add nothing). The line
 stays within the 256 bytes an earlier Studio reads of it; where the
 pages do not fit, each reason runs from its first page to its last,
 and where that does not fit either, the entry has no record. A
