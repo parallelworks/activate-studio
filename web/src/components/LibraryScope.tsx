@@ -146,7 +146,7 @@ export function LibraryTicks({ libraries, value, onChange, className, apart = fa
   value: Scope
   onChange: (s: Scope) => void
   className?: string
-  /** Libraries whose rows would read the same say their ids (apartOf). */
+  /** Libraries whose rows would read the same say what tells them apart (apartOf). */
   apart?: boolean
 }) {
   const signIn = useAppConfig().signIn
@@ -175,8 +175,8 @@ export function LibraryTicks({ libraries, value, onChange, className, apart = fa
         const last = on && count === 1
         return (
           <label key={l.id} className="library-scope-row" title={last ? 'At least one library stays ticked' : undefined}>
-            <Checkbox aria-label={[libraryName(l, signIn), where.get(l.id)].filter(Boolean).join(' · ')} checked={on} disabled={last} onCheckedChange={v => toggle(l.id, !!v)} />
-            <span className="truncate" title={libraryHint(l, signIn)}><LibraryLabel library={l} machine={false} /> · <LibraryAccessText library={l} />{where.has(l.id) && <> · <span className="library-scope-where">{where.get(l.id)}</span></>}</span>
+            <Checkbox aria-label={withWhere(libraryName(l, signIn), l, where.get(l.id))} checked={on} disabled={last} onCheckedChange={v => toggle(l.id, !!v)} />
+            <span className="truncate" title={[libraryHint(l, signIn), where.has(l.id) ? l.folder || l.id : ''].filter(Boolean).join('. ')}><LibraryLabel library={l} machine={false} />{where.has(l.id) && <> · <span className="library-scope-where">{where.get(l.id)}</span></>} · <LibraryAccessText library={l} /></span>
           </label>
         )
       })}
@@ -184,13 +184,40 @@ export function LibraryTicks({ libraries, value, onChange, className, apart = fa
   )
 }
 
-/** The id of each library whose row would read as another's (the same
- *  name and access, which says the system it is on), by id: it is drawn
- *  beside the name to tell them apart. Others have none. */
+/** A library's words with what tells it from another of its name (apartOf)
+ *  right after the name, where a narrow row or button still shows it. */
+export function withWhere(words: string, l: PublicLibrary, where: string | undefined): string {
+  if (!where) return words
+  return words.startsWith(l.label) ? `${l.label} · ${where}${words.slice(l.label.length)}` : `${words} · ${where}`
+}
+
+/** What tells each library whose row would read as another's (the same
+ *  name and access, which says the system it is on) from the other, by id:
+ *  the end of its folder's path, as far back as the paths differ, or its id
+ *  where a folder is not known or is the same. Others have none. */
 export function apartOf(libraries: readonly PublicLibrary[], signIn?: boolean): Map<string, string> {
-  const rows = new Map<string, number>()
-  for (const l of libraries) rows.set(libraryName(l, signIn), (rows.get(libraryName(l, signIn)) ?? 0) + 1)
-  return new Map(libraries.filter(l => (rows.get(libraryName(l, signIn)) ?? 0) > 1).map(l => [l.id, l.id]))
+  const rows = new Map<string, PublicLibrary[]>()
+  for (const l of libraries) rows.set(libraryName(l, signIn), [...(rows.get(libraryName(l, signIn)) ?? []), l])
+  const out = new Map<string, string>()
+  for (const alike of rows.values()) {
+    if (alike.length < 2) continue
+    const ends = folderEnds(alike.map(l => l.folder ?? ''))
+    alike.forEach((l, i) => out.set(l.id, ends?.[i] ?? l.id))
+  }
+  return out
+}
+
+/** The last parts of each path, as many as tell them all apart, with "…"
+ *  for what is left out; undefined where one is missing or two are the same. */
+function folderEnds(folders: readonly string[]): string[] | undefined {
+  const parts = folders.map(f => f.split(/[\\/]/).filter(Boolean))
+  if (parts.some(p => !p.length) || new Set(folders).size < folders.length) return undefined
+  const most = Math.max(...parts.map(p => p.length))
+  for (let n = 1; n <= most; n++) {
+    const ends = folders.map((f, i) => (parts[i].length > n ? `…/${parts[i].slice(-n).join('/')}` : f))
+    if (new Set(ends).size === ends.length) return ends
+  }
+  return undefined
 }
 
 /** The picker's one-library form: the same button and list, one choice

@@ -4,7 +4,7 @@ import { FilterIcon } from '@parallelworks/ui/icons'
 import type { PublicLibrary } from '../api'
 import type { Scope } from '../scope'
 import { plural } from '../plural'
-import { LibraryTicks, scopeLabel } from './LibraryScope'
+import { apartOf, LibraryTicks, scopeLabel, withWhere } from './LibraryScope'
 
 /** What the Scope menu says of a chat that reads no library. */
 const NO_LIBRARY_SAID = "No library: the shared library, your only one, is left out of this chat while it follows its folders' permissions (Preview)."
@@ -34,7 +34,10 @@ export function scopeWords(s: ChatScopeState): string {
   const where = s.none ? 'no library'
     : s.libraries.length > 1 && s.value === 'all' ? 'all libraries'
       : scopeLabel(s.libraries, s.libraries.length > 1 ? s.value : s.libraries.map(l => l.id), s.signIn)
-  return s.labels.size ? `${where}, ${plural(s.labels.size, 'label')}` : where
+  // One of two alike is named as its row is.
+  const one = !s.none && s.value !== 'all' && s.value.length === 1 ? s.libraries.find(l => l.id === s.value[0]) : undefined
+  const said = one ? withWhere(where, one, apartOf(s.libraries, s.signIn).get(one.id)) : where
+  return s.labels.size ? `${said}, ${plural(s.labels.size, 'label')}` : said
 }
 
 /** The libraries a chat searches, ticked, and the labels it is held to. */

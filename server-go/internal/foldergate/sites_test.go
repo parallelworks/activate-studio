@@ -362,6 +362,8 @@ var noRequestSites = map[string]string{
 	"root libraries/registry.go:Registry.Add":             whyRecord,
 	"root libraries/registry.go:Registry.AddBuilt":        whyRecord,
 	"root libraries/registry.go:Registry.fromDef":         whyRecord,
+	"root libraries/registry.go:Registry.userLibrariesOf": whyOwn,
+	"root libapi/libapi.go:Register":                      "gives the page the folder of one of two libraries of one name (GET /api/config), only on a Studio nobody signs in to, where the shared library follows no folder's permissions; opens nothing in it",
 	"root libraries/registry.go:Registry.SettingsView":    whyRecord,
 	"root libraries/types.go:Public":                      whyRecord,
 	"root libraries/users.go:UserDef.Mine":                whyRecord,

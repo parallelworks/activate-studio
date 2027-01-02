@@ -88,6 +88,9 @@ export interface PublicLibrary {
   fullExport?: boolean
   /** A full export may also be downloaded: only on a Studio nobody signs in to. */
   fullDownload?: boolean
+  /** The folder its files are in, where another library listed has its name
+   *  and the viewer may know the folder. */
+  folder?: string
   /** Where it is, whose account reads it, whether the viewer may write in
    *  it, and whether its index was built or connected. */
   access?: LibraryAccess

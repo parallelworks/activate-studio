@@ -437,6 +437,7 @@ In the page:
 
 - A chat's record (`GET /api/chat/conversations/{id}`) is read once however many parts ask at the same moment and kept for the 30 chats opened last (`web/src/chatRecord.ts`); a pointer resting on a chat in the list reads it ahead.
 - A piko chat opened before shows its session from that record at once, and one never opened shows the record's messages until its transcript arrives.
+- A new chat's first reply is drawn from the page's own stream as it is written, with its **Stop**, until the session's transcript arrives (`useStreamedHere` in `web/src/pwcode/PWCodeSession.tsx`), so a slow read of the transcript holds back nothing but the model's name in the message box.
 - The three piko chats opened last stay drawn but hidden (React `Activity`), with nothing of them running, so going back to one is immediate and its feed picks up after its last event.
 - Where the session's models come from (`/api/access`) is kept for a minute.
 
