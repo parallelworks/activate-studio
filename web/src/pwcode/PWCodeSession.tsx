@@ -70,7 +70,10 @@ import { type StopNote, type StoppedTurn, stoppedTurnsOf, useKeptRecall, useStop
 import { usePlatformModels } from './session/usePlatformModels'
 import { readEngine, useEngine } from '../chatEngine'
 import { AgentModelControls } from '../code/AgentModelControls'
-import { PWCodeApprovals, useSession } from '../components/PWCodeEngine'
+import { ReplyActivity } from '../components/ModelWaitLine'
+import { useModelWait } from '../modelWait'
+import { useSessionWait } from './session/useSessionWait'
+import { PWCodeApprovals, shortModel, useSession } from '../components/PWCodeEngine'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
 import { claimLostCopies, mayBeLost, NotSent, pikoKeptItSilently, Unfinished, unfinishedOf, unsentOf, withoutClaimed, type Unsent } from './session/NotSent'
 import { useRowlessRecall } from './session/rowlessRecall'
@@ -88,7 +91,7 @@ import { useSendNowProps } from './session/sendNow'
 import { noteMachineName } from './session/sendNowSupport'
 import { type Answerer, releaseAnswerer, setAnswerer } from '../voice/answer'
 import { VoiceButton } from '../components/VoiceMode'
-import { endpointOf, EndpointStopNotice, fixedOf, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
+import { endpointLabel, endpointOf, EndpointStopNotice, fixedOf, saidByStop, sessionKey, useEndpointModels, useEndpointStop, useMovePick } from './endpoints'
 import { goneReplyOf, ModelGoneNotice } from './ModelGoneNotice'
 import { replyModelsOf } from './modelGone'
 import { shownMessage, shownMessages as drawnMessages, useKeyStopTold, type KeyOwner } from './turnFailure'
@@ -845,10 +848,19 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
   useEffect(() => { if (transcript) seen.current = true }, [transcript])
 
   const openAccounts = () => openPanel('claude')
+  const modelValue = settings.model.value ?? ''
+  const modelName = modelValue ? endpointLabel(endpoints.models, modelValue, onEndpoint) || liveState?.modelNames?.[modelValue] || shortModel(modelValue) : ''
+  // The first turn's clock is from when its message was sent, before piko
+  // had the session.
+  const sent = useModelWait(conversationId)
+  const firstTurn = !!sent && Math.abs(Date.parse(transcript?.turnStartedAt ?? '') - sent.began) < 600_000 && (transcript?.messages.filter(m => m.role === 'user').length ?? 0) <= 1 && !transcript?.paged
+  const shownActivity = useMemo(() => (screen.activity?.kind === 'working' && screen.activity.startedAt && !screen.activity.word && sent && firstTurn
+    ? { ...screen.activity, startedAt: new Date(sent.began).toISOString() } : screen.activity), [screen.activity, sent, firstTurn])
+  const wait = useSessionWait({ conversation, transcript, activity: shownActivity, approvals: waiting, model: modelName })
   const activityLine = (a: PwCodeSessionActivity | null): StatusActivity =>
     a ? brief => (a.kind === 'usageLimit'
       ? <UsageLimitWait resumeAt={a.resumeAt} onOpenAccounts={openAccounts} />
-      : <SessionActivity activity={a} brief={brief} />) : null
+      : <SessionActivity activity={a.kind === 'working' && !a.word ? { ...a, word: wait.word } : a} brief={brief} />) : null
   const tasksNode = (todos: SubagentTasks | undefined) => todos?.length
     ? <SessionTasks todos={todos} open={tasksOpen} onOpenChange={setTasksOpen} />
     : null
@@ -857,6 +869,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
       ? <SessionStatusRow conversation={conversation} activity={line} goal={goal} tasks={tasksNode(tasks)}
           agent={agent} onSelectAgent={setAgent} switcher={switcher} />
       : undefined
+  const withQuiet = (row: ReactNode, quiet: ReactNode) => (row && quiet ? <>{row}{quiet}</> : row)
   const banner = <SessionBanner banner={screen.banner} />
   const earlier = useEarlierMessages(conversation, describeError)
   const contextRow = detail && !!detail.pullRequests?.length && <SessionPullRequests machine={machine} sessionId={sessionId} pullRequests={detail.pullRequests} />
@@ -950,13 +963,13 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                 sendLabel: 'Send',
                 pastes,
                 slash: { commands, label: 'Commands', onOpen: page.openPalette, loading: page.paletteLoading },
-                activity: status(activityLine(screen.activity), {
+                activity: fromStream && conversationId ? <ReplyActivity conversationId={conversationId} name={modelName} /> : withQuiet(status(activityLine(shownActivity), {
                   goal: screen.goal && conversation.goal ? (
                     <GoalControl key={`${machine}/${sessionId}`} machine={machine} sessionId={sessionId}
                       label={screen.goal} status={conversation.goal} locked={state.locked} />
                   ) : null,
                   tasks: transcript?.todos,
-                }),
+                }), wait.quiet),
                 notices: <>
                   {held.line && <NoticeCard testId="held-not-sent" onDismiss={held.dismiss}>{held.line}</NoticeCard>}
                   {screen.failed && sendsGoing.map((words, i) => (

@@ -1266,6 +1266,11 @@ code, pre, kbd, .text-body, .viewer-path, .sql-box, [data-streamdown='code-block
    it may do without asking, or what it searches. Each opens its menu. The
    place is cut first, and its tooltip has it whole; the mode never is. */
 .chat-line { display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font-size: var(--t-meta); line-height: max(20px, 1.35em); color: var(--pw-muted); }
+/* The activity line of a reply the page streams, in place of the package's
+   own (ModelWaitLine.tsx), and the quiet line under it. */
+.chat-composer-dock:has(.reply-line) div:has(> [data-testid="chat-activity"]):where(:not(.pwcode-session *, .code-page *)) { display: none; }
+.reply-line:not(:has(.model-quiet)) { margin-bottom: 8px; }
+.model-quiet { margin: 0 4px 8px; font-size: var(--t-meta); color: var(--pw-muted); overflow-wrap: anywhere; }
 .chat-line-host { margin-top: 6px; min-width: 0; }
 .chat-line-host:empty { display: none; }
 .chat-composer-dock div:has(> .chat-line) { min-width: 0; }

@@ -857,8 +857,9 @@ func (m *Module) answer(r *http.Request, res *sseWriter, body streamBody, convID
 				return nil
 			}
 			var un *llm.Unreachable
+			var silent *llm.IdleError
 			var userMsg *string
-			if isAuth || errors.As(failErr, &un) {
+			if isAuth || errors.As(failErr, &un) || errors.As(failErr, &silent) {
 				userMsg = &msg
 			} else if strings.HasPrefix(msg, "gateway chat ") {
 				userMsg = sp(GatewayChatMessage(msg, orStr(model, "the model")))

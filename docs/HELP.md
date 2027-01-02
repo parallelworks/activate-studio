@@ -330,8 +330,9 @@ Another tab or browser keeps its own Scope until it sends. A message typed in pi
 
 ### While a reply is written
 
-- Thinking and tool calls fold to one line each; click one to open it.
+- Thinking and tool calls fold to one line each; click to open.
 - A tool call that failed has a red dot and the tool's own words for why; a command's exit code comes first, then the last lines it wrote.
+- The line over the box says what it waits for. A model that is starting can take minutes.
 - A message you send meanwhile is taken in at the reply's next step.
 - Escape or **Stop** stops the reply.
 - Closing the Studio while it writes keeps what the reply has so far, with a line under it; send a message to have it go on. A message it had not begun to answer is kept as not sent, with **Send again**.

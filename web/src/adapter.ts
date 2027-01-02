@@ -1,3 +1,4 @@
+import { linkHeard, modelFound, modelHeard, replyBegan, type GeneratingModel, type ModelWait } from './modelWait'
 import { refreshNotices, setReplying } from './notices'
 import { SIGNIN_EVENT } from './pwcode/signIn'
 import { canRestart, type PWCodePlatform } from './pwcode/platform'
@@ -152,6 +153,7 @@ function effortFor(conversationId: string | undefined): string {
  *  whose words are the chat's once the stream opens (chat/startDraft.ts). */
 const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Parameters<StreamCompletion>[1], signal?: AbortSignal, fromStart = false): ReturnType<StreamCompletion> => {
   setUnsent(req.conversationId, '')
+  const heard = (phase: ModelWait['phase'], piko = false) => { if (req.conversationId) modelHeard(req.conversationId, phase, piko) }
   const res = await fetch('/api/chat/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -240,13 +242,20 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
     switch (event) {
       case 'content':
         content += payload.text
+        if (pwcodeSession) heard('writes')
         handlers.onContent(payload.text)
         break
       case 'reasoning':
         reasoning += payload.text
+        if (pwcodeSession) heard('thinks')
         handlers.onReasoning?.(payload.text)
         break
+      case 'model':
+        // What the Studio waits for, where the reply shows nothing (modelWait.ts).
+        heard(payload.phase)
+        break
       case 'tool':
+        if (pwcodeSession) heard('writes')
         // Tool activity streams as structured part deltas; the package
         // renders them as tool blocks (running → resolved) in the thread.
         if (payload.phase === 'call') {
@@ -286,6 +295,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
       case 'pwcode':
         // pw code answers: its session, and where PW Code on the web shows it.
         pwcodeSession = String(payload.session ?? '')
+        heard('asked', true)
         clearRefused(ofChat(req.conversationId))
         if (req.conversationId) pwcodeAnswers(req.conversationId)
         window.dispatchEvent(new CustomEvent('ade-pwcode-session', { detail: { conversationId: req.conversationId, ...payload } }))
@@ -393,6 +403,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
   const cutOff = async (): Promise<StoredReply> => {
     const id = req.conversationId
     if (!id) throw new Error(content ? CUT_SHORT : CUT_OFF)
+    heard('none')
     const until = Date.now() + ASK_AGAIN_MS
     let running: Awaited<ReturnType<typeof replyRunning>> | undefined
     for (;;) {
@@ -424,6 +435,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
       break
     }
     const { done, value } = chunk
+    if (req.conversationId) linkHeard(req.conversationId)
     if (!turned && req.conversationId) { turned = true; chatTurned(req.conversationId) }
     if (done) break
     buf += decoder.decode(value, { stream: true })
@@ -476,7 +488,7 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
 const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
   const id = req.conversationId
   const fromStart = firstFromStart(id)
-  if (id) setReplying(id, true)
+  if (id) { setReplying(id, true); replyBegan(id) }
   try {
     return await readReply(req, handlers, signal, fromStart)
   } finally {
@@ -583,7 +595,9 @@ function installAsked<T extends { messages?: NoteMessage[] }>(id: string, c: T):
 export async function replyRunning(id: string): Promise<(GeneratingReply & { piko?: boolean }) | null> {
   const res = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/generating`)
   if (res.status === 404) return null
-  return json<(GeneratingReply & { piko?: boolean }) | null>(res)
+  const reply = await json<(GeneratingReply & { piko?: boolean; model?: GeneratingModel }) | null>(res)
+  if (reply) modelFound(id, reply.model)
+  return reply
 }
 
 /** What a Stop that did not stop a reply says first (server-go chat

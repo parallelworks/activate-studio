@@ -49,6 +49,7 @@ import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
 import { fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
 import { EFFORT_WORDS, setChatTools, setLabelScope, setPersona } from '../labelScope'
+import { ReplyActivitySlot } from '../components/ModelWaitLine'
 import { useTellScope } from '../pwcode/useTellScope'
 import { ChatHeader, ChatHeadRow } from '../components/ChatHeader'
 import { ChatScopeLine, type ChatScopeState } from '../components/ChatScope'
@@ -918,6 +919,7 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
           {!showAttachments && !showManage && !pw.shown && <PWCodeApprovals conversationId={activeId} />}
           {!showAttachments && !showManage && <NewChatTargetSlot conversationId={activeId} hasSession={!!pw.link?.session} persona={persona} canvas={canvasRef} />}
           {!showAttachments && !showManage && !pw.shown && <ChatScopeSlot conversationId={activeId} scope={scopeNow} canvas={canvasRef} />}
+          {!showAttachments && !showManage && !pw.shown && <ReplyActivitySlot conversationId={activeId} canvas={canvasRef} />}
           <FilterReloader />
           <ModelsReloader />
           <KeptReloader />

@@ -39,6 +39,13 @@ type liveTurn struct {
 	mu        sync.Mutex
 	content   strings.Builder
 	reasoning strings.Builder
+	// began is when the reply began; phase and heard are what is known of
+	// its model (modelwait.go): whether it was asked or has sent something,
+	// and when that was last so.
+	began time.Time
+	phase string
+	spoke bool
+	heard time.Time
 	// stopper asks what writes the reply to stop it (an outside harness's
 	// turn), before the Studio stops following it: nil when ending the
 	// request stops it. Its error is what the harness said.
@@ -78,6 +85,10 @@ const stopFailed = "The reply was not stopped and may still be running. Press St
 
 // record keeps what the reply has shown, from its stream's events.
 func (t *liveTurn) record(name string, data []byte) {
+	if name == "model" {
+		t.recordPhase(data)
+		return
+	}
 	if name != "content" && name != "reasoning" {
 		return
 	}
@@ -93,6 +104,7 @@ func (t *liveTurn) record(name string, data []byte) {
 	} else {
 		t.reasoning.WriteString(v.Text)
 	}
+	t.heard = time.Now()
 	t.mu.Unlock()
 }
 
@@ -100,7 +112,7 @@ func (t *liveTurn) record(name string, data []byte) {
 func (t *liveTurn) generating() any {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return reqbody.O("messageId", t.id, "content", t.content.String(), "reasoning", t.reasoning.String())
+	return reqbody.O("messageId", t.id, "content", t.content.String(), "reasoning", t.reasoning.String(), "model", t.modelNow())
 }
 
 type liveTurns struct {
@@ -116,7 +128,7 @@ type liveTurns struct {
 // itself does, and then begins: a Retry or regenerate pressed right after
 // Stop is answered once the stopped reply has ended. ctx ends the wait.
 func (l *liveTurns) begin(ctx context.Context, convID, msg, who string, cancel context.CancelFunc, cut func(error)) (*liveTurn, bool) {
-	t := &liveTurn{id: "live-" + strconv.FormatInt(time.Now().UnixNano(), 36), convID: convID, msg: msg, who: who, cancel: cancel, cut: cut, done: make(chan struct{})}
+	t := &liveTurn{id: "live-" + strconv.FormatInt(time.Now().UnixNano(), 36), convID: convID, msg: msg, who: who, cancel: cancel, cut: cut, done: make(chan struct{}), began: time.Now()}
 	until := time.NewTimer(stopWait)
 	defer until.Stop()
 	for {

@@ -164,7 +164,8 @@ func TestStreamPlainAnswerIsRecorded(t *testing.T) {
 	gw.load([]reply{text("Hi ", "there.")})
 	sse := post(t, srv.URL, map[string]any{"model": "test-model", "conversationId": "c1", "userMessageId": "u1",
 		"messages": []any{map[string]any{"role": "user", "content": "hello"}}})
-	want := "event: content\ndata: {\"text\":\"Hi \"}\n\nevent: content\ndata: {\"text\":\"there.\"}\n\nevent: done\ndata: {\"content\":\"Hi there.\",\"finishReason\":\"stop\",\"model\":\"test-model\",\"messageId\":\"srv-N\"}\n\n"
+	want := "event: model\ndata: {\"phase\":\"asked\"}\n\nevent: model\ndata: {\"phase\":\"writes\"}\n\n" +
+		"event: content\ndata: {\"text\":\"Hi \"}\n\nevent: content\ndata: {\"text\":\"there.\"}\n\nevent: done\ndata: {\"content\":\"Hi there.\",\"finishReason\":\"stop\",\"model\":\"test-model\",\"messageId\":\"srv-N\"}\n\n"
 	if normal(sse) != want {
 		t.Errorf("%q", sse)
 	}
