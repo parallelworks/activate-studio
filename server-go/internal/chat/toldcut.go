@@ -90,6 +90,10 @@ const toldEndOpen = pwcode.StudioEndOpen
 // before anything is cut.
 const toldMark = pwcode.StudioStart
 
+// previewKey is in a session's JSON with a preview, which piko may have cut
+// with less of the Studio's words than toldMark (pwcode.MayHavePreviewWords).
+const previewKey = `"preview"`
+
 // cutToldOf is v (a decoded JSON value: what a session's daemon answers,
 // a feed frame) without the Studio's words where they are put: the text
 // of a message (a history item of kind "user", a frame of type
@@ -168,7 +172,7 @@ func (w *toldWalk) object(o *jsonv.Object) (any, bool) {
 		var cut bool
 		switch x := e.(type) {
 		case string:
-			if cutOf := rule(k); cutOf != nil && pwcode.HasStudioWords(x) {
+			if cutOf := rule(k); cutOf != nil && (pwcode.HasStudioWords(x) || k == "preview" && pwcode.MayHavePreviewWords(x)) {
 				if s := cutOf(x); s != x {
 					n, cut = s, true
 				}
@@ -276,7 +280,7 @@ func keyed(cut func(string) string, keys ...string) func(string) func(string) st
 // cutToldFrame is a feed frame (JSON text) without the Studio's words
 // (cutToldOf); a frame without them is the same string.
 func (m *Module) cutToldFrame(s string) string {
-	if !strings.Contains(s, toldMark) {
+	if !strings.Contains(s, toldMark) && !strings.Contains(s, previewKey) {
 		return s
 	}
 	v, err := jsonv.DecodeString(s)
@@ -304,7 +308,7 @@ func (w *toldWalk) json(raw []byte) []byte {
 			}
 		}
 	}
-	if !bytes.Contains(raw, []byte(toldMark)) {
+	if !bytes.Contains(raw, []byte(toldMark)) && !bytes.Contains(raw, []byte(previewKey)) {
 		return raw
 	}
 	v, err := jsonv.Decode(raw)

@@ -21,6 +21,9 @@ func TestASessionElsewhereHasNoStudioWords(t *testing.T) {
 	// Cut inside the opening of the Studio's words, at 80 characters.
 	line := "Count the meshes of the wing and of the two tail parts then"
 	short := (line + " " + pwcode.StudioHead)[:80] + "..."
+	// Two characters into it: " F" goes too.
+	long := "Count the meshes of the wing and of the two tail parts, then the fuselage more"
+	shortest := (long + " " + pwcode.StudioHead)[:80] + "..."
 	const quote = "What does From ACTIVATE Studio, for this session mean?"
 	plat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -34,11 +37,12 @@ func TestASessionElsewhereHasNoStudioWords(t *testing.T) {
 				map[string]any{"id": "s1", "machineId": "m1", "status": "idle", "messages": 5, "preview": "Count the meshes From ACTIVATE Studio, for this session (the person did not type thi..."},
 				map[string]any{"id": "s2", "machineId": "m1", "status": "idle", "messages": 5, "preview": quote},
 				map[string]any{"id": "s3", "machineId": "m1", "status": "idle", "messages": 5, "preview": short},
+				map[string]any{"id": "s4", "machineId": "m1", "status": "idle", "messages": 5, "preview": shortest},
 			}})
 	}))
 	t.Cleanup(plat.Close)
 	env := map[string]string{"PW_GATEWAY_URL": plat.URL + "/api/openai/v1", "PW_API_KEY": "k"}
-	want := []string{"Count the meshes", quote, line}
+	want := []string{"Count the meshes", quote, line, long}
 	base := codeServer(t, env, false).URL
 	for path, key := range map[string]string{pagePrefix + "/sessions": "preview", "/api/code-sessions": "title"} {
 		code, got := getCode(t, base+path)
