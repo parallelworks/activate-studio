@@ -938,8 +938,41 @@ record, so a file whose own text holds such a line is read whole
 pages were read after the build has the record's other form,
 `<!-- studio pages 180, read to the end -->`: it is whole, and the look
 that gives older entries their record leaves it as it is. A page that paints no picture,
-such as a blank page of a typed book, has nothing for OCR to read and is
-never in the record.
+such as a blank page of a typed book, has nothing for OCR to read, counts
+against neither limit and is never in the record.
+
+The remaining pages are read after the build when a person asks
+(`extract.ReadRest`): eight at a time, from the first the record names,
+by the reader that read the rest (downmark, or the fallback reader),
+with tesseract and pdftoppm at the lowest priority the system gives
+(nice 19, or below normal on Windows). Each page's text goes under its
+mark where the page stands: before the mark of the next page read by
+OCR, or after the text where there is none, so a document scanned
+throughout ends byte for byte as one read with no page limit. In a
+document with typed and scanned pages, typed pages have no mark, so an
+added page stands after the typed text before the next scanned page; the
+fallback reader's pages go after its OCR text. Each batch writes the
+entry again whole, beside it and renamed, with the record of what is
+left, or read to the end once nothing is; a batch stopped part way
+writes nothing. Pages whose text no longer fits the 500,000 characters,
+read or not, are the text limit's. A page that fails, runs past its
+time, or holds the batch past the batch's time, is recorded failed and
+the reading goes on; the pages read before it keep their text, and those
+after it are the next batch's. A tesseract that ends with an error and
+no text, a drawn page that is not a whole PNG, and a page the PDF reader
+does not give are failed too (the build only logs the first). Failed
+pages are read again only on a person's press, each once. A batch from
+which nothing was learnt, though nobody stopped it, is an error
+(`ErrRestNoProgress`), on which the reader stops. Where the file changed
+since its entry was written, nothing is added, and the next build reads
+it again. The lock of `.entries.lock`, in the cache's top folder (made
+by the first batch; a cache whose pages no one asked for has none), is
+held alone by that write, with the check that the entry is still the one
+read, and shared by every other (a build, a Re-read, the look, an entry
+dropped), so an entry is never made of two readings. A shared write
+waits at most 10 seconds for it, then writes as before the lock and says
+so in the log, so that a reading stopped or a file system that hangs
+never holds up a build.
 
 Where it is said:
 

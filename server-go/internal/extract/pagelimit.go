@@ -15,10 +15,11 @@ import (
 
 // pageLimiter bounds the OCR of one document as downmark's ocr.Limit does
 // (at most maxPages pages, perPage a page, total for them all from the
-// first), with the same pages read and the same warnings, and notes each
-// page it did not read and why: refused for the page or the time limit,
-// or asked and failed. A document whose pages were all read has nothing
-// noted, and its entry is what ocr.Limit gave.
+// first), with the same warnings, and notes each page it did not read and
+// why: refused for the page or the time limit, or asked and failed. A page
+// that paints no picture counts against neither limit, where ocr.Limit
+// counted it: its text is nothing either way, so a document whose pages
+// were all read has what ocr.Limit gave, and nothing noted.
 type pageLimiter struct {
 	engine   gpdf.OCR
 	maxPages int
@@ -26,6 +27,7 @@ type pageLimiter struct {
 	total    time.Duration
 
 	pages     atomic.Int64
+	asked     atomic.Int64 // pages asked about, pictured or not
 	startOnce sync.Once
 	start     time.Time
 	reported  atomic.Bool
@@ -42,12 +44,15 @@ func (l *pageLimiter) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]g
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	l.asked.Add(1)
 	// A page that paints no picture OCR would read has nothing to read: it
-	// is never in the record, whatever befalls it.
-	page := req.PageNumber
+	// costs nothing, counts against no limit, and is never in the record.
+	// The engine reads nothing of it (it skips pictures smaller than
+	// minPicture) and starts no process.
 	if !paintsPicture(req.Page) {
-		page = 0
+		return l.engine.ExtractPage(ctx, req)
 	}
+	page := req.PageNumber
 	l.startOnce.Do(func() { l.start = time.Now() })
 	if n := l.maxPages; n > 0 && l.pages.Add(1) > int64(n) {
 		l.note(page, pagesread.PageLimit)
@@ -111,6 +116,12 @@ func (l *pageLimiter) note(page int, why pagesread.Why) {
 	l.unread[page] = why
 	l.mu.Unlock()
 }
+
+// askedMore says whether more pages were asked about than the page limit,
+// pictured or not: a document read whole though it did says so (the record
+// read to the end), so that the look, which cannot tell the pages a build
+// read without text from those it refused, leaves it.
+func (l *pageLimiter) askedMore() bool { return l.maxPages > 0 && l.asked.Load() > int64(l.maxPages) }
 
 // notRead are the pages noted, by page number.
 func (l *pageLimiter) notRead() map[int]pagesread.Why {

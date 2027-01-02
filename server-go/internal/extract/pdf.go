@@ -92,9 +92,12 @@ func (x *Extractor) Downmark(ctx context.Context, path string) (entry string, pa
 		return "", pages, res.Warnings, errNoText
 	}
 	if limiter != nil {
-		if unread := limiter.notRead(); len(unread) > 0 {
+		if unread := limiter.notRead(); len(unread) > 0 || limiter.askedMore() {
 			if n, err := pdfPageCountOf(ctx, bytes.NewReader(data), int64(len(data))); err == nil {
 				pages = pagesread.Build(n, unread)
+				if !pages.Partial() {
+					pages = pagesread.Record{Pages: n, ReadToEnd: true}
+				}
 			}
 		}
 	}

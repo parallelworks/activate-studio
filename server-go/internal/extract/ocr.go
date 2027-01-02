@@ -331,6 +331,11 @@ var renderPageTimeout = 60 * time.Second
 // ocrRenderTimeout. A page that fails or runs out of time is written as
 // far as it was drawn, or left out when nothing was.
 func renderBuiltin(ctx context.Context, path string, last int, prefix string) error {
+	return renderBuiltinPages(ctx, path, 1, last, prefix)
+}
+
+// renderBuiltinPages is renderBuiltin of pages first to last.
+func renderBuiltinPages(ctx context.Context, path string, first, last int, prefix string) error {
 	ctx, cancel := context.WithTimeout(ctx, ocrRenderTimeout)
 	defer cancel()
 	d, err := render.Open(ctx, path)
@@ -339,7 +344,7 @@ func renderBuiltin(ctx context.Context, path string, last int, prefix string) er
 	}
 	defer d.Close()
 	dpi, _ := strconv.ParseFloat(ocrRenderDPI, 64)
-	for n := 1; n <= min(last, d.PageCount()); n++ {
+	for n := max(first, 1); n <= min(last, d.PageCount()); n++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
