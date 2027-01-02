@@ -322,6 +322,7 @@ var noRequestSites = map[string]string{
 	"root chat/kbtools.go:Module.labelCandidates":         whyLooked,
 	"root chat/readtools.go:Module.indexTextForTool":      whyLooked,
 	"root chat/readtools.go:noFilesHere":                  whyLooked,
+	"root chat/labeltools.go:personSaid.names":            "compares the library's folder with what the person wrote, for a path written from the top of the computer; the library is the one its caller looked up for the request, and nothing is opened",
 	"root chat/searchtools.go:Module.toolListKBDir":       whyLooked,
 	"root kb/folderat.go:Module.FolderFor":                whyLooked,
 	"root kb/libraryroots.go:Module.libraryRootsOf":       whyLooked,

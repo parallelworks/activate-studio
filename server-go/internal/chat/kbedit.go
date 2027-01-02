@@ -379,6 +379,7 @@ func (m *Module) toolEditKBFile(r *http.Request, args map[string]any, tctx ToolC
 	if len(next) > maxEditBytes {
 		return fail("The file would be over 2 MB; nothing was changed.")
 	}
+	may := m.reachable(tctx, p, rel)[cleanRel(rel)]
 	if err := p.write(rel, []byte(next)); err != nil {
 		if p.space {
 			return fail("Could not write " + p.shown(rel) + ": " + err.Error())
@@ -386,6 +387,7 @@ func (m *Module) toolEditKBFile(r *http.Request, args map[string]any, tctx ToolC
 		return nil, err
 	}
 	m.note(tctx, p.id(), rel)
+	m.wrote(tctx, p, rel, may)
 	reindex := []string{rel}
 
 	// The documents made from this file, made again; one that was changed

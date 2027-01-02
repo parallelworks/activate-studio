@@ -99,6 +99,7 @@ var keptPlaces = map[string]string{
 	"libapi/textcheck.go:folderHas.shards":         whyOnce,
 	"libapi/textcheck.go:folderHas.words":          whyOnce,
 	"search/details.go:labelCounts.m":              whyOnce,
+	"search/labelreach.go:LabelReach.leads":        whyOnce,
 	"kb/libraries.go:Library.CacheRoot":            whyOnce,
 	"kb/errors.go:uvMessages":                      whyTable,
 	"kb/office.go:officeImageTypes":                whyTable,

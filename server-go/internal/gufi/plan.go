@@ -162,6 +162,10 @@ type Planner struct {
 	// Top is what a row or an export calls the library's own top folder,
 	// which has no path within the library.
 	Top string
+	// Only holds a canned query to the files of this set (labels.go):
+	// those alone are listed and counted, a folder's total too. nil is
+	// every file. For canned queries alone.
+	Only *LabelSet
 }
 
 func (p *Planner) now() int64 {
@@ -221,6 +225,15 @@ func aggPlan(schema, perDir, final string, columns []string, subtree string) Pla
 
 // filesPlan is aggPlan for a plan whose -E reads files FROM vrpentries.
 func (p *Planner) filesPlan(schema, perDir, final string, columns []string, subtree string) Plan {
+	if p.Only != nil {
+		entries := "vrpentries"
+		if p.Direct {
+			entries = "(" + walkEntries + ")"
+		}
+		plan := aggPlan(schema, strings.Replace(perDir, "FROM vrpentries", "FROM "+labelFiles+" vrpentries", 1), final, columns, subtree)
+		plan.Stages.I += " " + p.Only.Init() + " " + labelView(entries)
+		return plan
+	}
 	if !p.Direct {
 		return aggPlan(schema, perDir, final, columns, subtree)
 	}
@@ -298,6 +311,11 @@ func (p *Planner) canned(id string, c CannedParams) (Plan, error) {
 			"INSERT INTO t SELECT lower(CASE WHEN name LIKE '%.%' THEN replace(name, rtrim(name, replace(name, '.', '')), '') ELSE '(none)' END), count(*), sum(size) FROM vrpentries GROUP BY 1;",
 			fmt.Sprintf("SELECT ext, sum(cnt), sum(bytes) FROM agg GROUP BY ext ORDER BY sum(bytes) DESC LIMIT %s;", n), []string{"extension", "files", "bytes"}, c.Subtree), nil
 	case "big_directories":
+		if p.Only != nil {
+			// A folder's own total is of all its files.
+			return p.filesPlan("(path TEXT, files INT64, bytes INT64)", "INSERT INTO t SELECT rpath(sname, sroll), count(*), sum(size) FROM vrpentries GROUP BY 1;",
+				fmt.Sprintf("SELECT path, files, bytes FROM agg ORDER BY bytes DESC LIMIT %s;", n), []string{"directory", "files", "bytes"}, c.Subtree), nil
+		}
 		return aggPlan("(path TEXT, files INT64, bytes INT64)", "INSERT INTO t SELECT rpath(sname, sroll), totfiles, totsize FROM vrsummary;",
 			fmt.Sprintf("SELECT path, files, bytes FROM agg ORDER BY bytes DESC LIMIT %s;", n), []string{"directory", "files", "bytes"}, c.Subtree), nil
 	}

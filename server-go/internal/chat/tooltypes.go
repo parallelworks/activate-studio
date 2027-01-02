@@ -103,6 +103,9 @@ type ToolCtx struct {
 	// any (rowCap). A workbook write holds no more than that.
 	RowsAsked int    `json:"rowsAsked,omitempty"`
 	RowsFile  string `json:"rowsFile,omitempty"`
+	// said is what the person wrote in the turn the call is of, where the
+	// reply runs here (personSaid).
+	said []string
 	// closed is why the call may not reach the shared library
 	// (foldergate), nil where it may; the tool runner sets it.
 	closed *foldergate.Refusal

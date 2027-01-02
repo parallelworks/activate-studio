@@ -292,7 +292,12 @@ func (e *Engine) run(ctx context.Context, l libraries.Library, args []string, su
 	if err != nil {
 		return "", "", err
 	}
-	res, rerr := e.runTraced(ctx, append(append([]string{}, args...), scope), 60*time.Second)
+	return e.runHere(ctx, args, scope)
+}
+
+// runHere is run on this computer, from the index folders from.
+func (e *Engine) runHere(ctx context.Context, args []string, from ...string) (stdout, stderr string, err error) {
+	res, rerr := e.runTraced(ctx, append(append([]string{}, args...), from...), 60*time.Second)
 	se := res.Stderr
 	if errors.Is(rerr, gufi.ErrStopping) {
 		return "", se, rerr
@@ -585,6 +590,12 @@ func jsNum(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
 // several: across several, one gufi_vt statement where it can carry the
 // query (engine "gufi_vt"), else each library's rows merged here.
 func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.Viewer, label string) (*QueryResult, error) {
+	return e.queryScope(ctx, body, viewer, label, nil)
+}
+
+// queryScope is QueryScope, for a canned query held to the labels held
+// where there are any (labeledQuery): then each library is asked alone.
+func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.Viewer, label string, held []string) (*QueryResult, error) {
 	libs, omittedList, err := e.Reg.Scope(ctx, libraryParam(body), viewer, label)
 	if err == nil {
 		err = libraries.Reachable(ctx, e.foldersOn(), libs...)
@@ -609,7 +620,18 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 			}
 			om.Add(*gap)
 		}
-		r, err := e.RunPlan(ctx, p, l, plan)
+		var r QueryResult
+		if len(held) == 0 {
+			r, err = e.RunPlan(ctx, p, l, plan)
+		} else {
+			var left *libraries.Omission
+			if r, left, err = e.labeledQuery(ctx, l, p, body, held); left != nil {
+				if !left.Partial {
+					return nil, apierr.New(409, "%s cannot be queried: %s", left.Label, left.Reason)
+				}
+				om.Add(*left)
+			}
+		}
 		if err != nil {
 			var kb *apierr.Error
 			if errors.As(err, &kb) {
@@ -691,6 +713,8 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		}
 	}
 	switch {
+	case len(held) > 0:
+		mergeReason = "each library's labeled files are its own"
 	case !eligible:
 		mergeReason = "the query has a double quote outside a string, which gufi_vt cannot take"
 	case !locatable:
@@ -737,6 +761,7 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 			rows []tagged
 			err  string
 			ok   bool
+			left *libraries.Omission
 		}
 		parts := make([]part, len(plans))
 		done := make(chan struct{}, len(plans))
@@ -747,7 +772,14 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 					parts[i] = part{err: "index not built yet"}
 					return
 				}
-				r, err := e.RunPlan(ctx, x.p, x.l, x.plan)
+				var r QueryResult
+				var left *libraries.Omission
+				var err error
+				if len(held) == 0 {
+					r, err = e.RunPlan(ctx, x.p, x.l, x.plan)
+				} else {
+					r, left, err = e.labeledQuery(ctx, x.l, x.p, body, held)
+				}
 				if err != nil {
 					parts[i] = part{err: jsSlice(err.Error(), 300)}
 					return
@@ -756,7 +788,7 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 				for _, row := range r.Rows {
 					rows = append(rows, tagged{x.l.ID, row})
 				}
-				parts[i] = part{rows: rows, ok: true}
+				parts[i] = part{rows: rows, ok: true, left: left}
 			}(i, x)
 		}
 		for range plans {
@@ -764,6 +796,9 @@ func (e *Engine) QueryScope(ctx context.Context, body []byte, viewer libraries.V
 		}
 		rows, failed = nil, []QueryFailure{}
 		for i, p := range parts {
+			if p.left != nil {
+				om.Add(*p.left)
+			}
 			if p.ok {
 				rows = append(rows, p.rows...)
 			} else {

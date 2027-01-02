@@ -256,6 +256,7 @@ func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx Tool
 		dest = folderArg(rawDest)
 	}
 	o := &kb.Outcome{}
+	may := m.reachable(tctx, p, paths...)
 	if name != "" && dest == parent {
 		ren, err := files.Rename(r.Context(), paths[0], name)
 		if err != nil {
@@ -295,6 +296,7 @@ func (m *Module) toolMoveKBFiles(r *http.Request, args map[string]any, tctx Tool
 	for _, mv := range o.Moved {
 		mainlib.ChangedTo(m.A.Log, mainlib.Account(r), action, mv.From, mv.To)
 	}
+	m.movedOwn(tctx, p, o.Moved, may, false)
 	lines := append(movedLines("Moved", o.Moved), skippedLines(o.Skipped)...)
 	summary := "moved " + countOf(len(o.Moved), "item", "items")
 	if name != "" && dest == parent {
@@ -380,6 +382,7 @@ func (m *Module) toolCopyKBFiles(r *http.Request, args map[string]any, tctx Tool
 	for _, mv := range o.Moved {
 		mainlib.ChangedTo(m.A.Log, mainlib.Account(r), "copy", mv.From, mv.To)
 	}
+	m.movedOwn(tctx, p, o.Moved, m.reachable(tctx, p, paths...), true)
 	lines := append(movedLines("Copied", o.Moved), skippedLines(o.Skipped)...)
 	result := strings.Join(lines, "\n")
 	if len(o.Moved) == 0 {

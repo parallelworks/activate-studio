@@ -374,11 +374,13 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 	messages := st.messages
 	push := func(ms ...llm.Message) { *messages = append(*messages, ms...) }
 	rowsAsked, rowsFile := 0, ""
+	var said []string
 	if st.lastUser != nil {
+		said = append(said, st.lastUser.Text())
 		rowsAsked, rowsFile = rowCap(st.lastUser.Text())
 	}
 	toolCtx := func() ToolCtx {
-		return ToolCtx{LabelScope: st.labelScope, Library: st.library, UserKey: st.pwToolKey, Model: strOrNil(model), ConversationID: strOrNil(st.convID), UserID: strOrNil(userID(r)), RowsAsked: rowsAsked, RowsFile: rowsFile}
+		return ToolCtx{LabelScope: st.labelScope, Library: st.library, UserKey: st.pwToolKey, Model: strOrNil(model), ConversationID: strOrNil(st.convID), UserID: strOrNil(userID(r)), RowsAsked: rowsAsked, RowsFile: rowsFile, said: said}
 	}
 
 	if st.resume != nil {
@@ -560,6 +562,13 @@ func (m *Module) loop(ctx context.Context, r *http.Request, st *loopState) error
 			note := "\n\n*You added:* " + spaceRunRe.ReplaceAllString(s.Text, " ") + "\n\n"
 			*st.finalContent += note
 			res.event("content", reqbody.O("text", note))
+			said = append(said, s.Text)
+			if len(st.labelScope) > 0 {
+				// It may name a file a call of this reply was refused.
+				cacheMu.Lock()
+				clear(toolCache)
+				cacheMu.Unlock()
+			}
 			res.event("steer", reqbody.O("id", s.ID))
 		}
 		maxTokens := m.fitWindow(*messages, st.userBase, model, jsval.Len(string(sb)))
