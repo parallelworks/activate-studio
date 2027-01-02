@@ -303,7 +303,7 @@ func TestBuildSyncAndDelete(t *testing.T) {
 	for _, k := range objectKeys([]byte(raw)) {
 		keys = append(keys, k)
 	}
-	want := []string{"scan", "lastSweepAt", "lastSweepMs", "lastChanges", "lastError", "sweepIntervalSec", "running", "job", "queued", "last", "lastBuild", "runs", "indexed", "incomplete", "threads", "folder", "indexDir", "changes", "log"}
+	want := []string{"scan", "lastSweepAt", "lastSweepMs", "lastChanges", "lastError", "sweepIntervalSec", "running", "job", "queued", "last", "lastBuild", "runs", "indexed", "incomplete", "threads", "folder", "indexDir", "changes", "writes", "log"}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("status keys %v", keys)
 	}

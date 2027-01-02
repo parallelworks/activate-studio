@@ -473,6 +473,7 @@ func (s *Service) localFollow(lib kb.Library, rels []string) {
 	if !lib.Local || lib.SourceRoot == "" {
 		return
 	}
+	mainlib.Wrote("", lib.ID, false)
 	s.builds.followWrite(lib.ID, rels)
 	abs := make([]string, 0, len(rels))
 	for _, rel := range rels {
@@ -546,6 +547,8 @@ func (b *builds) settleWrite(d *libraries.Def) counts {
 	} else if d.Build != nil && d.Build.Files != nil && d.Build.Dirs != nil {
 		c.files, c.dirs = *d.Build.Files, *d.Build.Dirs
 	}
+	// Its index has the change now: what pages show of it is read again.
+	mainlib.Wrote("", d.ID, false)
 	c.builtAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	return c
 }

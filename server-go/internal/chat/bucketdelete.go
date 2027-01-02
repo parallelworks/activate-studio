@@ -129,7 +129,7 @@ func (m *Module) prepareBucketDelete(r *http.Request, args string) (prep *Prepar
 // deleteInBucket runs an approved delete in a bucket library.
 func (m *Module) deleteInBucket(r *http.Request, p place, rels []string) (*Outcome, error) {
 	deleted, skipped, err := kb.FilesOf(p.lib).Delete(r, p.lib, rels)
-	if p.lib.Local && len(deleted) > 0 {
+	if len(deleted) > 0 {
 		kb.FilesOf(p.lib).Changed(r, p.lib, deleted)
 	}
 	lines := make([]string, 0, len(deleted)+len(skipped)+1)

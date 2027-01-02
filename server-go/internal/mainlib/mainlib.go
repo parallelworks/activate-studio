@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
@@ -422,7 +423,7 @@ func record(account, action, path, to string) {
 	if Record != nil {
 		Record(time.Now(), account, action, path, to)
 	}
-	Touch()
+	Wrote(account, primary, false)
 }
 
 // Touched, when set, is told that files in a library may have changed:
@@ -431,11 +432,58 @@ func record(account, action, path, to string) {
 // as does a write to a person's own library.
 var Touched func()
 
-// Touch tells Touched.
-func Touch() {
+// primary is the main library's id (libraries.PrimaryID, which imports
+// this package).
+const primary = "kb"
+
+// Wrote counts a change account ("" where not known) made to the files or
+// labels of the library lib (Writes), and tells Touched. own is that the
+// library is account's alone, not in everyone's list.
+func Wrote(account, lib string, own bool) {
+	if lib == "" {
+		return
+	}
+	writesMu.Lock()
+	if account != "" {
+		writes[writeKey{account, lib}]++
+	}
+	if !own {
+		writes[writeKey{"", lib}]++
+	}
+	writesMu.Unlock()
 	if Touched != nil {
 		Touched()
 	}
+}
+
+// writes counts the changes since the server started, by who made them
+// and, as "", for the libraries everyone has.
+var (
+	writesMu sync.Mutex
+	writes   = map[writeKey]int64{}
+)
+
+type writeKey struct{ account, lib string }
+
+// Writes has, by library id, a number that differs once that library was
+// changed: an open page that shows it reads it again then (GET
+// /api/index/status). all is of the libraries the person in r has; own
+// counts only the changes made as them.
+func Writes(r *http.Request) (all, own map[string]int64) {
+	account := Account(r)
+	all, own = map[string]int64{}, map[string]int64{}
+	writesMu.Lock()
+	defer writesMu.Unlock()
+	for k, n := range writes {
+		switch k.account {
+		case account:
+			all[k.lib] += n
+			own[k.lib] = n
+		case "":
+			all[k.lib] += n
+		}
+	}
+	return all, own
 }
 
 // ChangedTo records an item moved, renamed or copied from one path to

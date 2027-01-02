@@ -390,10 +390,11 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/index/status", plain(func(w http.ResponseWriter, r *http.Request) error {
 		st := ix.Status()
 		o := st["\x00ordered"].(ordered)
+		writes, own := mainlib.Writes(r)
 		if ix.App.FolderGateOn() && !administers(r) {
 			// While folders' permissions apply, everyone else is told
 			// whether it runs, is built, and when it last synced: no name,
-			// count or error.
+			// count or error, but for how often they changed something themselves.
 			brief := ordered{}
 			for _, kv := range o {
 				switch kv[0] {
@@ -403,8 +404,11 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 					brief = append(brief, [2]any{"scan", briefScan(kv[1])})
 				}
 			}
+			// What they changed themselves, for their open pages.
+			brief = append(brief, [2]any{"writes", own})
 			return writeOK(w, brief.Map())
 		}
+		o = append(o, [2]any{"writes", writes})
 		// Where the log is, for those who may read it.
 		if !administers(r) {
 			return writeOK(w, o.Map())

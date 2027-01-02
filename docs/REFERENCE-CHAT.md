@@ -62,6 +62,8 @@ With labels chosen in **Scope**, `edit_kb_file`, `write_kb_file`, `move_kb_files
 - A delete asks as it always does, and its card lists only the files the chat may read.
 - In a piko chat, and where nobody can answer a card, those calls are not done. The answer says why and what the person can do.
 - Another label needs no card, nor does taking a label off.
+- `suggest_labels` looks only at the files the chat may read, and its answer says when others were left out.
+- The labels do not hold `transfer_files`: it always asks, and its card shows the plan of the transfer.
 
 ### Attachments
 

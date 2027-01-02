@@ -99,6 +99,8 @@ type LibraryLoc struct {
 	// it first checks the key reaches the account the space was made for
 	// (Deps.SpaceAccount).
 	Space string
+	// Personal: it is in nobody else's list (libraries.Library.Personal).
+	Personal bool
 	// Site and Folder are where its files are, as far as Studio knows,
 	// whether or not it reaches them: the ssh site of their host ("" when
 	// not known or not an ssh host) and the folder there ("" when not

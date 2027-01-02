@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
@@ -26,6 +27,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/ownfile"
 	"github.com/parallelworks/activate-studio/server-go/internal/reach"
 	"github.com/parallelworks/activate-studio/server-go/internal/reqbody"
+	"github.com/parallelworks/activate-studio/server-go/internal/search"
 )
 
 // The knowledge base tools whose owners are on the port: labels and
@@ -386,6 +388,15 @@ var wsRun = regexp.MustCompile(`[\s\x{a0}\x{feff}\x{2028}\x{2029}]+`)
 type labelTarget struct {
 	r   *http.Request
 	lib kb.Library
+	// only holds the files to a chat's labels; nil where nothing does.
+	only *labelOnly
+}
+
+// labelOnly is which files may be looked at: left, that others were left
+// out; cut, that the look ended before all folders were seen.
+type labelOnly struct {
+	may       func(rel string) bool
+	left, cut bool
 }
 
 func (t labelTarget) primary() bool { return t.lib.ID == kb.PrimaryID }
@@ -469,9 +480,14 @@ func (m *Module) labelEntries(t labelTarget, rel string) ([]labelEntry, error) {
 
 func (m *Module) labelCandidates(ctx context.Context, t labelTarget, dir string, limit int, includeLabelled bool) ([]string, error) {
 	var out []string
+	until, seen := time.Now().Add(lookedFor), 0
 	var walk func(rel string, depth int) error
 	walk = func(rel string, depth int) error {
 		if len(out) >= limit || depth > 6 {
+			return nil
+		}
+		if t.only != nil && (seen >= maxLooked || time.Now().After(until)) {
+			t.only.cut = true
 			return nil
 		}
 		entries, err := m.labelEntries(t, rel)
@@ -494,6 +510,8 @@ func (m *Module) labelCandidates(ctx context.Context, t labelTarget, dir string,
 					continue
 				}
 				walk(child, depth+1)
+			} else if seen++; t.only != nil && !t.only.may(cleanRel(child)) {
+				t.only.left = true
 			} else {
 				out = append(out, child)
 			}
@@ -714,6 +732,18 @@ func (m *Module) toolSuggestLabels(r *http.Request, args map[string]any, ctx Too
 	if t.lib.ID == kb.PrimaryID {
 		dir = m.mainRel(r, dir)
 	}
+	said := ""
+	if len(ctx.LabelScope) > 0 && m.Corpus != nil {
+		lib, err := m.namedLibrary(t.lib.ID, ctx)
+		if err != nil {
+			return nil, &toolError{err.Error()}
+		}
+		l := m.chatLabels(r.Context(), lib, ctx)
+		if l.labels() == nil {
+			return nil, &toolError{l.refuses("")}
+		}
+		t.only = &labelOnly{may: func(rel string) bool { return l.refuses(rel) == "" }}
+	}
 	out, err := m.suggestLabels(r.Context(), t, dir, limit, reqbody.Truthy(args["include_labelled"]), model, credArgs{key: deref(ctx.UserKey)})
 	var re *labelReadError
 	if errors.As(err, &re) {
@@ -722,8 +752,14 @@ func (m *Module) toolSuggestLabels(r *http.Request, args map[string]any, ctx Too
 	if err != nil {
 		return nil, err
 	}
+	if t.only != nil && t.only.left {
+		said = "\nOthers are left out: this chat's Scope is limited to files " + search.WithLabels(ctx.LabelScope) + "."
+	}
+	if t.only != nil && t.only.cut {
+		said += "\nNot every folder was looked at; name a folder in dir to look there."
+	}
 	if len(out.Proposals) == 0 {
-		return &Outcome{Result: "Looked at " + itoaInt(out.Considered) + " files and had nothing to propose.", Summary: "no proposals"}, nil
+		return &Outcome{Result: "Looked at " + itoaInt(out.Considered) + " files and had nothing to propose." + said, Summary: "no proposals"}, nil
 	}
 	var lines []string
 	for _, p := range out.Proposals {
@@ -738,7 +774,7 @@ func (m *Module) toolSuggestLabels(r *http.Request, args map[string]any, ctx Too
 		fresh = "\nNew labels proposed: " + strings.Join(out.NewLabels, ", ")
 	}
 	return &Outcome{
-		Result:  "Proposals for " + itoaInt(len(out.Proposals)) + " of " + itoaInt(out.Considered) + " unlabelled files. Nothing has been applied; use apply_labels once the user agrees." + fresh + "\n" + strings.Join(lines, "\n"),
+		Result:  "Proposals for " + itoaInt(len(out.Proposals)) + " of " + itoaInt(out.Considered) + " unlabelled files. Nothing has been applied; use apply_labels once the user agrees." + fresh + "\n" + strings.Join(lines, "\n") + said,
 		Summary: itoaInt(len(out.Proposals)) + " label proposals",
 	}, nil
 }

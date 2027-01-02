@@ -27,6 +27,8 @@ type loc struct {
 	reindexed bool
 	// space is the index root of a person's space (LibraryLoc.Space).
 	space string
+	// personal is LibraryLoc.Personal.
+	personal bool
 	// keep is LibraryLoc.Keep.
 	keep func(rel string, own bool) string
 	// lands is LibraryLoc.Lands.
@@ -50,6 +52,9 @@ type loc struct {
 	// shown is a library host's detail before its home folder is known.
 	shown string
 }
+
+// own is whether l is a library in nobody else's list.
+func (l *loc) own() bool { return l.personal || l.space != "" }
 
 // answer is what asking a location on another computer was told: nil, or
 // why it cannot be used; home is a library host's home folder.
@@ -197,7 +202,7 @@ func (s *Service) all(ctx context.Context, v Viewer, kind string) []*loc {
 		for _, l := range s.d.Libraries(ctx, v) {
 			x := &loc{Location: Location{ID: KindLibrary + ":" + l.ID, Kind: KindLibrary, Label: l.Label,
 				Writable: l.Writable && l.FS != nil, AddOnly: l.AddOnly && l.Writable && l.FS != nil, Indexed: l.Indexed || l.Reindexed, Browsable: l.FS != nil, Available: l.FS != nil, Why: l.Why},
-				fs: l.FS, libID: l.ID, refresh: l.Refresh, reindexed: l.Reindexed, space: l.Space, keep: l.Keep, lands: l.Lands}
+				fs: l.FS, libID: l.ID, refresh: l.Refresh, reindexed: l.Reindexed, space: l.Space, personal: l.Personal, keep: l.Keep, lands: l.Lands}
 			if l.FS != nil {
 				// A host is named as the library was added, as its card names it.
 				where := l.FS.Where()
