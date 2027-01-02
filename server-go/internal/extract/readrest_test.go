@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -349,6 +350,7 @@ func TestTheRestStopsAtTheTextLimit(t *testing.T) {
 // pages drawn and read after its OCR text, as its OCR reads them.
 func TestTheRestOfTheFallbackReader(t *testing.T) {
 	tools, log := fakeTools(t, 40)
+	wholePNGs(t, &tools, log, 0)
 	kbRoot, cache := t.TempDir(), t.TempDir()
 	src := filepath.Join(kbRoot, "scan.pdf")
 	put(t, src, pdfScan(40, map[int]bool{32: true}, nil))
@@ -589,5 +591,208 @@ func TestAPageTheBuildLeftGoesInItsPlace(t *testing.T) {
 	}
 	if e := read(t, file); !strings.Contains(e, got[2].text+"\n\n"+got[3].text) || strings.Contains(e, "page 4 includes") {
 		t.Errorf("page 2 not in its place, or page 4 still there")
+	}
+}
+
+// wordsOf are the words the stand-in tesseract gives pages of src, each
+// page read alone.
+func wordsOf(t *testing.T, src string, pages ...int) map[int]string {
+	t.Helper()
+	bin, _ := shadeTesseract(t, "", "")
+	x := newX(t, Options{OCR: true, Tools: &Tools{Tesseract: bin}, Jobs: 1})
+	got, _, err := x.restDownmark(context.Background(), src, pages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[int]string{}
+	for p, g := range got {
+		if f := strings.Fields(g.text); len(f) > 0 {
+			out[p] = f[len(f)-1]
+		}
+	}
+	return out
+}
+
+// scanBuilt writes the entry a build leaves of a scan of total pages: its
+// first 30 read, the others left for the page limit.
+func scanBuilt(t *testing.T, x *Extractor, file, src string, total int) {
+	t.Helper()
+	var marks []string
+	whys := map[int]pagesread.Why{}
+	for p := 1; p <= total; p++ {
+		if p <= 30 {
+			marks = append(marks, fmt.Sprintf("<!-- downmark: page %d includes OCR text -->\n\nbuilt%d", p, p))
+		} else {
+			whys[p] = pagesread.PageLimit
+		}
+	}
+	if err := writeEntry(file, provenanceLine(x.entryVersion(true)), "\n"+strings.Join(marks, "\n\n"), src, stat(t, src), pagesread.Build(total, whys)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAPageThatHangsPastTheBatchIsTheOneFailed: a page the OCR hangs on
+// past the batch's own time is the page recorded as failed, not the first
+// page of the batch; the pages read before it keep their text without
+// being read again, and the pages after it are read by the next batch.
+func TestAPageThatHangsPastTheBatchIsTheOneFailed(t *testing.T) {
+	kbRoot, cache := t.TempDir(), t.TempDir()
+	src := filepath.Join(kbRoot, "scan.pdf")
+	put(t, src, pdfScan(40, nil, nil))
+	w := wordsOf(t, src, 31, 32, 33)
+	bin, log := shadeTesseract(t, "", w[33])
+	// The page's own time (the stand-in sleeps 30 s) outlasts the batch's.
+	restPageTimeout = 25 * time.Second
+	restBatchTime = func(int) time.Duration { return 4 * time.Second }
+	t.Cleanup(func() {
+		restPageTimeout = dmPageTimeout
+		restBatchTime = func(n int) time.Duration { return time.Duration(n)*restPageTimeout + restBatchSlack }
+	})
+	x := newX(t, Options{OCR: true, Tools: &Tools{Tesseract: bin}, Jobs: 1})
+	file := CacheFile(cache, "scan.pdf")
+	scanBuilt(t, x, file, src, 40)
+	r, err := x.ReadRest(context.Background(), src, "scan.pdf", cache, RestOptions{})
+	if err != nil || r.Read != 2 || r.Failed != 1 || !r.Written {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if got := r.Pages.NotReadSaid(); got != "33 (failed), 34-40 (page limit)" {
+		t.Errorf("record %q", got)
+	}
+	body := read(t, file)
+	for _, p := range []int{31, 32} {
+		if !strings.Contains(body, fmt.Sprintf("page %d includes OCR text -->\n\n%s", p, w[p])) {
+			t.Errorf("page %d lost its text", p)
+		}
+	}
+	n, last := readToEnd(t, x, src, "scan.pdf", cache, RestOptions{})
+	if n != 1 || last.Left != 0 || last.Pages.NotReadSaid() != "33 (failed)" {
+		t.Errorf("%d batches, %+v", n, last)
+	}
+	// Each page was given to the OCR once.
+	if asked := calls(t, log); len(asked) != 10 {
+		t.Errorf("asked %d times: %q", len(asked), asked)
+	}
+}
+
+// TestAFailureWithNoTextIsAFailedPage: for pages a person asked for, the
+// fallback reader's tesseract that exits with an error and no text, and
+// a page pdftoppm was stopped on (no whole PNG), are failed pages, not
+// pages read; the document does not end read to the end.
+func TestAFailureWithNoTextIsAFailedPage(t *testing.T) {
+	tools, _ := fakeTools(t, 40)
+	dir := t.TempDir()
+	tools.Tesseract = filepath.Join(dir, "tesseract")
+	tools.Pdftoppm = filepath.Join(dir, "pdftoppm")
+	put(t, tools.Tesseract, []byte(`#!/bin/sh
+[ "$1" = --version ] && exit 0
+case "$1" in *p33-33.png) exit 1;; esac
+echo "ink read from $(basename "$1")"
+`))
+	os.Chmod(tools.Tesseract, 0o755)
+	wholePNGs(t, &tools, filepath.Join(dir, "calls.log"), 35)
+	kbRoot, cache := t.TempDir(), t.TempDir()
+	src := filepath.Join(kbRoot, "scan.pdf")
+	put(t, src, pdfScan(40, nil, nil))
+	x := newX(t, Options{OCR: true, Tools: &tools, Jobs: 1})
+	file := CacheFile(cache, "scan.pdf")
+	whys := map[int]pagesread.Why{}
+	for p := 31; p <= 40; p++ {
+		whys[p] = pagesread.PageLimit
+	}
+	if err := writeEntry(file, "", "typed", src, stat(t, src), pagesread.Build(40, whys)); err != nil {
+		t.Fatal(err)
+	}
+	n, last := readToEnd(t, x, src, "scan.pdf", cache, RestOptions{})
+	if n != 2 || last.Pages.ReadToEnd || last.Pages.NotReadSaid() != "33,35 (failed)" {
+		t.Fatalf("%d batches, %+v", n, last)
+	}
+	_, body := entryParts(read(t, file))
+	if strings.Contains(body, "p33-33") || strings.Contains(body, "p35-35") || !strings.Contains(body, "p34-34") {
+		t.Errorf("text %q", tail(body))
+	}
+}
+
+// TestAPageNotGivenIsFailedAndNoProgressIsAnError: pages the PDF reader
+// does not give, though it came to its end, are failed, so the reader
+// does not ask for them for ever; a batch from which nothing was learnt,
+// though nobody stopped it, is an error and writes nothing.
+func TestAPageNotGivenIsFailedAndNoProgressIsAnError(t *testing.T) {
+	bin, _ := shadeTesseract(t, "", "")
+	kbRoot, cache := t.TempDir(), t.TempDir()
+	src := filepath.Join(kbRoot, "scan.pdf")
+	put(t, src, pdfScan(40, nil, nil))
+	x := newX(t, Options{OCR: true, Tools: &Tools{Tesseract: bin}, Jobs: 1})
+	file := CacheFile(cache, "scan.pdf")
+	// A record of 45 pages, of a PDF of 40.
+	scanBuilt(t, x, file, src, 45)
+	n, last := readToEnd(t, x, src, "scan.pdf", cache, RestOptions{})
+	if n != 2 || last.Left != 0 || last.Pages.NotReadSaid() != "41-45 (failed)" {
+		t.Errorf("%d batches, %+v", n, last)
+	}
+
+	// The batch's time over before the PDF reader gave anything.
+	scanBuilt(t, x, file, src, 40)
+	before := read(t, file)
+	restBatchTime = func(int) time.Duration { return 0 }
+	t.Cleanup(func() {
+		restBatchTime = func(n int) time.Duration { return time.Duration(n)*restPageTimeout + restBatchSlack }
+	})
+	r, err := x.ReadRest(context.Background(), src, "scan.pdf", cache, RestOptions{})
+	if !errors.Is(err, ErrRestNoProgress) || r.Written || r.Left != 10 || read(t, file) != before {
+		t.Errorf("no progress: %+v %v", r, err)
+	}
+}
+
+// wholePNGs makes tools' pdftoppm draw each page as a whole PNG, logging
+// its calls in log, but for page cut, which it is stopped on.
+func wholePNGs(t *testing.T, tools *Tools, log string, cut int) {
+	t.Helper()
+	tools.Pdftoppm = filepath.Join(t.TempDir(), "pdftoppm")
+	put(t, tools.Pdftoppm, []byte(fmt.Sprintf(`#!/bin/sh
+echo "pdftoppm $*" >> %s
+last=$6; for a in "$@"; do prefix=$a; done
+if [ "$last" = %d ]; then printf 'png' > "$prefix-$last.png"; exit 0; fi
+printf 'png\000\000\000\000IEND\256\102\140\202' > "$prefix-$last.png"
+`, log, cut)))
+	if err := os.Chmod(tools.Pdftoppm, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestASharedWriteWaitsForTheLockAtMostItsLimit: an entry written while
+// the lock is held alone, by one stopped or on a file system that hangs,
+// waits its limit, then is written as before the lock, and the log says so.
+func TestASharedWriteWaitsForTheLockAtMostItsLimit(t *testing.T) {
+	cache := t.TempDir()
+	var logged []string
+	var mu sync.Mutex
+	useCache(cache, func(s string) { mu.Lock(); logged = append(logged, s); mu.Unlock() })
+	makeEntriesLock(cache)
+	f, err := os.OpenFile(filepath.Join(cache, entriesLockFile), os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := lockEntries(f, true, true); err != nil {
+		t.Skipf("no lock here: %v", err)
+	}
+	defer unlockEntries(f)
+	entriesSharedMost = 300 * time.Millisecond
+	t.Cleanup(func() { entriesSharedMost = 10 * time.Second })
+	file := CacheFile(cache, "a.pdf")
+	began := time.Now()
+	if err := writeAs(file, "text\n"); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(began); took < 300*time.Millisecond || took > 5*time.Second {
+		t.Errorf("waited %s", took)
+	}
+	if read(t, file) != "text\n" {
+		t.Error("not written")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(logged) != 1 || !strings.Contains(logged[0], "without it") {
+		t.Errorf("log %q", logged)
 	}
 }

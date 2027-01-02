@@ -64,6 +64,9 @@ var (
 	restBatchSlack  = 60 * time.Second
 )
 
+// restBatchTime is the most a reading of n pages by the PDF reader may take.
+var restBatchTime = func(n int) time.Duration { return time.Duration(n)*restPageTimeout + restBatchSlack }
+
 // RestOptions say which pages ReadRest reads.
 type RestOptions struct {
 	// Failed also reads the pages that failed before, as a person's press
@@ -112,6 +115,11 @@ func (r RestResult) Whole() bool { return r.Left == 0 }
 // the next build reads the file again, and writes its record.
 var ErrRestStale = errors.New("the file changed since it was read")
 
+// ErrRestNoProgress is ReadRest's answer for a batch from which nothing
+// was learnt though nobody stopped it: no page read, failed or found
+// without a picture.
+var ErrRestNoProgress = errors.New("none of the pages asked for could be read or marked")
+
 // RestLeft is how many pages of rec ReadRest would read with o: those
 // left for the page or the time limit, and on a press the failed ones not
 // tried again yet.
@@ -134,7 +142,7 @@ func (x *Extractor) ReadRest(ctx context.Context, src, rel, cacheRoot string, o 
 	if !x.ocr {
 		return res, errors.New("OCR is off or tesseract is not installed")
 	}
-	useCache(cacheRoot)
+	useCache(cacheRoot, x.opt.Log)
 	file := CacheFile(cacheRoot, rel)
 	st, err := os.Stat(src)
 	if err != nil {
@@ -229,10 +237,15 @@ func (x *Extractor) ReadRest(ctx context.Context, src, rel, cacheRoot string, o 
 		}
 	}
 	if res.Read+res.NoPicture+res.Failed == 0 {
-		// Nothing was learnt (the reading stopped): nothing is written.
+		// Nothing was learnt: nothing is written. Where nobody stopped the
+		// reading, the same pages would be asked for ever: an error, on
+		// which the reader stops and says so.
 		res.Pages = rec
 		res.Left = RestLeft(rec, o)
-		return res, ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		return res, ErrRestNoProgress
 	}
 	newBody, full, cutOut := restBody(prov, body, added)
 	for _, p := range cutOut {
@@ -431,12 +444,16 @@ type restPage struct {
 
 // restOCR reads the pages of a batch for downmark's engine, one at a time,
 // and notes what became of each. It stands where the build's limiter
-// stands, inside boundedOCR.
+// stands, inside boundedOCR. It keeps what it read of each page, so that
+// the batch read again without a page that hung takes nothing of the OCR
+// again, and the page it is on, where the batch's time ends.
 type restOCR struct {
 	x     *Extractor
 	inner gpdf.OCR
 	mu    sync.Mutex
 	pages map[int]restPage
+	read  map[int][]gpdf.Glyph
+	on    int
 	took  time.Duration
 }
 
@@ -456,13 +473,23 @@ func (o *restOCR) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]gpdf.
 			return nil, fmt.Errorf("page %d: picture too large to read", p)
 		}
 	}
+	o.mu.Lock()
+	glyphs, kept := o.read[p]
+	if !kept {
+		o.on = p
+	}
+	o.mu.Unlock()
+	if kept {
+		return glyphs, nil
+	}
 	pctx, cancel := context.WithTimeout(ctx, restPageTimeout)
 	defer cancel()
 	start := time.Now()
 	glyphs, err := o.inner.ExtractPage(pctx, req)
 	took := time.Since(start)
 	if ctx.Err() != nil {
-		// Stopped: the page was neither read nor failed.
+		// Stopped, or the batch's time ended: the page was neither read
+		// nor failed, and on still names it.
 		return nil, ctx.Err()
 	}
 	o.mu.Lock()
@@ -472,6 +499,9 @@ func (o *restOCR) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]gpdf.
 		o.set(p, restPage{failed: true})
 		return nil, err
 	}
+	o.mu.Lock()
+	o.read[p] = glyphs
+	o.mu.Unlock()
 	o.set(p, restPage{})
 	return glyphs, err
 }
@@ -479,26 +509,102 @@ func (o *restOCR) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]gpdf.
 func (o *restOCR) set(p int, g restPage) {
 	o.mu.Lock()
 	o.pages[p] = g
+	if o.on == p {
+		o.on = 0
+	}
 	o.mu.Unlock()
 }
 
 // restDownmark reads pages of a PDF downmark converted, as downmark reads
-// them.
+// them. Where the batch's time ends on a page that hangs, that page is
+// recorded as failed, and the batch is read again without it and without
+// the pages not reached: the pages read before it keep their text, from
+// what the OCR read of them. A page asked for that the PDF reader did not
+// give, though it came to its end, is failed.
 func (x *Extractor) restDownmark(ctx context.Context, src string, pages []int) (map[int]restPage, time.Duration, error) {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return nil, 0, err
 	}
 	tess := &tesseract.Engine{Command: x.tools.Tesseract, Run: runLow}
-	ocr := &restOCR{x: x, inner: tess, pages: map[int]restPage{}}
+	ocr := &restOCR{x: x, inner: tess, pages: map[int]restPage{}, read: map[int][]gpdf.Glyph{}}
+	out := map[int]restPage{}
+	ask := pages
+	for range len(pages) + 1 {
+		if len(ask) == 0 {
+			break
+		}
+		doc, timedOut, err := x.restDownmarkRun(ctx, data, ask, ocr)
+		if ctx.Err() != nil {
+			return nil, 0, ctx.Err()
+		}
+		if err == nil && doc != nil {
+			given := map[int]bool{}
+			for _, page := range doc.Pages {
+				given[page.Number] = true
+				g, asked := ocr.pages[page.Number]
+				if !asked {
+					// Not a page downmark asks OCR about: its text, if any,
+					// is in the entry already.
+					out[page.Number] = restPage{noPicture: true}
+					continue
+				}
+				if !g.noPicture && !g.failed {
+					g.text = downmarkPage(page)
+				}
+				out[page.Number] = g
+			}
+			for _, p := range ask {
+				if !given[p] {
+					out[p] = restPage{failed: true}
+					x.log("page %d of %s: the PDF reader gave no such page", p, src)
+				}
+			}
+			return out, ocr.took, nil
+		}
+		if !timedOut {
+			return nil, 0, fmt.Errorf("the PDF could not be read: %v", err)
+		}
+		// The batch's time ended: the page the OCR was on is failed, and
+		// the batch is read again with the pages read well only. Where it
+		// was on none (the time ended in the PDF reader), no page is
+		// blamed; what was read is kept the same way.
+		ask = nil
+		ocr.mu.Lock()
+		hung := ocr.on
+		ocr.on = 0
+		for _, p := range pages {
+			g, ok := ocr.pages[p]
+			switch {
+			case !ok:
+			case g.noPicture || g.failed:
+				out[p] = g
+			default:
+				ask = append(ask, p)
+			}
+		}
+		ocr.mu.Unlock()
+		if hung != 0 {
+			out[hung] = restPage{failed: true}
+			x.log("page %d of %s did not finish in its time", hung, src)
+		}
+	}
+	// Pages left without their text are not reached: the next batch asks
+	// them again.
+	return out, ocr.took, nil
+}
+
+// restDownmarkRun is one reading of pages by the PDF reader downmark uses,
+// within the batch's time; timedOut says that time ended it.
+func (x *Extractor) restDownmarkRun(ctx context.Context, data []byte, pages []int, ocr *restOCR) (*gpdf.Document, bool, error) {
 	var ranges []gpdf.PageRange
 	for _, p := range pages {
 		ranges = append(ranges, gpdf.PageRange{First: p, Last: p})
 	}
-	bctx, cancel := context.WithTimeout(ctx, time.Duration(len(pages))*restPageTimeout+restBatchSlack)
+	bctx, cancel := context.WithTimeout(ctx, restBatchTime(len(pages)))
 	defer cancel()
 	var doc *gpdf.Document
-	err = guard(func() error {
+	err := guard(func() error {
 		var err error
 		doc, err = gpdf.ExtractWithOptions(bctx, bytes.NewReader(data), int64(len(data)), gpdf.Options{
 			Pages:       ranges,
@@ -508,47 +614,11 @@ func (x *Extractor) restDownmark(ctx context.Context, src string, pages []int) (
 		})
 		return err
 	})
-	if ctx.Err() != nil {
-		return nil, 0, ctx.Err()
+	if err == nil && doc == nil && bctx.Err() != nil && ctx.Err() == nil {
+		// Ended by the time with no error said: not a whole reading.
+		err = bctx.Err()
 	}
-	out := map[int]restPage{}
-	if err != nil || doc == nil {
-		if bctx.Err() != nil {
-			// The batch ran out of its time on a page the reader hung on:
-			// the first page not reached is recorded, and the next batch
-			// goes on after it.
-			ocr.mu.Lock()
-			for p, g := range ocr.pages {
-				if g.noPicture || g.failed {
-					out[p] = g
-				}
-			}
-			ocr.mu.Unlock()
-			for _, p := range pages {
-				if _, ok := out[p]; !ok {
-					out[p] = restPage{failed: true}
-					x.log("page %d of %s did not finish in its time", p, src)
-					break
-				}
-			}
-			return out, ocr.took, nil
-		}
-		return nil, 0, fmt.Errorf("the PDF could not be read: %v", err)
-	}
-	for _, page := range doc.Pages {
-		g, asked := ocr.pages[page.Number]
-		if !asked {
-			// Not a page downmark asks OCR about: its text, if any, is in
-			// the entry already.
-			out[page.Number] = restPage{noPicture: true}
-			continue
-		}
-		if !g.noPicture && !g.failed {
-			g.text = downmarkPage(page)
-		}
-		out[page.Number] = g
-	}
-	return out, ocr.took, nil
+	return doc, err != nil && bctx.Err() != nil && ctx.Err() == nil, err
 }
 
 // dmThinPage is downmark's choice of the pages it asks OCR about (the
@@ -574,7 +644,7 @@ func downmarkPage(page gpdf.Page) string {
 // restRendered reads pages of a PDF the fallback reader read, as its OCR
 // reads them: each page drawn at 200 dpi and read by tesseract.
 func (x *Extractor) restRendered(ctx context.Context, src string, pages []int) (map[int]restPage, time.Duration, error) {
-	pictured, err := pagesPicturing(ctx, src, pages)
+	pictured, given, err := pagesPicturing(ctx, src, pages)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -589,6 +659,12 @@ func (x *Extractor) restRendered(ctx context.Context, src string, pages []int) (
 		if ctx.Err() != nil {
 			return out, took, nil
 		}
+		if !given[p] {
+			// Asked for, and not given by a reader that came to its end.
+			out[p] = restPage{failed: true}
+			x.log("page %d of %s: the PDF reader gave no such page", p, src)
+			continue
+		}
 		if !pictured[p] {
 			out[p] = restPage{noPicture: true}
 			continue
@@ -599,10 +675,11 @@ func (x *Extractor) restRendered(ctx context.Context, src string, pages []int) (
 		if ctx.Err() != nil {
 			return out, took, nil
 		}
+		// Only a whole PNG is read: one pdftoppm was stopped on is not.
 		png := ""
 		pngs, _ := filepath.Glob(prefix + "-*.png")
 		for _, f := range pngs {
-			if pageOfPNG(f) == p {
+			if b, err := os.ReadFile(f); pageOfPNG(f) == p && err == nil && bytes.HasSuffix(b, pngEnd) {
 				png = f
 			}
 		}
@@ -627,22 +704,23 @@ func (x *Extractor) restRendered(ctx context.Context, src string, pages []int) (
 	return out, took, nil
 }
 
-// pagesPicturing says which of a PDF's pages paint an image.
-func pagesPicturing(ctx context.Context, src string, pages []int) (map[int]bool, error) {
+// pagesPicturing says which of a PDF's pages paint an image, and which
+// the PDF reader gave.
+func pagesPicturing(ctx context.Context, src string, pages []int) (map[int]bool, map[int]bool, error) {
 	f, err := os.Open(src)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var ranges []gpdf.PageRange
 	for _, p := range pages {
 		ranges = append(ranges, gpdf.PageRange{First: p, Last: p})
 	}
-	out := map[int]bool{}
+	out, given := map[int]bool{}, map[int]bool{}
 	err = guard(func() error {
 		doc, err := gpdf.ExtractWithOptions(ctx, f, st.Size(), gpdf.Options{Pages: ranges, Concurrency: 1})
 		if err != nil {
@@ -650,10 +728,11 @@ func pagesPicturing(ctx context.Context, src string, pages []int) (map[int]bool,
 		}
 		for _, p := range doc.Pages {
 			out[p.Number] = p.ImageCount > 0
+			given[p.Number] = true
 		}
 		return nil
 	})
-	return out, err
+	return out, given, err
 }
 
 // renderPage draws one page as prefix-N.png at a low priority, as render
@@ -670,7 +749,9 @@ func (x *Extractor) renderPage(ctx context.Context, src string, page int, prefix
 }
 
 // lowTesseract is tesseract at a low priority, as the fallback reader's
-// OCR runs it on a drawn page.
+// OCR runs it on a drawn page. Unlike the build's, which takes what a
+// tesseract that failed printed and only logs it, an exit that is not 0
+// with no text is a failed page: a person asked for it.
 func (x *Extractor) lowTesseract(ctx context.Context, path string) (string, error) {
 	cmd, hctx, cancel := lowHelper(ctx, restPageTimeout, x.tools.Tesseract, path, "stdout", "--psm", "3")
 	defer cancel()
@@ -679,6 +760,9 @@ func (x *Extractor) lowTesseract(ctx context.Context, path string) (string, erro
 	err := cmd.Run()
 	if err != nil && hctx.Err() != nil {
 		return "", hctx.Err()
+	}
+	if err != nil && strings.TrimSpace(out.String()) == "" {
+		return "", fmt.Errorf("tesseract: %w", err)
 	}
 	if !utf8.Valid(out.Bytes()) {
 		return "", errors.New("tesseract: output is not UTF-8")

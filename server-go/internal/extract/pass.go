@@ -75,7 +75,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	r.Rel = rel
 	name := path.Base(rel)
 	r.Kind = x.KindOf(name)
-	useCache(cacheRoot)
+	useCache(cacheRoot, x.opt.Log)
 	cache := CacheFile(cacheRoot, rel)
 	orig := src
 	var st os.FileInfo

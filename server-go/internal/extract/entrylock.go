@@ -2,6 +2,7 @@ package extract
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,27 +22,34 @@ const entriesLockFile = ".entries.lock"
 
 // cacheRoots are the caches this process writes entries in, whose lock
 // a write of a file under them takes (Update, NotePages and ReadRest add
-// theirs).
+// theirs), each with where to log a lock waited for too long.
 var cacheRoots sync.Map
 
-// useCache notes cacheRoot as a cache whose entries this process writes.
-func useCache(cacheRoot string) {
-	if cacheRoot != "" {
-		cacheRoots.Store(filepath.Clean(cacheRoot), true)
+// useCache notes cacheRoot as a cache whose entries this process writes,
+// and log (nil keeps the one noted).
+func useCache(cacheRoot string, log func(string)) {
+	if cacheRoot == "" {
+		return
 	}
+	root := filepath.Clean(cacheRoot)
+	if log != nil {
+		cacheRoots.Store(root, log)
+		return
+	}
+	cacheRoots.LoadOrStore(root, func(string) {})
 }
 
-// cacheOf is the cache entry file is in, "" where none is noted.
-func cacheOf(file string) string {
-	found := ""
-	cacheRoots.Range(func(k, _ any) bool {
+// cacheOf is the cache entry file is in, "" where none is noted, and its log.
+func cacheOf(file string) (string, func(string)) {
+	found, log := "", func(string) {}
+	cacheRoots.Range(func(k, v any) bool {
 		root := k.(string)
 		if strings.HasPrefix(file, root+string(filepath.Separator)) && len(root) > len(found) {
-			found = root
+			found, log = root, v.(func(string))
 		}
 		return true
 	})
-	return found
+	return found, log
 }
 
 // makeEntriesLock makes cacheRoot's lock file where there is none.
@@ -51,16 +59,23 @@ func makeEntriesLock(cacheRoot string) {
 	}
 }
 
-// entriesLockWait is how long ReadRest waits for the lock between tries.
+// entriesLockWait is how long a write waits for the lock between tries.
 const entriesLockWait = 20 * time.Millisecond
 
+// entriesSharedMost is the most a shared write waits for the lock: past
+// it, the one that holds it alone is taken to be stopped or its file
+// system to hang, and the write goes on without the lock, as every write
+// did before it, rather than hold up the library's build.
+var entriesSharedMost = 10 * time.Second
+
 // withEntries runs fn holding the lock of the cache file is in: shared,
-// waiting for it, or with alone, tried until ctx ends. Where the lock
-// cannot be had (no cache noted, a file system that takes no locks, a
-// lock file that cannot be opened), fn runs without it, as every write
-// did before the lock; a ctx that ends first is the error.
+// waited for at most entriesSharedMost or until ctx ends, or with alone,
+// tried until ctx ends. Where the lock cannot be had (no cache noted, a
+// file system that takes no locks, a lock file that cannot be opened, a
+// shared wait past its limit), fn runs without it, as every write did
+// before the lock; a ctx that ends first is the error.
 func withEntries(ctx context.Context, file string, alone bool, fn func() error) error {
-	root := cacheOf(file)
+	root, log := cacheOf(file)
 	if root == "" {
 		return fn()
 	}
@@ -77,15 +92,14 @@ func withEntries(ctx context.Context, file string, alone bool, fn func() error) 
 		return fn()
 	}
 	defer f.Close()
+	var most <-chan time.Time
 	if !alone {
-		if lockEntries(f, false, true) != nil {
-			return fn()
-		}
-		defer unlockEntries(f)
-		return fn()
+		t := time.NewTimer(entriesSharedMost)
+		defer t.Stop()
+		most = t.C
 	}
 	for {
-		held, err := tryEntries(f)
+		held, err := tryEntries(f, alone)
 		if err != nil {
 			return fn()
 		}
@@ -96,14 +110,17 @@ func withEntries(ctx context.Context, file string, alone bool, fn func() error) 
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-most:
+			log(fmt.Sprintf("the lock of the extraction cache's entries was held for more than %s; %s is written without it", entriesSharedMost, filepath.Base(file)))
+			return fn()
 		case <-time.After(entriesLockWait):
 		}
 	}
 }
 
-// tryEntries takes f's lock alone if no one holds it.
-func tryEntries(f *os.File) (bool, error) {
-	err := lockEntries(f, true, false)
+// tryEntries takes f's lock, alone or shared, where it can be had now.
+func tryEntries(f *os.File, alone bool) (bool, error) {
+	err := lockEntries(f, alone, false)
 	if err == errEntriesHeld {
 		return false, nil
 	}

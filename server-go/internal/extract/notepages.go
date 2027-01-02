@@ -105,7 +105,7 @@ func NotePages(ctx context.Context, o NoteOptions) (PagesNoted, error) {
 	if _, err := os.Stat(o.CacheRoot); err != nil {
 		return out, nil
 	}
-	useCache(o.CacheRoot)
+	useCache(o.CacheRoot, nil)
 	began := time.Now()
 	var seen noted
 	if b, err := os.ReadFile(filepath.Join(o.CacheRoot, notedFile)); err == nil {

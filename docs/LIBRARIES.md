@@ -955,15 +955,24 @@ fallback reader's pages go after its OCR text. Each batch writes the
 entry again whole, beside it and renamed, with the record of what is
 left, or read to the end once nothing is; a batch stopped part way
 writes nothing. Pages whose text no longer fits the 500,000 characters,
-read or not, are the text limit's. A page that fails, or runs past its
-time, is recorded failed and the reading goes on; failed pages are read
-again only on a person's press, each once. Where the file changed since
-its entry was written, nothing is added, and the next build reads it
-again. The lock of `.entries.lock`, in the cache's top folder (made by
-the first batch; a cache whose pages no one asked for has none), is held
-alone by that write, with the check that the entry is still the one
+read or not, are the text limit's. A page that fails, runs past its
+time, or holds the batch past the batch's time, is recorded failed and
+the reading goes on; the pages read before it keep their text, and those
+after it are the next batch's. A tesseract that ends with an error and
+no text, a drawn page that is not a whole PNG, and a page the PDF reader
+does not give are failed too (the build only logs the first). Failed
+pages are read again only on a person's press, each once. A batch from
+which nothing was learnt, though nobody stopped it, is an error
+(`ErrRestNoProgress`), on which the reader stops. Where the file changed
+since its entry was written, nothing is added, and the next build reads
+it again. The lock of `.entries.lock`, in the cache's top folder (made
+by the first batch; a cache whose pages no one asked for has none), is
+held alone by that write, with the check that the entry is still the one
 read, and shared by every other (a build, a Re-read, the look, an entry
-dropped), so an entry is never made of two readings.
+dropped), so an entry is never made of two readings. A shared write
+waits at most 10 seconds for it, then writes as before the lock and says
+so in the log, so that a reading stopped or a file system that hangs
+never holds up a build.
 
 Where it is said:
 
