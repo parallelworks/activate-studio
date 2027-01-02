@@ -1569,6 +1569,7 @@ func (c *jobCtx) indexSubtree(cleaned string) error {
 			return err
 		}
 		c.closeOld(filepath.Join(ix.P.GufiIndex, cleaned))
+		defer c.noteSaves(cleaned, built, false)()
 		return swapInUnder(built, filepath.Join(ix.P.GufiIndex, cleaned), c.made())
 	}); err != nil {
 		return err
@@ -1631,6 +1632,7 @@ func (c *jobCtx) indexAlone(rel string) error {
 	// searchable, and the error says it is read again.
 	var placed error
 	if err := c.placing(func() error {
+		defer c.noteSaves(rel, built, true)()
 		var err error
 		placed, err = c.placeAlone(rel, built)
 		return err
@@ -2205,7 +2207,10 @@ func (c *jobCtx) buildAt(dest string, placed func() error) error {
 				}
 			}
 			c.closeOld(dest)
-			if err := swapIn(built, dest); err != nil {
+			noted := c.noteSaves("", built, false)
+			err := swapIn(built, dest)
+			noted()
+			if err != nil {
 				return err
 			}
 			if c.mirror != nil {

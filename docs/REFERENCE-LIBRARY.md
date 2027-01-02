@@ -489,6 +489,19 @@ A file's own labels show green in the viewer, and labels it inherits from a fold
   - Another library's on this computer are gone through when the label list is read, at most every ten minutes. Its label list counts labels that are away, and a new file at the same path takes them.
   - Nothing is dropped where every labeled path is missing at once, and a `.bak` of the file is made before each drop.
   - A remote library's are not gone through. Removing a library removes its labels.
+- Labels stay on a file that Word, LibreOffice or vim saves. Such a save may put a new file at the old one's path, and in the main library the label is the file's (`server-go/internal/index/saves.go`). As a folder is indexed again, the index being replaced still has the old file and its label. At the end of the sync the new file takes that label, on the file or in the overlay, as **Labels…** puts it.
+  - A new file gets no label where:
+    - the old file is still in the library: moved, linked, or kept beside as a backup, which then has the label;
+    - the new file was in the library before, or has labels of its own, or has another owner (not checked on Windows);
+    - its path was empty at a sync in between;
+    - a folder of the library could not be read, other than a disk's `lost+found`;
+    - the library was last looked at more than 7 days before, so a file put there weeks later gets none.
+  - The index log has a line for each label carried over, and for each that was not, with the path, the label and why. It has none for a file deleted, or whose labels a person changed meanwhile.
+  - Where a labeled file was deleted and an unrelated one put at its path between two syncs, by the same account, the new file takes the label, as it does where a file is copied over the old one in place.
+  - What waits for the end of a sync is in `INDEX_BASE/label-saves.json`, for 7 days at most, so a stop in between loses no label. A save made while the Studio is closed is found at the next start's sync. After a write through the Studio itself the sync follows at once, where the background sync is on.
+  - Writing the label changes the file's ctime and not its modified time. The sync records that ctime as seen, so the next one does not read the folder again for it.
+  - With the shared library following its folders' permissions, no label is carried over: the Studio would write it where the person who saved the file may not be allowed to.
+  - Other libraries' labels are kept by path, so a save leaves them as they are.
 
 ## Stats and History
 

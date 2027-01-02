@@ -647,7 +647,7 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	tidy := TextCleanNeeded(ix.P.GufiIndex)
 	if !filesChanged && depth == nil && !tidy {
 		ix.syncedWhole()
-		if !ctimes.Recorded() {
+		if ix.settleSaves(ctx, scan, true, log) || !ctimes.Recorded() {
 			ct, ino := ctimes.encode(scan, nil)
 			if err := ix.writeSyncState(syncWrite{ctime: ct, ino: ino}); err != nil {
 				ix.Log.Write("index: the sync state could not be written: " + err.Error())
@@ -672,7 +672,9 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 	}
 	rec, err := ix.enqueue("sweep", "", label, func(c *jobCtx) (err error) {
 		for _, rel := range removed {
+			placed := c.noteSaves(rel, "", false)
 			rmTree(filepath.Join(ix.P.GufiIndex, rel))
+			placed()
 		}
 		// A file removed changes its folder, so the caches of the folders
 		// changed and gone hold every entry of a file gone. The whole
@@ -792,6 +794,7 @@ func (ix *Indexer) sweepOnce(ctx context.Context, log func(string)) []string {
 				}
 			})
 		}
+		ix.settleSaves(c.ctx, scan, len(failures) == 0, log)
 		if rootIndexed || len(indexed) > 0 || len(removed) > 0 {
 			failed := map[string]bool{}
 			for _, rel := range changed {

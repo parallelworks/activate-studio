@@ -210,3 +210,32 @@ func TestANewFileDoesNotTakeTheLabelOfOneAway(t *testing.T) {
 		t.Errorf("back at its path: %v %q", got, e.Away)
 	}
 }
+
+// Another library's labels are kept by path: one stays on a file a program
+// saves as a new one, written beside and renamed over, or with the old one
+// renamed away first.
+func TestAnotherLibrarysLabelStaysOverASave(t *testing.T) {
+	root := t.TempDir()
+	lib, l := Library{ID: "notes", SourceRoot: root}, &LibraryLabels{Roots: Roots{IndexBase: t.TempDir()}}
+	at := func(n string) string { return filepath.Join(root, n) }
+	put := func(n, text string) {
+		if err := os.WriteFile(at(n), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("a.txt", "first")
+	put("b.txt", "other")
+	if _, err := l.Set(lib, "a.txt", []string{"plan"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, save := range []func(){
+		func() { put("a.tmp", "second"); os.Rename(at("a.tmp"), at("a.txt")) },
+		func() { os.Rename(at("a.txt"), at("a.txt~")); put("a.txt", "third"); os.Remove(at("a.txt~")) },
+	} {
+		save()
+		l.Prune(lib, true)
+		if got := l.Of("notes", "a.txt"); len(got) != 1 || got[0] != "plan" {
+			t.Fatalf("after a save: %v", got)
+		}
+	}
+}

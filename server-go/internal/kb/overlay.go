@@ -241,6 +241,24 @@ func (o *Overlay) Set(rel string, tags []string) error {
 	return o.persist()
 }
 
+// replace is Set for a file that took the place of one with the inode was
+// at rel, whose entry goes.
+func (o *Overlay) replace(rel string, tags []string, was string) error {
+	o.mu.Lock()
+	all, gone := o.load(), false
+	for k, e := range all.Entries {
+		if e != nil && e.Path == rel && InodeOf(k) == was {
+			delete(all.Entries, k)
+			gone = true
+		}
+	}
+	if gone {
+		o.tidy()
+	}
+	o.mu.Unlock()
+	return o.Set(rel, tags)
+}
+
 // Empty is overlayEmpty.
 func (o *Overlay) Empty() bool {
 	o.mu.Lock()

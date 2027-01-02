@@ -153,6 +153,8 @@ type Indexer struct {
 	building *buildRun
 	// removals removes set aside staging copies in the background.
 	removals removals
+	// saves are the labeled files replaced since the last sync (saves.go).
+	saves saves
 	// syncs are the syncs running, and what comes with them (syncing).
 	syncs sync.WaitGroup
 	seq   int

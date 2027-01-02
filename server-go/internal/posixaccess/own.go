@@ -58,7 +58,7 @@ var OwnNames = map[string]bool{
 	// What people do with its files.
 	"tags-overlay.json": true, "tags-overlay.json.bak": true, "saved-queries.json": true,
 	"conversations.json": true, "made-documents.json": true, "held-tool-calls.json": true,
-	"link-log": true, "shares.json": true,
+	"label-saves.json": true, "link-log": true, "shares.json": true,
 	// Where copies into it are made until whole (internal/kb, copywhole.go).
 	"copies": true,
 	// Files of the Studio's it could not read, moved aside (internal/unread).
