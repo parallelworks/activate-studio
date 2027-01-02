@@ -757,8 +757,9 @@ func (f bucketFiles) Delete(r *http.Request, lib kb.Library, rels []string) ([]s
 	return deleted, skipped, nil
 }
 
-// Changed: each write above has put its change in the index already.
-func (f bucketFiles) Changed(*http.Request, kb.Library, []string) {}
+// Changed tells open pages: each write above has put its change in the
+// index already.
+func (f bucketFiles) Changed(r *http.Request, lib kb.Library, _ []string) { kb.Wrote(r, lib) }
 
 func (f bucketFiles) Get(r *http.Request, lib kb.Library, rel string, max int64) ([]byte, error) {
 	t, err := f.target(r, lib)

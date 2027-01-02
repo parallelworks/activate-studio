@@ -103,6 +103,11 @@ func idsAsMainStill(body []byte) string {
 	return string(out)
 }
 
+// idsAsMainWrites is the counts of changes in the index's status, which the
+// Studio at BASE did not give; they count every change since the program
+// started, so they are left out.
+var idsAsMainWrites = regexp.MustCompile(`,"writes":\{[^}]*\}`)
+
 // idsAsMainSince are answers changed on purpose after BASE: the recording,
 // which runs at BASE, writes each route's answer there with the old words
 // replaced by the new, so the route is compared with what it says now and
@@ -251,6 +256,7 @@ func TestLibraryIDsAnswerAsBefore(t *testing.T) {
 		quietAtEnd(t, a)
 		norm := func(x string) string {
 			x = strings.ReplaceAll(x, dir, "DIR")
+			x = idsAsMainWrites.ReplaceAllString(x, "")
 			x = idsAsMainGap.ReplaceAllString(x, "${1}no index")
 			for _, re := range idsAsMainNorm {
 				x = re.ReplaceAllString(x, "#")

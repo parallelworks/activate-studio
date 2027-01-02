@@ -30,7 +30,7 @@ func ToKB(l libraries.Library) kb.Library {
 	return kb.Library{
 		ID: l.ID, Label: l.Label, IndexRoot: l.IndexRoot, SourceRoot: l.SourceRoot, CacheRoot: l.CacheRoot,
 		Writable: l.Writable, Primary: l.Primary, Pinned: l.Pinned, Indexed: l.Caps.Index,
-		ReadThrough: l.ReadThrough != nil, Site: l.Site, SSHSite: l.SSHSite, Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, Bucket: l.Bucket != nil, ReadOnlyWhy: why, Local: l.Local,
+		ReadThrough: l.ReadThrough != nil, Site: l.Site, SSHSite: l.SSHSite, Space: l.Space, Mine: l.Mine, SharedFrom: l.SharedFrom, Bucket: l.Bucket != nil, Personal: l.Personal(), ReadOnlyWhy: why, Local: l.Local,
 		Held: l.HeldWhy != "",
 	}
 }

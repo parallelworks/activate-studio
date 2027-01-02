@@ -2,8 +2,9 @@
 
 This directory is `github.com/giraffesyo/pdf` v0.6.0 (MIT, see LICENSE),
 used by `server-go` through a `replace` directive in its `go.mod`, with
-changes for text that real documents carry and v0.6.0 drops. Each has a
-test in `patches_test.go` or `internal/filter/patches_test.go`:
+changes, most for text that real documents carry and v0.6.0 drops. Each has a
+test in `patches_test.go`, `internal/filter/patches_test.go` or
+`ocr/tesseract/tesseract_test.go`:
 
 - objects larger than the reader's first 4 KB window are read whole
   (a container cut off by the window was taken as complete, losing the
@@ -22,7 +23,11 @@ test in `patches_test.go` or `internal/filter/patches_test.go`:
   glyph list knows and dvips's "a<code>" names, with widths scaled by
   /FontMatrix;
 - FlateDecode data ends at a bad checksum or at damage after the start,
-  keeping what was decoded.
+  keeping what was decoded;
+- the tesseract engine's `Run`, where set, runs the command for each
+  image in place of `cmd.Run`, so that a caller can start it at a lower
+  priority; unset, as the build's own OCR leaves it, the command runs as
+  before.
 
 The upstream README follows.
 

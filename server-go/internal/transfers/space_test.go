@@ -3,13 +3,16 @@ package transfers
 import (
 	"context"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/parallelworks/activate-studio/server-go/internal/auth"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 )
 
 // spaceRig is the rig with a person's space: a library on a host reached
@@ -67,9 +70,14 @@ func TestCopyIntoASpace(t *testing.T) {
 	if p.Files != 2 || len(p.IndexNotes) != 1 || !strings.Contains(p.IndexNotes[0], "when Studio builds it again") {
 		t.Fatalf("plan %+v", p)
 	}
+	was, _ := mainlib.Writes(nil)
 	tr := r.run(single, q)
 	if tr.State != StateSucceeded {
 		t.Fatalf("copy %+v", tr)
+	}
+	// Open pages hear of the library it landed in alone.
+	if now, _ := mainlib.Writes(nil); now["mine"] == was["mine"] || now["kb"] != was["kb"] {
+		t.Errorf("counted %v, before %v", now, was)
 	}
 	if read(t, filepath.Join(r.space, "shared", "deep", "notes.txt")) != "notes" {
 		t.Fatal("not copied")
@@ -119,9 +127,19 @@ func TestMoveOutOfASpace(t *testing.T) {
 	write(t, filepath.Join(r.space, "drafts", "d.txt"), "draft")
 	q := req(ActionMove, "library:mine", []string{"drafts"}, "library:kb", "")
 	q.Options.Mover = MoverCopy
+	was, _ := mainlib.Writes(nil)
+	bob := auth.WithUser(httptest.NewRequest("GET", "/", nil), &auth.User{ID: "bob", Username: "bob"})
+	bobs, _ := mainlib.Writes(bob)
 	tr := r.run(single, q)
 	if tr.State != StateSucceeded {
 		t.Fatalf("move %+v", tr)
+	}
+	// Of both, and of the person's library nobody else.
+	if now, _ := mainlib.Writes(nil); now["mine"] == was["mine"] || now["kb"] == was["kb"] {
+		t.Errorf("counted %v, before %v", now, was)
+	}
+	if now, _ := mainlib.Writes(bob); now["mine"] != bobs["mine"] {
+		t.Errorf("a person's library is counted for another: %v", now)
 	}
 	if read(t, filepath.Join(r.kb, "drafts", "d.txt")) != "draft" {
 		t.Fatal("not moved")

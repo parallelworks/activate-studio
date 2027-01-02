@@ -114,7 +114,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 
 // Poke reads again at once, on every socket, what may show a library's
 // files (a file's size and time, a folder's listing): one may have
-// changed (mainlib.Touch). A path read within the last second is read
+// changed (mainlib.Touched). A path read within the last second is read
 // when the second is over, so a burst of writes is a read or two.
 func (s *Service) Poke() { s.poke(pokeKey{path: "/api/kb/", prefix: true}) }
 

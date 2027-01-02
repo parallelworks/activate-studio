@@ -103,6 +103,26 @@ func TestMissingExecutable(t *testing.T) {
 	}
 }
 
+// TestRunRunsTheCommand (a change of this copy): Engine.Run is given the
+// command for each image, and what it returns is the run's result.
+func TestRunRunsTheCommand(t *testing.T) {
+	im, _ := fixtureImage(t, "scan-jpeg.pdf")
+	var args []string
+	e := &Engine{Command: "tesseract-of-the-test", Run: func(cmd *exec.Cmd) error {
+		args = cmd.Args
+		cmd.Stdout.Write([]byte("level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n5\t1\t1\t1\t1\t1\t1\t1\t20\t10\t96\tink\n"))
+		return nil
+	}}
+	gs, err := e.run(context.Background(), im)
+	if err != nil || len(gs) == 0 || len(args) == 0 || filepath.Base(args[0]) != "tesseract-of-the-test" {
+		t.Fatalf("glyphs %d, err %v, args %q", len(gs), err, args)
+	}
+	e.Run = func(*exec.Cmd) error { return errors.New("refused") }
+	if _, err := e.run(context.Background(), im); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestOCRFixtures(t *testing.T) {
 	if _, err := exec.LookPath("tesseract"); err != nil {
 		t.Skip("tesseract not installed")

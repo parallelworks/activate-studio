@@ -1,4 +1,4 @@
-import { api, currentLibrary } from './api'
+import { api, currentLibrary, showsLibrary } from './api'
 
 /**
  * A change made in the Library: the views that read the library are told
@@ -29,6 +29,21 @@ const ownIndexed = (lib: string) => lib.startsWith('u-')
 
 export function libraryWritten(lib: string = currentLibrary()): void {
   changed()
+  follow(lib)
+}
+
+/** Files or labels were changed in the libraries ids, by a chat, a transfer
+ *  or another tab: the views are told once, where the page shows one of
+ *  them. told: those of files have been already. */
+export function writtenElsewhere(ids: string[], told = false): void {
+  const shown = ids.filter(showsLibrary)
+  if (!shown.length) return
+  window.dispatchEvent(new Event('ade-tags-changed'))
+  if (!told) changed()
+  for (const id of shown) follow(id)
+}
+
+function follow(lib: string): void {
   if (!ownIndexed(lib)) return
   if (watch && watch.lib === lib) { watch.until = Date.now() + FOR_MS; return }
   if (watch) window.clearTimeout(watch.timer)

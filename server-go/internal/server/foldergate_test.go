@@ -465,7 +465,7 @@ func TestManagesIsTheAdministratorsWithFolderPermissions(t *testing.T) {
 	json.Unmarshal([]byte(out), &st)
 	for k := range st {
 		switch k {
-		case "running", "indexed", "lastSweepAt", "sweepIntervalSec", "scan":
+		case "running", "indexed", "lastSweepAt", "sweepIntervalSec", "scan", "writes": // writes: of what they changed themselves
 		default:
 			t.Errorf("the index's state shows %s to a person who administers nothing: %.300s", k, out)
 		}

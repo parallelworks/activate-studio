@@ -64,6 +64,9 @@ type Library struct {
 	// change what is there (the main library, mainlib); ReadOnlyWhy then
 	// says why the rest is refused.
 	AddOnly bool
+	// Personal: one person's, in nobody else's list
+	// (libraries.Library.Personal).
+	Personal bool
 	// Local: a library built here of a folder on this computer, which the
 	// person chose to write in, on a Studio nobody signs in to: written
 	// through LocalFiles, never through the main library's Files.

@@ -75,6 +75,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 	r.Rel = rel
 	name := path.Base(rel)
 	r.Kind = x.KindOf(name)
+	useCache(cacheRoot, x.opt.Log)
 	cache := CacheFile(cacheRoot, rel)
 	orig := src
 	var st os.FileInfo
@@ -202,7 +203,7 @@ func (x *Extractor) Update(ctx context.Context, src, rel, cacheRoot string) (r F
 // the text of an earlier version, which search and the viewer would
 // otherwise go on showing.
 func (x *Extractor) dropEntry(cache, rel string) {
-	if os.Remove(cache) == nil {
+	if withEntries(context.Background(), cache, false, func() error { return os.Remove(cache) }) == nil {
 		x.log("%s: could not be read; the text of its earlier version is dropped", rel)
 	}
 }
