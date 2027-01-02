@@ -1,13 +1,12 @@
 package index
 
 import (
-	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,11 +42,18 @@ type SnapshotMeta struct {
 	Files   int     `json:"files"`
 	Bytes   float64 `json:"bytes"`
 	Disk    int64   `json:"disk"`
+	// Earlier is how many of Files were last read before this snapshot, in
+	// folders that could not be read as it was taken.
+	Earlier int `json:"earlier,omitempty"`
 }
 
 type snapshot struct {
 	SnapshotMeta
-	Entries []Entry `json:"entries"`
+	// NotRead are the folders that could not be read as it was taken, and
+	// NotReadMore how many more there were than it names.
+	NotRead     []NotRead `json:"notRead,omitempty"`
+	NotReadMore int       `json:"notReadMore,omitempty"`
+	Entries     []Entry   `json:"entries"`
 	// at is its file's time when read, for readParsed.
 	at time.Time
 }
@@ -63,12 +69,18 @@ type History struct {
 	// snapshots read whole, which a diff and a level walk reuse.
 	metas  map[string]metaEntry
 	parsed []*snapshot
+	// taking is held while a snapshot is taken, or the files of files last
+	// known (NotRead.Kept) that none names any more are removed.
+	taking sync.Mutex
 }
 
 type metaEntry struct {
 	size  int64
 	mtime time.Time
 	meta  SnapshotMeta
+	kept  []string
+	// short: it names folders that could not be read.
+	short bool
 }
 
 func newHistory(ix *Indexer) *History {
@@ -88,16 +100,7 @@ func (h *History) available() bool {
 }
 
 func (h *History) read(id string) (*snapshot, error) {
-	f, err := os.Open(h.fileFor(id))
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	zr, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, err
-	}
-	b, err := io.ReadAll(zr)
+	b, err := readGz(h.fileFor(id))
 	if err != nil {
 		return nil, err
 	}
@@ -111,8 +114,7 @@ func (h *History) read(id string) (*snapshot, error) {
 // readMeta reads a snapshot's metadata, which both servers write before
 // its entries, without decoding the entries; a file written the other way
 // round is read whole.
-func (h *History) readMeta(id string) (SnapshotMeta, error) {
-	var m SnapshotMeta
+func (h *History) readMeta(id string) (m metaEntry, err error) {
 	f, err := os.Open(h.fileFor(id))
 	if err != nil {
 		return m, err
@@ -126,8 +128,9 @@ func (h *History) readMeta(id string) (SnapshotMeta, error) {
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return m, fmt.Errorf("snapshot %s: not an object", id)
 	}
+	var head snapshot
 	seen := 0
-	for dec.More() && seen < 3 {
+	for dec.More() {
 		t, err := dec.Token()
 		if err != nil {
 			return m, err
@@ -135,31 +138,44 @@ func (h *History) readMeta(id string) (SnapshotMeta, error) {
 		var dst any
 		switch t {
 		case "takenAt":
-			dst = &m.TakenAt
+			dst = &head.TakenAt
 		case "files":
-			dst = &m.Files
+			dst = &head.Files
 		case "bytes":
-			dst = &m.Bytes
+			dst = &head.Bytes
+		case "earlier":
+			dst = &head.Earlier
+		case "notRead":
+			dst = &head.NotRead
 		case "entries":
+			if seen >= 3 {
+				return head.head(), nil
+			}
 			s, err := h.read(id)
 			if err != nil {
 				return m, err
 			}
-			return s.SnapshotMeta, nil
+			return s.head(), nil
 		default:
 			var skip json.RawMessage
 			dst = &skip
-			seen--
 		}
 		if err := dec.Decode(dst); err != nil {
 			return m, err
 		}
-		seen++
+		if t == "takenAt" || t == "files" || t == "bytes" {
+			seen++
+		}
 	}
 	if seen < 3 {
 		return m, fmt.Errorf("snapshot %s: no metadata", id)
 	}
-	return m, nil
+	return head.head(), nil
+}
+
+// head is s without its entries.
+func (s *snapshot) head() metaEntry {
+	return metaEntry{meta: s.SnapshotMeta, kept: s.keptNames(), short: len(s.NotRead) > 0}
 }
 
 // readParsed is read, reusing the last few snapshots read whole while
@@ -183,6 +199,7 @@ func (h *History) readParsed(id string) (*snapshot, error) {
 		return nil, err
 	}
 	s.ID, s.Disk, s.at = id, st.Size(), st.ModTime()
+	h.readKept(s)
 	h.mu.Lock()
 	h.parsed = append([]*snapshot{s}, h.parsed...)
 	if len(h.parsed) > 3 {
@@ -216,7 +233,8 @@ func (h *History) List() []SnapshotMeta {
 			if err != nil {
 				continue
 			}
-			c = metaEntry{st.Size(), st.ModTime(), SnapshotMeta{ID: id, TakenAt: m.TakenAt, Files: m.Files, Bytes: m.Bytes, Disk: st.Size()}}
+			c = m
+			c.size, c.mtime, c.meta.ID, c.meta.Disk = st.Size(), st.ModTime(), id, st.Size()
 			h.mu.Lock()
 			if h.metas == nil {
 				h.metas = map[string]metaEntry{}
@@ -301,6 +319,8 @@ func (h *History) Capture(ctx context.Context) (*SnapshotMeta, error) {
 	if !h.available() || h.ix.App == nil || h.ix.App.Gufi == nil {
 		return nil, nil
 	}
+	h.taking.Lock()
+	defer h.taking.Unlock()
 	threads := min(max(CPUCount(), 1), 16)
 	res, err := h.ix.App.Gufi.Run(ctx, gufi.Command{Tool: gufi.ToolQuery, Args: []string{"-n", strconv.Itoa(threads), "-d", gufi.Delim,
 		"-E", "SELECT rpath(sname, sroll, name), size, mtime, inode FROM vrpentries;", h.ix.P.GufiIndex}})
@@ -328,21 +348,46 @@ func (h *History) Capture(ctx context.Context) (*SnapshotMeta, error) {
 			total += e.Size
 		}
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return lessUTF16(entries[i].Path, entries[j].Path) })
+	sortEntries(entries)
 	if entries == nil {
 		entries = []Entry{}
 	}
 	takenAt := time.Now().Unix()
 	snap := snapshot{SnapshotMeta: SnapshotMeta{ID: strconv.FormatInt(takenAt, 10), TakenAt: takenAt, Files: len(entries), Bytes: total}, Entries: entries}
+	u := gufi.UnreadOf(res.Stderr, res.StderrCut)
+	if d := gufi.Under(h.ix.P.GufiIndex, u.Damaged); len(d) > 0 {
+		return nil, damaged(d[0])
+	}
+	if u.Cut {
+		snap.NotReadMore = 1
+	}
+	unread := h.unread(u, nil)
+	var before *snapshot
+	if all := h.List(); len(all) > 0 {
+		last := all[len(all)-1].ID
+		h.mu.Lock()
+		short := h.metas[last].short
+		h.mu.Unlock()
+		// The one before is read only where a folder is not. One that does
+		// not read is as none.
+		if short || len(unread) > 0 && !unread[""] {
+			before, _ = h.readParsed(last)
+			unread = h.unread(u, before)
+		}
+	}
+	if unread[""] {
+		return nil, notTaken()
+	}
+	kept := h.fillUnread(&snap, unread, before)
 	if err := os.MkdirAll(h.dir, posixaccess.OwnDir(0o755)); err != nil {
 		return nil, err
 	}
-	b, _ := json.Marshal(snap)
-	var gz bytes.Buffer
-	zw := gzip.NewWriter(&gz)
-	zw.Write(b)
-	zw.Close()
-	if err := os.WriteFile(h.fileFor(snap.ID), gz.Bytes(), posixaccess.OwnFile(0o644)); err != nil {
+	if len(kept) > 0 {
+		if err := writeGz(filepath.Join(h.dir, snap.ID+keptEnd), kept); err != nil {
+			return nil, err
+		}
+	}
+	if err := writeGz(h.fileFor(snap.ID), snap); err != nil {
 		return nil, err
 	}
 	h.prune()
@@ -372,8 +417,9 @@ func (h *History) delete(id string) {
 func (h *History) prune() {
 	all := h.List()
 	for _, s := range all[:max(0, len(all)-h.keep)] {
-		os.Remove(h.fileFor(s.ID))
+		h.delete(s.ID)
 	}
+	h.dropKept()
 }
 
 // Check is a proof-of-life marker: the index was examined and found unchanged.
@@ -432,6 +478,9 @@ func (h *History) CaptureIfStale(ctx context.Context) (*SnapshotMeta, error) {
 	if !h.available() {
 		return nil, nil
 	}
+	if h.unread(gufi.Unread{}, nil)[""] {
+		return nil, notTaken()
+	}
 	all := h.List()
 	if len(all) > 0 {
 		last := all[len(all)-1]
@@ -458,6 +507,10 @@ type levelDir struct {
 	Path  string  `json:"path"`
 	Files int     `json:"files"`
 	Bytes float64 `json:"bytes"`
+	// NotRead: it could not be read as the snapshot was taken, and its files
+	// are as of AsOf.
+	NotRead bool  `json:"notRead,omitempty"`
+	AsOf    int64 `json:"asOf,omitempty"`
 }
 
 type levelFile struct {
@@ -478,6 +531,8 @@ type level struct {
 	Dirs      []levelDir  `json:"dirs"`
 	Files     []levelFile `json:"files"`
 	Totals    totals      `json:"totals"`
+	// NotRead is the folder that could not be read which Dir is in.
+	NotRead *NotRead `json:"notRead,omitempty"`
 }
 
 func (h *History) level(id, dir string) (level, error) {
@@ -519,12 +574,23 @@ func (h *History) level(id, dir string) (level, error) {
 		d.Bytes += e.Size
 	}
 	ds := []levelDir{}
+	in, here := snap.levelNotRead(strings.TrimRight(dir, "/"))
+	for name, n := range here {
+		if dirs[name] == nil {
+			dirs[name] = &levelDir{Name: name, Path: prefix + name}
+			order = append(order, name)
+		}
+		dirs[name].NotRead, dirs[name].AsOf = true, n.AsOf
+	}
+	if len(here) > 0 {
+		sort.Strings(order)
+	}
 	for _, n := range order {
 		ds = append(ds, *dirs[n])
 	}
 	sort.SliceStable(ds, func(i, j int) bool { return ds[i].Bytes > ds[j].Bytes })
 	sort.SliceStable(files, func(i, j int) bool { return lessUTF16(files[i].Name, files[j].Name) })
-	return level{Available: true, Dir: dir, Dirs: ds, Files: files, Totals: t}, nil
+	return level{Available: true, Dir: dir, Dirs: ds, Files: files, Totals: t, NotRead: in}, nil
 }
 
 type modified struct {
@@ -560,6 +626,13 @@ type diffOut struct {
 	// Changes are the changes made in the Studio between the two, with
 	// who made each (Change), the last 500.
 	Changes []Change `json:"changes"`
+	// NotRead are the folders that could not be read at one of the two, of
+	// which the counts say nothing, and NotReadMore how many more there
+	// are. Unsure is how many files may be in another such folder, since a
+	// snapshot names only some of them.
+	NotRead     []notReadLine `json:"notRead"`
+	NotReadMore int           `json:"notReadMore,omitempty"`
+	Unsure      int           `json:"unsure,omitempty"`
 }
 
 func capList[T any](xs []T) []T {
@@ -586,13 +659,34 @@ func (h *History) diff(fromID, toID string) (diffOut, error) {
 	for _, e := range b.Entries {
 		byB[e.Path] = true
 	}
+	u := newUnsure(a, b)
+	// A file moved out of a folder not read since is in both: there as last
+	// known, and where it is now.
+	still := map[float64]Entry{}
+	if len(u.inB) > 0 {
+		for _, e := range a.Entries {
+			if _, ok := u.inB.of(e.Path); ok && e.Inode != 0 {
+				still[e.Inode] = e
+			}
+		}
+	}
 	var addedRaw, removedRaw []Entry
+	ren := []renamed{}
 	mods := []modified{}
 	for _, e := range b.Entries {
 		was, ok := byA[e.Path]
 		if !ok {
+			if from, moved := still[e.Inode]; moved && from.Size == e.Size && from.Mtime == e.Mtime {
+				if _, in := u.inB.of(e.Path); !in {
+					ren = append(ren, renamed{from.Path, e.Path, e.Size})
+					continue
+				}
+			}
 			addedRaw = append(addedRaw, e)
 		} else if was.Size != e.Size || was.Mtime != e.Mtime {
+			if _, in := u.inB.of(e.Path); in {
+				continue
+			}
 			mods = append(mods, modified{e.Path, e.Size, e.Mtime, was.Size, was.Mtime})
 		}
 	}
@@ -607,19 +701,18 @@ func (h *History) diff(fromID, toID string) (diffOut, error) {
 			byInode[e.Inode] = e
 		}
 	}
-	ren := []renamed{}
 	added := []Entry{}
 	for _, e := range addedRaw {
 		if prior, ok := byInode[e.Inode]; ok && e.Inode != 0 {
 			ren = append(ren, renamed{prior.Path, e.Path, e.Size})
 			delete(byInode, e.Inode)
-		} else {
+		} else if u.added(e) {
 			added = append(added, e)
 		}
 	}
 	removed := []Entry{}
 	for _, e := range removedRaw {
-		if _, ok := byInode[e.Inode]; e.Inode == 0 || ok {
+		if _, ok := byInode[e.Inode]; (e.Inode == 0 || ok) && u.removed(e) {
 			removed = append(removed, e)
 		}
 	}
@@ -630,12 +723,19 @@ func (h *History) diff(fromID, toID string) (diffOut, error) {
 		}
 		return m
 	}
-	return diffOut{Available: true, From: meta(a), To: meta(b), Added: capList(added), Removed: capList(removed), Modified: capList(mods), Renamed: capList(ren),
+	lines, more := u.lines()
+	return diffOut{Available: true, NotRead: lines, NotReadMore: more, Unsure: u.n, From: meta(a), To: meta(b), Added: capList(added), Removed: capList(removed), Modified: capList(mods), Renamed: capList(ren),
 		Counts: diffCounts{len(added), len(removed), len(mods), len(ren)}, Changes: h.changesBetween(a.TakenAt, b.TakenAt, 500)}, nil
 }
 
-func storedBytes(s []SnapshotMeta) int64 {
+func (h *History) storedBytes(s []SnapshotMeta) int64 {
 	var n int64
+	kept, _ := filepath.Glob(filepath.Join(h.dir, "*"+keptEnd))
+	for _, f := range kept {
+		if st, err := os.Stat(f); err == nil {
+			n += st.Size()
+		}
+	}
 	for _, x := range s {
 		n += x.Disk
 	}
@@ -646,7 +746,11 @@ var digits = regexp.MustCompile(`^\d+$`)
 
 func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWriter, *http.Request) error) http.HandlerFunc, change func(*http.Request) error) {
 	mux.HandleFunc("GET /api/kb/history", wrap(func(w http.ResponseWriter, r *http.Request) error {
-		h.CaptureIfStale(r.Context())
+		waits := ""
+		var refused *apierr.Error
+		if _, err := h.CaptureIfStale(r.Context()); errors.As(err, &refused) {
+			waits = err.Error()
+		}
 		snaps := h.List()
 		checks := h.listChecks()
 		if len(checks) > 14 {
@@ -658,7 +762,9 @@ func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWrite
 			Keep        int            `json:"keep"`
 			StoredBytes int64          `json:"storedBytes"`
 			Checks      []Check        `json:"checks"`
-		}{h.available(), snaps, h.keep, storedBytes(snaps), checks})
+			// Waits is why no snapshot is taken now.
+			Waits string `json:"waits,omitempty"`
+		}{h.available(), snaps, h.keep, h.storedBytes(snaps), checks, waits})
 	}))
 	mux.HandleFunc("DELETE /api/kb/history/snapshot", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		if err := change(r); err != nil {
@@ -668,12 +774,15 @@ func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWrite
 		if !digits.MatchString(id) {
 			return apierr.New(400, "snapshot id required")
 		}
+		h.taking.Lock()
 		h.delete(id)
+		h.dropKept()
+		h.taking.Unlock()
 		snaps := h.List()
 		return writeOK(w, struct {
 			Snapshots   []SnapshotMeta `json:"snapshots"`
 			StoredBytes int64          `json:"storedBytes"`
-		}{snaps, storedBytes(snaps)})
+		}{snaps, h.storedBytes(snaps)})
 	}))
 	mux.HandleFunc("POST /api/kb/history/prune", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		if err := change(r); err != nil {
@@ -691,12 +800,15 @@ func (h *History) register(mux *http.ServeMux, wrap func(func(http.ResponseWrite
 		for _, s := range all[:max(0, len(all)-n)] {
 			h.delete(s.ID)
 		}
+		h.taking.Lock()
+		h.dropKept()
+		h.taking.Unlock()
 		snaps := h.List()
 		return writeOK(w, struct {
 			Snapshots   []SnapshotMeta `json:"snapshots"`
 			Removed     int            `json:"removed"`
 			StoredBytes int64          `json:"storedBytes"`
-		}{snaps, len(all) - len(snaps), storedBytes(snaps)})
+		}{snaps, len(all) - len(snaps), h.storedBytes(snaps)})
 	}))
 	mux.HandleFunc("POST /api/kb/history/capture", wrap(func(w http.ResponseWriter, r *http.Request) error {
 		if err := change(r); err != nil {

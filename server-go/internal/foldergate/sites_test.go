@@ -203,6 +203,7 @@ var noRequestSites = map[string]string{
 	"folder index/history.go:History.Capture":                  "the index's history, taken by the build; its routes are refused by the first line while the setting is on",
 	"folder index/history.go:History.indexMtime":               "the index's history, taken by the build; its routes are refused by the first line while the setting is on",
 	"folder index/history.go:History.kbRel":                    "the index's history, taken by the build; its routes are refused by the first line while the setting is on",
+	"folder index/historyunread.go:History.unread":             "the index's history, taken by the build; its routes are refused by the first line while the setting is on",
 	"folder index/indexer.go:Indexer.mine":                     "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/indexer.go:Indexer.recordRun":                "the index's build, sync and sweep, run by the Studio over the whole library; what they write is read only through routes the gate checks",
 	"folder index/indexer.go:Indexer.Status":                   "the index's state; its route gives the folder only to administrators while the setting is on, everyone else whether it runs, is built and last synced",

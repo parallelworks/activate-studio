@@ -2263,6 +2263,13 @@ a.identity-btn { text-decoration: none; }
 .hist-tally.del { color: var(--theme-error-text); }
 .hist-changes { margin-bottom: 12px; }
 .hist-change-label { font-weight: 600; font-size: var(--t-ui); margin: 0 0 4px; color: var(--pw-navy); }
+/* A folder that could not be read as a snapshot was taken, and why none is
+   taken now. A path and what is said of it may both be long, so these rows
+   wrap. */
+.hist-hint { margin: 0 0 6px; font-size: var(--t-meta); }
+.hist-wait { display: block; margin: 0 0 10px; font-size: var(--t-meta); color: var(--theme-warning-text); }
+.hist-not-read { color: var(--theme-warning-text); }
+.hist-main .ov-row:has(.hist-not-read), .hist-unread .ov-row { flex-wrap: wrap; row-gap: 0; }
 .hist-stored { margin: -8px 0 8px; font-size: var(--t-meta); }
 .hist-tick-row { display: flex; align-items: center; gap: 2px; }
 .hist-tick-row .hist-tick { flex: 1; min-width: 0; }

@@ -285,7 +285,8 @@ Labels group files without moving them. Label a folder and everything in it carr
 **History** keeps a snapshot of the main library's file list, with sizes and dates, after each index pass. Each shows what was added, removed and changed, and who changed what in the Studio since the one before.
 
 - Pick a snapshot to see the folders and files as they were. A file opens as it is today, since contents are not kept.
-- **Capture now** takes a snapshot at once.
+- A folder that **could not be read** when a snapshot was taken is not shown as deleted. Its files stay as last known, with the date, and the total says how many files were last read earlier. What changed in it is not known until it can be read again. More is in [REFERENCE-LIBRARY.md](https://github.com/parallelworks/activate-studio/blob/main/docs/REFERENCE-LIBRARY.md#a-folder-that-could-not-be-read-in-history).
+- **Capture now** takes a snapshot at once. None is taken while the library's own folder cannot be read or its index is damaged; the page says which.
 - Deleting a snapshot removes only its record.
 
 # Assistant and piko

@@ -283,6 +283,36 @@ func TestFolderGateOnRefusesWhatIsNotBuilt(t *testing.T) {
 	}
 }
 
+// TestHistoryIsRefusedToEveryoneWithFolderPermissions: a snapshot names every
+// folder of the shared library with its files, also one that could not be
+// read and is shown as last known, so while the setting is on no one is
+// given one, who administers the Studio or not.
+func TestHistoryIsRefusedToEveryoneWithFolderPermissions(t *testing.T) {
+	s := gateServerWith(t, false)
+	s.App.SetFolderState(app.FoldersOn)
+	n := 0
+	for _, p := range muxPatterns(t, s.ported) {
+		if !strings.Contains(p, " /api/kb/history") {
+			continue
+		}
+		n++
+		e := foldergate.Routes[p]
+		for _, admin := range []bool{false, true} {
+			if foldergate.Decide(true, e, p, sample(p, e, "kb"), admin) == nil {
+				t.Errorf("%s (admin %v) is let through", p, admin)
+			}
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, sample(p, e, "kb"))
+		if w.Code != http.StatusForbidden || !gateRefused(w) {
+			t.Errorf("%s: %d: %s", p, w.Code, w.Body)
+		}
+	}
+	if n < 6 {
+		t.Errorf("only %d routes of History", n)
+	}
+}
+
 // TestSecondLineRefusesWhatTheFirstLetThrough: where the route table is
 // wrong about a route, the place where the request's library becomes the
 // shared one refuses it all the same while the setting is on. Each route is
