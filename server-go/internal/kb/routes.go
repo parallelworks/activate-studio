@@ -1569,6 +1569,7 @@ func (m *Module) postTags(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 			st = "studio"
+			LabelsChanged(r, g.lib)
 		}
 		for i, rel := range g.rels {
 			if v, ok := got[rel]; ok {

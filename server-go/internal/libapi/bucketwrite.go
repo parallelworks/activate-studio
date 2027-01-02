@@ -18,6 +18,7 @@ import (
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
+	"github.com/parallelworks/activate-studio/server-go/internal/mainlib"
 	"github.com/parallelworks/activate-studio/server-go/internal/pwbucket"
 	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
@@ -758,7 +759,11 @@ func (f bucketFiles) Delete(r *http.Request, lib kb.Library, rels []string) ([]s
 }
 
 // Changed: each write above has put its change in the index already.
-func (f bucketFiles) Changed(*http.Request, kb.Library, []string) {}
+// Changed tells the person's open pages; a bucket's index is built again
+// only when asked.
+func (f bucketFiles) Changed(r *http.Request, _ kb.Library, _ []string) {
+	mainlib.TouchFor(mainlib.Account(r))
+}
 
 func (f bucketFiles) Get(r *http.Request, lib kb.Library, rel string, max int64) ([]byte, error) {
 	t, err := f.target(r, lib)

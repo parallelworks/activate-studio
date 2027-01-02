@@ -272,7 +272,7 @@ func (s *Service) land(ctx context.Context, r *rec, p *planRec) error {
 // spacesChanged queues the index build of each space a landing may have
 // changed: the destination, and the source of a move.
 func (s *Service) spacesChanged(p *planRec) {
-	mainlib.Touch()
+	mainlib.TouchFor(accountOf(p))
 	if s.d.SpaceChanged == nil {
 		return
 	}
@@ -293,6 +293,17 @@ func (s *Service) indexLanded(ctx context.Context, p *planRec, landed []string) 
 	}
 }
 
+// accountOf is who planned p, as mainlib.Account names them.
+func accountOf(p *planRec) string {
+	if p.v.Account != "" {
+		return p.v.Account
+	}
+	if p.v.ID != "" {
+		return p.v.ID
+	}
+	return mainlib.AccountOf(nil)
+}
+
 // mainChanged records a transfer's change to the main library at l, by
 // who planned it (mainlib.ChangedAs): one line for the transfer, not one
 // for each file.
@@ -300,13 +311,7 @@ func (s *Service) mainChanged(p *planRec, l *loc, action string, paths ...string
 	if l == nil || l.libID != libraries.PrimaryID {
 		return
 	}
-	account := p.v.Account
-	if account == "" {
-		account = p.v.ID
-	}
-	if account == "" {
-		account = mainlib.AccountOf(nil)
-	}
+	account := accountOf(p)
 	for _, path := range paths {
 		if path == "" {
 			path = "/"

@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/app"
@@ -422,6 +423,7 @@ func record(account, action, path, to string) {
 	if Record != nil {
 		Record(time.Now(), account, action, path, to)
 	}
+	count(account)
 	Touch()
 }
 
@@ -431,11 +433,44 @@ func record(account, action, path, to string) {
 // as does a write to a person's own library.
 var Touched func()
 
-// Touch tells Touched.
+// Touch counts a change to the files or labels of a library that everyone
+// who signs in may have open (Writes), and tells Touched.
 func Touch() {
+	count("")
 	if Touched != nil {
 		Touched()
 	}
+}
+
+// TouchFor is Touch for a library that is account's alone.
+func TouchFor(account string) {
+	count(account)
+	if Touched != nil {
+		Touched()
+	}
+}
+
+// writes counts the changes since the server started: "" the shared ones,
+// the others by who made them.
+var (
+	writesMu sync.Mutex
+	writes   = map[string]int64{}
+)
+
+func count(account string) {
+	writesMu.Lock()
+	defer writesMu.Unlock()
+	writes[account]++
+}
+
+// Writes is a number that differs once a library the person in r may have
+// open was changed: an open page reads its library again then (GET
+// /api/index/status). own counts only the changes made as them.
+func Writes(r *http.Request) (all, own int64) {
+	account := Account(r)
+	writesMu.Lock()
+	defer writesMu.Unlock()
+	return writes[""] + writes[account], writes[account]
 }
 
 // ChangedTo records an item moved, renamed or copied from one path to

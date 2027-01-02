@@ -1043,6 +1043,9 @@ export interface IndexStatus {
   /** How many times the main folder's index has changed since the server
    *  started: a job, a re-index after a transfer or an upload, a sync. */
   changes?: number
+  /** Differs once files or labels were changed in a library the person may
+   *  have open: here, in a chat, by a transfer or in another tab. */
+  writes?: number
   indexed?: boolean
   incomplete?: boolean
   threads?: number

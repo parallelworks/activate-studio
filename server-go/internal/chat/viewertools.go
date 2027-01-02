@@ -85,6 +85,10 @@ func (m *Module) toolApplyLabels(r *http.Request, args map[string]any, ctx ToolC
 	}
 	if stored == "files" {
 		mainlib.Changed(m.A.Log, r, "label", keys...)
+	} else if p, ok := m.placeNamed(r, want); ok {
+		kb.LabelsChanged(r, p.lib)
+	} else {
+		mainlib.Touch()
 	}
 	lines := make([]string, len(keys))
 	for i, k := range keys {

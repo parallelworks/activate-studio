@@ -653,7 +653,7 @@ func (s spaceFiles) Get(r *http.Request, lib kb.Library, rel string, max int64) 
 
 // Changed builds the space's index again once its changes have settled.
 func (s spaceFiles) Changed(r *http.Request, lib kb.Library, _ []string) {
-	mainlib.Touch()
+	mainlib.TouchFor(mainlib.Account(r))
 	m := s.m
 	w, err := m.whoOf(r)
 	if err != nil {

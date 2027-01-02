@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { type IndexJob, type IndexPhase, type IndexStatus } from './api'
 import { indexSynced } from './indexSynced'
+import { libraryWritten } from './libraryCatchUp'
 import { readNow, watch, type Watch } from './live'
 import { plural } from './plural'
 
@@ -13,7 +14,8 @@ import { plural } from './plural'
  * changed since the last read (its change count grew: a re-index after a
  * transfer or an upload, or a sync that found changes made outside Studio),
  * the views that read the index are told (ade-kb-changed), whatever page is
- * open.
+ * open. When files or labels of a library were changed, by a chat's tool or
+ * in another tab (its write count), the views of files and labels are told.
  */
 
 const PATH = '/api/index/status'
@@ -21,7 +23,7 @@ const PATH = '/api/index/status'
 let state: IndexStatus | null = null
 const subs = new Set<() => void>()
 let watching: Watch | null = null
-let seen: { running: boolean; searchable: string | null; changes: number | null; scan: boolean; read: boolean; synced: string | null } = { running: false, searchable: null, changes: null, scan: false, read: false, synced: null }
+let seen: { running: boolean; searchable: string | null; changes: number | null; writes: number | null; scan: boolean; read: boolean; synced: string | null } = { running: false, searchable: null, changes: null, writes: null, scan: false, read: false, synced: null }
 
 let FAST_MS = 1000
 let SLOW_MS = 15_000
@@ -29,7 +31,7 @@ let SLOW_MS = 15_000
 /** Tests poll faster. */
 export function setIndexPollingForTests(fastMs: number, slowMs: number): void { FAST_MS = fastMs; SLOW_MS = slowMs }
 /** Tests start from nothing read. */
-export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null, scan: false, read: false, synced: null } }
+export function resetIndexStatusForTests(): void { state = null; seen = { running: false, searchable: null, changes: null, writes: null, scan: false, read: false, synced: null } }
 
 function notify(): void { for (const fn of subs) fn() }
 
@@ -49,11 +51,16 @@ function take(s: IndexStatus): void {
   // at the first reading, which the views made as they opened.
   const synced = s.lastSweepAt ?? null
   const syncEnded = seen.read && !!synced && synced !== seen.synced
-  seen = { running: s.running, searchable, changes, scan: !!s.scan, read: true, synced }
+  const writes = typeof s.writes === 'number' ? s.writes : null
+  const written = writes !== null && seen.writes !== null && writes !== seen.writes
+  seen = { running: s.running, searchable, changes, writes, scan: !!s.scan, read: true, synced }
   state = s
   // A scan runs before the job exists; read it at the pace of a running job.
   watching?.every(s.running || s.scan ? FAST_MS : SLOW_MS)
-  if (changed) window.dispatchEvent(new Event('ade-kb-changed'))
+  if (written) {
+    window.dispatchEvent(new Event('ade-tags-changed'))
+    libraryWritten()
+  } else if (changed) window.dispatchEvent(new Event('ade-kb-changed'))
   if (syncEnded) indexSynced()
   if (scanStarted) void readNow<IndexStatus>(PATH).then(s2 => { if (s2) take(s2) }).catch(() => {})
   notify()

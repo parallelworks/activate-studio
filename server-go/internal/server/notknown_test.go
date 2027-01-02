@@ -139,7 +139,7 @@ func TestNotKnownIsTheAdministratorsAlone(t *testing.T) {
 	}
 	for k := range st {
 		switch k {
-		case "running", "indexed", "lastSweepAt", "sweepIntervalSec", "scan":
+		case "running", "indexed", "lastSweepAt", "sweepIntervalSec", "scan", "writes": // writes: of what they changed themselves
 		default:
 			t.Errorf("the index's state shows %s, not known: %.300s", k, out)
 		}
