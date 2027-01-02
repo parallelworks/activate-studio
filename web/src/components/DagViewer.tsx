@@ -22,6 +22,13 @@ interface DagData {
   yamlText?: string
   /** Present for corpus files: why the platform would reject this YAML. */
   schemaErrors?: string[]
+  /** Why such a file was not checked at all, where it was not. */
+  schemaUnchecked?: string
+}
+
+const NOT_CHECKED: Record<string, string> = {
+  unreachable: 'Not checked: the platform\'s workflow rules could not be fetched.',
+  noPlatform: 'Not checked: this Studio has no platform to get the workflow rules from.',
 }
 
 const NODE_W = 190
@@ -105,6 +112,7 @@ export function DagViewer({ workflow, path, inLibrary }: { workflow?: string; pa
   if (!dag) return <div className="viewer"><div className="dag-message"><Loader size={28} label={`Loading workflow ${path ?? workflow}…`} /></div></div>
 
   const schemaWarnings = dag.schemaErrors ?? []
+  const notChecked = NOT_CHECKED[dag.schemaUnchecked ?? '']
   const tabs: TabItem<Tab>[] = [
     { value: 'dag', label: 'DAG' },
     ...(dag.form && Object.keys(dag.form).length > 0 ? [{ value: 'inputs' as const, label: 'Form' }] : []),
@@ -165,6 +173,7 @@ export function DagViewer({ workflow, path, inLibrary }: { workflow?: string; pa
           <ul>{schemaWarnings.slice(0, 8).map((w, i) => <li key={i}>{w}</li>)}</ul>
         </Callout>
       )}
+      {notChecked && <p className="muted dag-not-checked">{notChecked}</p>}
       {dag.yamlText && <Tabs label="Workflow views" items={tabs} value={tab} onValueChange={setTab} sticky className="dag-tabs" />}
       {tab === 'yaml' && dag.yamlText ? (
         <div className="viewer-body">
