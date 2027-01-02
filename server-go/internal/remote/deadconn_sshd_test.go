@@ -97,7 +97,7 @@ func (s *realSSHD) quiet() {
 		// Past the Studio's own 5 s of silence.
 		wait = 6 * time.Second
 	}
-	if _, err := s.p.RunOnce(Auto(context.Background()), s.site, "", []string{"echo", "q"}, wait, nil); err == nil || !strings.Contains(err.Error(), "did not finish in "+strconv.Itoa(int(wait/time.Second))+" s") {
+	if _, err := s.p.RunOnce(Auto(context.Background()), s.site, "", []string{"echo", "q"}, wait, nil); err == nil || !strings.Contains(err.Error(), "did not answer in "+strconv.Itoa(int(wait/time.Second))+" seconds") {
 		s.t.Fatalf("a call over the dead connection: %v", err)
 	}
 }
@@ -246,7 +246,7 @@ func TestAFrozenComputerKeepsItsConnection(t *testing.T) {
 	began := time.Now()
 	_, err := s.p.RunOnce(press(), s.site, "", []string{"echo", "y"}, 6*time.Second, nil)
 	took := time.Since(began)
-	if err == nil || !strings.Contains(err.Error(), "did not finish in 6 s") || took > 7500*time.Millisecond {
+	if err == nil || !strings.Contains(err.Error(), "did not answer in 6 seconds") || took > 7500*time.Millisecond {
 		t.Fatalf("the press: %v after %v", err, took)
 	}
 	if m := s.masterOf(); m != old {

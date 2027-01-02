@@ -291,15 +291,26 @@ func TestARelayedSessionsFirstMessageIsReadAsTyped(t *testing.T) {
 func TestAnUnnamedSessionsTitleHasNoCutStudioWords(t *testing.T) {
 	line, own := "Count the meshes of the wing and of the two tail parts then", "Ask about From ACTIVATE Studio..."
 	short := (line + " " + pwcode.StudioHead)[:80] + "..."
-	list := func(id, preview string) *fakePW {
-		return &fakePW{model: "inference-server/lab/coder", routes: map[string]http.HandlerFunc{"GET /v1/sessions": serveAs("application/json", `[{"id":"`+id+`","status":"idle","preview":"`+preview+`"}]`)}}
+	// Cut two characters into the head: " F" is there of it, and goes.
+	long := "Count the meshes of the wing and of the two tail parts, then the fuselage more"
+	shortest := (long + " " + pwcode.StudioHead)[:80] + "..."
+	list := func(rows ...string) *fakePW {
+		var js []string
+		for i := 0; i < len(rows); i += 2 {
+			js = append(js, `{"id":"`+rows[i]+`","status":"idle","preview":"`+rows[i+1]+`"}`)
+		}
+		return &fakePW{model: "inference-server/lab/coder", routes: map[string]http.HandlerFunc{"GET /v1/sessions": serveAs("application/json", "["+strings.Join(js, ",")+"]")}}
 	}
-	m, base := endpointModule(t, list("s2", short), list("s1", own))
+	m, base := endpointModule(t, list("s2", short, "s3", shortest), list("s1", own))
 	endpointChats(m)
-	if rows := listedRows(t, base); rows["s2"]["preview"] != line || rows["s1"]["preview"] != own {
+	c3 := m.Conv.Create(nil, "")
+	m.Conv.SetPWCode(c3.ID, &conversations.PWCodeLink{Session: "s3", Site: "local"})
+	if rows := listedRows(t, base); rows["s2"]["preview"] != line || rows["s1"]["preview"] != own || rows["s3"]["preview"] != long {
 		t.Errorf("%v", rows)
 	}
-	if got := jsonv.Path(m.cutToldOf(jsonv.NewObject("id", "s2", "preview", short)), "preview"); got != line {
-		t.Errorf("%q", got)
+	for cut, want := range map[string]string{short: line, shortest: long} {
+		if got := jsonv.Path(m.cutToldOf(jsonv.NewObject("id", "s2", "preview", cut)), "preview"); got != want {
+			t.Errorf("%q", got)
+		}
 	}
 }

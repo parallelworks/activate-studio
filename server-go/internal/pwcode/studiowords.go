@@ -208,15 +208,20 @@ func WithoutPreviewWords(s string) string {
 // through.
 const pikoPreview = 80
 
+// headLeast is the least of the head a preview piko cut may end in that
+// is taken off: " F". The line was cut there anyway, so a few letters of
+// the person's that end so are no loss.
+const headLeast = 2
+
 // withoutHeadStart is a preview piko cut inside the head, without what is
-// there of it, from StudioStart on, and without the "...": nothing the
-// person typed was cut.
+// there of it, from headLeast on, and without the "...": nothing the
+// person typed was cut. A preview piko did not cut stays as it is.
 func withoutHeadStart(s string) string {
 	short, cut := strings.CutSuffix(s, "...")
 	if !cut || len(short) <= pikoPreview-utf8.UTFMax {
 		return s
 	}
-	for n := len(previewMark); n > len(StudioStart); n-- {
+	for n := len(previewMark); n >= headLeast; n-- {
 		if typed, ok := strings.CutSuffix(short, previewMark[:n]); ok {
 			return strings.TrimRight(typed, " ")
 		}
@@ -224,11 +229,17 @@ func withoutHeadStart(s string) string {
 	return s
 }
 
+// MayHavePreviewWords is whether a preview may have the Studio's words, or
+// a piece of their head where piko cut it, for a quick look.
+func MayHavePreviewWords(p string) bool {
+	return HasStudioWords(p) || strings.HasSuffix(p, "...")
+}
+
 // CutPreview leaves the Studio's words out of the preview of session, a
 // session as a list gives it, and says whether it had any.
 func CutPreview(session *jsonv.Object) bool {
 	p := jsonv.String(jsonv.Path(session, "preview"))
-	if !HasStudioWords(p) {
+	if !MayHavePreviewWords(p) {
 		return false
 	}
 	cut := WithoutPreviewWords(p)

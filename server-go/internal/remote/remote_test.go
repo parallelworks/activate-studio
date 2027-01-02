@@ -84,7 +84,7 @@ func TestTimeoutDropsTheSession(t *testing.T) {
 	p := localPool(t, nil)
 	_, err := p.Run(context.Background(), "c", "k", []string{"sleep", "5"}, 300*time.Millisecond)
 	var ae *apierr.Error
-	if !errors.As(err, &ae) || ae.Status != 504 || !strings.Contains(ae.Message, "did not finish in 0 s") {
+	if !errors.As(err, &ae) || ae.Status != 504 || !strings.Contains(ae.Message, "did not answer in 0 seconds") {
 		t.Fatalf("got %v", err)
 	}
 	r, err := p.Run(context.Background(), "c", "k", []string{"echo", "again"}, 10*time.Second)
@@ -305,7 +305,7 @@ func TestStoppingACommandEndsItOnTheHost(t *testing.T) {
 // is dropped.
 func TestTimeoutEndsTheCommandOnTheHost(t *testing.T) {
 	p := localPool(t, nil)
-	if _, err := p.Run(context.Background(), "cluster", "k", []string{"sleep", "42.75"}, time.Second); err == nil || !strings.Contains(err.Error(), "did not finish in 1 s") {
+	if _, err := p.Run(context.Background(), "cluster", "k", []string{"sleep", "42.75"}, time.Second); err == nil || !strings.Contains(err.Error(), "did not answer in 1 second") {
 		t.Fatalf("timeout: %v", err)
 	}
 	gone(t, "sleep 42.75")

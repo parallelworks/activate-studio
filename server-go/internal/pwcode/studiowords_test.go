@@ -117,9 +117,9 @@ func pikoCut(s string) string {
 }
 
 // TestAPreviewCutInTheHeadHasNoStudioWords: wherever piko's cut falls in
-// the head, what there is of it goes, as long as it can only be the
-// Studio's; a shorter piece stays, and so does a line that was itself cut,
-// or a person's own words that end so.
+// the head, what there is of it goes, from " F" on, a line cut there
+// anyway; a line that was itself cut stays, and so do a person's own
+// words that end so where piko did not cut them.
 func TestAPreviewCutInTheHeadHasNoStudioWords(t *testing.T) {
 	sum := testSum("k1")
 	for _, char := range []string{"m", "é", "深"} {
@@ -127,7 +127,7 @@ func TestAPreviewCutInTheHeadHasNoStudioWords(t *testing.T) {
 			line := strings.Repeat(char, n/len(char)) + strings.Repeat("x", n%len(char))
 			in := pikoCut(line + MessageWords(sum, "The user has scoped this conversation to one library: Desktop."))
 			want := line
-			if n > 80-len(" From ACTIVATE S") {
+			if n > 80-len(" F") {
 				want = in
 			}
 			if got := WithoutPreviewWords(in); got != want {

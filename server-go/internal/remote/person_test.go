@@ -172,7 +172,7 @@ func TestAPersonReadingPastItsTimeEndsOnTheHost(t *testing.T) {
 	}
 	start := time.Now()
 	_, err := p.Run(person, "cluster", "k", []string{"sleep", "44.5"}, 700*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "did not finish") || time.Since(start) > 3*time.Second {
+	if err == nil || !strings.Contains(err.Error(), "did not answer in 1 second") || time.Since(start) > 3*time.Second {
 		t.Fatalf("past its time: %v after %s", err, time.Since(start))
 	}
 	gone(t, "sleep 44.5")

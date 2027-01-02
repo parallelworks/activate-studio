@@ -30,6 +30,7 @@ import { endpointStopOf, setEndpointStop } from './pwcode/endpoints'
 import { markPikoGone, saysPikoGone } from './pwcode/pikoGoneMark'
 import { limitRefused } from './pwcode/pikoLimit'
 import { chatTurned } from './chatTurn'
+import { chatTitleFor } from './chatTitle'
 import { rememberToolCommands, rememberToolListing, rememberToolHits } from './components/GufiCommands'
 
 // pw code stood in for the models last listed.
@@ -695,6 +696,8 @@ export function createStudioAdapter(): ChatAdapter {
         if (c?.id) { newConversation(c.id); chatMade(c.id); madeFromStart(c.id) }
         return c
       }),
+      // A linked file by its name, not as the link is written (chatTitle.ts).
+      titleFor: chatTitleFor,
       rename: async (id, title) => {
         forgetChat(id)
         try {

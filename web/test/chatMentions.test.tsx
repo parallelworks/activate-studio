@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mentionQuery, mentionToken } from '../src/components/MentionPalette'
+import { mentionQuery, mentionToken, typedFirst } from '../src/components/MentionPalette'
 import { parseMention } from '../src/components/MentionLinks'
 import { breakable } from '../src/components/breakable'
 import { copyWithTextarea, installClipboardFallback } from '../src/clipboard'
@@ -16,6 +16,14 @@ describe('@ file picker', () => {
     expect(mentionQuery('mail me@example.org', 19)).toBeNull()
     expect(mentionQuery('@rep and', 8)).toBeNull()
     expect(mentionQuery('@[reports/a.md]', 15)).toBeNull()
+    // A bracket in a name is part of the query.
+    expect(mentionQuery('read @a]b', 9)).toEqual({ start: 5, query: 'a]b' })
+    expect(mentionQuery('@zqat/x[1', 9)).toEqual({ start: 0, query: 'zqat/x[1' })
+  })
+  it('lists a name that begins with what was typed first, for Enter', () => {
+    const items = [{ name: 'a]b.txt' }, { name: "o'neil's [draft] (v2).txt" }, { name: 'x[1.txt' }, { name: 'box.txt' }, { name: 'X2.md' }]
+    expect(typedFirst(items, 'x').map(i => i.name)).toEqual(['x[1.txt', 'X2.md', 'a]b.txt', "o'neil's [draft] (v2).txt", 'box.txt'])
+    expect(typedFirst(items, '').map(i => i.name)).toEqual(items.map(i => i.name))
   })
   const libs = [
     { id: 'kb', label: 'Shared library', primary: true }, { id: 'archive', label: 'Archive' },

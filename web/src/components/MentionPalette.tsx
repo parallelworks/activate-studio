@@ -59,10 +59,20 @@ export function mentionToken(path: string, lib: string, libraries: readonly Ment
 }
 
 /** The @ query the caret is in, if any: the text after an @ that starts a
- *  word, up to the caret, with no spaces or brackets in it. */
+ *  word, up to the caret, with no spaces in it. A bracket may be in a
+ *  file's name; one right after the @ begins a token written by hand. */
 export function mentionQuery(value: string, caret: number): { start: number; query: string } | null {
-  const m = /(^|\s)@([^\s@[\]]{0,200})$/.exec(value.slice(0, caret))
+  const m = /(^|\s)@((?!\[)[^\s@]{0,200})$/.exec(value.slice(0, caret))
   return m ? { start: caret - m[2].length - 1, query: m[2] } : null
+}
+
+/** Items in the order Enter should meet them: a name that begins with what
+ *  was typed first, then a name that holds it, each as it came. */
+export function typedFirst<T extends { name: string }>(items: readonly T[], typed: string): T[] {
+  const t = typed.toLowerCase()
+  if (!t) return [...items]
+  const begins = (i: T) => i.name.toLowerCase().startsWith(t)
+  return [...items.filter(begins), ...items.filter(i => !begins(i))]
 }
 
 interface TreeEntry { name: string; path: string; type: string }
@@ -126,9 +136,9 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
       }
       const d = (await r.json()) as { entries?: TreeEntry[] }
       const f = filter.toLowerCase()
-      return (d.entries ?? [])
+      return typedFirst((d.entries ?? [])
         .filter(e => !f || e.name.toLowerCase().includes(f))
-        .sort((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name))
+        .sort((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name)), f)
         .slice(0, 40)
         .map(e => ({ path: e.path, name: e.name, dir: e.type === 'dir', lib: libId, libLabel: labelOf(libId) }))
     }
@@ -145,13 +155,13 @@ export function MentionPalette({ canvas }: { canvas: React.RefObject<HTMLDivElem
           const d = r.ok ? ((await r.json()) as { hits?: Hit[]; omitted?: Omission[] }) : {}
           out = (d.omitted ?? []).filter(o => !o.partial)
           const want = query.toLowerCase()
-          next = (d.hits ?? [])
+          next = typedFirst((d.hits ?? [])
             .filter(h => !query.includes('/') || h.path.toLowerCase().includes(want))
-            .slice(0, 40)
             .map(h => {
               const lib = h.library?.id ?? libId
               return { path: h.path, name: h.name ?? h.path.split('/').pop() ?? h.path, dir: false, lib, libLabel: labelOf(lib) }
-            })
+            }), base)
+            .slice(0, 40)
           // No index, or nothing by that name in it: the folder's listing.
           if (!next.length) next = await listFolder(folderOf(query), base)
         }
