@@ -49,8 +49,7 @@ import { ChatImageViewer } from '../chatAttachments'
 import { type AppConfig, useAppConfig } from '../config'
 import { fetchModels, forgetModels, unmarkedModelId, type ModelsResponse } from '../api'
 import { EFFORT_WORDS, setChatTools, setLabelScope, setPersona } from '../labelScope'
-import { tellChatScope } from '../pwcode/sentScope'
-import { rescopeHeld } from '../pwcode/session/heldSends'
+import { useTellScope } from '../pwcode/useTellScope'
 import { ChatHeader, ChatHeadRow } from '../components/ChatHeader'
 import { ChatScopeLine, type ChatScopeState } from '../components/ChatScope'
 import { useChatScope } from '../chatScope'
@@ -663,15 +662,6 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
     }
   }, [])
 
-  // The open chat piko or an outside harness answers, which a change of
-  // its Scope is told to at once: from its next tool call, not its next
-  // message (pwcode/sentScope.ts).
-  const scopeTold = useRef<string | null>(null)
-  const tellScope = useCallback(() => {
-    if (!scopeTold.current) return
-    rescopeHeld(scopeTold.current)
-    tellChatScope(scopeTold.current)
-  }, [])
   const toggleScope = (tag: string) => {
     const next = new Set(scope)
     if (next.has(tag)) next.delete(tag)
@@ -753,7 +743,9 @@ export function ChatView({ active = true, onShow }: { active?: boolean; onShow?:
   // A chat with a pw code session shows the session itself (pwcode/).
   const pw = useChatLink(activeId)
   const answeredBy = knownEngine(activeId)
-  scopeTold.current = activeId && (pw.link?.session || (answeredBy && answeredBy !== 'pwcode' && answeredBy !== 'studio')) ? activeId : null
+  // Told of a change of its Scope at once: the chat piko or an outside
+  // harness answers.
+  const tellScope = useTellScope(activeId, !!activeId && !!(pw.link?.session || (answeredBy && answeredBy !== 'pwcode' && answeredBy !== 'studio')))
   const held = useModelHeld()
   // Signed in and only a model missing, with models to choose: the empty
   // state's button opens the picker in the box, not Accounts.

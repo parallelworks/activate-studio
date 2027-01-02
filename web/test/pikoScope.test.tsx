@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The session view's client takes the page's fetch as it loads.
@@ -16,6 +16,7 @@ import { pwClient } from '../src/pwcode/api'
 import { heldWhile, rescopeHeld } from '../src/pwcode/session/heldSends'
 import { SCOPE_HEADER, tellChatScope } from '../src/pwcode/sentScope'
 import { showSessionOf } from '../src/pwcode/sessionChat'
+import { useTellScope } from '../src/pwcode/useTellScope'
 import { resetScopesForTests } from '../src/scope'
 
 if (!('PointerEvent' in window)) {
@@ -137,6 +138,38 @@ describe("a change in the open chat's Scope menu", () => {
     expect(bodies).toEqual([['desktop', 'papers'], ['projects']])
     await new Promise(r => setTimeout(r, 20))
     expect(bodies).toHaveLength(2)
+  })
+})
+
+describe('a change made before the page knows what answers a new chat', () => {
+  const told = () => {
+    const seen: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init: RequestInit) => { seen.push(`${u} ${JSON.parse(String(init.body)).library}`); return new Response('{}', { status: 200 }) }))
+    return seen
+  }
+  const url = (chat: string) => `/api/chat/pwcode/${chat}/scope`
+
+  it('is told once the page does, and once only', () => {
+    const seen = told()
+    const { result, rerender } = renderHook(({ chat, on }) => useTellScope(chat, on), { initialProps: { chat: CHAT as string, on: false } })
+    setChatLibrary(['desktop'])
+    act(() => result.current())
+    expect(seen).toEqual([])
+    rerender({ chat: CHAT, on: true })
+    expect(seen).toEqual([`${url(CHAT)} desktop`])
+    rerender({ chat: CHAT, on: false })
+    rerender({ chat: CHAT, on: true })
+    expect(seen).toHaveLength(1)
+  })
+
+  it('is not told to another chat opened meanwhile, nor is a chat told where nothing changed', () => {
+    const seen = told()
+    const { result, rerender } = renderHook(({ chat, on }) => useTellScope(chat, on), { initialProps: { chat: CHAT as string, on: false } })
+    setChatLibrary(['desktop'])
+    act(() => result.current())
+    rerender({ chat: OTHER, on: true })
+    rerender({ chat: CHAT, on: true })
+    expect(seen).toEqual([])
   })
 })
 
