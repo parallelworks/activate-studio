@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/parallelworks/activate-studio/server-go/internal/unread"
 )
 
 // computersRig is a pool whose ssh -G and whoami are counted fakes: -G
@@ -335,4 +337,89 @@ func TestADamagedFileIsNoSettings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A file whose counts were not read is not written over: a damaged one is
+// kept aside by the next save, one that cannot be read refuses it, and one
+// put right since counts again with no restart, with what it held.
+func TestCountsNotReadAreNotWrittenOver(t *testing.T) {
+	ctx := context.Background()
+	const cut = `{"threads": {"pw://alice/gpu": 6`
+	held := func(f string) string {
+		for _, h := range unread.HeldFiles() {
+			if h.File == f {
+				return h.Title
+			}
+		}
+		return ""
+	}
+	t.Run("damaged", func(t *testing.T) {
+		base := t.TempDir()
+		f := filepath.Join(base, computersFile)
+		os.WriteFile(f, []byte(cut), 0o600)
+		r := newComputersRig(t, base, map[string]string{}, map[string]string{})
+		r.said("pw://alice/gpu", "k", 8)
+		if b, _ := os.ReadFile(f); string(b) != cut || held(f) != "computers.json could not be read" {
+			t.Errorf("before a save: %q, the notice %q", b, held(f))
+		}
+		if err := r.p.SetThreads(ctx, "pw://alice/other", "k", 5); err != nil {
+			t.Fatal(err)
+		}
+		kept, _ := filepath.Glob(filepath.Join(base, unread.Dir, computersFile+".*"))
+		if len(kept) != 1 {
+			t.Fatalf("kept aside: %v", kept)
+		}
+		if b, _ := os.ReadFile(kept[0]); string(b) != cut {
+			t.Errorf("kept %q", b)
+		}
+		if b, _ := os.ReadFile(f); !strings.Contains(string(b), `"pw://alice/other":5`) || held(f) != "" {
+			t.Errorf("saved %q, the notice %q", b, held(f))
+		}
+	})
+	t.Run("repaired", func(t *testing.T) {
+		base := t.TempDir()
+		f := filepath.Join(base, computersFile)
+		os.WriteFile(f, []byte(cut), 0o600)
+		r := newComputersRig(t, base, map[string]string{}, map[string]string{})
+		r.said("pw://alice/gpu", "k", 8)
+		os.WriteFile(f, []byte(cut+"}}"), 0o600)
+		if k := r.p.ThreadsKnown("pw://alice/gpu", "k"); k.N != 6 || k.From != FromComputer {
+			t.Errorf("once repaired: %+v", k)
+		}
+		if err := r.p.SetThreads(ctx, "pw://alice/other", "k", 5); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(f); !strings.Contains(string(b), `"pw://alice/gpu":6`) || !strings.Contains(string(b), `"pw://alice/other":5`) {
+			t.Errorf("saved %q", b)
+		}
+	})
+	t.Run("cannot be read", func(t *testing.T) {
+		base := t.TempDir()
+		f := filepath.Join(base, computersFile)
+		os.WriteFile(f, []byte(cut+"}}"), 0o600)
+		was := unread.ReadFile
+		t.Cleanup(func() { unread.ReadFile = was })
+		unread.ReadFile = func(p string) ([]byte, error) {
+			if p == f {
+				return nil, &os.PathError{Op: "open", Path: p, Err: os.ErrPermission}
+			}
+			return was(p)
+		}
+		r := newComputersRig(t, base, map[string]string{}, map[string]string{"k2": "alice"})
+		r.said("pw://alice/gpu", "k", 8)
+		if err := r.p.SetThreads(ctx, "pw://alice/other", "k", 5); err == nil || !strings.Contains(err.Error(), "computers.json in the Studio's data folder could not be read") {
+			t.Errorf("a save: %v", err)
+		}
+		// An account learned meanwhile is known, and not saved over it.
+		if name, err := r.p.Account(ctx, "k2"); name != "alice" || err != nil {
+			t.Errorf("account %q %v", name, err)
+		}
+		if b, _ := os.ReadFile(f); string(b) != cut+"}}" {
+			t.Errorf("written over: %q", b)
+		}
+		unread.ReadFile = was
+		if k := r.p.ThreadsKnown("gpu", "k2"); k.N != 6 || k.From != FromComputer {
+			t.Errorf("once it reads, by the account learned: %+v", k)
+		}
+	})
 }

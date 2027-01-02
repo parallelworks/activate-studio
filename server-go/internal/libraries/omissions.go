@@ -263,8 +263,16 @@ var (
 	missing = regexp.MustCompile(`(?i)ENOENT|no such file|index not built|the index is not there`)
 )
 
+// QueryTooLong begins what a query is refused with where its computer
+// takes no command that long (search.tooLongThere).
+const QueryTooLong = "the query is too long to run on "
+
 // FailureReason is failureReason.
 func FailureReason(l Library, err error) string {
+	// Nothing was searched: it says itself what to do, and is not cut.
+	if said := err.Error(); strings.HasPrefix(said, QueryTooLong) {
+		return strings.TrimSuffix(said, ".")
+	}
 	m := short(err.Error(), 160)
 	// A library on another computer: what was refused was refused there,
 	// by ssh or by that account's permissions, never by this computer.

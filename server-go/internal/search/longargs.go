@@ -7,6 +7,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
+	"github.com/parallelworks/activate-studio/server-go/internal/libraries"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
 )
 
@@ -28,7 +29,7 @@ func tooLongThere(site string, plan gufi.Plan) error {
 	if n <= remoteLine*3/4 {
 		return nil
 	}
-	return apierr.New(400, "the query is too long to run on %s. A label on very many single files makes it so: label their folder instead.", remote.SiteName(site))
+	return apierr.New(400, libraries.QueryTooLong+"%s. A label on very many single files makes it so: label their folder instead.", remote.SiteName(site))
 }
 
 // longArgs is args, a query's for gufi_query here, with its SQL's values in

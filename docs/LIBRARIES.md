@@ -1878,7 +1878,11 @@ where that cannot be read, and a bare name whose account is not known
 has no count until it is learned in the background, which happens only
 where a count is kept for a cluster of that name. With no count kept,
 nothing is asked and the commands are as before. Where people sign in,
-only administrators set it. A damaged or unreadable file is no counts.
+only administrators set it. A damaged or unreadable file is no counts, and
+the Notices page says so. It is never written over: the next Save moves a
+damaged one into `unread/` in the data folder and writes a new one, and
+refuses while one cannot be read. Once put right, its counts are used from
+the next query on.
 
 To the rest of the Studio a user library's index root is an opaque
 reference (`remote:<owner>:<id>`); `server/src/gufi.ts` sends any query on

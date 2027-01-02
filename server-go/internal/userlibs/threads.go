@@ -2,6 +2,7 @@ package userlibs
 
 import (
 	"context"
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
@@ -71,6 +72,10 @@ func (m *Module) setThreads(r *http.Request, w who, b *jsonv.Object) (any, error
 	if err := m.Pool.SetThreads(context.WithoutCancel(r.Context()), site, key, n); err != nil {
 		if err == remote.ErrThreads {
 			return nil, apierr.New(400, "%s", err.Error())
+		}
+		var said *apierr.Error
+		if errors.As(err, &said) {
+			return nil, said // the counts kept cannot be read (internal/unread)
 		}
 		return nil, apierr.New(502, "%s", err.Error())
 	}

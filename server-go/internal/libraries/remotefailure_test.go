@@ -33,6 +33,9 @@ func TestFailureReasonOfALibraryOnAnotherComputer(t *testing.T) {
 		{pw, "cluster-a: Permission denied (publickey).",
 			"cluster-a refused the sign-in over ssh: press Check on proj's card in Settings, Indexing, Libraries, or run pw ssh pw://jdoe/cluster-a in a terminal to see why"},
 		{Library{ID: "here", Label: "Here", SourceRoot: "/srv/notes"}, "open /srv/notes: permission denied", DeniedReason("/srv/notes")},
+		// Refused before it was sent: whole, whatever the name's length.
+		{ssh, QueryTooLong + "me@index-node-00042.storage-cluster.research-lab.example.org. A label on very many single files makes it so: label their folder instead.",
+			"the query is too long to run on me@index-node-00042.storage-cluster.research-lab.example.org. A label on very many single files makes it so: label their folder instead"},
 		// A name ending in s takes the apostrophe alone.
 		{Library{ID: "u-q", Label: "Field notes", Site: "me@192.0.2.7", SSHSite: "ssh://me@lab-index"}, "me@lab-index: Permission denied (publickey).",
 			"me@lab-index refused the sign-in over ssh: press Check on Field notes' card in Settings, Indexing, Libraries, or run ssh me@lab-index in a terminal to see why"},
