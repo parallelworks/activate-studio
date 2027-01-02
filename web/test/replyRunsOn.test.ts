@@ -36,9 +36,16 @@ describe('a reply that runs on without its page', () => {
     expect(Math.round((Date.now() - wait.began) / 10_000)).toBe(6)
     expect(Math.round((Date.now() - lastHeard('c1')) / 10_000)).toBe(4)
     // And while it streams, the stream says it.
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('event: model\ndata: {"phase":"asked"}\n\nevent: model\ndata: {"phase":"thinks"}\n\nevent: done\ndata: {"finishReason":"stop"}\n\n')))
-    await createStudioAdapter().streamCompletion({ model: 'm', messages: [], conversationId: 'c2' } as never, { onContent: () => {}, onReasoning: () => {} } as never)
-    expect(renderHook(() => useModelWait('c2')).result.current).toMatchObject({ phase: 'thinks', spoke: true })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('event: model\ndata: {"phase":"asked"}\n\nevent: model\ndata: {"phase":"thinks"}\n\nevent: reasoning\ndata: {"text":"Hm"}\n\nevent: done\ndata: {"finishReason":"stop"}\n\n')))
+    const now = () => renderHook(() => useModelWait('c2')).result.current
+    let during: unknown
+    await createStudioAdapter().streamCompletion({ model: 'm', messages: [], conversationId: 'c2' } as never, { onContent: () => {}, onReasoning: () => { during = now() } } as never)
+    expect(during).toMatchObject({ phase: 'thinks', spoke: true })
+    // Nothing is kept of a reply that ended, here or in the Studio.
+    expect(now()).toBeUndefined()
+    serve(null)
+    await createStudioAdapter().conversations.generating?.('c1')
+    expect(renderHook(() => useModelWait('c1')).result.current).toBeUndefined()
   }, 30_000)
 
   it('is not there once it has ended', async () => {

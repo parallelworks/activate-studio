@@ -309,7 +309,12 @@ func (c *Client) StreamTurn(ctx context.Context, body *jsonobj.Object, allocatio
 		case line, ok = <-lines:
 		case <-idle.C:
 			res.Body.Close()
-			return nil, &IdleError{fmt.Sprintf("The model sent nothing for %d seconds, so the reply was stopped. Try again, or pick another model.", int((c.IdleTimeout+500*time.Millisecond)/time.Second))}
+			n := int((c.IdleTimeout + 500*time.Millisecond) / time.Second)
+			unit := "seconds"
+			if n == 1 {
+				unit = "second"
+			}
+			return nil, &IdleError{fmt.Sprintf("The model sent nothing for %d %s, so the reply was stopped. Try again, or pick another model.", n, unit)}
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}

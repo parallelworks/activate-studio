@@ -14,6 +14,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsonv"
+	"github.com/parallelworks/activate-studio/server-go/internal/pwcode"
 )
 
 // carriedTyped is a message with the chat's earlier turns in front of what
@@ -281,5 +282,24 @@ func TestARelayedSessionsFirstMessageIsReadAsTyped(t *testing.T) {
 	remote.mu.Unlock()
 	if code, out, _ := send(t, http.MethodGet, base+"/api/code/machines/m2/sessions/s1", ""); code != 200 || strings.Contains(mustJSON(out), toldMark) || !strings.Contains(mustJSON(out), "try a finer mesh") {
 		t.Errorf("the relayed detail: %d %v", code, out)
+	}
+}
+
+// TestAnUnnamedSessionsTitleHasNoCutStudioWords: what the page's list of
+// sessions and a session's detail give as its preview, where piko cut it
+// inside the opening of the Studio's words.
+func TestAnUnnamedSessionsTitleHasNoCutStudioWords(t *testing.T) {
+	line, own := "Count the meshes of the wing and of the two tail parts then", "Ask about From ACTIVATE Studio..."
+	short := (line + " " + pwcode.StudioHead)[:80] + "..."
+	list := func(id, preview string) *fakePW {
+		return &fakePW{model: "inference-server/lab/coder", routes: map[string]http.HandlerFunc{"GET /v1/sessions": serveAs("application/json", `[{"id":"`+id+`","status":"idle","preview":"`+preview+`"}]`)}}
+	}
+	m, base := endpointModule(t, list("s2", short), list("s1", own))
+	endpointChats(m)
+	if rows := listedRows(t, base); rows["s2"]["preview"] != line || rows["s1"]["preview"] != own {
+		t.Errorf("%v", rows)
+	}
+	if got := jsonv.Path(m.cutToldOf(jsonv.NewObject("id", "s2", "preview", short)), "preview"); got != line {
+		t.Errorf("%q", got)
 	}
 }

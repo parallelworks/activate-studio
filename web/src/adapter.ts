@@ -1,4 +1,4 @@
-import { linkHeard, modelFound, modelHeard, replyBegan, type GeneratingModel, type ModelWait } from './modelWait'
+import { linkHeard, modelFound, modelHeard, noneRuns, replyBegan, type GeneratingModel, type ModelWait } from './modelWait'
 import { refreshNotices, setReplying } from './notices'
 import { SIGNIN_EVENT } from './pwcode/signIn'
 import { canRestart, type PWCodePlatform } from './pwcode/platform'
@@ -488,11 +488,13 @@ const readReply = async (req: Parameters<StreamCompletion>[0], handlers: Paramet
 const streamFromServer: StreamCompletion = async (req, handlers, signal) => {
   const id = req.conversationId
   const fromStart = firstFromStart(id)
-  if (id) { setReplying(id, true); replyBegan(id) }
+  if (id) setReplying(id, true)
+  const ended = id ? replyBegan(id) : undefined
   try {
     return await readReply(req, handlers, signal, fromStart)
   } finally {
     if (id) setReplying(id, false)
+    ended?.()
     refreshNotices()
     if (fromStart) forgetSoon()
   }
@@ -594,9 +596,10 @@ function installAsked<T extends { messages?: NoteMessage[] }>(id: string, c: T):
  *  (the session's view shows them). */
 export async function replyRunning(id: string): Promise<(GeneratingReply & { piko?: boolean }) | null> {
   const res = await fetch(`/api/chat/conversations/${encodeURIComponent(id)}/generating`)
-  if (res.status === 404) return null
+  if (res.status === 404) { noneRuns(id); return null }
   const reply = await json<(GeneratingReply & { piko?: boolean; model?: GeneratingModel }) | null>(res)
   if (reply) modelFound(id, reply.model)
+  else noneRuns(id)
   return reply
 }
 

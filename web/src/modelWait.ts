@@ -34,11 +34,27 @@ function set(id: string, next: ModelWait): void {
   for (const fn of subs) fn()
 }
 
-/** A message was sent, and its reply begins. */
-export function replyBegan(id: string): void {
+function drop(id: string): void {
+  heardAt.delete(id)
+  linkAt.delete(id)
+  if (!waits.delete(id)) return
+  for (const fn of subs) fn()
+}
+
+/** The replies this page streams, each by a number of its own: one that
+ *  ends late leaves a later one's alone. */
+let runs = 0
+const own = new Map<string, number>()
+
+/** A message was sent, and its reply begins. Returns the way to say that it
+ *  ended, after which nothing is kept of it. */
+export function replyBegan(id: string): () => void {
+  const run = ++runs
+  own.set(id, run)
   heardAt.set(id, Date.now())
   linkHeard(id)
   set(id, { began: Date.now(), phase: '', spoke: false, piko: false })
+  return () => { if (own.get(id) === run) { own.delete(id); drop(id) } }
 }
 
 /** The reply's model was asked (`asked`), or sent something. */
@@ -51,6 +67,9 @@ export function modelHeard(id: string, phase: ModelWait['phase'], piko = false):
 
 /** What GET .../generating says of the model of a reply found running. */
 export interface GeneratingModel { phase?: string; spoke?: boolean; beganMs?: number; heardMs?: number }
+
+/** No reply runs in the chat now, unless this page just sent for one. */
+export function noneRuns(id: string): void { if (!own.has(id)) drop(id) }
 
 export function modelFound(id: string, m: GeneratingModel | undefined): void {
   if (!m || typeof m.beganMs !== 'number') return
