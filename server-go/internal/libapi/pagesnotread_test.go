@@ -1,6 +1,7 @@
 package libapi
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/parallelworks/activate-studio/server-go/internal/extract"
+	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 )
 
 // A library's build ends with a look over its cache, which puts its
@@ -39,6 +41,33 @@ func TestTheCardAndTheSupportTextCountTheDocumentsReadInPart(t *testing.T) {
 		entry, _ := os.ReadFile(extract.CacheFile(cache, "survey.pdf"))
 		t.Fatalf("card: %v; build %v; entry %q", notes, b, entry)
 	}
+	// The card's line says how to read the rest only to one who may press,
+	// where the Studio reads the library's pages here.
+	said := func() string {
+		b, _ := f.waitReady("scans")["build"].(map[string]any)
+		n, _ := b["pagesNotRead"].(map[string]any)
+		files, _ := n["files"].([]any)
+		if len(files) != 1 {
+			t.Fatalf("files %v", n)
+		}
+		return files[0].(map[string]any)["said"].(string)
+	}
+	oldReader, oldMay := kb.PagesReader, kb.MayIndex
+	t.Cleanup(func() { kb.PagesReader, kb.MayIndex = oldReader, oldMay })
+	kb.PagesReader = nil
+	if s := said(); strings.Contains(s, "To read them") {
+		t.Errorf("with no reader: %q", s)
+	}
+	kb.PagesReader = readsHere{}
+	may := true
+	kb.MayIndex = func(*http.Request, kb.Library) (bool, string) { return may, "" }
+	if s := said(); !strings.HasSuffix(s, "when it builds a library. To read them, open the file's Indexed text and press Read the remaining pages.") {
+		t.Errorf("to one who may press: %q", s)
+	}
+	may = false
+	if s := said(); strings.Contains(s, "To read them") {
+		t.Errorf("to one who may not: %q", s)
+	}
 	_, sup := f.text("/api/libraries/scans/support")
 	for _, want := range []string{"Scanned documents read in part: 1, 10 pages not read\n", "  survey.pdf: Pages 31 to 40 of 40 were not read: the Studio reads at most 30 scanned pages of a file when it builds a library.\n"} {
 		if !strings.Contains(sup, want) {
@@ -46,3 +75,12 @@ func TestTheCardAndTheSupportTextCountTheDocumentsReadInPart(t *testing.T) {
 		}
 	}
 }
+
+// readsHere is a reader of remaining pages that reads every library here.
+type readsHere struct{}
+
+func (readsHere) Has(string) bool                    { return true }
+func (readsHere) Off(string) string                  { return "" }
+func (readsHere) Ask(string, string, bool) error     { return nil }
+func (readsHere) Stop(string, string) bool           { return true }
+func (readsHere) State(string, string) kb.PagesState { return kb.PagesState{} }

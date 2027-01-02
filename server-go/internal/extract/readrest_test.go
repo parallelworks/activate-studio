@@ -128,7 +128,7 @@ func readToEnd(t *testing.T, x *Extractor, src, rel, cache string, o RestOptions
 		}
 		batches++
 		last = r
-		o.Tried = append(o.Tried, r.Retried...)
+		o.Tried = append(o.Tried, r.FailedNow...)
 		if r.Whole() {
 			return batches, r
 		}
@@ -298,6 +298,29 @@ func TestTheRestLeavesBlankPagesAndGoesOnPastAFailure(t *testing.T) {
 	r, err := z.ReadRest(context.Background(), src, "scan.pdf", cache, RestOptions{Failed: true})
 	if err != nil || r.Read != 2 || !r.Pages.ReadToEnd {
 		t.Errorf("press: %+v %v", r, err)
+	}
+
+	// A press from the start: pages that fail in its first batch are not
+	// read again by its second, and none of them failed again.
+	if err := writeEntry(file, provenanceLine(x.entryVersion(true)), "\n"+strings.Join(marks, "\n\n"), src, stat(t, src), pagesread.Build(44, whys)); err != nil {
+		t.Fatal(err)
+	}
+	before := len(calls(t, log))
+	var retried, failedNow []int
+	o := RestOptions{Failed: true}
+	for n := 0; ; n++ {
+		r, err := x.ReadRest(context.Background(), src, "scan.pdf", cache, o)
+		if err != nil || n > 5 {
+			t.Fatalf("a press from the start, batch %d: %+v %v", n+1, r, err)
+		}
+		retried, failedNow = append(retried, r.Retried...), append(failedNow, r.FailedNow...)
+		o.Tried = append(o.Tried, r.FailedNow...)
+		if r.Whole() {
+			break
+		}
+	}
+	if asked := calls(t, log)[before:]; len(asked) != 14-3 || len(retried) != 0 || !slices.Equal(failedNow, []int{35, 38}) {
+		t.Errorf("a press from the start: asked %d times, retried %v, failed %v", len(asked), retried, failedNow)
 	}
 }
 

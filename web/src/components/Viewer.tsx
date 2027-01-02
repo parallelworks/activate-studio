@@ -31,6 +31,7 @@ import { indexText, watchDeleted } from '../transfers'
 import { TEXT_MAX, TEXT_TOO_LARGE, TextConflict, toEdit } from '../textFiles'
 import { useShownPath } from '../libraryPath'
 import { PartBoundary } from './PartBoundary'
+import { PagesRead } from './PagesRead'
 import { openLibraryRow } from './OmittedLine'
 
 const OFFICE_SUFFIXES = ['.docx', '.pptx', '.xlsx', '.doc', '.ppt', '.xls', '.odt', '.odp', '.ods']
@@ -942,6 +943,7 @@ export function Viewer({ path, find, onDeleted, onOpen, startEditing, readOnly, 
         {stale && <p className="muted index-stale" role="status">{stale}</p>}
         <Callout tone="warning" size="sm" className="index-note">{indexedTextNote(file)}</Callout>
         {file.pagesNotRead && <p className="muted pages-not-read" role="status">{file.pagesNotRead.said}</p>}
+        {/\.pdf$/i.test(file.path) && <PagesRead key={path} path={path} onEnded={() => void recheck(true)} />}
         {(isMarkdown || extractedMarkdown) && file.content.length <= MARKDOWN_FORMAT_MAX
           ? <div className="md-body"><MathMarkdown key={file.content}>{file.content}</MathMarkdown></div>
           : <pre className="text-body">{file.content}</pre>}

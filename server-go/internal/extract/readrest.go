@@ -72,8 +72,8 @@ type RestOptions struct {
 	// Failed also reads the pages that failed before, as a person's press
 	// asks; the reader alone never does.
 	Failed bool
-	// Tried are the failed pages this press read again already: a page
-	// that fails again is not tried a second time.
+	// Tried are the pages this press read already that failed, for the
+	// first time or again: none is read a second time.
 	Tried []int
 	// Batch is how many pages, RestBatch where 0.
 	Batch int
@@ -103,8 +103,10 @@ type RestResult struct {
 	OCRTime time.Duration
 	// Written: the entry was written again.
 	Written bool
-	// Retried are the failed pages read again now, read or not.
-	Retried []int
+	// Retried are the failed pages read again now, read or not; FailedNow
+	// the pages that failed now, for the first time or again, which the
+	// same press does not read again (RestOptions.Tried).
+	Retried, FailedNow []int
 }
 
 // Whole says whether the document has nothing left to read.
@@ -225,6 +227,7 @@ func (x *Extractor) ReadRest(ctx context.Context, src, rel, cacheRoot string, o 
 		case g.failed:
 			whys[p] = pagesread.Failed
 			res.Failed++
+			res.FailedNow = append(res.FailedNow, p)
 		case g.noPicture:
 			delete(whys, p)
 			res.NoPicture++
@@ -302,7 +305,7 @@ func (x *Extractor) restWrite(ctx context.Context, res RestResult, file, src str
 	}
 	res.Written = true
 	res.Pages = next
-	o.Tried = append(slices.Clone(o.Tried), res.Retried...)
+	o.Tried = append(slices.Clone(o.Tried), res.FailedNow...)
 	res.Left = RestLeft(next, o)
 	return res, nil
 }

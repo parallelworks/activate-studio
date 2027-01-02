@@ -21,3 +21,15 @@ func lowAfterStart(cmd *exec.Cmd) {
 	}
 	unix.Setpriority(unix.PRIO_PGRP, cmd.Process.Pid, lowNice)
 }
+
+// LowerPriority gives this process the lowest priority: the extraction
+// child that reads the remaining pages of a document, with the helpers it
+// starts. In a process group of its own, as the index starts it, the
+// whole group, every thread; else this process.
+func LowerPriority() {
+	if unix.Getpgrp() == unix.Getpid() {
+		unix.Setpriority(unix.PRIO_PGRP, 0, lowNice)
+		return
+	}
+	unix.Setpriority(unix.PRIO_PROCESS, 0, lowNice)
+}

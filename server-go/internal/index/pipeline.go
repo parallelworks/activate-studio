@@ -1737,6 +1737,30 @@ func (ix *Indexer) IndexDir(ctx context.Context, rel string) (int64, error) {
 	return rec.wait(ctx)
 }
 
+// IndexFolderAlone indexes again the own files of the folder rel ("" for
+// the top), the folders in it keeping their indexes, waited on: what the
+// reading of a scanned document's remaining pages asks after a batch.
+func (ix *Indexer) IndexFolderAlone(ctx context.Context, rel string) (int64, error) {
+	cleaned, err := ix.cleanRel(rel)
+	if err != nil {
+		return 0, err
+	}
+	label := "Updating " + cleaned
+	if cleaned == "" {
+		label = "Updating the files at the top"
+	}
+	rec, err := ix.enqueue("folder", cleaned, label, func(c *jobCtx) error {
+		if ix.holdOnFollow(cleaned) {
+			return nil
+		}
+		return c.indexAlone(cleaned)
+	}, "alone:"+cleaned)
+	if err != nil {
+		return 0, err
+	}
+	return rec.wait(ctx)
+}
+
 // IndexRootDb is indexRootDb, waited on.
 func (ix *Indexer) IndexRootDb(ctx context.Context) (int64, error) {
 	rec, err := ix.folderJob("")

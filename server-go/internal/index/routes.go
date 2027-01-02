@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/foldergate"
 	"io"
 	"math"
@@ -391,6 +392,13 @@ func (ix *Indexer) register(mux *http.ServeMux) {
 		st := ix.Status()
 		o := st["\x00ordered"].(ordered)
 		writes, own := mainlib.Writes(r)
+		if ix.Hooks.PressHere != nil && ix.Hooks.PressHere(r) {
+			for i, kv := range o {
+				if c, ok := kv[1].(*pagesread.Count); ok && kv[0] == "pagesNotRead" {
+					o[i] = [2]any{kv[0], c.WithHow()}
+				}
+			}
+		}
 		if ix.App.FolderGateOn() && !administers(r) {
 			// While folders' permissions apply, everyone else is told
 			// whether it runs, is built, and when it last synced: no name,

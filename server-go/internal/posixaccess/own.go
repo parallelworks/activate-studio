@@ -59,6 +59,8 @@ var OwnNames = map[string]bool{
 	"tags-overlay.json": true, "tags-overlay.json.bak": true, "saved-queries.json": true,
 	"conversations.json": true, "made-documents.json": true, "held-tool-calls.json": true,
 	"link-log": true, "shares.json": true,
+	// The files whose remaining scanned pages people asked for (pagesrest).
+	"pages-read.json": true,
 	// Where copies into it are made until whole (internal/kb, copywhole.go).
 	"copies": true,
 	// Files of the Studio's it could not read, moved aside (internal/unread).

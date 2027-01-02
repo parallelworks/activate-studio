@@ -101,7 +101,7 @@ var stateNames = []string{
 	"chat-engine.json", "conversations.json", "conversations-endpoints.json", "conversations.json.unread", "delegation", "denied.json", "embed-cache.db", "embed-wheels", "exports", "extensions", "extract", "extractors.json", "fleet",
 	"gufi", "harness", "held-tool-calls.json", "history", "index-build.json", "index-depth.json", "index-on-launch", "index-runs.json", "indexed-root", "indexing.json",
 	"libraries", "libraries.json", "library-caps.json", "library-links.json", "library-names.json", "link-log", "links.json", "logs",
-	"made-documents.json", "model-cache", "no-token-cap.json", "pdf-pages", "pdf-preview", "pw-cli.json", "pwcode", "pwcode-commands.json",
+	"made-documents.json", "model-cache", "no-token-cap.json", "pages-read.json", "pdf-pages", "pdf-preview", "pw-cli.json", "pwcode", "pwcode-commands.json",
 	"pwcode-models.json", "remote-previews", "remote-stats.json", "remotes", "renderings", "runs.jsonl", "saved-queries.json", "semantic-map",
 	"semantic-map.json", "settings.json", "shares.json", "skip-dirs.txt", "ssh", "stash", "state-format.json", "studio-tools-id",
 	"studio-tools-machines.json", "studio.env", "sweep-state.json", "tags-overlay.json", "tasks", "transfers", "unread", "updates", "user-credentials.json",

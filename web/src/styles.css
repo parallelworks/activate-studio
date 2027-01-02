@@ -839,6 +839,9 @@ textarea.field { line-height: 1.5; }
 .text-note { margin: 0; padding: 6px 20px; font-size: var(--t-meta); color: var(--pw-muted); border-bottom: 1px solid var(--pw-border); flex-shrink: 0; }
 .text-note.failed { color: var(--theme-error-text); }
 .index-stale { margin: 0 0 8px; font-size: var(--t-meta); }
+/* Read the remaining pages, under a scanned document's record (PagesRead). */
+.pages-read { margin: 6px 0 12px; }
+.pages-read p { margin: 0 0 6px; }
 .confirm-group { display: inline-flex; gap: 6px; }
 
 /* ---- query view ---- */

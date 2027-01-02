@@ -13,6 +13,7 @@ import (
 
 	"github.com/parallelworks/activate-studio/server-go/internal/apierr"
 	"github.com/parallelworks/activate-studio/server-go/internal/conversations"
+	"github.com/parallelworks/activate-studio/server-go/internal/extract/pagesread"
 	"github.com/parallelworks/activate-studio/server-go/internal/jsval"
 	"github.com/parallelworks/activate-studio/server-go/internal/kb"
 	"github.com/parallelworks/activate-studio/server-go/internal/libapi"
@@ -166,8 +167,10 @@ func (m *Module) pagesCache(lib libraries.Library) string {
 
 // withPages adds to a file's text for read_kb_file the pages its library
 // did not read of it (a scanned document), from the record its
-// extraction cache keeps, so that the answer says what was not read.
-func (m *Module) withPages(lib libraries.Library, rel string, t toolText) toolText {
+// extraction cache keeps, so that the answer says what was not read; and,
+// where the person may press Read the remaining pages for it (the person
+// the context carries, withPerson), how to read them.
+func (m *Module) withPages(c context.Context, lib libraries.Library, rel string, t toolText) toolText {
 	if !t.has {
 		return t
 	}
@@ -176,9 +179,21 @@ func (m *Module) withPages(lib libraries.Library, rel string, t toolText) toolTe
 		return t
 	}
 	if rec, ok := kb.CachedPages(rel, cache); ok {
-		t.label += "\n[" + rec.Sentence() + " Say so when the answer may be on those pages.]"
+		said := rec.Sentence()
+		if r, _ := c.Value(personKey{}).(*http.Request); rec.Readable() > 0 && kb.PressHere(r, lib.ID, lib.Primary) {
+			said += " " + pagesread.HowToReadRest
+		}
+		t.label += "\n[" + said + " Say so when the answer may be on those pages.]"
 	}
 	return t
+}
+
+// personKey carries the request of the person a tool runs for, in a
+// context a read is given (withPerson).
+type personKey struct{}
+
+func withPerson(c context.Context, r *http.Request) context.Context {
+	return context.WithValue(c, personKey{}, r)
 }
 
 // kbFileText is read_kb_file's text of a file (indexTextForTool) with the
@@ -188,7 +203,7 @@ func (m *Module) kbFileText(c context.Context, lib libraries.Library, rel string
 	if err != nil {
 		return t, err
 	}
-	return m.withPages(lib, rel, t), nil
+	return m.withPages(c, lib, rel, t), nil
 }
 
 // indexTextForTool is a file's text for read_kb_file: the index's, then the
@@ -366,7 +381,7 @@ func (m *Module) readTool(r *http.Request, args map[string]any, ctx ToolCtx, rea
 	if m.Corpus == nil {
 		return nil, errNotHere
 	}
-	c := r.Context()
+	c := withPerson(r.Context(), r)
 	if list, ok := arg(args, "paths").([]any); ok && len(list) > 0 {
 		var paths []string
 		for _, p := range list {
