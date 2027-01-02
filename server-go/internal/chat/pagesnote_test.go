@@ -29,8 +29,8 @@ func TestReadKBFileSaysThePagesNotRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	put("long.pdf", stamp+" <!-- studio pages 180, not read: 31-180 (page limit) -->\nSCANNED-TEXT\n")
-	put("short.pdf", stamp+"\nSHORT-TEXT\n<!-- studio pages 9, not read: 2-9 (page limit) -->\n")
+	put("long.pdf", stamp+" <!-- studio pages 180, not read: p31-180 -->\nSCANNED-TEXT\n")
+	put("short.pdf", stamp+"\nSHORT-TEXT\n<!-- studio pages 9, not read: p2-9 -->\n")
 	r := httptest.NewRequest("POST", "/", nil)
 	read := func(path string) string {
 		t.Helper()

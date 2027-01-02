@@ -40,7 +40,7 @@ func TestExportSaysThePagesNotRead(t *testing.T) {
 	}
 	for _, q := range []string{
 		"CREATE TABLE studio_pages (tinode TEXT, fname TEXT, pages INTEGER, unread INTEGER, record TEXT)",
-		"INSERT INTO studio_pages VALUES ('101', 'f101', 180, 150, '<!-- studio pages 180, not read: 31-180 (page limit) -->')",
+		"INSERT INTO studio_pages VALUES ('101', 'f101', 180, 150, '<!-- studio pages 180, not read: p31-180 -->')",
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -82,9 +82,15 @@ func TestPagesKeysOnlyForAFileReadInPart(t *testing.T) {
 	if len(meta) != 1 || len(prov) != 1 {
 		t.Errorf("read whole got keys: %v %v", meta, prov)
 	}
-	PagesKeys(meta, prov, pagesRecord(t, "<!-- studio pages 40, not read: 7 (failed), 31-40 (page limit) -->"))
+	PagesKeys(meta, prov, pagesRecord(t, "<!-- studio pages 40, not read: f7 p31-40 -->"))
 	if meta["pages"] != 40 || prov["text_pages"].(map[string]any)["not_read"] != "7 (failed), 31-40 (page limit)" || prov["text_pages"].(map[string]any)["unread"] != 11 {
 		t.Errorf("read in part: %v %v", meta, prov)
+	}
+	// Failed pages the record counts without their numbers.
+	meta, prov = map[string]any{}, map[string]any{}
+	PagesKeys(meta, prov, pagesRecord(t, "<!-- studio pages 180, not read: f+12 p46-180 -->"))
+	if tp := prov["text_pages"].(map[string]any); meta["pages"] != 180 || tp["not_read"] != "12 pages (failed), 46-180 (page limit)" || tp["unread"] != 147 {
+		t.Errorf("counted: %v %v", meta, prov)
 	}
 }
 

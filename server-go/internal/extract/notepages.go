@@ -26,13 +26,15 @@ import (
 // entry of one that was read with OCR and has more scanned pages than the
 // page limit gets its record, on its first line as a pass writes it now.
 // What an entry written before the record says is taken from the entry and
-// the PDF alone, with no OCR: the pages downmark asks OCR about (those with
-// no text, or little text and pictures) past the first ocrMaxPages, that
-// paint a picture and have no OCR mark, were left unread for the page
-// limit (one that paints none has nothing OCR reads); after the OCR of
+// the PDF alone, with no OCR: where downmark asks OCR about more than
+// ocrMaxPages pages (those with no text, or little text and pictures),
+// those of them that paint a picture and have no OCR mark were left unread
+// for the page limit, wherever they stand, as downmark asks about pages
+// several at once (one that paints none has nothing OCR reads); after the OCR of
 // the fallback reader (OCRHeader), the pages past ocrMaxPages. An entry's
 // text is never changed, only its first line, so its words and passages
-// stay as they are.
+// stay as they are. An entry whose record says it was read to its end
+// (pagesread) is whole, and is left as it is.
 
 // notedFile is where NotePages keeps, in a cache, when it last looked.
 const notedFile = ".pages-noted.json"
@@ -130,6 +132,11 @@ func NotePages(ctx context.Context, o NoteOptions) (PagesNoted, error) {
 		}
 		rel := filepath.ToSlash(strings.TrimSuffix(relEntry, ".txt"))
 		pages, has := EntryPages(p)
+		if pages.ReadToEnd {
+			// Read to its end after the build: whole, and not one
+			// written before the record.
+			return nil
+		}
 		if !has {
 			info, err := d.Info()
 			if err != nil || !info.ModTime().After(since) {
@@ -219,9 +226,17 @@ func noteEntry(ctx context.Context, file, src string) (rec pagesread.Record, mar
 			n, _ := strconv.Atoi(m[1])
 			read[n] = true
 		}
-		for i, p := range asked {
-			if i >= ocrMaxPages && p.pictures && !read[p.number] {
-				unread[p.number] = pagesread.PageLimit
+		// downmark asks about pages several at once, so the pages that
+		// got a turn are the first to come, not the first in order: past
+		// ocrMaxPages asked, every page asked that paints a picture and
+		// has no mark was not read, wherever it stands. A page of only a
+		// photo that gave no text is named too; reading it once more
+		// costs less than a page that nobody misses.
+		if len(asked) > ocrMaxPages {
+			for _, p := range asked {
+				if p.pictures && !read[p.number] {
+					unread[p.number] = pagesread.PageLimit
+				}
 			}
 		}
 	} else {

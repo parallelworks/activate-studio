@@ -18,54 +18,44 @@ func TestThePrefixesAreThoseTheStudioWrites(t *testing.T) {
 	}
 }
 
-// TestTheTextLimitIsAReason: pages past the text the Studio keeps of a
-// file are recorded as such, read back from the first line and from the
-// comment an index keeps, and said.
-func TestTheTextLimitIsAReason(t *testing.T) {
-	whys := map[int]pagesread.Why{7: pagesread.Failed}
-	for p := 231; p <= 260; p++ {
-		whys[p] = pagesread.TextLimit
-	}
-	r := pagesread.Build(260, whys)
-	c := r.Comment(200)
-	if c != "<!-- studio pages 260, not read: 7 (failed), 231-260 (text limit) -->" {
-		t.Fatalf("%q", c)
-	}
-	for _, head := range []string{
+// heads are a comment on each kind of first line the Studio writes.
+func heads(c string) []string {
+	return []string{
 		extract.ProvenancePrefix + "0.10.0 --> " + c + " " + kb.StampPrefix + "1 2 3 x -->\ntext",
 		kb.StampPrefix + "1 2 3 x --> " + c + "\ntext",
-	} {
-		got, ok := pagesread.FromHead(head)
-		if !ok || got.Unread() != 31 || got.NotRead[1] != (pagesread.Span{First: 231, Last: 260, Why: pagesread.TextLimit}) {
-			t.Errorf("%q: %+v %v", head, got, ok)
-		}
-	}
-	if got, ok := pagesread.FromComment(c); !ok || got.Unread() != 31 {
-		t.Errorf("comment: %+v %v", got, ok)
-	}
-	want := "Pages 7 and 231 to 260 of 260 were not read: the Studio keeps at most 500,000 characters of a file's text; one page could not be read."
-	if got := r.Sentence(); got != want {
-		t.Errorf("%q\nwant %q", got, want)
 	}
 }
 
-// A record goes on the first line and comes back as it was; where its
-// spans do not fit the room, each reason is taken from its first page to
-// its last, and where that does not fit either, there is none.
+// TestARecordComesBackFromTheFirstLine: a record goes on either first line
+// with a letter for each reason, and comes back as it was, from the line
+// and from the comment an index keeps; a first line without it is what it
+// was.
 func TestARecordComesBackFromTheFirstLine(t *testing.T) {
-	r := pagesread.Build(180, map[int]pagesread.Why{7: pagesread.Failed, 31: pagesread.PageLimit, 32: pagesread.PageLimit, 33: pagesread.PageLimit, 181: pagesread.Failed})
+	whys := map[int]pagesread.Why{7: pagesread.Failed, 12: pagesread.Failed, 31: pagesread.PageLimit, 32: pagesread.PageLimit, 33: pagesread.PageLimit, 40: pagesread.TimeLimit, 181: pagesread.Failed}
+	for p := 150; p <= 180; p++ {
+		whys[p] = pagesread.TextLimit
+	}
+	r := pagesread.Build(180, whys)
 	c := r.Comment(200)
-	if c != "<!-- studio pages 180, not read: 7 (failed), 31-33 (page limit) -->" {
+	if c != "<!-- studio pages 180, not read: f7,12 p31-33 t40 x150-180 -->" {
 		t.Fatalf("%q", c)
 	}
-	for _, head := range []string{
-		extract.ProvenancePrefix + "0.10.0 --> " + c + " " + kb.StampPrefix + "1 2 3 x -->\ntext",
-		kb.StampPrefix + "1 2 3 x --> " + c + "\ntext",
-	} {
+	if r.NotReadSaid() != "7,12 (failed), 31-33 (page limit), 40 (time limit), 150-180 (text limit)" || r.Unread() != 37 {
+		t.Errorf("%q %d", r.NotReadSaid(), r.Unread())
+	}
+	for _, head := range heads(c) {
 		got, ok := pagesread.FromHead(head)
-		if !ok || got.Comment(200) != c || got.Unread() != 4 {
+		if !ok || got.Comment(200) != c || got.Unread() != 37 {
 			t.Errorf("%q: %+v %v", head, got, ok)
 		}
+		line, _, _ := strings.Cut(head, "\n")
+		stripped := pagesread.Strip(line)
+		if strings.Contains(stripped, "studio pages") || strings.Contains(stripped, "  ") || !strings.Contains(stripped, kb.StampPrefix) {
+			t.Errorf("strip: %q", stripped)
+		}
+	}
+	if got, ok := pagesread.FromComment(c); !ok || got.Unread() != 37 {
+		t.Errorf("comment: %+v %v", got, ok)
 	}
 	// Not the Studio's first line, or on a later line: no record.
 	for _, head := range []string{c + "\ntext", "text\n" + extract.ProvenancePrefix + "0.10.0 --> " + c, kb.StampPrefix + "1 2 3 x -->\n" + c} {
@@ -73,20 +63,88 @@ func TestARecordComesBackFromTheFirstLine(t *testing.T) {
 			t.Errorf("a record in %q", head)
 		}
 	}
-	// A page past the count is no record.
-	if _, ok := pagesread.FromHead(kb.StampPrefix + "x --> <!-- studio pages 10, not read: 31-40 (page limit) -->\n"); ok {
-		t.Error("pages past the count")
+	// A page or a count past the pages, a letter not known, or the words
+	// of the record's first form: no record.
+	for _, bad := range []string{
+		"<!-- studio pages 10, not read: p31-40 -->",
+		"<!-- studio pages 10, not read: f+11 -->",
+		"<!-- studio pages 10, not read: q3 -->",
+		"<!-- studio pages 180, not read: 31-180 (page limit) -->",
+	} {
+		if _, ok := pagesread.FromHead(kb.StampPrefix + "x --> " + bad + "\n"); ok {
+			t.Errorf("a record of %q", bad)
+		}
 	}
-	many := map[int]pagesread.Why{}
-	for p := 1; p <= 60; p += 2 {
-		many[p] = pagesread.Failed
+}
+
+// TestCountedPagesComeBackAndAreSaid: pages counted without their numbers
+// come back from the line, count in Unread, and are said in words.
+func TestCountedPagesComeBackAndAreSaid(t *testing.T) {
+	c := "<!-- studio pages 180, not read: f+12 p46-180 -->"
+	for _, head := range heads(c) {
+		r, ok := pagesread.FromHead(head)
+		if !ok || r.Unread() != 147 || r.Comment(200) != c {
+			t.Fatalf("%q: %+v %v", head, r, ok)
+		}
+		if got := r.NotReadSaid(); got != "12 pages (failed), 46-180 (page limit)" {
+			t.Errorf("%q", got)
+		}
+		want := "Pages 46 to 180 and 12 other pages of 180 were not read: the Studio reads at most 30 scanned pages of a file when it builds a library; 12 pages could not be read."
+		if got := r.Sentence(); got != want {
+			t.Errorf("%q\nwant %q", got, want)
+		}
 	}
-	m := pagesread.Build(60, many)
-	if c := m.Comment(60); c != "<!-- studio pages 60, not read: 1-59 (failed) -->" {
-		t.Errorf("coarse: %q", c)
+	r, _ := pagesread.FromComment("<!-- studio pages 180, not read: f+1 -->")
+	if r.Unread() != 1 || r.Sentence() != "1 page of 180 was not read: one page could not be read." {
+		t.Errorf("%+v %q", r, r.Sentence())
 	}
-	if c := m.Comment(20); c != "" {
-		t.Errorf("no room: %q", c)
+}
+
+// TestWhatDoesNotFitIsCounted: where the pages do not fit, the failed
+// ones are counted, never taken from the first to the last; then the
+// limits' pages are taken from the first to the last, where that takes in
+// no page of another reason (pages read between them are then counted, as
+// a last resort); then the text limit's are counted; then all.
+func TestWhatDoesNotFitIsCounted(t *testing.T) {
+	whys := map[int]pagesread.Why{5: pagesread.Failed, 9: pagesread.Failed, 170: pagesread.Failed}
+	for p := 31; p <= 60; p += 2 {
+		whys[p] = pagesread.PageLimit
+	}
+	for p := 161; p <= 169; p++ {
+		whys[p] = pagesread.TextLimit
+	}
+	r := pagesread.Build(180, whys)
+	for _, c := range []struct {
+		room int
+		want string
+	}{
+		{200, "<!-- studio pages 180, not read: f5,9,170 p31,33,35,37,39,41,43,45,47,49,51,53,55,57,59 x161-169 -->"},
+		{99, "<!-- studio pages 180, not read: f+3 p31,33,35,37,39,41,43,45,47,49,51,53,55,57,59 x161-169 -->"},
+		{60, "<!-- studio pages 180, not read: f+3 p31-59 x161-169 -->"},
+		{55, "<!-- studio pages 180, not read: f+3 p31-59 x+9 -->"},
+		{50, "<!-- studio pages 180, not read: f+3 p+15 x+9 -->"},
+		{48, ""},
+	} {
+		got := r.Comment(c.room)
+		if got != c.want {
+			t.Errorf("room %d: %q\nwant %q", c.room, got, c.want)
+			continue
+		}
+		// From the first to the last counts the pages read between (the
+		// last resort); every other form counts exactly.
+		want := r.Unread()
+		if strings.Contains(got, "p31-59") {
+			want += 14
+		}
+		if back, ok := pagesread.FromComment(got); got != "" && (!ok || back.Unread() != want) {
+			t.Errorf("room %d: %+v %v", c.room, back, ok)
+		}
+	}
+	// Taken from the first to the last, the page limit's pages would take
+	// in a failed page: they are counted.
+	r = pagesread.Build(180, map[int]pagesread.Why{31: pagesread.PageLimit, 32: pagesread.Failed, 33: pagesread.PageLimit, 35: pagesread.PageLimit, 37: pagesread.PageLimit})
+	if got := r.Comment(50); got != "<!-- studio pages 180, not read: f+1 p+4 -->" {
+		t.Errorf("takes in: %q", got)
 	}
 }
 
@@ -97,6 +155,7 @@ func TestTheSentenceSaysWhichAndWhy(t *testing.T) {
 	}{
 		{map[int]pagesread.Why{45: pagesread.PageLimit}, "Page 45 of 50 was not read: the Studio reads at most 30 scanned pages of a file when it builds a library."},
 		{map[int]pagesread.Why{31: pagesread.TimeLimit, 32: pagesread.TimeLimit, 40: pagesread.Failed}, "Pages 31 to 32 and 40 of 50 were not read: reading the scanned pages took longer than the time the Studio gives a file; one page could not be read."},
+		{map[int]pagesread.Why{7: pagesread.Failed, 48: pagesread.TextLimit, 49: pagesread.TextLimit, 50: pagesread.TextLimit}, "Pages 7 and 48 to 50 of 50 were not read: the Studio keeps at most 500,000 characters of a file's text; one page could not be read."},
 	} {
 		if got := pagesread.Build(50, c.whys).Sentence(); got != c.want {
 			t.Errorf("%q\nwant %q", got, c.want)
@@ -107,5 +166,29 @@ func TestTheSentenceSaysWhichAndWhy(t *testing.T) {
 	}
 	if !strings.HasPrefix(pagesread.Prefix, "<!-- ") {
 		t.Error(pagesread.Prefix)
+	}
+}
+
+// TestReadToTheEndIsAWholeRecord: the other form comes back from the first
+// line as whole (not Partial, nothing said), and a first line without it
+// is what it was.
+func TestReadToTheEndIsAWholeRecord(t *testing.T) {
+	r := pagesread.Record{Pages: 180, ReadToEnd: true}
+	c := r.Comment(200)
+	if c != "<!-- studio pages 180, read to the end -->" || r.Partial() || r.Sentence() != "" {
+		t.Fatalf("%q", c)
+	}
+	for _, head := range heads(c) {
+		got, ok := pagesread.FromHead(head)
+		if ok || !got.ReadToEnd || got.Pages != 180 || got.Partial() {
+			t.Errorf("%+v %v", got, ok)
+		}
+		line, _, _ := strings.Cut(head, "\n")
+		if s := pagesread.Strip(line); strings.Contains(s, "studio pages") || strings.Contains(s, "  ") {
+			t.Errorf("strip: %q", s)
+		}
+	}
+	if (pagesread.Record{Pages: 180}).Comment(200) != "" {
+		t.Error("a record read whole in a build has a comment")
 	}
 }

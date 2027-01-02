@@ -70,8 +70,8 @@ func TestTheIndexKeepsThePagesNotRead(t *testing.T) {
 	prov := extract.ProvenancePrefix + "0.10.0 -->"
 	put("long.pdf", "%PDF-1.4 long\n")
 	put("whole.pdf", "%PDF-1.4 whole\n")
-	put("notes.txt", "<!-- studio source 1 1 1 x --> <!-- studio pages 9, not read: 2-9 (page limit) -->\nthe wombat\n")
-	entry("long.pdf", prov+" <!-- studio pages 40, not read: 31-40 (page limit) -->\nthe quokka on page one\n")
+	put("notes.txt", "<!-- studio source 1 1 1 x --> <!-- studio pages 9, not read: p2-9 -->\nthe wombat\n")
+	entry("long.pdf", prov+" <!-- studio pages 40, not read: f+3 p31-40 -->\nthe quokka on page one\n")
 	entry("whole.pdf", prov+"\nthe numbat, every page\n")
 
 	n, kept := 0, 0
@@ -92,7 +92,7 @@ func TestTheIndexKeepsThePagesNotRead(t *testing.T) {
 	queries := []string{"quokka", "numbat", "wombat", "pages"}
 
 	fresh := write("")
-	want := "long.pdf 40 10 <!-- studio pages 40, not read: 31-40 (page limit) -->"
+	want := "long.pdf 40 13 <!-- studio pages 40, not read: f+3 p31-40 -->"
 	if got := pagesRows(t, db(fresh)); got != want {
 		t.Fatalf("fresh write: %q", got)
 	}
@@ -119,7 +119,7 @@ func TestTheIndexKeepsThePagesNotRead(t *testing.T) {
 
 	// An index an earlier Studio wrote has no table: the next write by
 	// this version gives it one.
-	entry("long.pdf", prov+" <!-- studio pages 40, not read: 31-40 (page limit) -->\nthe quokka on page one\n")
+	entry("long.pdf", prov+" <!-- studio pages 40, not read: f+3 p31-40 -->\nthe quokka on page one\n")
 	if got := pagesRows(t, db(write(whole))); got != want {
 		t.Fatalf("after an index with no table: %q", got)
 	}

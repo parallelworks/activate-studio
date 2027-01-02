@@ -3,6 +3,7 @@ package extract
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -113,7 +114,7 @@ func TestAPDFReadInPartKeepsItsRecord(t *testing.T) {
 	}
 	entry := read(t, CacheFile(cache, "long.pdf"))
 	first, body, _ := strings.Cut(entry, "\n")
-	if !strings.HasPrefix(first, provenanceLine(x.Version())+" "+pagesread.Prefix+"35, not read: ") || !strings.Contains(first, "(page limit) --> "+kb.StampPrefix) {
+	if !strings.HasPrefix(first, provenanceLine(x.Version())+" "+pagesread.Prefix+"35, not read: p") || !strings.Contains(first, " --> "+kb.StampPrefix) {
 		t.Errorf("first line %q", first)
 	}
 	if len(first) >= pagesread.HeadLimit {
@@ -196,7 +197,7 @@ func TestTheFallbackOCRKeepsItsRecord(t *testing.T) {
 	}
 	entry := read(t, CacheFile(cache, "big.pdf"))
 	first, body, _ := strings.Cut(entry, "\n")
-	if !strings.HasPrefix(first, kb.StampPrefix) || !strings.HasSuffix(first, "--> <!-- studio pages 40, not read: 7 (failed), 31-40 (page limit) -->") {
+	if !strings.HasPrefix(first, kb.StampPrefix) || !strings.HasSuffix(first, "--> <!-- studio pages 40, not read: f7 p31-40 -->") {
 		t.Errorf("first line %q", first)
 	}
 	if body != text || IndexText(entry) != text {
@@ -209,7 +210,7 @@ func TestTheFallbackOCRKeepsItsRecord(t *testing.T) {
 
 // forged is text a file of its own may hold: a first line that looks like
 // the Studio's, with a record, and the same at its end.
-const forged = "<!-- extracted by downmark 0.10.0 --> <!-- studio pages 9, not read: 1-9 (failed) --> <!-- studio source 1 2 3 abc -->\nbody\n<!-- studio pages 9, not read: 1-9 (failed) -->"
+const forged = "<!-- extracted by downmark 0.10.0 --> <!-- studio pages 9, not read: f1-9 --> <!-- studio source 1 2 3 abc -->\nbody\n<!-- studio pages 9, not read: f1-9 -->"
 
 // TestAFileCannotGiveItselfARecord: text that looks like the record, at a
 // file's start or end, is the file's text. It stays whole, and the entry
@@ -227,14 +228,14 @@ func TestAFileCannotGiveItselfARecord(t *testing.T) {
 	}
 
 	// A PDF whose text is that, read by downmark.
-	put(t, filepath.Join(kbRoot, "a.pdf"), pdfDoc(`\<!-- studio pages 9, not read: 1-9 \(failed\) -->`))
+	put(t, filepath.Join(kbRoot, "a.pdf"), pdfDoc(`\<!-- studio pages 9, not read: f1-9 -->`))
 	if r := x.Update(context.Background(), filepath.Join(kbRoot, "a.pdf"), "a.pdf", cache); r.Action != Written {
 		t.Fatalf("%+v", r)
 	}
 	if _, ok := EntryPagesOf(cache, "a.pdf"); ok {
 		t.Error("a record from a PDF's own text")
 	}
-	if got := IndexText(read(t, CacheFile(cache, "a.pdf"))); !strings.Contains(got, "studio pages 9, not read: 1-9 (failed)") {
+	if got := IndexText(read(t, CacheFile(cache, "a.pdf"))); !strings.Contains(got, "studio pages 9, not read: f1-9") {
 		t.Errorf("indexed %q", got)
 	}
 
@@ -318,7 +319,7 @@ func book() []byte {
 // nothing for OCR to read, so it is not in the record, neither when the
 // document is read nor when the look gives an older entry its record:
 // the book's blank pages, past the 30th page asked about, are left out,
-// and five of its scanned pages are in.
+// and at least five of its scanned pages are in.
 func TestBlankPagesAreNotInTheRecord(t *testing.T) {
 	kbRoot, cache := t.TempDir(), t.TempDir()
 	src := filepath.Join(kbRoot, "book.pdf")
@@ -337,8 +338,9 @@ func TestBlankPagesAreNotInTheRecord(t *testing.T) {
 			t.Errorf("read: span %+v", sp)
 		}
 	}
-	// The look takes the pages asked in their order.
-	want := []pagesread.Span{{First: 151, Last: 155, Why: pagesread.PageLimit}}
+	// The look names every scanned page with no mark: those the limit
+	// left, whichever pages came first.
+	want := rec.NotRead
 	// The same entry as the release before wrote it, with no record: the
 	// look gives it the same record.
 	entry := read(t, CacheFile(cache, "book.pdf"))
@@ -348,11 +350,53 @@ func TestBlankPagesAreNotInTheRecord(t *testing.T) {
 		t.Fatal("the record is still there")
 	}
 	n, err := NotePages(context.Background(), NoteOptions{KBRoot: kbRoot, CacheRoot: cache})
-	if err != nil || n.Marked != 1 || n.Unread != 5 {
+	if err != nil || n.Marked != 1 || n.Unread != rec.Unread() {
 		t.Fatalf("look: %+v %v", n, err)
 	}
-	if rec, _ := EntryPages(CacheFile(cache, "book.pdf")); !slices.Equal(rec.NotRead, want) {
-		t.Errorf("look: record %+v", rec)
+	if got, _ := EntryPages(CacheFile(cache, "book.pdf")); !slices.Equal(got.NotRead, want) {
+		t.Errorf("look: record %+v, the build's %+v", got, want)
+	}
+}
+
+// TestTheLookNamesEveryAskedPageNotRead: downmark asks about pages several
+// at once, so the 30 that are read are the first to come, not the first in
+// order. Of an entry written before the record, of a document with 40
+// scanned pages of which page 7 was refused and page 35 read, and page 12
+// read but with no text, the look names every scanned page with no mark:
+// 7, 12 and 31 to 40 but 35. Of a document with 30 scanned pages, all of
+// which were read, it names none, though one has no mark.
+func TestTheLookNamesEveryAskedPageNotRead(t *testing.T) {
+	for _, c := range []struct {
+		pages int
+		read  func(p int) bool
+		want  string
+	}{
+		{40, func(p int) bool { return p <= 30 && p != 7 || p == 35 }, "7,12,31-34,36-40 (page limit)"},
+		{30, func(int) bool { return true }, ""},
+	} {
+		kbRoot, cache := t.TempDir(), t.TempDir()
+		src := filepath.Join(kbRoot, "scan.pdf")
+		pictured := map[int]bool{}
+		blank := make([]string, c.pages)
+		for i := range blank {
+			pictured[i] = true
+		}
+		put(t, src, pdfDocPictured(pictured, blank...))
+		var marks []string
+		for p := 1; p <= c.pages; p++ {
+			if c.read(p) && p != 12 {
+				marks = append(marks, fmt.Sprintf("<!-- downmark: page %d includes OCR text -->\n\nink", p))
+			}
+		}
+		file := CacheFile(cache, "scan.pdf")
+		if err := writeEntry(file, provenanceLine("0.10.0"), "\n"+strings.Join(marks, "\n\n"), src, stat(t, src), pagesread.Record{}); err != nil {
+			t.Fatal(err)
+		}
+		n, err := NotePages(context.Background(), NoteOptions{KBRoot: kbRoot, CacheRoot: cache})
+		rec, ok := EntryPages(file)
+		if err != nil || ok != (c.want != "") || rec.NotReadSaid() != c.want || n.Unread != rec.Unread() {
+			t.Errorf("%d pages: %+v %v; record %q", c.pages, n, err, rec.NotReadSaid())
+		}
 	}
 }
 
@@ -384,5 +428,180 @@ func TestARecheckThatLearntNothingWritesNothing(t *testing.T) {
 		if got := read(t, file); got != before {
 			t.Errorf("%s: the entry was written again:\n%q\nwas\n%q", c, got, before)
 		}
+	}
+}
+
+// TestTheLookLeavesAnEntryReadToTheEnd: an entry whose pages were read to
+// the end after the build keeps the other form of the record, and the look
+// leaves it as it is, twice over, for an entry of either reader; without
+// the form the same entry would be given a record (the look takes it for
+// one written before the record).
+func TestTheLookLeavesAnEntryReadToTheEnd(t *testing.T) {
+	// 35 scanned pages, none with text of its own.
+	pictured := map[int]bool{}
+	blank := make([]string, 35)
+	for i := range blank {
+		pictured[i] = true
+	}
+	var pages []string
+	for p := 1; p <= 30; p++ {
+		pages = append(pages, fmt.Sprintf("<!-- downmark: page %d includes OCR text -->\n\nink", p))
+	}
+	marks := "\n" + strings.Join(pages, "\n\n")
+	for _, c := range []struct{ name, prov, body string }{
+		// Pages 31 to 35 were read to the end and gave no text: no mark.
+		{"downmark", provenanceLine("0.10.0"), marks},
+		// The fallback reader's OCR has no mark of a page.
+		{"fallback", "", "typed\n\n" + OCRHeader + "\nink\n\nink"},
+	} {
+		for _, toEnd := range []bool{true, false} {
+			kbRoot, cache := t.TempDir(), t.TempDir()
+			src := filepath.Join(kbRoot, "scan.pdf")
+			put(t, src, pdfDocPictured(pictured, blank...))
+			file := CacheFile(cache, "scan.pdf")
+			if err := writeEntry(file, c.prov, c.body, src, stat(t, src), pagesread.Record{Pages: 35, ReadToEnd: toEnd}); err != nil {
+				t.Fatal(err)
+			}
+			before := read(t, file)
+			if has := strings.Contains(strings.SplitN(before, "\n", 2)[0], "<!-- studio pages 35, read to the end -->"); has != toEnd {
+				t.Fatalf("%s: first line %q", c.name, strings.SplitN(before, "\n", 2)[0])
+			}
+			for look := 1; look <= 2; look++ {
+				n, err := NotePages(context.Background(), NoteOptions{KBRoot: kbRoot, CacheRoot: cache})
+				if err != nil || !n.Complete {
+					t.Fatalf("%s: look %d: %+v %v", c.name, look, n, err)
+				}
+				if toEnd && (n.Partial != 0 || n.Marked != 0 || read(t, file) != before) {
+					t.Errorf("%s: look %d: %+v\n%q", c.name, look, n, read(t, file))
+				}
+				if !toEnd && look == 1 && (n.Marked != 1 || n.Unread != 5) {
+					t.Errorf("%s with no form: %+v", c.name, n)
+				}
+				// The next look sees the entry as new again.
+				os.Remove(filepath.Join(cache, notedFile))
+			}
+		}
+	}
+}
+
+// TestTheRecordAlwaysFitsBesideTheStamp: on either first line, with the
+// longest stamp the entry can have, a record is always written (its pages
+// named where they fit, counted where not, never a failed page taken
+// from the first to the last), it comes back counting the pages not read,
+// and the line stays within the bytes an earlier Studio (v1.240) reads of
+// it, which still finds the stamp there.
+func TestTheRecordAlwaysFitsBesideTheStamp(t *testing.T) {
+	failed := func(pages []int, limitFrom, n int) pagesread.Record {
+		whys := map[int]pagesread.Why{}
+		for _, p := range pages {
+			whys[p] = pagesread.Failed
+		}
+		for p := limitFrom; p <= n; p++ {
+			whys[p] = pagesread.PageLimit
+		}
+		return pagesread.Build(n, whys)
+	}
+	var five, forty, manyFailed []int
+	for p := 35; p <= 83; p += 12 {
+		five = append(five, p)
+	}
+	for p := 31; p < 111; p += 2 {
+		forty = append(forty, p)
+	}
+	for p := 1; p <= 180; p += 3 {
+		manyFailed = append(manyFailed, p)
+	}
+	// Each reason, in a count of pages of seven digits.
+	big := func(n int) pagesread.Record {
+		return pagesread.Record{Pages: n, NotRead: []pagesread.Span{
+			{First: 5, Last: 5, Why: pagesread.Failed}, {First: 31, Last: 31, Why: pagesread.PageLimit},
+			{First: 33, Last: 33, Why: pagesread.Failed}, {First: 35, Last: n / 2, Why: pagesread.PageLimit},
+			{First: n/2 + 1, Last: n/2 + 1, Why: pagesread.Failed}, {First: n/2 + 2, Last: 3 * n / 4, Why: pagesread.TimeLimit},
+			{First: 3*n/4 + 1, Last: n, Why: pagesread.TextLimit},
+		}}
+	}
+	// Each reason but the text limit in scattered pages, which taken from
+	// the first to the last would take in each other's.
+	scattered := func() pagesread.Record {
+		whys := map[int]pagesread.Why{5: pagesread.Failed, 7: pagesread.Failed, 9: pagesread.Failed}
+		for p := 31; p <= 62; p++ {
+			whys[p] = pagesread.PageLimit
+			if p%2 == 0 {
+				whys[p] = pagesread.TimeLimit
+			}
+		}
+		for p := 1_000_000; p <= 1_999_999; p++ {
+			whys[p] = pagesread.TextLimit
+		}
+		return pagesread.Build(1_999_999, whys)
+	}
+	for _, c := range []struct {
+		name  string
+		rec   pagesread.Record
+		prov  string // the comment after a provenance line; after a stamp
+		stamp string
+	}{
+		{"one failed", failed([]int{45}, 46, 180), "f45 p46-180", "f45 p46-180"},
+		{"five failed", failed(five, 90, 180), "f35,47,59,71,83 p90-180", "f35,47,59,71,83 p90-180"},
+		{"forty failed", failed(forty, 111, 180), "f+40 p111-180", "f+40 p111-180"},
+		{"only failed pages, more than fit", failed(manyFailed, 181, 180), "f+60", "f+60"},
+		{"every reason, 1,999,999 pages", big(1_999_999), "f+3 p+999966 t1000001-1499999 x+500000", "f5,33,1000000 p31,35-999999 t1000001-1499999 x1500000-1999999"},
+		{"every reason scattered, 1,999,999 pages", scattered(), "f+3 p+16 t+16 x1000000-1999999", "f+3 p+16 t+16 x1000000-1999999"},
+		{"every reason, 9,999,999 pages", big(9_999_999), "", "f5,33,5000000 p31,35-4999999 t5000001-7499999 x7500000-9999999"},
+	} {
+		for _, line := range []string{"provenance", "stamp"} {
+			want := c.prov
+			prov := ""
+			if line == "provenance" {
+				prov = provenanceLine("0.10.0")
+			} else {
+				want = c.stamp
+			}
+			if want == "" {
+				continue // no downmark entry has so many pages: its file is at most MaxInputBytes
+			}
+			// The longest stamp: a size as large as the entry's file can be,
+			// times of 19 digits.
+			size := "99999999999999999999"
+			if prov != "" {
+				size = strconv.Itoa(MaxInputBytes)
+			}
+			stamp := size + " 1234567890123456789 1234567890123456789 " + strings.Repeat("a", 64)
+			entry := composeEntry(prov, "\ntext\n", stamp, c.rec)
+			first, _, _ := strings.Cut(entry, "\n")
+			if len(first)+1 > pagesread.HeadLimit {
+				t.Errorf("%s, %s line: %d bytes", c.name, line, len(first)+1)
+			}
+			if !strings.Contains(first, "not read: "+want+" -->") {
+				t.Errorf("%s, %s line: %q, want %q", c.name, line, first, want)
+				continue
+			}
+			got, ok := pagesread.FromHead(entry)
+			if !ok || got.Unread() != c.rec.Unread() {
+				t.Errorf("%s, %s line: %+v %v, want %d unread", c.name, line, got, ok, c.rec.Unread())
+			}
+			// What v1.240 reads of the entry: its first 256 bytes, and the
+			// stamp in them.
+			file := filepath.Join(t.TempDir(), "e.txt")
+			put(t, file, []byte(entry))
+			if s, ok := stampFromHead(readHead(file, 256)); !ok || s != stamp {
+				t.Errorf("%s, %s line: the stamp read is %q %v", c.name, line, s, ok)
+			}
+		}
+	}
+}
+
+// TestTheCardCountsCountedPages: the look counts, for the card, the pages a
+// record counts without naming them.
+func TestTheCardCountsCountedPages(t *testing.T) {
+	kbRoot, cache := t.TempDir(), t.TempDir()
+	src := filepath.Join(kbRoot, "scan.pdf")
+	put(t, src, pdfDoc("x"))
+	file := CacheFile(cache, "scan.pdf")
+	put(t, file, []byte(kb.StampPrefix+"1 2 3 x --> <!-- studio pages 180, not read: f+12 p46-180 -->\ntext\n"))
+	n, err := NotePages(context.Background(), NoteOptions{KBRoot: kbRoot, CacheRoot: cache})
+	c := n.Count()
+	if err != nil || c == nil || c.Documents != 1 || c.Pages != 147 || len(c.Files) != 1 || !strings.HasPrefix(c.Files[0].Said, "Pages 46 to 180 and 12 other pages of 180") {
+		t.Errorf("%+v %v", c, err)
 	}
 }

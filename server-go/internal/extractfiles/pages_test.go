@@ -23,7 +23,7 @@ func TestGUFIFormatSaysThePagesNotRead(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	prov := extract.ProvenancePrefix + x.Version() + " -->"
 	for name, entry := range map[string]string{
-		"part.pdf":  prov + " <!-- studio pages 180, not read: 31-180 (page limit) -->\nthe heron colony, page one\n",
+		"part.pdf":  prov + " <!-- studio pages 180, not read: p31-180 -->\nthe heron colony, page one\n",
 		"whole.pdf": prov + "\nthe kestrel survey, every page\n",
 	} {
 		p := extract.CacheFile(cache, name)

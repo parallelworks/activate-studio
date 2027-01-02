@@ -19,7 +19,7 @@ func TestALookCountsTheDocumentsReadInPart(t *testing.T) {
 	os.WriteFile(filepath.Join(kb, "scan.pdf"), []byte("%PDF-1.4\n"), 0o644)
 	time.Sleep(5 * time.Millisecond)
 	p := extract.CacheFile(cache, "scan.pdf")
-	os.WriteFile(p, []byte(extract.ProvenancePrefix+"0.10.0 --> <!-- studio pages 180, not read: 31-180 (page limit) -->\nwords\n"), 0o644)
+	os.WriteFile(p, []byte(extract.ProvenancePrefix+"0.10.0 --> <!-- studio pages 180, not read: p31-180 -->\nwords\n"), 0o644)
 	c, keep := LookPages(t.Context(), extract.NoteOptions{KBRoot: kb, CacheRoot: cache})
 	if keep || c == nil || c.Documents != 1 || c.Pages != 150 || len(c.Files) != 1 || c.Files[0].Path != "scan.pdf" {
 		t.Fatalf("%+v %v", c, keep)
