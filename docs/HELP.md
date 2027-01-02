@@ -172,6 +172,8 @@ A folder added as a library of its own inside another library's folder gives eac
 
 When a library is left out or searched only in part, a line names it and says why, such as **Left out: Shared library (not indexed yet).** Its name opens its card in Settings. The Search box of **One sidebar** says it under its results; click the line for the Search page.
 
+A gray line is no fault: those folders are closed to the account.
+
 When you leave the Search page and open it again, the line starts with the time of that search.
 
 Where no file in a library was found with the word searched, its files found by meaning are still listed, and a line says they are the nearest to it. Not for Chinese, Japanese, Korean, Thai and other scripts written without spaces, whose words the index does not split.
@@ -262,6 +264,7 @@ Labels group files without moving them. Label a folder and everything in it carr
 - **Show applied labels in the tree**, above the tree, shows each item's labels.
 - Search, Query<!-- ai --> and the chat's libraries<!-- /ai --> can keep only files with a label. In Search, click its chip under the box.
 - In the main library, labels are saved on the files. In every other library, a folder on this computer that is **Read and write** included, the Studio keeps them and the panel says **Saved in the Studio, not on the files.** They go when the library is removed.
+- Labels stay when a folder cannot be read for a while, such as on a disk that is not mounted.
 <!-- ai -->- **Suggest labels…**, on a folder's right-click menu, asks the model for labels for the files in it that have none. Nothing is saved until you accept.<!-- /ai -->
 
 ## Stats and History

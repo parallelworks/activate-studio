@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -513,11 +512,11 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			done := make(chan []gufi.WalkRow, 1)
 			wctx, stop := context.WithCancel(ctx)
 			defer stop()
-			// Folders of a library on another computer that its account
-			// there may not open: the walk answers without them.
-			var denied *deniedSink
-			if members[0].Remote() && !e.personRoot(members[0].IndexRoot) {
-				wctx, denied = withDeniedSink(wctx)
+			// Folders of an index its account may not open, and damaged
+			// ones: the walk answers without them.
+			var unread *unreadSink
+			if !e.personRoot(members[0].IndexRoot) {
+				wctx, unread = withUnreadSink(wctx)
 			}
 			// A root (or a folder of one) the walk found not there: its
 			// library was not searched, or only in part.
@@ -531,7 +530,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 			go func() {
 				// Labels: the labeled paths of each library, and what asks
 				// whether a file carries one.
-				paths, covers := map[string][]string{}, map[string]labelCover{}
+				paths, covers, inPart := map[string][]string{}, map[string]labelCover{}, map[string]bool{}
 				members := members
 				if limited {
 					var read []libraries.Library
@@ -544,6 +543,7 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 							continue
 						}
 						if part != "" {
+							inPart[l.ID] = true
 							o.Omitted.Add(libraries.Omission{ID: l.ID, Label: l.Label, Reason: part, Partial: true})
 						}
 						paths[l.IndexRoot], covers[l.ID] = ps, coverOf(ps)
@@ -593,33 +593,16 @@ func (e *Engine) SearchScope(ctx context.Context, libs []libraries.Library, q st
 							rows = append(rows, c)
 						}
 					}
-					if denied.wasAsked() {
+					if unread.wasAsked() {
 						for _, l := range members {
 							o.heard.answered(l)
 						}
 					}
-					if paths := denied.list(); len(paths) > 0 {
+					if u, gone := unread.said(), missing.list(); !u.None() || len(gone) > 0 {
 						for _, l := range members {
-							root, err := e.RemoteIndexRoot(l.IndexRoot)
-							if err != nil {
-								continue
-							}
-							if why, partial := libraries.RemoteDeniedReason(l, root, paths); why != "" {
-								o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: partial})
-							}
-						}
-					}
-					if paths := missing.list(); len(paths) > 0 {
-						for _, l := range members {
-							root, _ := filepath.Abs(l.IndexRoot)
-							if l.Remote() {
-								var err error
-								if root, err = e.RemoteIndexRoot(l.IndexRoot); err != nil {
-									continue
-								}
-							}
-							if why, partial := libraries.MissingReason(l, root, paths); why != "" {
-								o.leaveOut(libraries.Omission{ID: l.ID, Label: l.Label, Reason: why, Partial: partial})
+							// Labels read in part have said it.
+							if om := e.unreadIn(l, u, gone); om != nil && !(om.Partial && inPart[l.ID]) {
+								o.leaveOut(*om)
 							}
 						}
 					}

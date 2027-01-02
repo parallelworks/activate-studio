@@ -3,7 +3,6 @@ package remote
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -74,8 +73,6 @@ type staleState struct {
 	// asked: the last one asked, by socket.
 	asking map[string]*asking
 	asked  map[string]*askNote
-	// renewed: when a proof last ended a socket's master, found dead.
-	renewed map[string]time.Time
 	// slow: the slowest answer a socket's master gave lately (answer.go).
 	slow map[string]slowAnswer
 	// noLine: an answer over an old connection came without sessionLine,
@@ -84,7 +81,7 @@ type staleState struct {
 }
 
 func newStaleState() staleState {
-	return staleState{silent: map[string]time.Time{}, heard: map[string]*atomic.Int64{}, proved: map[string]time.Time{}, proving: map[string]chan struct{}{}, held: map[string]time.Time{}, asking: map[string]*asking{}, asked: map[string]*askNote{}, renewed: map[string]time.Time{}, slow: map[string]slowAnswer{}}
+	return staleState{silent: map[string]time.Time{}, heard: map[string]*atomic.Int64{}, proved: map[string]time.Time{}, proving: map[string]chan struct{}{}, held: map[string]time.Time{}, asking: map[string]*asking{}, asked: map[string]*askNote{}, slow: map[string]slowAnswer{}}
 }
 
 // sessionLine is what ssh says at -v once the master has the far side's
@@ -423,9 +420,6 @@ func (p *Pool) endDead(site, key, sock string, e probeEnd, heard func() bool) ve
 	} else {
 		p.noteReached(site, key)
 	}
-	p.staleMu.Lock()
-	p.renewed[sock] = time.Now()
-	p.staleMu.Unlock()
 	// Marked before the master ends: a session riding on it may end with
 	// it and be settled (fail) before it is dropped here.
 	type gone struct {
@@ -515,49 +509,4 @@ var muxLost = regexp.MustCompile(`mux_client_request_session: read from master f
 // says, in place of ssh's own words.
 func connectionEnded(site string) error {
 	return apierr.New(502, "%s: the connection to it ended while this ran. Press again to go over a new one.", SiteName(site))
-}
-
-// renewedSince is whether a proof ended sock's master, found dead, since
-// a second before t (a call's ssh may have reached it just before).
-func (p *Pool) renewedSince(sock string, t time.Time) bool {
-	p.staleMu.Lock()
-	defer p.staleMu.Unlock()
-	at, ok := p.renewed[sock]
-	return ok && at.After(t.Add(-time.Second))
-}
-
-// renewWait is how long a read asked once more waits for the new shared
-// connection, which the press that renewed it is making.
-var renewWait = 5 * time.Second
-
-// againOverNew runs argv once more over sock's new master, within left
-// and at most renewWait waiting for the master, never signing in
-// (OverOpen). ok is false where it was not run: no new master in time,
-// input that cannot be read again, or no time left.
-func (p *Pool) againOverNew(ctx context.Context, site, key, sock string, argv []string, input io.Reader, left time.Duration) (Result, error, bool) {
-	if input != nil {
-		sk, isSeeker := input.(io.Seeker)
-		if !isSeeker {
-			return Result{}, nil, false
-		}
-		if _, err := sk.Seek(0, io.SeekStart); err != nil {
-			return Result{}, nil, false
-		}
-	}
-	from := time.Now()
-	end := from.Add(min(left, renewWait))
-	for !masterLive(sock) {
-		if time.Now().After(end) || ctx.Err() != nil {
-			return Result{}, nil, false
-		}
-		time.Sleep(masterPoll)
-	}
-	if left -= time.Since(from); left <= 0 {
-		return Result{}, nil, false
-	}
-	r, err := p.OverOpen(ctx, site, key, argv, left, input)
-	if errors.Is(err, ErrNotOpen) {
-		return Result{}, nil, false
-	}
-	return r, err, true
 }

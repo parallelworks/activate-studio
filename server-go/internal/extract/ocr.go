@@ -192,11 +192,18 @@ func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) string {
 		return ""
 	}
 	defer os.RemoveAll(tmp)
-	if err := x.render(ctx, path, limit, filepath.Join(tmp, "page")); err != nil {
-		return ""
+	err = x.render(ctx, path, limit, filepath.Join(tmp, "page"))
+	if ctx.Err() != nil {
+		return "" // the pass stopped
 	}
 	pngs, _ := filepath.Glob(filepath.Join(tmp, "page*.png"))
 	sort.Strings(pngs)
+	if err != nil {
+		// The render ran out of time: the pages it drew are read, and the
+		// one it was writing only where it is whole.
+		pngs = drawnPages(pngs)
+		x.log("the pages of %s took more than %s to draw: %d of %d are read", path, ocrRenderTimeout, len(pngs), limit)
+	}
 	parts := make([]string, len(pngs))
 	var wg sync.WaitGroup
 	for i, png := range pngs {
@@ -221,11 +228,29 @@ func (x *Extractor) pdfOCR(ctx context.Context, path string, pages int) string {
 	return OCRHeader + "\n" + strings.Join(keep, "\n\n")
 }
 
+// drawnPages are the pages a render that ran out of time left whole: every
+// page but the last it wrote, which it may have been writing when it was
+// stopped, and that one too where it is a whole PNG.
+func drawnPages(pngs []string) []string {
+	if len(pngs) == 0 {
+		return nil
+	}
+	last := pngs[len(pngs)-1]
+	if b, err := os.ReadFile(last); err == nil && bytes.HasSuffix(b, pngEnd) {
+		return pngs
+	}
+	return pngs[:len(pngs)-1]
+}
+
+// pngEnd is the chunk a PNG ends with: IEND, empty, and its checksum.
+var pngEnd = []byte{0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82}
+
 // render writes pages 1 to last of a PDF as PNGs at 200 dpi, prefix-NN.png,
 // with pdftoppm, or with the built-in renderer where poppler is not
 // installed. pdftoppm's exit status does not matter: enrich.py reads
-// whatever pages it wrote. It takes an OCR slot, since it is as heavy as
-// a tesseract.
+// whatever pages it wrote. Out of time, it returns the timeout and leaves
+// the pages drawn by then (drawnPages). It takes an OCR slot, since it is
+// as heavy as a tesseract.
 func (x *Extractor) render(ctx context.Context, path string, last int, prefix string) error {
 	if err := x.acquire(ctx); err != nil {
 		return err
@@ -237,10 +262,7 @@ func (x *Extractor) render(ctx context.Context, path string, last int, prefix st
 	cmd, hctx, cancel := helper(ctx, ocrRenderTimeout, x.tools.Pdftoppm, "-r", ocrRenderDPI, "-f", "1", "-l", fmt.Sprint(last), "-png", path, prefix)
 	defer cancel()
 	_ = cmd.Run()
-	if hctx.Err() != nil {
-		return hctx.Err() // enrich.py gives up on the document after a timeout
-	}
-	return nil
+	return hctx.Err()
 }
 
 // renderPageTimeout bounds the built-in renderer on one page.

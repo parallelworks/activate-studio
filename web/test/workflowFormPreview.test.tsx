@@ -63,3 +63,24 @@ describe('which library a workflow file is read from', () => {
     expect(await asked('field', 'wing.yaml', false)).toEqual(['/api/kb/dag?path=wing.yaml'])
   })
 })
+
+describe('a workflow file nothing could be checked against', () => {
+  const show = async (more: object) => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...dag(null), form: null, yaml: undefined, ...more }))))
+    render(<DagViewer path="wing.yaml" />)
+    await screen.findByText(/1 jobs/)
+    return screen.queryByText(/^Not checked/)
+  }
+  it('says so in one quiet line, with why', async () => {
+    const line = await show({ schemaUnchecked: 'unreachable' })
+    expect(line?.textContent).toBe('Not checked: the platform\'s workflow rules could not be fetched.')
+    expect(line?.className).toContain('muted')
+    expect(screen.queryByText(/does not pass/)).toBeNull()
+    cleanup()
+    expect((await show({ schemaUnchecked: 'noPlatform' }))?.textContent).toMatch(/this Studio has no platform/)
+  })
+  it('says nothing of the kind where it was checked, or came from the platform', async () => {
+    expect(await show({})).toBeNull()
+  })
+})

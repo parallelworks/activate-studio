@@ -1117,16 +1117,7 @@ func (p *Pool) runOnceTo(ctx context.Context, site, key string, argv []string, t
 	if code == 255 && IsSSH(site) && shared != "" && !heard.Load() && muxLost.MatchString(stderr) {
 		// The master it rode on went under it: ended by a proof (stale.go)
 		// or by itself. Not a computer that did not answer, so nothing is
-		// noted of it. A read begun before a proof renewed the connection
-		// is asked once more over the new one, never a sign-in of its own.
-		if p.renewedSince(shared, sent) && queryTool.MatchString(argv[0]) {
-			if r, err, ok := p.againOverNew(ctx, site, key, shared, argv, input, timeout-time.Since(began)); ok {
-				if err == nil {
-					w.Write(r.Raw)
-				}
-				return Result{Code: r.Code, Stderr: r.Stderr, StderrCut: r.StderrCut}, err
-			}
-		}
+		// noted of it, and the person's next press goes over a new one.
 		return Result{}, connectionEnded(site)
 	}
 	if code == 255 && IsSSH(site) {
@@ -1206,10 +1197,7 @@ type pending struct {
 	id uint64
 	// began: when the request was asked for, a proof and a session's
 	// opening included.
-	began time.Time
-	// hidden: it carries arguments kept out of logs, which only its own
-	// session has.
-	hidden  bool
+	began   time.Time
 	argv    []string
 	timeout time.Duration
 	ch      chan pendingResult
@@ -1963,18 +1951,7 @@ func (p *Pool) fail(id, site, key string, ch *channel, why string, code int) {
 		}
 		if renewed {
 			// Its session went with a connection a proof found dead
-			// (stale.go): a read is asked once more over the new one,
-			// never a sign-in of its own; anything else is told so.
-			if queryTool.MatchString(pd.argv[0]) && !pd.hidden && ch.shared != "" {
-				go func(pd *pending) {
-					r, err, ok := p.againOverNew(pd.carry(), site, key, ch.shared, pd.argv, nil, pd.timeout-time.Since(pd.began))
-					if !ok {
-						err = connectionEnded(site)
-					}
-					deliver(pd, pendingResult{r, err})
-				}(pd)
-				continue
-			}
+			// (stale.go): the person's next press goes over the new one.
 			deliver(pd, pendingResult{err: connectionEnded(site)})
 			continue
 		}
@@ -2594,7 +2571,7 @@ func (p *Pool) sendOn(ctx context.Context, c *channel, err error, id, site, key 
 	if err != nil {
 		return Result{}, err
 	}
-	pd := &pending{began: start, hidden: len(hidden) > 0, argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), id: requestID.Add(1), wrote: make(chan struct{}), again: ctx.Value(goneOnceKey{}) != nil, acts: Carry(context.Background(), ctx)}
+	pd := &pending{began: start, argv: argv, timeout: timeout, ch: make(chan pendingResult, 1), id: requestID.Add(1), wrote: make(chan struct{}), again: ctx.Value(goneOnceKey{}) != nil, acts: Carry(context.Background(), ctx)}
 	enc := make([]string, 0, len(argv)+len(hidden)+1)
 	if person {
 		enc = append(enc, "i"+strconv.FormatUint(pd.id, 10))

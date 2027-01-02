@@ -346,3 +346,30 @@ func TestRenameALibraryWherePeopleSignIn(t *testing.T) {
 		t.Errorf("Settings list for bob: %v", list)
 	}
 }
+
+// TestTwoLibrariesOfOneNameSayTheirFolders: the page is given the folder of
+// a library only where another the viewer sees has its name, and where
+// people sign in only for a library of their own.
+func TestTwoLibrariesOfOneNameSayTheirFolders(t *testing.T) {
+	for _, signIn := range []bool{false, true} {
+		b := newNameBed(t, signIn)
+		who, owner := "", "single"
+		if signIn {
+			who, owner = "ada", "a1"
+		}
+		b.addUserLibrary(owner, map[string]any{"id": "u-one", "label": "Runs", "sourceDir": "~/a/runs"})
+		b.addUserLibrary(owner, map[string]any{"id": "u-two", "label": "runs", "sourceDir": "~/b/runs"})
+		b.addUserLibrary(owner, map[string]any{"id": "u-team", "label": "Team docs", "sourceDir": "~/team"})
+		b.addUserLibrary(owner, map[string]any{"id": "u-alone", "label": "Alone", "sourceDir": "~/alone"})
+		got := b.seen(who)
+		want := map[string]string{"u-one": "~/a/runs", "u-two": "~/b/runs", "u-team": "~/team", "u-alone": "", "kb": ""}
+		for id, folder := range want {
+			if l, ok := got[id]; !ok || l.Folder != folder {
+				t.Errorf("sign-in %v: %s has the folder %q (listed %v), want %q", signIn, id, l.Folder, ok, folder)
+			}
+		}
+		if team := got["team"].Folder; (team == "") != signIn {
+			t.Errorf("sign-in %v: the deployment's library has the folder %q", signIn, team)
+		}
+	}
+}

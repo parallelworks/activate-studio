@@ -249,6 +249,9 @@ printf '%s\n' "$s"
 		}
 		return nil, apierr.New(502, "gufi_query on %s failed: %s", host, why)
 	}
+	if err := e.exportUnread(l, res, ranThere(run)); err != nil {
+		return nil, err
+	}
 	if pieces {
 		r, err := e.remoteSh(ctx, t, joinPieces(staging, o.Name), ExportTimeout)
 		if err != nil {
@@ -307,10 +310,15 @@ fi
 	if o.Format == gufi.ExportSQLite {
 		res.Table = gufi.ExportTable
 	}
-	if run.Code != 0 || strings.TrimSpace(run.Stderr) != "" {
-		res.Warning = strings.TrimSpace(strings.Join(nonEmpty(res.Warning, "gufi_query "+orExit(gufi.Result{Stderr: run.Stderr, ExitCode: run.Code})), "; "))
+	if why := exportWarning(ranThere(run)); why != "" {
+		res.Warning = strings.Join(nonEmpty(res.Warning, why), "; ")
 	}
 	return res, nil
+}
+
+// ranThere is a run on another computer as one here.
+func ranThere(r remote.Result) gufi.Result {
+	return gufi.Result{Stderr: r.Stderr, StderrCut: r.StderrCut, ExitCode: r.Code}
 }
 
 // joinPieces is the script that makes one file, name, in the host's folder
@@ -539,6 +547,9 @@ func (e *Engine) downloadLocal(ctx context.Context, o *exportOptions, l librarie
 	t0 := time.Now()
 	run, err := e.exportRun(ctx, p, plan, o.Format, file, scope)
 	written := ExportFiles(file, pieces)
+	if err == nil {
+		err = e.exportUnread(l, res, run)
+	}
 	if err == nil && len(written) == 0 {
 		err = apierr.New(500, "gufi_query wrote no export: %s", orExit(run))
 	}
@@ -556,9 +567,7 @@ func (e *Engine) downloadLocal(ctx context.Context, o *exportOptions, l librarie
 	if o.Format == gufi.ExportSQLite {
 		res.Table = gufi.ExportTable
 	}
-	if run.ExitCode != 0 || run.Signal != "" || strings.TrimSpace(run.Stderr) != "" {
-		res.Warning = "gufi_query " + orExit(run)
-	}
+	res.Warning = exportWarning(run)
 	return &ExportDownloadResult{ExportResult: res, File: file, Cleanup: cleanup}, nil
 }
 
@@ -642,6 +651,9 @@ printf '%s\n' "$s"
 		}
 		return nil, apierr.New(409, "%s", NoFullExportThere(t.Site))
 	}
+	if err == nil {
+		err = e.exportUnread(l, res, ranThere(run))
+	}
 	// One file here: what the host wrote (its threads joined there) or the
 	// rows it printed, whatever the query was.
 	written := ExportFiles(file, false)
@@ -662,8 +674,6 @@ printf '%s\n' "$s"
 	if o.Format == gufi.ExportSQLite {
 		res.Table = gufi.ExportTable
 	}
-	if run.Code != 0 || strings.TrimSpace(run.Stderr) != "" {
-		res.Warning = "gufi_query " + orExit(gufi.Result{Stderr: run.Stderr, ExitCode: run.Code})
-	}
+	res.Warning = exportWarning(ranThere(run))
 	return &ExportDownloadResult{ExportResult: res, File: file, Cleanup: cleanup}, nil
 }

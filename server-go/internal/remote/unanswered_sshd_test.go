@@ -4,8 +4,6 @@ package remote
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -152,23 +150,13 @@ func TestACallGivenUpOnKnowsWhetherTheComputerAnswered(t *testing.T) {
 	}
 }
 
-// gufiStandIn is a stand-in for gufi_query in dir, which prints its first
-// argument: a read, as queryTool knows one.
-func gufiStandIn(t *testing.T, dir string) string {
-	t.Helper()
-	p := filepath.Join(dir, "bin", "gufi_query")
-	os.MkdirAll(filepath.Dir(p), 0o755)
-	if err := os.WriteFile(p, []byte("#!/bin/sh\necho \"$1\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
-// A read riding on a connection that a press then proves dead and renews
-// is asked once more over the new one, by a call run once and by a kept
-// session's request: it answers, with no sign-in of its own (the proof's
-// and the new connection's are the press's), and never with ssh's words.
-func TestAReadCutByARenewalIsAskedOnceMore(t *testing.T) {
+// A request riding on a connection that a press then proves dead and
+// renews is told so in plain words, on a kept session, and by a call run
+// once where ssh does not go on by itself over a new connection: never
+// ssh's own words, and nothing is asked again for it. The sign-ins are
+// the press's (its proof's and the new connection's), and a call run once
+// that went on by itself made the new connection the press rode on.
+func TestARequestCutByARenewalSaysSoInPlainWords(t *testing.T) {
 	for _, kept := range []bool{false, true} {
 		name := "run once"
 		if kept {
@@ -176,12 +164,11 @@ func TestAReadCutByARenewalIsAskedOnceMore(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			quick(t)
-			// The read's own watch waits past the proof.
+			// The request's own watch waits past the proof.
 			was := [...]time.Duration{askFirst, answerWait}
 			askFirst, answerWait = 8*time.Second, 5*time.Second
 			t.Cleanup(func() { askFirst, answerWait = was[0], was[1] })
 			s := startSSHD(t)
-			gufi := gufiStandIn(t, s.dir)
 			if kept {
 				if _, err := s.p.Run(press(), s.site, "", []string{"echo", "x"}, 20*time.Second); err != nil {
 					t.Fatal(err)
@@ -201,9 +188,9 @@ func TestAReadCutByARenewalIsAskedOnceMore(t *testing.T) {
 				var r Result
 				var err error
 				if kept {
-					r, err = s.p.Run(Auto(context.Background()), s.site, "", []string{gufi, "found"}, 30*time.Second)
+					r, err = s.p.Run(Auto(context.Background()), s.site, "", []string{"echo", "found"}, 30*time.Second)
 				} else {
-					r, err = s.p.RunOnce(Auto(context.Background()), s.site, "", []string{gufi, "found"}, 30*time.Second, strings.NewReader("in"))
+					r, err = s.p.RunOnce(Auto(context.Background()), s.site, "", []string{"echo", "found"}, 30*time.Second, strings.NewReader("in"))
 				}
 				read <- res{strings.TrimSpace(r.Stdout), err}
 			}()
@@ -212,13 +199,18 @@ func TestAReadCutByARenewalIsAskedOnceMore(t *testing.T) {
 			if err != nil || strings.TrimSpace(r.Stdout) != "y" {
 				t.Fatalf("the press: %+v %v", r, err)
 			}
+			plain := SiteName(s.site) + ": the connection to it ended while this ran. Press again to go over a new one."
 			select {
 			case got := <-read:
-				if got.err != nil || got.out != "found" {
-					t.Fatalf("the read: %q %v", got.out, got.err)
+				switch {
+				case kept && errText(got.err) != plain:
+					t.Fatalf("the request: %q %v", got.out, got.err)
+				case !kept && !(got.err == nil && got.out == "found") && errText(got.err) != plain:
+					t.Fatalf("the call run once: %q %v", got.out, got.err)
 				}
+				t.Logf("the request: %q %v", got.out, got.err)
 			case <-time.After(15 * time.Second):
-				t.Fatal("the read did not end")
+				t.Fatal("the request did not end")
 			}
 			if n := s.signIns(); n != before+2 {
 				t.Fatalf("sign-ins: %d, want %d (the proof's and the new connection's)", n, before+2)

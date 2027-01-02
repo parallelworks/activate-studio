@@ -110,12 +110,12 @@ func TestOverlayHousekeepingLeavesAFileNotRead(t *testing.T) {
 	os.WriteFile(of+".bak", []byte("the last good copy"), 0o644)
 	os.WriteFile(of, []byte(`{"version":2,"entries":`), 0o644)
 	o.mu.Lock()
-	n := o.pruneLocked(map[string]bool{})
+	n := o.pruneLocked(map[string]bool{}, true)
 	o.mu.Unlock()
 	if n != 0 {
 		t.Errorf("pruned %d", n)
 	}
-	o.reapply(nil, "")
+	o.reapply(nil, "", true)
 	o.Adopt("c.txt", []string{"adopted"})
 	if b, _ := os.ReadFile(of); string(b) != `{"version":2,"entries":` {
 		t.Errorf("written: %q", b)

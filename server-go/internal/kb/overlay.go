@@ -25,6 +25,9 @@ type OverlayEntry struct {
 	Dir   bool     `json:"dir"`
 	Btime string   `json:"btime"` // ns, "0" where the filesystem has none
 	At    string   `json:"at"`
+	// Away is when its file was first missed with its folder missing or
+	// empty (labelaway.go), "" while it is there.
+	Away string `json:"away,omitempty"`
 }
 
 type overlayFile struct {
@@ -74,6 +77,14 @@ func sameObject(e *OverlayEntry, btime string) bool {
 		return true
 	}
 	return e.Btime == btime
+}
+
+// notBack is whether the file at rel, which has the number of e's, may be
+// a new one: e's was missed, and with no creation time a number used again
+// cannot be told from it. At the path it was missed from it is taken for it,
+// as where a disk is mounted again.
+func notBack(e *OverlayEntry, btime, rel string) bool {
+	return e.Away != "" && (e.Btime == "" || e.Btime == "0" || btime == "" || btime == "0") && e.Path != rel
 }
 
 // load reads the file when it changed; the caller holds mu.
@@ -178,7 +189,7 @@ func (o *Overlay) Get(rel string) ([]string, bool) {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.getLocked(id)
+	return o.getLocked(id, rel)
 }
 
 // GetAbs is Get for an absolute path (readTagsBatch takes it relative to
@@ -188,12 +199,13 @@ func (o *Overlay) GetAbs(abs string) ([]string, bool) {
 	if !ok {
 		return nil, false
 	}
+	rel, _ := filepath.Rel(o.Roots.KBRoot, abs)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return o.getLocked(id)
+	return o.getLocked(id, filepath.ToSlash(rel))
 }
 
-func (o *Overlay) getLocked(id Identity) ([]string, bool) {
+func (o *Overlay) getLocked(id Identity, rel string) ([]string, bool) {
 	all := o.load()
 	e := all.Entries[id.Key]
 	if e == nil {
@@ -202,6 +214,9 @@ func (o *Overlay) getLocked(id Identity) ([]string, bool) {
 	if !sameObject(e, id.Btime) {
 		delete(all.Entries, id.Key)
 		o.tidy()
+		return nil, false
+	}
+	if notBack(e, id.Btime, trimSlashes(rel)) {
 		return nil, false
 	}
 	return e.Tags, true
@@ -304,8 +319,9 @@ func (o *Overlay) Adopt(rel string, tags []string) bool {
 // reapply is the overlay half of tags.ts's reapplyTagOverlay: given where
 // the index has each inode now, it notes moved paths, re-keys entries seen
 // under a new device id, returns the labels to write into the index by
-// path, and with a full pass prunes what is gone.
-func (o *Overlay) reapply(rows []indexRow, scope string) map[string][]string {
+// path, and with a full pass prunes what is gone. whole: rows is all there
+// is, no folder left out.
+func (o *Overlay) reapply(rows []indexRow, scope string, whole bool) map[string][]string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	all := o.load()
@@ -346,7 +362,7 @@ func (o *Overlay) reapply(rows []indexRow, scope string) map[string][]string {
 			}
 		}
 		e := all.Entries[key]
-		if key == "" || e == nil || !sameObject(e, id.Btime) {
+		if key == "" || e == nil || !sameObject(e, id.Btime) || notBack(e, id.Btime, row.rel) {
 			continue
 		}
 		seen[key] = true
@@ -362,15 +378,18 @@ func (o *Overlay) reapply(rows []indexRow, scope string) map[string][]string {
 		o.tidy()
 	}
 	if scope == "" {
-		o.pruneLocked(seen)
+		o.pruneLocked(seen, whole)
 	}
 	return updated
 }
 
 // pruneLocked is overlayPrune: drop entries whose file is gone from the
-// index and the filesystem; re-key what is the same file under a new
-// device id; refuse a pass that recognizes nothing; back up first.
-func (o *Overlay) pruneLocked(seen map[string]bool) int {
+// index and the filesystem (lookAtPlace); re-key what is the same file under
+// a new device id; refuse a pass that recognizes nothing; back up first. An
+// entry whose file's folder is missing or empty stays for labelsAwayFor, and
+// so does any not found where the index was not read whole: its file may
+// have moved to a folder left out.
+func (o *Overlay) pruneLocked(seen map[string]bool, whole bool) int {
 	all := o.load()
 	// While the file is not read nothing is pruned, and the last good copy
 	// (.bak) is left as it is.
@@ -379,29 +398,59 @@ func (o *Overlay) pruneLocked(seen map[string]bool) int {
 	}
 	total := len(all.Entries)
 	var drop []string
-	rekeyed := 0
+	rekeyed, noted := 0, false
+	away := func(e *OverlayEntry, on bool) (ended bool) {
+		was := e.Away
+		if on {
+			ended = awayTooLong(&e.Away)
+		} else {
+			e.Away = ""
+		}
+		noted = noted || e.Away != was
+		return ended
+	}
 	keys := make([]string, 0, total)
 	for k := range all.Entries {
 		keys = append(keys, k)
 	}
 	for _, key := range keys {
 		e := all.Entries[key]
-		if e == nil || seen[key] {
+		if e == nil {
 			continue
 		}
-		id, ok := Identify(filepath.Join(o.Roots.KBRoot, e.Path))
+		if seen[key] {
+			away(e, false)
+			continue
+		}
+		abs := filepath.Join(o.Roots.KBRoot, e.Path)
+		id, ok := Identify(abs)
 		if ok && InodeOf(id.Key) == InodeOf(key) && sameObject(e, id.Btime) {
 			if id.Key != key {
 				all.Entries[id.Key] = e
 				delete(all.Entries, key)
 				rekeyed++
 			}
+			away(e, false)
 			continue
 		}
-		drop = append(drop, key)
+		at, isDir := lookAtPlace(abs, e.Dir)
+		if at == placeTaken && e.Dir && isDir {
+			// Another folder in its place: an empty one is what is left of
+			// it where its disk is not mounted.
+			at = inFolder(abs)
+		}
+		switch {
+		case at == placeClosed:
+		case at == placeAway, !whole:
+			if away(e, true) {
+				drop = append(drop, key)
+			}
+		default:
+			drop = append(drop, key)
+		}
 	}
 	if len(drop) == total && len(seen) == 0 {
-		if rekeyed > 0 {
+		if rekeyed > 0 || noted {
 			o.persist()
 		}
 		return 0
@@ -414,7 +463,7 @@ func (o *Overlay) pruneLocked(seen map[string]bool) int {
 			delete(all.Entries, k)
 		}
 	}
-	if len(drop) > 0 || rekeyed > 0 {
+	if len(drop) > 0 || rekeyed > 0 || noted {
 		o.persist()
 	}
 	return len(drop)

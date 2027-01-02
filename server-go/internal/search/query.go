@@ -356,6 +356,8 @@ func (e *Engine) runHere(ctx context.Context, args []string, from ...string) (st
 		}
 		return "", se, errors.New(msg)
 	}
+	noteUnread(ctx, se, res.StderrCut)
+	noteMissing(ctx, se)
 	return so, se, nil
 }
 
@@ -481,6 +483,14 @@ func (e *Engine) queryGap(ctx context.Context, l libraries.Library, p *gufi.Plan
 		return &both
 	}
 	return gap
+}
+
+// labelsInPart is whether om says that l's labels were read in part, which
+// is then all that is said of a folder of its index not read.
+func labelsInPart(om *libraries.Omissions, l libraries.Library) bool {
+	return slices.ContainsFunc(om.Items(), func(o libraries.Omission) bool {
+		return o.ID == l.ID && strings.Contains(o.Reason, kb.LabelsInPart)
+	})
 }
 
 // planGap is queryGap but for the labels.
@@ -695,6 +705,7 @@ func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.V
 			om.Add(*gap)
 		}
 		var r QueryResult
+		ctx, unread := e.heedUnread(ctx, l)
 		if len(held) == 0 {
 			r, err = e.RunPlan(ctx, p, l, plan)
 		} else {
@@ -714,6 +725,14 @@ func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.V
 				}
 			}
 			return nil, err
+		}
+		if gap := unread(); gap != nil {
+			if !gap.Partial {
+				return nil, notQueried(gap)
+			}
+			if !labelsInPart(om, l) {
+				om.Add(*gap)
+			}
 		}
 		if plan.NamesFolders() {
 			rows := make([][]string, len(r.Rows)) // r's may be kept for the next ask
@@ -815,6 +834,11 @@ func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.V
 			for _, t := range r.Rows {
 				rows = append(rows, tagged{t.ID, t.Row})
 			}
+			for _, o := range r.Unread {
+				if !o.Partial || !labelsInPart(om, libraries.Library{ID: o.ID}) {
+					om.Add(o)
+				}
+			}
 			failed = []QueryFailure{}
 			for _, f := range r.Failed {
 				failed = append(failed, QueryFailure{f.Library, f.Error})
@@ -851,6 +875,7 @@ func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.V
 				var r QueryResult
 				var left *libraries.Omission
 				var err error
+				ctx, unread := e.heedUnread(ctx, x.l)
 				if len(held) == 0 {
 					r, err = e.RunPlan(ctx, x.p, x.l, x.plan)
 				} else {
@@ -865,6 +890,11 @@ func (e *Engine) queryScope(ctx context.Context, body []byte, viewer libraries.V
 					rows = append(rows, tagged{x.l.ID, row})
 				}
 				parts[i] = part{rows: rows, ok: true, left: left}
+				if gap := unread(); gap != nil && !gap.Partial {
+					parts[i] = part{ok: true, left: gap}
+				} else if gap != nil && left == nil && !labelsInPart(om, x.l) {
+					parts[i].left = gap
+				}
 			}(i, x)
 		}
 		for range plans {

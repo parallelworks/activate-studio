@@ -1125,6 +1125,11 @@ func (r *Registry) userLibrariesOf(viewer Viewer) []Library {
 		} else if d.ReadOnly != nil {
 			l.ReadOnlyWhy = *d.ReadOnly
 		}
+		if d.Shared == nil {
+			if l.Folder = d.SourceDir; l.Folder == "" && d.SourceRoot != nil {
+				l.Folder = *d.SourceRoot
+			}
+		}
 		if d.Shared != nil {
 			l.SharedFrom = d.Shared.From
 			// Shown by its owner's name for it, where they gave one.

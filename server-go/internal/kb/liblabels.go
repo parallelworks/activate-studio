@@ -22,6 +22,11 @@ import (
 type libLabelEntry struct {
 	Tags []string `json:"tags"`
 	At   string   `json:"at"`
+	// Away is when its file was first missed with its folder missing or
+	// empty (labelaway.go), "" while it is there.
+	Away string `json:"away,omitempty"`
+	// Dir: it was a folder when last looked at (Prune).
+	Dir bool `json:"dir,omitempty"`
 }
 
 type libLabelStore struct {
@@ -201,15 +206,17 @@ func (l *LibraryLabels) Counts(ids []string, into *orderedCounts) {
 }
 
 // Prune is pruneLibraryLabels: drop labels of files gone from a library
-// on this computer, at most every ten minutes; a library whose labeled
-// paths are all missing is taken as unmounted and left alone.
+// on this computer (lookAtPlace), at most every ten minutes, and after
+// labelsAwayFor those whose folder is missing or empty; a library whose
+// labeled paths are all missing is taken as unmounted and left alone.
 func (l *LibraryLabels) Prune(lib Library, force bool) int {
 	if lib.SourceRoot == "" {
 		return 0
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	store := l.load(lib.StateKey())
+	key := lib.StateKey()
+	store := l.load(key)
 	// While the file is not read, its housekeeping writes nothing and the
 	// last good copy (.bak) is left as it is; only a person's change (Set)
 	// makes way.
@@ -224,21 +231,42 @@ func (l *LibraryLabels) Prune(lib Library, force bool) int {
 		return 0
 	}
 	var gone []string
-	for rel := range store.Entries {
-		if !exists(filepath.Join(lib.SourceRoot, rel)) {
-			gone = append(gone, rel)
+	noted := false
+	for rel, e := range store.Entries {
+		if e == nil {
+			continue
 		}
+		was := *e
+		at, isDir := lookAtPlace(filepath.Join(lib.SourceRoot, rel), e.Dir)
+		switch at {
+		case placeTaken:
+			e.Away, e.Dir = "", isDir
+		case placeGone:
+			gone = append(gone, rel)
+		case placeAway:
+			if awayTooLong(&e.Away) {
+				gone = append(gone, rel)
+			}
+		}
+		noted = noted || e.Away != was.Away || e.Dir != was.Dir
 	}
 	if len(gone) == 0 || len(gone) == len(store.Entries) {
+		if noted {
+			l.persist(key)
+		}
 		return 0
 	}
-	if b, err := os.ReadFile(l.LabelsFile(lib.ID)); err == nil {
-		os.WriteFile(l.LabelsFile(lib.ID)+".bak", b, 0o666)
+	if b, err := os.ReadFile(l.LabelsFile(key)); err == nil {
+		mode := os.FileMode(0o666)
+		if strings.Contains(key, "@") {
+			mode = 0o600
+		}
+		os.WriteFile(l.LabelsFile(key)+".bak", b, mode)
 	}
 	for _, rel := range gone {
 		delete(store.Entries, rel)
 	}
-	l.persist(lib.ID)
+	l.persist(key)
 	return len(gone)
 }
 

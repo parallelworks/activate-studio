@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/parallelworks/activate-studio/server-go/internal/gufi"
 	"github.com/parallelworks/activate-studio/server-go/internal/index"
 	"github.com/parallelworks/activate-studio/server-go/internal/posixaccess"
 	"github.com/parallelworks/activate-studio/server-go/internal/remote"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +29,8 @@ type Omission struct {
 	// TimeLimit: it was stopped at the search time limit, which Settings,
 	// Indexing, Sync and search changes.
 	TimeLimit bool `json:"timeLimit,omitempty"`
+	// Quiet: all that is missing are folders its account may not open.
+	Quiet bool `json:"quiet,omitempty"`
 }
 
 // Omissions is a list that joins a second reason for the same library.
@@ -50,10 +54,10 @@ func (l *Omissions) Add(o Omission) {
 			// was (its words, a folder of it) no longer matters.
 			w.Reason = o.Reason
 		case o.Partial && !w.Partial:
-		case !contains(strings.Split(w.Reason, "; "), o.Reason):
+		case !strings.Contains("; "+w.Reason+"; ", "; "+o.Reason+"; "):
 			w.Reason += "; " + o.Reason
 		}
-		w.Partial = w.Partial && o.Partial
+		w.Partial, w.Quiet = w.Partial && o.Partial, w.Quiet && o.Quiet
 		w.TimeLimit = w.TimeLimit || o.TimeLimit
 		return
 	}
@@ -72,15 +76,6 @@ func (l *Omissions) Set(list []Omission) {
 	l.mu.Lock()
 	l.List = list
 	l.mu.Unlock()
-}
-
-func contains(a []string, s string) bool {
-	for _, x := range a {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func short(m string, n int) string {
@@ -367,40 +362,54 @@ func remoteFailure(l Library, said, m string) string {
 	return "search failed: " + m
 }
 
-// RemoteDeniedReason is what a search of a library on another computer
-// says of the folders of its index (paths, under the index's own folder
-// root there) that the account it reads them with may not open, and
-// whether the rest was searched: "" for none.
-func RemoteDeniedReason(l Library, root string, paths []string) (reason string, partial bool) {
-	if len(paths) == 0 {
-		return "", false
+// UnreadReason is what a search or a query of a library says of the
+// folders of its index (at root, as gufi_query names it) that it did not
+// read (u), and whether the rest was: "" for none. quiet: they are folders
+// its account may not open and nothing else, which on a large shared disk
+// is as it should be.
+func UnreadReason(l Library, root string, u gufi.Unread) (reason string, partial, quiet bool) {
+	denied, damaged := gufi.Under(root, u.Denied), gufi.Under(root, u.Damaged)
+	on := "the account on this computer"
+	if l.Remote() || l.Site != "" {
+		on = "the account on " + remote.ShortName(typedSite(l))
 	}
-	on := "the account on " + remote.ShortName(typedSite(l)) + " may not open "
-	root = strings.TrimRight(root, "/")
-	var rels []string
-	for _, p := range paths {
-		p = strings.TrimRight(p, "/")
-		// A root under ~ is named there as the home folder makes it.
-		if tail, ok := strings.CutPrefix(root, "~/"); ok {
-			if i := strings.Index(p+"/", "/"+tail+"/"); i >= 0 {
-				p = "~/" + p[i+1:]
-			}
+	on += " may not open "
+	if slices.Contains(denied, "") {
+		return on + "its index", false, false
+	}
+	many := func(n int) string {
+		s := fmt.Sprintf("%d folders of its index", n)
+		if n == 1 {
+			s = "one folder of its index"
 		}
-		if p == root {
-			return on + "its index", false
+		if u.Cut {
+			s = "at least " + s
 		}
-		if rel, ok := strings.CutPrefix(p, root+"/"); ok {
-			rels = append(rels, rel)
+		return s
+	}
+	var said []string
+	if n := len(denied); n > 0 {
+		what := "a folder of its index"
+		if n > 1 || u.Cut {
+			what = many(n)
+		}
+		said = append(said, on+what+", such as "+denied[0])
+	}
+	if n := len(damaged); n > 0 {
+		such := damaged[0]
+		if such == "" {
+			such = "its top folder"
+		}
+		if n > 1 {
+			said = append(said, "the databases of "+many(n)+" are damaged, such as "+such)
+		} else {
+			said = append(said, "the database of a folder of its index is damaged: "+such)
 		}
 	}
-	if len(rels) == 0 {
-		return "", false
+	if len(said) == 0 {
+		return "", false, false
 	}
-	what := "a folder of its index"
-	if n := len(rels); n > 1 {
-		what = fmt.Sprintf("%d folders of its index", n)
-	}
-	return on + what + ", such as " + rels[0] + "; the rest was searched", true
+	return strings.Join(said, "; ") + "; the rest was searched", true, len(damaged) == 0
 }
 
 // IndexNotThere begins what a search says of a library whose whole index

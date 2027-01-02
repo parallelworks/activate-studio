@@ -27,6 +27,14 @@ describe('the line naming libraries left out of a search or a query', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Answered in part: Archive (its index has no extracted text, so text conditions match nothing there).')
   })
 
+  it('has no warning\'s color where all it names is folders the account may not open', () => {
+    const shut: Omission = { id: 'lab', label: 'Lab', reason: 'the account on this computer may not open 212 folders of its index, such as private; the rest was searched', partial: true, quiet: true }
+    const { rerender } = render(<OmittedLine omitted={[shut]} />)
+    expect(screen.getByRole('status')).toHaveClass('omitted-line', 'quiet')
+    rerender(<OmittedLine omitted={[shut, noWords]} />)
+    expect(screen.getByRole('status')).not.toHaveClass('quiet')
+  })
+
   it('opens the library\'s row in Settings, Indexing, Libraries', () => {
     render(<OmittedLine omitted={[building]} />)
     const link = screen.getByRole('button', { name: 'Shelf' })
