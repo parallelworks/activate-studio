@@ -67,6 +67,12 @@ func pdfDoc(pages ...string) []byte { return pdfDocPictured(nil, pages...) }
 // pdfDocPictured is pdfDoc whose pages in pictured (by index from 0) also
 // paint a 32 by 32 grey image, as a scanned page does.
 func pdfDocPictured(pictured map[int]bool, pages ...string) []byte {
+	return pdfDocDrawn(pictured, nil, pages...)
+}
+
+// pdfDocDrawn is pdfDocPictured whose pages in drawn (by index from 0)
+// also stroke a line, as a drawing or text set as outlines does.
+func pdfDocDrawn(pictured, drawn map[int]bool, pages ...string) []byte {
 	var b bytes.Buffer
 	var offs []int
 	obj := func(s string) {
@@ -88,6 +94,9 @@ func pdfDocPictured(pictured map[int]bool, pages ...string) []byte {
 		if pictured[i] {
 			xobj = fmt.Sprintf(" /XObject << /Im1 %d 0 R >>", image)
 			content = "q 200 0 0 200 100 300 cm /Im1 Do Q "
+		}
+		if drawn[i] {
+			content += "72 72 m 300 300 l S "
 		}
 		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >>%s >> /Contents %d 0 R >>", xobj, 5+2*i))
 		if text != "" {
@@ -286,7 +295,8 @@ func TestThinPDFRecheck(t *testing.T) {
 	kb, cache := t.TempDir(), t.TempDir()
 	tools, log := fakeTools(t, 2)
 	// Two pages and a few words: thin (under 120 characters a page), and
-	// no page paints an image, so downmark's OCR asks nothing.
+	// no page paints an image, so downmark's OCR asks nothing. The second
+	// page has nothing on it: it is not read.
 	put(t, filepath.Join(kb, "thin.pdf"), pdfDoc("Header line", ""))
 	x := newX(t, Options{OCR: true, Tools: &tools})
 	r := x.Update(context.Background(), filepath.Join(kb, "thin.pdf"), "thin.pdf", cache)
@@ -299,12 +309,12 @@ func TestThinPDFRecheck(t *testing.T) {
 	}
 	// downmark's Markdown ends in a newline, and enrich.py joins with
 	// two more.
-	want := "Header line\n\n\n" + OCRHeader + "\nink read from page-1.png\n\nink read from page-2.png"
+	want := "Header line\n\n\n" + OCRHeader + "\nink read from page-1.png"
 	if got := IndexText(raw); got != want {
 		t.Fatalf("entry\n got %q\nwant %q", got, want)
 	}
 	calls := read(t, log)
-	if !strings.Contains(calls, "pdftoppm -r 200 -f 1 -l 2 -png") || !strings.Contains(calls, "page-1.png 1") {
+	if !strings.Contains(calls, "pdftoppm -r 200 -f 1 -l 1 -png") || !strings.Contains(calls, "page-1.png 1") || strings.Contains(calls, "page-2.png") {
 		t.Fatalf("calls:\n%s", calls)
 	}
 	// The OCR header marks the entry as read: a later pass leaves it.

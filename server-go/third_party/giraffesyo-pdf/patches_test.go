@@ -1,6 +1,8 @@
 package pdf
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -129,5 +131,41 @@ func TestWrongXrefOffset(t *testing.T) {
 	doc = []byte(s[:x] + strings.Join(lines, "\n"))
 	if got := joinText(extract(t, doc)); got != "moved" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// A page's paintings of paths and shadings are counted, in its content
+// and the forms it uses; a clip paints nothing. An image in a form counts
+// as an image, and text set to be invisible is still text.
+func TestPaintCount(t *testing.T) {
+	form := func(res, content string) string {
+		return pdftest.Stream("/Type /XObject /Subtype /Form /BBox [0 0 612 792] "+res, content)
+	}
+	font := "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>"
+	for _, c := range []struct {
+		name, res, content string
+		objs               []string
+		paints, images     int
+		text               bool
+	}{
+		{name: "nothing", res: "<< >>"},
+		{name: "a stroked line", res: "<< >>", content: "0 0 m 100 100 l S", paints: 1},
+		{name: "a fill and a clip", res: "<< >>", content: "10 10 50 50 re f 10 10 50 50 re W n", paints: 1},
+		{name: "a shading", res: "<< >>", content: "/Sh1 sh", paints: 1},
+		{name: "a fill in a form", res: "<< /XObject << /Fm 5 0 R >> >>", content: "/Fm Do", objs: []string{form("", "0 0 10 10 re f")}, paints: 1},
+		{name: "a picture in a form", res: "<< /XObject << /Fm 5 0 R >> >>", content: "/Fm Do",
+			objs:   []string{form("/Resources << /XObject << /Im 6 0 R >> >>", "q 10 0 0 10 0 0 cm /Im Do Q"), pdftest.Stream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", "\x00")},
+			images: 1},
+		{name: "invisible text", res: "<< " + font + " >>", content: "BT 3 Tr /F1 12 Tf 72 700 Td (hidden) Tj ET", text: true},
+	} {
+		doc := onePage(c.res, c.content, c.objs...)
+		d, err := Extract(context.Background(), bytes.NewReader(doc), int64(len(doc)))
+		if err != nil || len(d.Pages) != 1 {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		p := d.Pages[0]
+		if p.PaintCount != c.paints || p.ImageCount != c.images || (len(p.Glyphs) > 0) != c.text {
+			t.Errorf("%s: paints %d, images %d, glyphs %d", c.name, p.PaintCount, p.ImageCount, len(p.Glyphs))
+		}
 	}
 }

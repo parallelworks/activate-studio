@@ -466,7 +466,8 @@ func (o *restOCR) ExtractPage(ctx context.Context, req gpdf.OCRRequest) ([]gpdf.
 	}
 	p := req.PageNumber
 	if !paintsPicture(req.Page) {
-		o.set(p, restPage{noPicture: true})
+		// A picture that could not be read is a failed page, as in a build.
+		o.set(p, restPage{noPicture: req.Page.ImageCount <= len(req.Page.Images), failed: req.Page.ImageCount > len(req.Page.Images)})
 		return nil, nil
 	}
 	for _, im := range req.Page.Images {
@@ -645,9 +646,11 @@ func downmarkPage(page gpdf.Page) string {
 }
 
 // restRendered reads pages of a PDF the fallback reader read, as its OCR
-// reads them: each page drawn at 200 dpi and read by tesseract.
+// reads them: each page drawn at 200 dpi and read by tesseract. A page
+// with nothing on it (hasSomething) has nothing to read, and leaves the
+// record as one that paints no picture does.
 func (x *Extractor) restRendered(ctx context.Context, src string, pages []int) (map[int]restPage, time.Duration, error) {
-	pictured, given, err := pagesPicturing(ctx, src, pages)
+	pictured, given, err := pagesWithSomethingOf(ctx, src, pages)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -707,9 +710,9 @@ func (x *Extractor) restRendered(ctx context.Context, src string, pages []int) (
 	return out, took, nil
 }
 
-// pagesPicturing says which of a PDF's pages paint an image, and which
-// the PDF reader gave.
-func pagesPicturing(ctx context.Context, src string, pages []int) (map[int]bool, map[int]bool, error) {
+// pagesWithSomethingOf says which of a PDF's pages have something on them
+// (hasSomething), and which the PDF reader gave.
+func pagesWithSomethingOf(ctx context.Context, src string, pages []int) (map[int]bool, map[int]bool, error) {
 	f, err := os.Open(src)
 	if err != nil {
 		return nil, nil, err
@@ -725,12 +728,12 @@ func pagesPicturing(ctx context.Context, src string, pages []int) (map[int]bool,
 	}
 	out, given := map[int]bool{}, map[int]bool{}
 	err = guard(func() error {
-		doc, err := gpdf.ExtractWithOptions(ctx, f, st.Size(), gpdf.Options{Pages: ranges, Concurrency: 1})
+		doc, err := gpdf.ExtractWithOptions(ctx, f, st.Size(), gpdf.Options{Pages: ranges, Concurrency: 1, IncludeAnnotations: true})
 		if err != nil {
 			return err
 		}
 		for _, p := range doc.Pages {
-			out[p.Number] = p.ImageCount > 0
+			out[p.Number] = hasSomething(p)
 			given[p.Number] = true
 		}
 		return nil
