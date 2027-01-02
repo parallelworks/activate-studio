@@ -30,6 +30,9 @@ var idsAsMainLeftOut = map[string]string{
 	"POST /api/harness/{id}/v1/chat/completions": "a chat turn answers from a model; the tools it calls are compared in chat's TestToolLibraryIDsAnswerAsBefore",
 	"POST /api/libraries/{id}/update":            "takes only a library made as a copy of a location, which reaches that location over ssh; neither test library is one",
 	"PUT /api/libraries/{id}/write":              "takes only a library built here of a folder on this computer, on a Studio nobody signs in to (404 for any other, 403 with sign-in); neither test library is one, and the Studio before the setting has no such route",
+	"GET /api/pages/read":                        "new with the reading of the remaining pages of scanned documents; the Studio before the setting has none, and kb's TestTheRouteOfTheRemainingPages asks it",
+	"POST /api/pages/read":                       "new with the reading of the remaining pages of scanned documents; the Studio before the setting has none, and kb's TestTheRouteOfTheRemainingPages asks it",
+	"DELETE /api/pages/read":                     "new with the reading of the remaining pages of scanned documents; the Studio before the setting has none, and kb's TestTheRouteOfTheRemainingPages asks it",
 	"GET /api/extensions":                        "lists the personas and skills found in files outside the server (the home folder, the project), which differ from one machine to the next; takes no library",
 }
 

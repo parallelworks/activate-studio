@@ -167,6 +167,9 @@ func (m *Module) Routes(mux *http.ServeMux) {
 	}
 	h("GET /api/kb/tree", m.tree)
 	h("GET /api/kb/file", m.file)
+	h("GET /api/pages/read", m.pagesRead)
+	h("POST /api/pages/read", m.pagesRead)
+	h("DELETE /api/pages/read", m.pagesRead)
 	h("GET /api/kb/stat", m.stat)
 	h("GET /api/kb/text", m.openText)
 	h("PUT /api/kb/text", m.writing("saved", m.saveText))

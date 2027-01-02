@@ -405,6 +405,10 @@ var noRequestSites = map[string]string{
 	"root libapi/pageslook.go:builds.lookPages":           whyBuild,
 	"root libapi/build.go:builds.fullBuild":               whyBuild,
 	"root libapi/build.go:builds.indexAlone":              whyBuild,
+	"folder index/readrest.go:jobCtx.readRest":            whyRest,
+	"root kb/pagesread.go:Module.pagesRead":               whyLooked + "; opens the file only as the file view opens it (reach.Open), to say nothing of one that is not there, and takes no library whose folder it has not (SourceRoot)",
+	"root libapi/pagesread.go:builds.indexFolderAlone":    whyRest,
+	"root libapi/pagesread.go:pagesReader.place":          whyRest,
 	"root libapi/build.go:builds.indexSubtree":            whyBuild,
 	"root libapi/build.go:builds.paths":                   whyBuild,
 	"root libapi/build.go:builds.syncIn":                  whyBuild,
@@ -458,6 +462,7 @@ const (
 	whyRecord         = "copies, compares or shows the path in a library's record; opens nothing in the folder"
 	whyConfig         = "reads or writes the library settings (start, import check, export of the list); opens nothing in a folder"
 	whyBuild          = "builds, probes or copies a library's index as the Studio, for an administrator (Manages routes) or on the Studio's own schedule; no person's reading"
+	whyRest           = "reads the remaining pages of a scanned document and indexes its folder as the Studio, as a build does, for an ask taken by the gated route (kb pagesRead: Require, the file opened as the file view opens it, and the right to have the library indexed); what it writes is read only through routes the gate checks"
 	// whyLocalWrite: a library of a folder on this computer that the person
 	// writes in (kb.LocalFiles), only on a Studio nobody signs in to, where
 	// the shared library follows no folder's permissions.

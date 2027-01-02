@@ -514,6 +514,29 @@ func (r Record) Sentence() string {
 	return s + strings.Join(why, "; ") + "."
 }
 
+// Readable is how many of the pages not read a person's press would read:
+// those of the page and time limits, and the failed ones, which a press
+// tries once more. The text limit's are not.
+func (r Record) Readable() int {
+	n := 0
+	for _, s := range r.NotRead {
+		if s.Why != TextLimit {
+			n += s.Last - s.First + 1
+		}
+	}
+	for _, t := range r.Counted {
+		if t.Why != TextLimit {
+			n += t.N
+		}
+	}
+	return n
+}
+
+// HowToReadRest follows the Sentence of a record with pages a press would
+// read, where the file can be read so and the person may press: not in
+// the file's Indexed text, where the press stands under it.
+const HowToReadRest = "To read them, open the file's Indexed text and press Read the remaining pages."
+
 // Count is what a library's card says of its scanned documents read
 // in part: how many, the pages they left unread in all, and the first of
 // them with what was not read.
@@ -528,4 +551,23 @@ type Count struct {
 type FileSaid struct {
 	Path string `json:"path"`
 	Said string `json:"said"`
+	// Readable: a press would read some of its pages (Record.Readable).
+	Readable bool `json:"readable,omitempty"`
+}
+
+// WithHow is c with HowToReadRest after the words of each file a press
+// would read pages of, for one who may press; c is not changed.
+func (c *Count) WithHow() *Count {
+	if c == nil {
+		return nil
+	}
+	out := *c
+	out.Files = make([]FileSaid, len(c.Files))
+	for i, f := range c.Files {
+		if f.Readable {
+			f.Said += " " + HowToReadRest
+		}
+		out.Files[i] = f
+	}
+	return &out
 }

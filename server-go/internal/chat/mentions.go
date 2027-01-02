@@ -152,7 +152,7 @@ func (m *Module) mentionNote(r *http.Request, text string, ctx ToolCtx) string {
 	}
 	each := max(minMentionChars, mentionBudget/len(ms))
 	blocks := make([]string, len(ms))
-	c := m.mentionsTogether(r.Context(), ms, ctx)
+	c := m.mentionsTogether(withPerson(r.Context(), r), ms, ctx)
 	var wg sync.WaitGroup
 	for i, mn := range ms {
 		wg.Add(1)
