@@ -482,9 +482,10 @@ const PLAN_FOLD = 600
 /**
  * pw code's requests for approval in this conversation (a command, a plan),
  * answered here or in PW Code on the web. Each leaves when pw code says
- * it was answered.
+ * it was answered. `inline` draws them under the reply, for the session's
+ * view while its transcript, which has its own cards, is still read.
  */
-export function PWCodeApprovals({ conversationId }: { conversationId: string | null }) {
+export function PWCodeApprovals({ conversationId, inline = false }: { conversationId: string | null; inline?: boolean }) {
   const asked = usePending()
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -497,7 +498,7 @@ export function PWCodeApprovals({ conversationId }: { conversationId: string | n
   const mine = asked.filter(a => a.conversationId === conversationId)
   // Over the composer, as wide as it, wherever the layout puts it.
   useLayoutEffect(() => {
-    if (!mine.length) return
+    if (!mine.length || inline) return
     const measure = () => {
       const canvas = ref.current?.offsetParent as HTMLElement | null
       const input = canvas?.querySelector('textarea')
@@ -509,7 +510,7 @@ export function PWCodeApprovals({ conversationId }: { conversationId: string | n
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [mine.length])
+  }, [mine.length, inline])
   if (!mine.length) return null
   const answer = async (a: Asked, allowed: boolean, extra?: Record<string, unknown>) => {
     setBusy(a.approval.id + (extra?.chat ? 'chat' : allowed)); setError('')
@@ -544,7 +545,7 @@ export function PWCodeApprovals({ conversationId }: { conversationId: string | n
     <Button variant="secondary" size="sm" loading={busy === a.approval.id + 'false'} disabled={!!busy} onClick={() => void answer(a, false)}>Deny</Button>
   </>
   return (
-    <div ref={ref} className="cred-banner pwcode-approval" style={place}>
+    <div ref={ref} className={inline ? 'pwcode-plan-answer' : 'cred-banner pwcode-approval'} style={place}>
       <Callout variant="bar" tone="warning" live title={what} action={action}>
         {questions.length > 0 && (
           <div className="pwcode-ask">

@@ -9,6 +9,7 @@ import {
   SessionView,
   type SessionViewHandle,
   type ChatMessage,
+  useChat,
 } from '@parallelworks/ui/ai'
 import {
   pendingApprovals,
@@ -69,9 +70,10 @@ import { type StopNote, type StoppedTurn, stoppedTurnsOf, useKeptRecall, useStop
 import { usePlatformModels } from './session/usePlatformModels'
 import { readEngine, useEngine } from '../chatEngine'
 import { AgentModelControls } from '../code/AgentModelControls'
-import { useSession } from '../components/PWCodeEngine'
+import { PWCodeApprovals, useSession } from '../components/PWCodeEngine'
 import { cachedChat, forgetChat, readChat } from '../chatRecord'
 import { claimLostCopies, mayBeLost, NotSent, pikoKeptItSilently, Unfinished, unfinishedOf, unsentOf, withoutClaimed, type Unsent } from './session/NotSent'
+import { useRowlessRecall } from './session/rowlessRecall'
 import { useEarlierMessages } from './session/earlierMessages'
 import { dismissUnsent, resendThroughStream } from './session/resendUnsent'
 
@@ -248,6 +250,7 @@ const noop = () => {}
 // does not hold that list, so until then a paste stays text.
 const pasteApi = { uploadPaste: pwCode.uploadPaste, usePlatformModels: () => NO_MODELS }
 const NO_MODELS = { models: [] }
+const NO_NOTES: ChatMessage[] = []
 
 /** A short screen, such as a phone on its side, starts with the task list
  *  folded: open, it would cover the transcript the composer leaves. */
@@ -265,6 +268,33 @@ function storedMessages(list: unknown[] | undefined): ChatMessage[] | undefined 
       : []
   })
   return out.length ? out : undefined
+}
+
+const NO_ROWS: ChatMessage[] = []
+
+/** The chat's messages as this page has them from the Studio's own stream,
+ *  which carries a new chat's first reply while the session's view opens:
+ *  drawn, with the reply as it is written, until the session's transcript
+ *  arrives. Undefined where the page streams nothing of the chat, or its
+ *  record has every reply the stream brought. What the person sent after
+ *  the first message, which the stream does not carry, comes from the
+ *  record and from the chat's own queue: `waiting` under the reply while it
+ *  is written, below it once it ended. */
+function useStreamedHere(conversationId: string | undefined, record: readonly ChatMessage[] | undefined): { drawn: ChatMessage[] | undefined; waiting: ChatMessage[] } {
+  const { currentConversation, isStreaming, queuedMessages } = useChat()
+  const ours = !!conversationId && currentConversation?.id === conversationId
+  const messages = ours ? currentConversation?.messages : undefined
+  const queued = ours ? queuedMessages : undefined
+  return useMemo(() => {
+    const here = storedMessages(messages)
+    const replies = (list: readonly ChatMessage[] | undefined) => (list ?? []).filter(m => m.role === 'assistant').length
+    if (!here || !(isStreaming || replies(here) > replies(record))) return { drawn: undefined, waiting: NO_ROWS }
+    const ids = new Set(here.map(m => m.id))
+    const later = (record ?? []).filter(m => m.role === 'user' && !ids.has(m.id))
+    const waits = queued ?? NO_ROWS
+    return isStreaming ? { drawn: here, waiting: later.length || waits.length ? [...later, ...waits] : NO_ROWS }
+      : { drawn: later.length ? [...here, ...later] : here, waiting: waits }
+  }, [messages, queued, isStreaming, record])
 }
 
 /** The chat's record's messages (chatRecord.ts): the one kept from the
@@ -575,6 +605,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     return claimLostCopies(conversationId ?? sessionKey(sessionId), copiesThere ? unsent : NO_CARDS, sent(queued), sent(messages))
   }, [conversationId, sessionId, copiesThere, unsent, queued, messages, going])
   const shownQueued = useMemo(() => withoutClaimed(queued, claimed), [queued, claimed])
+  const rowless = useRowlessRecall(recall, page.handedBack > 0 || shownQueued.some(m => conversation.canRemoveQueued(m.id)), sessionView)
   // A message sent here changes the chat's record: one listed as not sent
   // is named sent again (by its Retry, or from the box with its words), and
   // one marked not sent since the record was read shows. It is read anew
@@ -646,11 +677,14 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
     if (done) reread()
     return done
   }, [conversationId, reread])
+  const { drawn: streamed, waiting: sentLater } = useStreamedHere(conversationId, record)
   const stored = useMemo(() => {
     if (detail) return undefined
+    if (streamed) return streamed
     const said = first ?? pending
     return record?.length ? record : (said ? [{ id: 'pw-first', role: 'user' as const, content: said }] as ChatMessage[] : undefined)
-  }, [detail, record, first, pending])
+  }, [detail, streamed, record, first, pending])
+  const fromStream = !!stored && stored === streamed
   // While piko does not answer, what there is to draw stays drawn with the
   // line, whatever the session's read says: the copy the Studio kept, else
   // the chat's own record. The read's error shows only where there is
@@ -847,14 +881,17 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               modelNames={liveState?.modelNames} pastes={pastes} imageNumbers={imageNumbers} keptImages={keptImages} username={username}
               onSent={conversation.refreshSubagents} onBack={() => setAgent(undefined)} />
           )}
-          <div className="pwcode-main" hidden={!!agent}>
+          <div className="pwcode-main" hidden={!!agent} onKeyDownCapture={rowless.onKeyDownCapture}>
             <SessionView
               ref={sessionView}
               sessionKey={draftKey}
               foldEveryRun
               messages={shownMessages}
-              streamingMessage={stored ? null : shownStreaming}
-              queuedMessages={shownQueued}
+              streamingMessage={fromStream ? undefined : stored ? null : shownStreaming}
+              queuedMessages={fromStream ? sentLater : shownQueued}
+              // Those the running turn took in: one piko has not answered for
+              // yet only waits, whatever can be done with it.
+              handedOverMessages={transcript?.notes ?? NO_NOTES}
               canRemoveQueued={conversation.canRemoveQueued}
               queueDelivery={conversation.queueDelivery}
               // A message whose pictures are still uploading is drawn as
@@ -865,7 +902,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
               unsent={page.unsent}
               onRetryUnsent={page.retryUnsent}
               {...sendNow}
-              turn={{ running: page.turn.running, onStop: stopTurn, stopping: page.turn.stopping }}
+              // The reply the page streams itself is the chat's turn, with its Stop.
+              {...(fromStream ? {} : { turn: { running: page.turn.running, onStop: stopTurn, stopping: page.turn.stopping } })}
               onSend={sendInOrder}
               addsToTranscript={addsToTranscript}
               onApprovalAnswer={conversation.answerApproval}
@@ -892,6 +930,8 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                   <OutputCard key={o.id} title={o.command} text={o.text} onDismiss={() => page.dismissOutput(o.id)} dismissLabel="Dismiss" />
                 ))}
                 {page.endNote && <NoticeCard><span className="pwcode-end-note">{page.endNote}</span></NoticeCard>}
+                {/* What the turn waits for, until the transcript has the card. */}
+                {!detail && conversationId && <PWCodeApprovals conversationId={conversationId} inline />}
                 {plan && <PlanAnswer key={plan.id} approvalId={plan.id}
                   approvals={conversationId ? `/api/chat/pwcode/${encodeURIComponent(conversationId)}/approvals` : `/api/chat/pwcode/page/${encodeURIComponent(machine)}/${encodeURIComponent(sessionId)}/approvals`} />}
               </>}
@@ -903,7 +943,7 @@ function SessionPane({ conversationId, machine, sessionId, username, notes, sett
                 allowEmpty: screen.allowEmpty,
                 requireModel: false,
                 history,
-                recall,
+                recall: rowless.recall,
                 disabled: state.disabled,
                 placeholder: state.placeholder,
                 inputLabel: 'Message to this session',

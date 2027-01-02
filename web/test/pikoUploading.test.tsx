@@ -136,6 +136,22 @@ describe('a message whose picture is uploading', () => {
     expect(box().value).toBe('')
   }, 30000)
 
+  // It is drawn in the conversation, with no row above the box to edit.
+  it('is not offered as a queued message to edit, and ↑ in the empty box takes it back all the same', async () => {
+    // Only a page with a fine pointer names the key.
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('pointer: fine'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
+    upload = 'held'
+    await open()
+    await sendWithPicture('delta picture')
+    expect(uploadingSaid()).toBe(true)
+    expect(screen.queryByPlaceholderText(/edit queued/)).toBeNull()
+    expect(screen.queryAllByText(/edit queued/)).toHaveLength(0)
+    fireEvent.keyDown(box(), { key: 'ArrowUp' })
+    await waitFor(() => expect(box().value).toContain('delta picture'), { timeout: 5000 })
+    await act(async () => { letUploadGo(); await new Promise(r => setTimeout(r, 300)) })
+    expect(sent).toEqual([])
+  }, 30000)
+
   it('comes back to the box, with why, when its picture fails to upload after it was sent', async () => {
     upload = 'heldThenFails'
     await open()

@@ -117,8 +117,19 @@ func Register(mux *http.ServeMux, a *app.App) {
 		}
 		var out []json.RawMessage
 		listed := s.Reg.List(kbLabel, v)
+		named := map[string]int{}
+		for _, l := range listed {
+			named[strings.ToLower(l.Label)]++
+		}
 		for _, l := range listed {
 			p := libraries.Public(s.forRequest(r, l))
+			if named[strings.ToLower(l.Label)] > 1 {
+				p.Folder = l.Folder
+				// Where people sign in, only a folder of their own is said.
+				if p.Folder == "" && !s.authEnabled(r) {
+					p.Folder = l.SourceRoot
+				}
+			}
 			p.FullExport = s.mayFullExport(r, l, v)
 			p.FullDownload = p.FullExport && !s.authEnabled(r)
 			if l.ID == libraries.PrimaryID && a.FolderGateOn() {

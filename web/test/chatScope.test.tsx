@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { PublicLibrary } from '../src/api'
 import { useChatScope } from '../src/chatScope'
-import { LibraryTicks, scopeLabel } from '../src/components/LibraryScope'
+import { apartOf, LibraryTicks, scopeLabel } from '../src/components/LibraryScope'
+import { scopeWords } from '../src/components/ChatScope'
 import { getChatLibrary } from '../src/labelScope'
 import { resetScopesForTests } from '../src/scope'
 
@@ -120,11 +121,30 @@ describe('two libraries of one name', () => {
     const libs = [lib('kb', 'Notes'), lib('papers-a', 'Papers'), lib('papers-b', 'Papers'), lib('far', 'Papers', { site: 'cluster-two' })]
     render(<LibraryTicks apart libraries={libs} value="all" onChange={() => {}} />)
     const group = within(screen.getByRole('group', { name: 'Libraries to include' }))
-    expect(group.getByRole('checkbox', { name: /^Papers · Read and write · papers-a$/ })).toBeTruthy()
-    expect(group.getByRole('checkbox', { name: /^Papers · Read and write · papers-b$/ })).toBeTruthy()
+    expect(group.getByRole('checkbox', { name: /^Papers · papers-a · Read and write$/ })).toBeTruthy()
+    expect(group.getByRole('checkbox', { name: /^Papers · papers-b · Read and write$/ })).toBeTruthy()
     // One whose row says where it is needs nothing more, nor one of its own name.
     expect(group.getByRole('checkbox', { name: /^Papers · Read and write \(on cluster-two\)$/ })).toBeTruthy()
     expect(group.getByRole('checkbox', { name: /^Notes · Read and write$/ })).toBeTruthy()
+  })
+
+  it('say their folders in place of their ids where the page has them, and so does the line under the box', () => {
+    const libs = [lib('u-1', 'Runs', { folder: '/data/2025/wing/runs' }), lib('u-2', 'Runs', { folder: '/data/2026/wing/runs' }), lib('u-3', 'Notes')]
+    render(<LibraryTicks apart libraries={libs} value="all" onChange={() => {}} />)
+    const group = within(screen.getByRole('group', { name: 'Libraries to include' }))
+    expect(group.getByRole('checkbox', { name: 'Runs · …/2025/wing/runs · Read and write' })).toBeTruthy()
+    expect(group.getByRole('checkbox', { name: 'Runs · …/2026/wing/runs · Read and write' })).toBeTruthy()
+    const scope = { libraries: libs, onChange: () => {}, none: false, vocab: [], labels: new Set<string>(), onLabel: () => {}, onClearLabels: () => {} }
+    expect(scopeWords({ ...scope, value: ['u-2'] })).toBe('Runs · …/2026/wing/runs')
+    // Before the computer, which a narrow row may cut off.
+    const far = libs.map(l => (l.label === 'Runs' ? { ...l, site: 'cluster-two' } : l))
+    expect(scopeWords({ ...scope, libraries: far, value: ['u-2'] })).toBe('Runs · …/2026/wing/runs (on cluster-two)')
+    expect(scopeWords({ ...scope, value: ['u-3'] })).toBe('Notes')
+  })
+
+  it('say their ids where two have one folder or one has none known', () => {
+    expect([...apartOf([lib('a', 'Runs', { folder: '/r' }), lib('b', 'Runs', { folder: '/r' })]).values()]).toEqual(['a', 'b'])
+    expect([...apartOf([lib('a', 'Runs', { folder: '/r' }), lib('b', 'Runs')]).values()]).toEqual(['a', 'b'])
   })
 
   it('are drawn as they were elsewhere', () => {

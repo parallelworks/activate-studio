@@ -347,8 +347,11 @@ type Library struct {
 	IndexRoot string
 	// SourceRoot is where the files are, when reachable from this host.
 	SourceRoot string
-	CacheRoot  string
-	Build      *LocalBuild
+	// Folder is where the files of a library of the viewer's own are, as
+	// they named it, on its computer.
+	Folder    string `json:"-"`
+	CacheRoot string
+	Build     *LocalBuild
 	// Meaning and Depth are set for a library the Studio builds; "" for an
 	// index it only reads.
 	Meaning  string
@@ -546,6 +549,10 @@ type PublicLibrary struct {
 	// holds it (Library.HeldWhy): what the pages say where they would
 	// otherwise call it read only.
 	HeldWhy string `json:"heldWhy,omitempty"`
+	// Folder is the folder its files are in, where another library the
+	// viewer sees has its name and the viewer may know the folder: the
+	// chat's Scope menu tells the two apart by it.
+	Folder string `json:"folder,omitempty"`
 }
 
 func ptr[T any](v T) *T { return &v }
