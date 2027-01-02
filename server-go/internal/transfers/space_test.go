@@ -128,6 +128,8 @@ func TestMoveOutOfASpace(t *testing.T) {
 	q := req(ActionMove, "library:mine", []string{"drafts"}, "library:kb", "")
 	q.Options.Mover = MoverCopy
 	was, _ := mainlib.Writes(nil)
+	bob := auth.WithUser(httptest.NewRequest("GET", "/", nil), &auth.User{ID: "bob", Username: "bob"})
+	bobs, _ := mainlib.Writes(bob)
 	tr := r.run(single, q)
 	if tr.State != StateSucceeded {
 		t.Fatalf("move %+v", tr)
@@ -136,8 +138,7 @@ func TestMoveOutOfASpace(t *testing.T) {
 	if now, _ := mainlib.Writes(nil); now["mine"] == was["mine"] || now["kb"] == was["kb"] {
 		t.Errorf("counted %v, before %v", now, was)
 	}
-	bob := auth.WithUser(httptest.NewRequest("GET", "/", nil), &auth.User{ID: "bob", Username: "bob"})
-	if now, _ := mainlib.Writes(bob); now["mine"] != 0 {
+	if now, _ := mainlib.Writes(bob); now["mine"] != bobs["mine"] {
 		t.Errorf("a person's library is counted for another: %v", now)
 	}
 	if read(t, filepath.Join(r.kb, "drafts", "d.txt")) != "draft" {
