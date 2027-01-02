@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Checkbox, IconButton } from '@parallelworks/ui'
 import { api, currentLibrary, FOLLOW_MS, KbEntry, libraryOf, treePath } from '../api'
 import { onReached } from '../lastSearch'
@@ -280,7 +280,9 @@ function DirNode(props: NodeProps) {
   // listed or a file read there. Collapsing and opening it is not needed.
   const [reached, setReached] = useState(0)
   const listing = useRef(false)
-  useEffect(() => {
+  // Heard from the moment the line that says so is drawn: an effect runs a
+  // little later, and an answer in between was not heard.
+  useLayoutEffect(() => {
     if (!failed) return
     const mine = libraryOf(path)
     const where = (id: string) => libraryMachine(libraries?.find(l => l.id === id))?.name

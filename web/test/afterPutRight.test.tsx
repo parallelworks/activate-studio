@@ -81,6 +81,26 @@ describe('the Library tree, once the library answers again', () => {
     expect(await screen.findByText('letters.md')).toBeInTheDocument()
   })
 
+  // React runs an effect a little after it draws, later still on a busy
+  // computer: what answers in between counts too.
+  it('lists it again for an answer that comes the moment the line is drawn', async () => {
+    render(tree())
+    let told = false
+    const mo = new MutationObserver(() => {
+      if (told || !/Not listed/.test(document.body.textContent ?? '')) return
+      told = true
+      refusing = false
+      tellAnswered(['kb'])
+    })
+    mo.observe(document.body, { childList: true, subtree: true })
+    try {
+      fireEvent.click(await screen.findByText('far'))
+      await waitFor(() => expect(told).toBe(true))
+    } finally { mo.disconnect() }
+    expect(await screen.findByText('letters.md')).toBeInTheDocument()
+    expect(screen.queryByText(/Not listed/)).toBeNull()
+  })
+
   it('leaves it as it is for an answer from another library, and asks nothing', async () => {
     render(tree())
     fireEvent.click(await screen.findByText('far'))
