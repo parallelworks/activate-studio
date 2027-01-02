@@ -1,7 +1,7 @@
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MessagePart } from '@parallelworks/ui/ai'
-import { linkHeard, modelFound, modelHeard, replyBegan } from '../src/modelWait'
+import { linkHeard, modelFound, modelHeard, noneRuns, replyBegan } from '../src/modelWait'
 
 // What a reply that shows nothing is said to wait for, over the message
 // box: the model by name, its thinking, a step, or nothing where the page
@@ -121,6 +121,19 @@ describe('the line of a reply the page streams', () => {
     act(() => { vi.advanceTimersByTime(2000) })
     expect(line()).toMatch(/Waiting for stand-in-large.*52 ?s/)
     expect(quiet()).toMatch(/for 44s/)
+  })
+
+  it('keeps nothing of a reply that ended, and a later one of the chat is its own', () => {
+    const first = replyBegan('c1')
+    const second = replyBegan('c1')
+    act(() => modelHeard('c1', 'asked'))
+    first()
+    noneRuns('c1')
+    const view = render(<ReplyActivity conversationId="c1" />)
+    expect(line()).toMatch(/Waiting for/)
+    act(() => second())
+    view.rerender(<ReplyActivity conversationId="c1" />)
+    expect(line()).not.toMatch(/Waiting for/)
   })
 
   it('cuts a long name in the middle', () => {

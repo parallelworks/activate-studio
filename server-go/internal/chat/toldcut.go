@@ -88,7 +88,7 @@ const toldEndOpen = pwcode.StudioEndOpen
 
 // toldMark is in every string with the Studio's words, for a quick look
 // before anything is cut.
-const toldMark = pwcode.StudioMark
+const toldMark = pwcode.StudioStart
 
 // cutToldOf is v (a decoded JSON value: what a session's daemon answers,
 // a feed frame) without the Studio's words where they are put: the text
